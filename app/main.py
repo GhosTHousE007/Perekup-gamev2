@@ -1,3 +1,4 @@
+
 import asyncio
 import json
 import os
@@ -33,8 +34,8 @@ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROQ_MODEL = os.getenv(
     "GROQ_MODEL",
-    "llama-3.3-70b-versatile",
-)
+    "qwen/qwen3.8-27b",
+).strip()
 
 
 # --------------------------------------------------
@@ -241,6 +242,7 @@ def get_groq_reply(messages):
         KeyError,
         ValueError,
         IndexError,
+        TypeError,
     ) as error:
         print("Groq connection or response error:", str(error))
         raise HTTPException(
@@ -643,13 +645,18 @@ async def open_chat(action: CarAction):
             ),
         )
 
+        # Qwen требует хотя бы одно сообщение с ролью user.
         greeting = await asyncio.to_thread(
             get_groq_reply,
             [
                 {
                     "role": "system",
                     "content": prompt,
-                }
+                },
+                {
+                    "role": "user",
+                    "content": "Здравствуйте! Расскажите об автомобиле.",
+                },
             ],
         )
 
