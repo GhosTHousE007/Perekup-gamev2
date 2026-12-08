@@ -22,8 +22,8 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "game.db")
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3-32b")
+MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY", "")
+MISTRAL_MODEL = os.getenv("MISTRAL_MODEL", "mistral-small-latest")
 
 app = FastAPI(title="ПЕРЕКУП")
 
@@ -407,7 +407,7 @@ def negotiate_price(message, current_price, minimum_price):
 
 
 # ---------------------------------------------------------
-# AI DIALOGUE
+# AI DIALOGUE — MISTRAL
 # ---------------------------------------------------------
 
 def get_ai_reply(
@@ -418,13 +418,13 @@ def get_ai_reply(
     fallback=None
 ):
     """
-    Отправляет историю диалога в Groq.
+    Отправляет историю диалога в Mistral.
 
     ai_sender:
       seller — сообщения ИИ-продавца;
       buyer  — сообщения ИИ-покупателя.
 
-    Важно: сообщения игрока всегда получают роль user,
+    Сообщения игрока получают роль user,
     сообщения нужного ИИ — роль assistant.
     """
 
@@ -440,8 +440,8 @@ def get_ai_reply(
                 "Что именно вас интересует?"
             )
 
-    if not GROQ_API_KEY:
-        print("[AI ERROR] GROQ_API_KEY не задан")
+    if not MISTRAL_API_KEY:
+        print("[AI ERROR] MISTRAL_API_KEY не задан в Render")
         return fallback
 
     messages = [
@@ -473,7 +473,7 @@ def get_ai_reply(
     })
 
     payload = {
-        "model": GROQ_MODEL,
+        "model": MISTRAL_MODEL,
         "messages": messages,
         "temperature": 0.85,
         "max_tokens": 350,
@@ -481,18 +481,19 @@ def get_ai_reply(
     }
 
     request = urllib.request.Request(
-        "https://api.groq.com/openai/v1/chat/completions",
+        "https://api.mistral.ai/v1/chat/completions",
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={
-            "Authorization": f"Bearer {GROQ_API_KEY}",
+            "Authorization": f"Bearer {MISTRAL_API_KEY}",
             "Content-Type": "application/json",
             "User-Agent": "PerekupGame/1.0",
             "Accept": "application/json",
-        }
+        },
+        method="POST"
     )
 
     try:
-        with urllib.request.urlopen(request, timeout=35) as response:
+        with urllib.request.urlopen(request, timeout=45) as response:
             result = json.loads(response.read().decode("utf-8"))
 
         reply = (
@@ -511,10 +512,10 @@ def get_ai_reply(
         reply = str(reply).strip()
 
         if not reply:
-            print("[AI ERROR] Groq вернул пустой ответ:", result)
+            print("[AI ERROR] Mistral вернул пустой ответ:", result)
             return fallback
 
-        print(f"[AI OK] model={GROQ_MODEL}, role={ai_sender}")
+        print(f"[AI OK] provider=Mistral, model={MISTRAL_MODEL}, role={ai_sender}")
         return reply[:2000]
 
     except urllib.error.HTTPError as error:
@@ -524,17 +525,17 @@ def get_ai_reply(
             error_body = "Не удалось прочитать ответ сервера"
 
         print(
-            f"[GROQ HTTP ERROR] status={error.code}; "
-            f"model={GROQ_MODEL}; body={error_body[:2000]}"
+            f"[MISTRAL HTTP ERROR] status={error.code}; "
+            f"model={MISTRAL_MODEL}; body={error_body[:2000]}"
         )
         return fallback
 
     except urllib.error.URLError as error:
-        print(f"[GROQ CONNECTION ERROR] {error}")
+        print(f"[MISTRAL CONNECTION ERROR] {error}")
         return fallback
 
     except Exception as error:
-        print(f"[GROQ UNKNOWN ERROR] {type(error).__name__}: {error}")
+        print(f"[MISTRAL UNKNOWN ERROR] {type(error).__name__}: {error}")
         return fallback
 
 
@@ -1411,4 +1412,4 @@ def api_notifications(
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "game": "ПЕРЕКУП"}
+    return {"ok": True, "game": "ПЕРЕКУП", "ai": "Mistral"}
