@@ -21,7 +21,6 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "game.db")
 
@@ -185,6 +184,10 @@ def init_db():
 
         add_column(conn, "buyer_chats", "inspected", "INTEGER NOT NULL DEFAULT 0")
         add_column(conn, "buyer_chats", "status", "TEXT NOT NULL DEFAULT 'active'")
+
+        # Новое поле для временной цены, которую игрок предложил покупателю.
+        # Она станет окончательной только после согласия покупателя.
+        add_column(conn, "buyer_chats", "pending_offer", "INTEGER")
 
         add_column(conn, "car_negotiations", "current_price", "INTEGER NOT NULL DEFAULT 0")
         add_column(conn, "car_negotiations", "original_price", "INTEGER NOT NULL DEFAULT 0")
@@ -378,24 +381,180 @@ def xp_reward(conn, player_id, amount):
 
 
 def parse_price(text):
+    """
+    Распознаёт:
+    880000
+    880 000
+    880 тысяч
+    880 тыс.
+    880к
+    0.88 млн
+    1,2 миллиона
+    """
+
     if not text:
         return None
 
-    cleaned = text.replace(" ", "").replace(",", ".")
-    numbers = re.findall(r"\d{4,9}", cleaned)
+    value = str(text).lower().replace("\u00a0", " ")
+    value = value.replace("ё", "е")
 
-    if not numbers:
+    # Сначала варианты с миллионами.
+    million_matches = re.findall(
+        r"(\d+(?:[.,]\d+)?)\s*(?:млн|миллион(?:а|ов)?)\b",
+        value
+    )
+
+    if million_matches:
+        try:
+            number = float(million_matches[-1].replace(",", "."))
+            result = int(number * 1_000_000)
+            if result > 0:
+                return result
+        except ValueError:
+            pass
+
+    # Затем варианты с тысячами.
+    thousand_matches = re.findall(
+        r"(\d+(?:[.,]\d+)?)\s*(?:тыс(?:яч)?\.?|тысячи|тысяч)\b",
+        value
+    )
+
+    if thousand_matches:
+        try:
+            number = float(thousand_matches[-1].replace(",", "."))
+            result = int(number * 1000)
+            if result > 0:
+                return result
+        except ValueError:
+            pass
+
+    # Краткая запись: 880к.
+    k_matches = re.findall(
+        r"(\d+(?:[.,]\d+)?)\s*к\b",
+        value
+    )
+
+    if k_matches:
+        try:
+            number = float(k_matches[-1].replace(",", "."))
+            result = int(number * 1000)
+            if result > 0:
+                return result
+        except ValueError:
+            pass
+
+    # Обычная запись: 880000 или 880 000.
+    plain_matches = re.findall(
+        r"(?<!\d)(\d{1,3}(?:[ \u00a0]\d{3})+|\d{4,9})(?!\d)",
+        value
+    )
+
+    if plain_matches:
+        digits = re.sub(r"\D", "", plain_matches[-1])
+        try:
+            result = int(digits)
+            if result > 0:
+                return result
+        except ValueError:
+            pass
+
+    return None
+
+
+def buyer_accepts_offer(reply):
+    """
+    Проверяет, согласился ли ИИ-покупатель на предложенную игроком цену.
+    Сначала проверяются фразы отказа, чтобы не принять
+    фразу «не согласен» за согласие.
+    """
+
+    text = str(reply or "").lower().replace("ё", "е")
+
+    negative_phrases = [
+        "не согласен",
+        "не согласна",
+        "не могу согласиться",
+        "не устраивает",
+        "не подходит",
+        "не готов",
+        "не готова",
+        "не договорились",
+        "не получится",
+        "выше моего бюджета",
+        "слишком дорого",
+        "это дорого",
+        "не потяну",
+        "не могу столько",
+        "не могу такую сумму",
+    ]
+
+    if any(phrase in text for phrase in negative_phrases):
+        return False
+
+    positive_phrases = [
+        "согласен",
+        "согласна",
+        "договорились",
+        "по рукам",
+        "устраивает",
+        "меня устраивает",
+        "беру за",
+        "готов купить за",
+        "готов взять за",
+        "ладно, за",
+        "хорошо, за",
+        "да, за",
+        "окей, за",
+        "согласен на",
+        "согласна на",
+        "принимаю ваше предложение",
+        "принимаю предложение",
+    ]
+
+    return any(phrase in text for phrase in positive_phrases)
+
+
+def buyer_counter_offer(reply, current_offer, budget):
+    """
+    Ищет новую сумму в ответе покупателя.
+    Учитывает её только если покупатель явно говорит,
+    что повышает или предлагает свою цену.
+    """
+
+    text = str(reply or "").lower().replace("ё", "е")
+
+    counter_phrases = [
+        "могу предложить",
+        "предлагаю",
+        "подниму до",
+        "повышу до",
+        "готов дать",
+        "готов предложить",
+        "моя цена",
+        "мое предложение",
+        "мое последнее предложение",
+        "могу дать",
+        "дам за",
+        "предлагаю за",
+    ]
+
+    if not any(phrase in text for phrase in counter_phrases):
         return None
 
-    try:
-        return int(numbers[-1])
-    except ValueError:
+    amount = parse_price(text)
+
+    if amount is None:
         return None
+
+    if amount <= current_offer or amount > budget:
+        return None
+
+    return amount
 
 
 def negotiate_price(message, current_price, minimum_price):
     text = message.lower()
-    proposed = parse_price(text)
+    proposed = parse_price(message)
 
     if proposed is not None:
         if proposed < minimum_price:
@@ -424,12 +583,6 @@ def negotiate_price(message, current_price, minimum_price):
 # ---------------------------------------------------------
 
 def get_gigachat_access_token():
-    """
-    Получает временный Access Token через Authorization Key.
-    Токен действует около 30 минут, поэтому сохраняем его
-    в памяти процесса и обновляем перед истечением срока.
-    """
-
     global _gigachat_access_token
     global _gigachat_token_expires_at
 
@@ -468,9 +621,7 @@ def get_gigachat_access_token():
                 timeout=30,
                 context=context
             ) as response:
-                result = json.loads(
-                    response.read().decode("utf-8")
-                )
+                result = json.loads(response.read().decode("utf-8"))
 
             token = result.get("access_token")
             expires_at = result.get("expires_at")
@@ -491,9 +642,7 @@ def get_gigachat_access_token():
             return _gigachat_access_token
 
         except urllib.error.HTTPError as error:
-            body_text = error.read().decode(
-                "utf-8", errors="replace"
-            )
+            body_text = error.read().decode("utf-8", errors="replace")
             print(
                 f"[GIGACHAT AUTH HTTP ERROR] "
                 f"status={error.code}; body={body_text[:1500]}"
@@ -523,17 +672,6 @@ def get_ai_reply(
     ai_sender="seller",
     fallback=None
 ):
-    """
-    Отправляет историю диалога в GigaChat.
-
-    ai_sender:
-      seller — сообщения ИИ-продавца;
-      buyer  — сообщения ИИ-покупателя.
-
-    Сообщения игрока получают роль user,
-    сообщения нужного ИИ — роль assistant.
-    """
-
     if fallback is None:
         if ai_sender == "buyer":
             fallback = (
@@ -610,9 +748,7 @@ def get_ai_reply(
             timeout=60,
             context=context
         ) as response:
-            result = json.loads(
-                response.read().decode("utf-8")
-            )
+            result = json.loads(response.read().decode("utf-8"))
 
         reply = (
             result.get("choices", [{}])[0]
@@ -641,10 +777,7 @@ def get_ai_reply(
         return reply[:2000]
 
     except urllib.error.HTTPError as error:
-        error_body = error.read().decode(
-            "utf-8", errors="replace"
-        )
-
+        error_body = error.read().decode("utf-8", errors="replace")
         print(
             f"[GIGACHAT HTTP ERROR] "
             f"status={error.code}; "
@@ -1099,6 +1232,7 @@ def api_buyer_chat_send(
             JOIN sale_listings sl ON sl.id=bc.listing_id
             JOIN cars c ON c.id=sl.car_id
             WHERE bc.id=? AND bc.player_id=? AND bc.status='active'
+              AND sl.active=1
         """, (chat_id, pid)).fetchone()
 
         if not chat:
@@ -1110,30 +1244,52 @@ def api_buyer_chat_send(
             VALUES (?, 'player', ?, ?)
         """, (chat_id, message, now()))
 
-        proposed = parse_price(message)
-        current_offer = chat["offer"]
+        current_offer = int(chat["offer"])
+        budget = int(chat["budget"])
 
-        if proposed is not None:
-            new_offer = min(proposed, chat["budget"])
-            new_offer = max(current_offer, new_offer)
-        elif any(word in message.lower() for word in
-                 ["добавь", "повысь", "побольше", "уступи", "договоримся"]):
-            new_offer = min(
-                chat["budget"],
-                current_offer + max(1000, int(chat["budget"] * 0.02))
-            )
-        else:
-            new_offer = current_offer
+        # Сумма из сообщения игрока — это пока только предложение.
+        # Не меняем offer, пока покупатель не ответил согласием.
+        proposed = parse_price(message)
+        pending_offer = None
+
+        if proposed is not None and proposed > 0:
+            if proposed <= budget:
+                pending_offer = proposed
 
         conn.execute(
-            "UPDATE buyer_chats SET offer=? WHERE id=?",
-            (new_offer, chat_id)
+            "UPDATE buyer_chats SET pending_offer=? WHERE id=?",
+            (pending_offer, chat_id)
         )
 
         history = conn.execute("""
             SELECT sender, message FROM buyer_chat_messages
             WHERE chat_id=? ORDER BY id
         """, (chat_id,)).fetchall()
+
+        if pending_offer is not None:
+            negotiation_instruction = (
+                f"Владелец предложил продать автомобиль за "
+                f"{pending_offer} рублей. "
+                "Это его конкретная цена. "
+                "Реши, согласен ли ты на эту сумму. "
+                "Если согласен, обязательно напиши ясную фразу "
+                "«Согласен на эту сумму» или «Договорились». "
+                "Если не согласен, прямо откажись и при желании "
+                "предложи свою сумму, не превышая бюджет. "
+            )
+        elif proposed is not None and proposed > budget:
+            negotiation_instruction = (
+                f"Владелец назвал сумму {proposed} рублей, "
+                f"но твой бюджет составляет только {budget} рублей. "
+                "Не соглашайся на сумму выше бюджета. "
+                "Объясни это и предложи сумму в пределах бюджета. "
+            )
+        else:
+            negotiation_instruction = (
+                "Продолжай обычный разговор и переговоры. "
+                "Если хочешь повысить своё предложение, назови "
+                "конкретную сумму и не превышай свой бюджет. "
+            )
 
         prompt = (
             f"Ты — {chat['buyer_name']}, покупатель автомобиля в игре «ПЕРЕКУП». "
@@ -1143,15 +1299,14 @@ def api_buyer_chat_send(
             f"Состояние: {chat['condition']}. "
             f"Описание: {chat['description'] or 'Дополнительных сведений нет'}. "
             f"Цена объявления: {chat['price']} рублей. "
-            f"Твой максимальный бюджет: {chat['budget']} рублей. "
-            f"Твоё актуальное предложение: {new_offer} рублей. "
-            "Твоя цель — купить автомобиль выгодно, но не выше своего бюджета. "
+            f"Твой максимальный бюджет: {budget} рублей. "
+            f"Твоё текущее предложение: {current_offer} рублей. "
+            + negotiation_instruction +
+            "Твоя цель — купить автомобиль выгодно, но не выше бюджета. "
             "Веди себя как живой человек, а не как бот. "
             "Отвечай именно на смысл последнего сообщения владельца. "
             "Если он задаёт вопрос — отвечай на вопрос. "
             "Если он рассказывает о машине — реагируй на информацию. "
-            "Если он торгуется — аргументируй своё предложение и при необходимости "
-            "немного повышай его, но никогда не превышай бюджет. "
             "Не повторяй одну и ту же фразу в каждом сообщении. "
             "Не выдумывай факты о машине, которых нет в описании. "
             "Не говори, что сделка завершена: её подтверждает только сервер. "
@@ -1160,7 +1315,7 @@ def api_buyer_chat_send(
 
         fallback = (
             f"Я пока рассматриваю вашу {chat['car_name']}. "
-            f"Моё предложение сейчас — {new_offer:,} рублей. "
+            f"Моё предложение сейчас — {current_offer:,} рублей. "
             "Что можете сказать о состоянии автомобиля?".replace(",", " ")
         )
 
@@ -1172,6 +1327,44 @@ def api_buyer_chat_send(
             fallback=fallback
         )
 
+        # Цена обновляется только по результату ответа покупателя.
+        new_offer = current_offer
+        accepted = False
+
+        if pending_offer is not None and buyer_accepts_offer(reply):
+            new_offer = pending_offer
+            accepted = True
+        else:
+            # Если покупатель отказал от цены владельца, но назвал
+            # собственную повышенную сумму, сохраняем именно её.
+            counter = buyer_counter_offer(
+                reply,
+                current_offer,
+                budget
+            )
+
+            if counter is not None:
+                new_offer = counter
+
+        conn.execute("""
+            UPDATE buyer_chats
+            SET offer=?, pending_offer=NULL
+            WHERE id=?
+        """, (new_offer, chat_id))
+
+        # Если ИИ согласился, добавляем в его реплику точную сумму,
+        # чтобы игрок видел, о какой цене договорились.
+        if accepted:
+            formatted_offer = f"{new_offer:,}".replace(",", " ")
+            if not re.search(
+                r"\d",
+                reply
+            ):
+                reply = (
+                    reply.rstrip()
+                    + f" Договорились на {formatted_offer} рублей."
+                )
+
         conn.execute("""
             INSERT INTO buyer_chat_messages
             (chat_id, sender, message, created_at)
@@ -1181,7 +1374,8 @@ def api_buyer_chat_send(
         return {
             "reply": reply,
             "offer": new_offer,
-            "budget": chat["budget"]
+            "budget": budget,
+            "accepted": accepted
         }
 
 
@@ -1227,6 +1421,7 @@ def api_buyer_deal(
             JOIN sale_listings sl ON sl.id=bc.listing_id
             JOIN cars c ON c.id=sl.car_id
             WHERE bc.id=? AND bc.player_id=? AND bc.status='active'
+              AND sl.active=1
         """, (data.chat_id, pid)).fetchone()
 
         if not chat:
@@ -1235,7 +1430,10 @@ def api_buyer_deal(
         if not chat["inspected"]:
             raise HTTPException(400, "Сначала покупатель должен осмотреть автомобиль")
 
-        final_price = chat["offer"]
+        final_price = int(chat["offer"])
+
+        if final_price <= 0 or final_price > int(chat["budget"]):
+            raise HTTPException(400, "Некорректная цена сделки")
 
         conn.execute(
             "UPDATE players SET balance=balance+? WHERE id=?",
@@ -1253,7 +1451,7 @@ def api_buyer_deal(
         )
 
         conn.execute("""
-            UPDATE buyer_chats SET status='closed'
+            UPDATE buyer_chats SET status='closed', pending_offer=NULL
             WHERE listing_id=?
         """, (chat["listing_id"],))
 
