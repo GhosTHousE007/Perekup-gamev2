@@ -177,20 +177,22 @@ def get_groq_reply(messages):
 
         return reply
 
-except urllib.error.HTTPError as error:
-    error_body = error.read().decode("utf-8", errors="replace")
-    print("Groq HTTP error:", error.code, error_body[:1000])
-    raise HTTPException(
-        status_code=502,
-        detail="ИИ временно не ответил. Попробуй ещё раз позже.",
-    ) 
     
+    except urllib.error.HTTPError as error:
+        error_body = error.read().decode("utf-8", errors="replace")
+        print("Groq HTTP error:", error.code, error_body[:1000])
+        raise HTTPException(
+            status_code=502,
+            detail="ИИ временно не ответил. Попробуй ещё раз позже.",
+        )
+
     except (urllib.error.URLError, TimeoutError, KeyError, ValueError, IndexError):
         print("Groq connection or response error")
         raise HTTPException(
             status_code=502,
             detail="Не удалось получить ответ ИИ. Попробуй ещё раз.",
         )
+
 
 
 def get_system_prompt(car, seller, current_price, price_note=""):
