@@ -1,0 +1,14 @@
+<!doctype html><html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>ПЕРЕКУП</title><script src="https://telegram.org/js/telegram-web-app.js"></script><link rel="stylesheet" href="/static/style.css">
+</head><body>
+<header><div class="brand">🚗 ПЕРЕКУП</div><div class="balance" id="balance">Загрузка…</div></header>
+<main>
+<section id="home" class="screen active"><div class="hero"><div class="eyebrow">ТВОЙ АВТОБИЗНЕС</div><h1>Начни с первой сделки</h1><p>Ищи выгодные автомобили, покупай и развивай автопарк.</p></div>
+<div class="stats"><div><span>Уровень</span><b>1</b></div><div><span>Автомобилей</span><b id="garageCount">0</b></div><div><span>Репутация</span><b>Новичок</b></div></div>
+<h2>Быстрый доступ</h2><div class="quick"><button onclick="show('market')">🔎 Найти машину</button><button onclick="show('garage')">🚘 Мой гараж</button></div><p class="note">Демо-версия: тестовый профиль и учебные объявления.</p></section>
+<section id="market" class="screen"><h1>Авторынок</h1><p class="muted">Объявления тестового рынка</p><div id="marketList"></div></section>
+<section id="garage" class="screen"><h1>Мой гараж</h1><p class="muted">Купленные автомобили</p><div id="garageList"></div></section>
+</main>
+<nav><button class="selected" data-screen="home" onclick="show('home')">⌂<small>Главная</small></button><button data-screen="market" onclick="show('market')">⌕<small>Рынок</small></button><button data-screen="garage" onclick="show('garage')">▣<small>Гараж</small></button></nav><div id="toast"></div>
+<script src="/static/app.js"></script></body></html>
