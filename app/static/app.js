@@ -1,3 +1,4 @@
+
 const tg = window.Telegram?.WebApp;
 
 if (tg) {
@@ -11,10 +12,10 @@ let state = null;
 let currentScreen = "home";
 let currentCarId = null;
 let currentBuyerChatId = null;
-let currentListingId = null;
 let currentGarageCarId = null;
 let boardTab = "selling";
 let chatBusy = false;
+let marketListings = [];
 
 const $ = (id) => document.getElementById(id);
 
@@ -71,16 +72,19 @@ function notify(message) {
 }
 
 function showScreen(screen) {
+    const target = $(screen);
+    if (!target) {
+        console.warn("Экран не найден:", screen);
+        return;
+    }
+
     currentScreen = screen;
 
     document.querySelectorAll(".screen").forEach((element) => {
         element.classList.remove("active");
     });
 
-    const target = $(screen);
-    if (target) {
-        target.classList.add("active");
-    }
+    target.classList.add("active");
 
     document.querySelectorAll(".nav-btn").forEach((button) => {
         button.classList.toggle(
@@ -89,118 +93,89 @@ function showScreen(screen) {
         );
     });
 
-    if (screen === "home") {
-        load();
-    }
-
-    if (screen === "market") {
-        loadBoard();
-    }
-
-    if (screen === "garage") {
-        loadGarage();
-    }
-
-    if (screen === "notifications") {
-        loadNotifications();
-    }
+    if (screen === "home") loadHome();
+    if (screen === "market") loadBoard();
+    if (screen === "garage") loadGarage();
+    if (screen === "sales") loadSales();
+    if (screen === "notifications") loadNotifications();
 }
 
 function setText(id, value) {
     const element = $(id);
-    if (element) {
-        element.textContent = value;
-    }
+    if (element) element.textContent = value;
 }
 
-function renderBalance(balance) {
-    setText("balance", money(balance));
-}
+/* =========================
+   ГЛАВНАЯ
+========================= */
 
-async function load() {
+async function loadHome() {
     try {
         state = await api("/api/state");
 
-        renderBalance(state.balance);
+        setText("balance", money(state.balance));
 
-        const progress = $("progressText");
-        if (progress) {
-            progress.textContent = state.level
-                ? `Уровень ${state.level}`
-                : "Начинающий перекуп";
-        }
+        const level = Number(state.level || 1);
+        const xp = Number(state.xp || 0);
+        const nextXp = Number(state.next_level_xp || 100);
+
+        setText("progressText", `Уровень ${level}`);
+        setText("xpText", `Опыт: ${xp} XP`);
+        setText("levelBadge", `${level} LVL`);
 
         const progressBar = $("progressBar");
-        if (progressBar && state.xp !== undefined && state.next_level_xp) {
-            const percent = Math.min(
-                100,
-                Math.round(state.xp / state.next_level_xp * 100)
+        if (progressBar) {
+            const percent = Math.max(
+                0,
+                Math.min(100, nextXp > 0 ? xp / nextXp * 100 : 0)
             );
             progressBar.style.width = percent + "%";
         }
 
-        renderHomeMarket(state.cars || state.market || []);
-        renderHomeGarage(state.garage || []);
+        const garage = state.garage || [];
+        setText("garageCount", `${garage.length} автомобилей`);
+
+        const workshopStatus = $("workshopStatus");
+        if (workshopStatus) {
+            workshopStatus.textContent = "Мастерская готова к работе";
+        }
+
+        renderHomeEvents(state.events || []);
     } catch (error) {
         console.error(error);
         notify(error.message);
     }
 }
 
-function carCard(car, buttonText, buttonAction) {
-    const element = document.createElement("div");
-    element.className = "car-card";
-
-    element.innerHTML = `
-        <div class="car-card-info">
-            <h3>${escapeHtml(car.name)}</h3>
-            <p>${escapeHtml(car.year || "Год не указан")} год</p>
-            <p>Пробег: ${Number(car.mileage || 0).toLocaleString("ru-RU")} км</p>
-            <p>Состояние: ${escapeHtml(car.condition || "Не указано")}</p>
-            <div class="car-price">${money(car.price)}</div>
-        </div>
-        <button class="primary-btn">${escapeHtml(buttonText)}</button>
-    `;
-
-    element.querySelector("button").addEventListener("click", buttonAction);
-
-    return element;
-}
-
-function renderHomeMarket(cars) {
-    const container = $("homeMarketList");
+function renderHomeEvents(events) {
+    const container = $("homeEvents");
     if (!container) return;
 
     container.innerHTML = "";
 
-    cars.slice(0, 3).forEach((car) => {
-        container.appendChild(
-            carCard(car, "Посмотреть", () => openSeller(car.id))
-        );
-    });
-}
-
-function renderHomeGarage(cars) {
-    const container = $("homeGarageList");
-    if (!container) return;
-
-    container.innerHTML = "";
-
-    if (!cars.length) {
-        container.innerHTML = "<p class='empty-text'>Гараж пока пуст</p>";
+    if (!events.length) {
+        container.innerHTML = `
+            <div class="empty-text">
+                Здесь будут отображаться события твоего бизнеса
+            </div>
+        `;
         return;
     }
 
-    cars.slice(0, 2).forEach((car) => {
-        container.appendChild(
-            carCard(car, "Выставить на продажу", () => openCreateListing(car))
-        );
+    events.slice(0, 5).forEach((event) => {
+        const card = document.createElement("div");
+        card.className = "notification-card";
+        card.innerHTML = `
+            <h3>${escapeHtml(event.title || "Событие")}</h3>
+            <p>${escapeHtml(event.message || "")}</p>
+        `;
+        container.appendChild(card);
     });
 }
 
-/* ---------------------------
+/* =========================
    ДОСКА ОБЪЯВЛЕНИЙ
----------------------------- */
+========================= */
 
 function switchBoardTab(tab) {
     boardTab = tab;
@@ -219,47 +194,94 @@ async function loadBoard() {
     const container = $("marketList");
     if (!container) return;
 
-    container.innerHTML = "<p class='loading-text'>Загружаем объявления...</p>";
+    container.innerHTML = `
+        <div class="loading-text">Загружаем объявления...</div>
+    `;
 
     try {
-        const data = await api("/api/listings?type=" + encodeURIComponent(boardTab));
-        const listings = data.listings || data.items || [];
+        const data = await api(
+            "/api/listings?type=" + encodeURIComponent(boardTab)
+        );
 
-        container.innerHTML = "";
-
-        if (!listings.length) {
-            container.innerHTML = `
-                <p class="empty-text">
-                    ${boardTab === "selling"
-                        ? "Пока нет объявлений о продаже"
-                        : "Пока нет заявок на покупку"}
-                </p>
-            `;
-            return;
-        }
-
-        listings.forEach((listing) => {
-            container.appendChild(renderListing(listing));
-        });
+        marketListings = data.listings || data.items || [];
+        renderBoard();
     } catch (error) {
         container.innerHTML = "";
         notify(error.message);
     }
 }
 
-function renderListing(listing) {
+function renderBoard() {
+    const container = $("marketList");
+    if (!container) return;
+
+    const search = ($("marketSearch")?.value || "").trim().toLowerCase();
+    const condition = $("marketCondition")?.value || "all";
+    const sort = $("marketSort")?.value || "default";
+
+    let listings = [...marketListings];
+
+    if (search) {
+        listings = listings.filter((item) => {
+            const name = (
+                item.car_name ||
+                item.name ||
+                ""
+            ).toLowerCase();
+
+            return name.includes(search);
+        });
+    }
+
+    if (condition !== "all") {
+        listings = listings.filter(
+            (item) => item.condition === condition
+        );
+    }
+
+    if (sort === "cheap") {
+        listings.sort((a, b) => Number(a.price || 0) - Number(b.price || 0));
+    } else if (sort === "expensive") {
+        listings.sort((a, b) => Number(b.price || 0) - Number(a.price || 0));
+    } else if (sort === "new") {
+        listings.sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+    }
+
+    container.innerHTML = "";
+
+    if (!listings.length) {
+        container.innerHTML = `
+            <div class="empty-text">
+                ${boardTab === "selling"
+                    ? "Подходящих объявлений о продаже пока нет"
+                    : "Заявок на покупку пока нет"}
+            </div>
+        `;
+        return;
+    }
+
+    listings.forEach((listing) => {
+        container.appendChild(createListingCard(listing));
+    });
+}
+
+function createListingCard(listing) {
+    const isWanted = boardTab === "buying";
     const element = document.createElement("div");
+
     element.className = "car-card listing-card";
 
-    const isWanted = boardTab === "buying";
+    const name = listing.car_name || listing.name || "Автомобиль";
+    const price = Number(listing.price || 0);
 
     element.innerHTML = `
+        <div class="listing-tag">
+            ${isWanted ? "ИЩУ АВТОМОБИЛЬ" : "ПРОДАЁТСЯ"}
+        </div>
+
         <div class="car-card-info">
-            <div class="listing-tag">
-                ${isWanted ? "ИЩУ АВТОМОБИЛЬ" : "ПРОДАЁТСЯ"}
-            </div>
-            <h3>${escapeHtml(listing.car_name || listing.name || "Автомобиль")}</h3>
-            <p>${escapeHtml(listing.year || "")}</p>
+            <h3>${escapeHtml(name)}</h3>
+            ${listing.year ? `<p>Год: ${escapeHtml(listing.year)}</p>` : ""}
             ${listing.mileage !== undefined
                 ? `<p>Пробег: ${Number(listing.mileage).toLocaleString("ru-RU")} км</p>`
                 : ""}
@@ -267,7 +289,7 @@ function renderListing(listing) {
                 ? `<p>Состояние: ${escapeHtml(listing.condition)}</p>`
                 : ""}
             <div class="car-price">
-                ${listing.price ? money(listing.price) : "Цена обсуждается"}
+                ${price > 0 ? money(price) : "Цена обсуждается"}
             </div>
             ${listing.description
                 ? `<p>${escapeHtml(listing.description)}</p>`
@@ -276,16 +298,18 @@ function renderListing(listing) {
                 ? `<p>Продавец: ${escapeHtml(listing.seller_name)}</p>`
                 : ""}
         </div>
+
         <button class="primary-btn">
-            ${isWanted ? "Подробнее" : "Написать"}
+            ${isWanted ? "Подробнее" : "Связаться с продавцом"}
         </button>
     `;
 
     element.querySelector("button").addEventListener("click", () => {
         if (isWanted) {
-            openWantedListing(listing);
-        } else if (listing.owner_id === state?.player_id) {
-            notify("Это ваше объявление");
+            notify(
+                `${listing.buyer_name || "Покупатель"} ищет ${name}. ` +
+                `Бюджет: ${price ? money(price) : "обсуждается"}`
+            );
         } else {
             openSeller(listing.car_id || listing.id);
         }
@@ -294,17 +318,197 @@ function renderListing(listing) {
     return element;
 }
 
-function openWantedListing(listing) {
-    notify(
-        `${listing.buyer_name || "Покупатель"} ищет: ` +
-        `${listing.car_name || listing.name || "автомобиль"}.\n` +
-        `Бюджет: ${listing.price ? money(listing.price) : "обсуждается"}`
-    );
+/* =========================
+   МОИ ПРОДАЖИ
+========================= */
+
+async function loadSales() {
+    const container = $("salesList");
+    if (!container) return;
+
+    container.innerHTML = `
+        <div class="loading-text">Загружаем твои объявления...</div>
+    `;
+
+    try {
+        const data = await api("/api/my-listings");
+        const listings = data.listings || [];
+
+        setText("salesCount", listings.length);
+
+        const offers = listings.reduce(
+            (sum, item) => sum + Number(item.offers_count || 0),
+            0
+        );
+
+        setText("salesOffersCount", offers);
+
+        container.innerHTML = "";
+
+        if (!listings.length) {
+            container.innerHTML = `
+                <div class="empty-text">
+                    У тебя пока нет объявлений.<br>
+                    Выбери автомобиль в гараже и выставь его на продажу.
+                </div>
+            `;
+            return;
+        }
+
+        listings.forEach((listing) => {
+            const card = document.createElement("div");
+            card.className = "car-card";
+
+            card.innerHTML = `
+                <div class="listing-tag">ТВОЁ ОБЪЯВЛЕНИЕ</div>
+                <div class="car-card-info">
+                    <h3>${escapeHtml(listing.car_name || listing.name)}</h3>
+                    <p>Статус: ${escapeHtml(listing.status_label || "Активно")}</p>
+                    <div class="car-price">${money(listing.price)}</div>
+                    <p>Предложений покупателей: ${Number(listing.offers_count || 0)}</p>
+                </div>
+                <button class="secondary-btn full-btn">Снять с продажи</button>
+            `;
+
+            card.querySelector("button").addEventListener("click", () => {
+                removeListing(listing.id);
+            });
+
+            container.appendChild(card);
+        });
+    } catch (error) {
+        container.innerHTML = "";
+        notify(error.message);
+    }
 }
 
-/* ---------------------------
-   ПОКУПКА АВТОМОБИЛЕЙ
----------------------------- */
+async function removeListing(listingId) {
+    if (!confirm("Снять объявление с продажи?")) return;
+
+    try {
+        const data = await api("/api/listings/remove", {
+            method: "POST",
+            body: JSON.stringify({ listing_id: listingId })
+        });
+
+        notify(data.message || "Объявление снято");
+        loadSales();
+    } catch (error) {
+        notify(error.message);
+    }
+}
+
+/* =========================
+   ГАРАЖ
+========================= */
+
+async function loadGarage() {
+    const container = $("garageList");
+    if (!container) return;
+
+    container.innerHTML = `
+        <div class="loading-text">Загружаем гараж...</div>
+    `;
+
+    try {
+        state = await api("/api/state");
+
+        const cars = state.garage || [];
+        setText("garageCount", `${cars.length} автомобилей`);
+
+        container.innerHTML = "";
+
+        if (!cars.length) {
+            container.innerHTML = `
+                <div class="empty-text">
+                    Гараж пока пуст.<br>
+                    Купи автомобиль на доске объявлений.
+                </div>
+            `;
+            return;
+        }
+
+        cars.forEach((car) => {
+            const card = document.createElement("div");
+            card.className = "car-card";
+
+            card.innerHTML = `
+                <div class="car-card-info">
+                    <h3>${escapeHtml(car.name)}</h3>
+                    <p>Год: ${escapeHtml(car.year || "Не указан")}</p>
+                    <p>Пробег: ${Number(car.mileage || 0).toLocaleString("ru-RU")} км</p>
+                    <p>Состояние: ${escapeHtml(car.condition || "Не указано")}</p>
+                    <div class="car-price">${money(car.price)}</div>
+                </div>
+                <button class="primary-btn">Выставить на продажу</button>
+            `;
+
+            card.querySelector("button").addEventListener("click", () => {
+                openCreateListing(car);
+            });
+
+            container.appendChild(card);
+        });
+    } catch (error) {
+        container.innerHTML = "";
+        notify(error.message);
+    }
+}
+
+/* =========================
+   СОЗДАНИЕ ОБЪЯВЛЕНИЯ
+========================= */
+
+function openCreateListing(car) {
+    currentGarageCarId = car.id;
+
+    setText("listingCarName", car.name);
+
+    const priceInput = $("listingPrice");
+    const descriptionInput = $("listingDescription");
+
+    if (priceInput) priceInput.value = car.price || "";
+    if (descriptionInput) descriptionInput.value = "";
+
+    showScreen("createListing");
+}
+
+async function publishListing() {
+    if (!currentGarageCarId) {
+        notify("Сначала выбери автомобиль в гараже");
+        return;
+    }
+
+    const price = Number($("listingPrice")?.value);
+    const description = $("listingDescription")?.value?.trim() || "";
+
+    if (!Number.isFinite(price) || price <= 0) {
+        notify("Укажи правильную цену автомобиля");
+        return;
+    }
+
+    try {
+        const data = await api("/api/listings/create", {
+            method: "POST",
+            body: JSON.stringify({
+                car_id: currentGarageCarId,
+                price,
+                description
+            })
+        });
+
+        notify(data.message || "Объявление опубликовано!");
+
+        currentGarageCarId = null;
+        showScreen("sales");
+    } catch (error) {
+        notify(error.message);
+    }
+}
+
+/* =========================
+   ЧАТ С ПРОДАВЦОМ
+========================= */
 
 async function openSeller(carId) {
     currentCarId = carId;
@@ -320,9 +524,10 @@ async function openSeller(carId) {
         setText("chatSellerName", seller.name || "Продавец");
         setText("chatCarName", data.car?.name || "Автомобиль");
 
-        const messages = $("chatMessages");
-        if (messages) {
-            messages.innerHTML = "";
+        const container = $("chatMessages");
+        if (container) {
+            container.innerHTML = "";
+
             (data.messages || []).forEach((message) => {
                 addChatMessage(message.role, message.content);
             });
@@ -356,9 +561,8 @@ async function sendChatMessage() {
     if (chatBusy || !currentCarId) return;
 
     const input = $("chatInput");
-    if (!input) return;
+    const message = input?.value.trim();
 
-    const message = input.value.trim();
     if (!message) return;
 
     input.value = "";
@@ -393,7 +597,6 @@ async function inspectCar() {
         });
 
         notify(data.message || "Автомобиль осмотрен");
-        await load();
     } catch (error) {
         notify(error.message);
     }
@@ -401,9 +604,7 @@ async function inspectCar() {
 
 async function buyCurrentCar() {
     if (!currentCarId) return;
-
-    const confirmed = confirm("Купить этот автомобиль?");
-    if (!confirmed) return;
+    if (!confirm("Купить этот автомобиль?")) return;
 
     try {
         const data = await api("/api/buy", {
@@ -418,100 +619,9 @@ async function buyCurrentCar() {
     }
 }
 
-/* ---------------------------
-   ГАРАЖ И СОЗДАНИЕ ОБЪЯВЛЕНИЯ
----------------------------- */
-
-async function loadGarage() {
-    const container = $("garageList");
-    if (!container) return;
-
-    container.innerHTML = "<p class='loading-text'>Загружаем гараж...</p>";
-
-    try {
-        const data = await api("/api/state");
-        renderBalance(data.balance);
-
-        const cars = data.garage || [];
-        container.innerHTML = "";
-
-        if (!cars.length) {
-            container.innerHTML = "<p class='empty-text'>В гараже пока нет автомобилей</p>";
-            return;
-        }
-
-        cars.forEach((car) => {
-            const card = carCard(
-                car,
-                "Выставить на продажу",
-                () => openCreateListing(car)
-            );
-
-            container.appendChild(card);
-        });
-    } catch (error) {
-        container.innerHTML = "";
-        notify(error.message);
-    }
-}
-
-function openCreateListing(car) {
-    currentGarageCarId = car.id;
-
-    const carName = $("listingCarName");
-    const priceInput = $("listingPrice");
-    const descriptionInput = $("listingDescription");
-
-    if (carName) {
-        carName.textContent = car.name;
-    }
-
-    if (priceInput) {
-        priceInput.value = car.price || "";
-    }
-
-    if (descriptionInput) {
-        descriptionInput.value = "";
-    }
-
-    showScreen("createListing");
-}
-
-async function publishListing() {
-    if (!currentGarageCarId) {
-        notify("Сначала выберите автомобиль");
-        return;
-    }
-
-    const price = Number($("listingPrice")?.value);
-    const description = $("listingDescription")?.value?.trim() || "";
-
-    if (!Number.isFinite(price) || price <= 0) {
-        notify("Укажите правильную цену");
-        return;
-    }
-
-    try {
-        const data = await api("/api/listings/create", {
-            method: "POST",
-            body: JSON.stringify({
-                car_id: currentGarageCarId,
-                price,
-                description
-            })
-        });
-
-        notify(data.message || "Объявление опубликовано!");
-        currentGarageCarId = null;
-        showScreen("market");
-    } catch (error) {
-        notify(error.message);
-    }
-}
-
-/* ---------------------------
+/* =========================
    ЧАТ С ПОКУПАТЕЛЕМ
----------------------------- */
+========================= */
 
 async function openBuyerChat(chatId) {
     currentBuyerChatId = chatId;
@@ -523,7 +633,7 @@ async function openBuyerChat(chatId) {
         });
 
         setText("buyerChatName", data.buyer_name || "Покупатель");
-        setText("buyerChatCarName", data.car_name || "Ваш автомобиль");
+        setText("buyerChatCarName", data.car_name || "Твой автомобиль");
 
         const container = $("buyerChatMessages");
         if (container) {
@@ -558,9 +668,8 @@ async function sendBuyerMessage() {
     if (chatBusy || !currentBuyerChatId) return;
 
     const input = $("buyerChatInput");
-    if (!input) return;
+    const message = input?.value.trim();
 
-    const message = input.value.trim();
     if (!message) return;
 
     input.value = "";
@@ -598,7 +707,7 @@ async function inspectForBuyer() {
             addBuyerMessage("assistant", data.reply);
         }
 
-        notify(data.message || "Покупатель осмотрел автомобиль");
+        notify(data.message || "Осмотр завершён");
     } catch (error) {
         notify(error.message);
     }
@@ -607,11 +716,7 @@ async function inspectForBuyer() {
 async function confirmBuyerDeal() {
     if (!currentBuyerChatId) return;
 
-    const confirmed = confirm(
-        "Подтвердить продажу автомобиля этому покупателю?"
-    );
-
-    if (!confirmed) return;
+    if (!confirm("Подтвердить продажу автомобиля?")) return;
 
     try {
         const data = await api("/api/buyer/deal", {
@@ -620,22 +725,25 @@ async function confirmBuyerDeal() {
         });
 
         notify(data.message || "Сделка завершена!");
+
         currentBuyerChatId = null;
-        showScreen("garage");
+        showScreen("sales");
     } catch (error) {
         notify(error.message);
     }
 }
 
-/* ---------------------------
+/* =========================
    УВЕДОМЛЕНИЯ
----------------------------- */
+========================= */
 
 async function loadNotifications() {
     const container = $("notificationsList");
     if (!container) return;
 
-    container.innerHTML = "<p class='loading-text'>Загружаем уведомления...</p>";
+    container.innerHTML = `
+        <div class="loading-text">Загружаем уведомления...</div>
+    `;
 
     try {
         const data = await api("/api/notifications");
@@ -644,15 +752,17 @@ async function loadNotifications() {
         container.innerHTML = "";
 
         if (!notifications.length) {
-            container.innerHTML = "<p class='empty-text'>Новых уведомлений нет</p>";
+            container.innerHTML = `
+                <div class="empty-text">Новых уведомлений пока нет</div>
+            `;
             return;
         }
 
         notifications.forEach((item) => {
-            const element = document.createElement("div");
-            element.className = "notification-card";
+            const card = document.createElement("div");
+            card.className = "notification-card";
 
-            element.innerHTML = `
+            card.innerHTML = `
                 <h3>${escapeHtml(item.title || "Уведомление")}</h3>
                 <p>${escapeHtml(item.message || "")}</p>
                 <small>${escapeHtml(item.created_at || "")}</small>
@@ -660,15 +770,15 @@ async function loadNotifications() {
 
             if (item.chat_id) {
                 const button = document.createElement("button");
-                button.className = "primary-btn";
-                button.textContent = "Ответить";
+                button.className = "primary-btn full-btn";
+                button.textContent = "Ответить покупателю";
                 button.addEventListener("click", () => {
                     openBuyerChat(item.chat_id);
                 });
-                element.appendChild(button);
+                card.appendChild(button);
             }
 
-            container.appendChild(element);
+            container.appendChild(card);
         });
     } catch (error) {
         container.innerHTML = "";
@@ -676,9 +786,35 @@ async function loadNotifications() {
     }
 }
 
-/* ---------------------------
-   НАСТРОЙКА КНОПОК
----------------------------- */
+/* =========================
+   НАСТРОЙКИ
+========================= */
+
+function setupSettings() {
+    const settings = [
+        "soundSetting",
+        "notificationSetting",
+        "animationSetting"
+    ];
+
+    settings.forEach((id) => {
+        const input = $(id);
+        if (!input) return;
+
+        const saved = localStorage.getItem(id);
+        if (saved !== null) {
+            input.checked = saved === "true";
+        }
+
+        input.addEventListener("change", () => {
+            localStorage.setItem(id, String(input.checked));
+        });
+    });
+}
+
+/* =========================
+   ЗАПУСК И ОБРАБОТЧИКИ
+========================= */
 
 document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll("[data-screen]").forEach((button) => {
@@ -708,19 +844,18 @@ document.addEventListener("DOMContentLoaded", () => {
     $("buyButton")?.addEventListener("click", buyCurrentCar);
 
     $("publishListingButton")?.addEventListener("click", publishListing);
-
     $("buyerInspectButton")?.addEventListener("click", inspectForBuyer);
     $("buyerDealButton")?.addEventListener("click", confirmBuyerDeal);
 
-    $("backToGarage")?.addEventListener("click", () => showScreen("garage"));
-    $("backToBoard")?.addEventListener("click", () => showScreen("market"));
+    $("marketSearch")?.addEventListener("input", renderBoard);
+    $("marketSort")?.addEventListener("change", renderBoard);
+    $("marketCondition")?.addEventListener("change", renderBoard);
 
+    setupSettings();
     showScreen("home");
 });
 
 window.showScreen = showScreen;
 window.openSeller = openSeller;
 window.openBuyerChat = openBuyerChat;
-window.openCreateListing = openCreateListing;
-window.publishListing = publishListing;
 window.switchBoardTab = switchBoardTab;
