@@ -485,10 +485,10 @@ def get_ai_reply(
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {GROQ_API_KEY}",
-            "Content-Type": "application/json"
-        },
-        method="POST"
-    )
+            "Content-Type": "application/json",
+            "User-Agent": "PerekupGame/1.0",
+            "Accept": "application/json",
+    }
 
     try:
         with urllib.request.urlopen(request, timeout=35) as response:
