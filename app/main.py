@@ -1,4 +1,3 @@
-
 import os
 import re
 import json
@@ -32,6 +31,10 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 
 GIGACHAT_AUTH_KEY = os.getenv("GIGACHAT_AUTH_KEY", "").strip()
 GIGACHAT_MODEL = os.getenv("GIGACHAT_MODEL", "GigaChat-2-Max")
+
+# Канал, на который нужно подписаться для входа в игру.
+CHANNEL_USERNAME = "@perekupappgame"
+CHANNEL_URL = "https://t.me/perekupappgame"
 
 GIGACHAT_TOKEN_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 GIGACHAT_CHAT_URL = "https://api.giga.chat/v1/chat/completions"
@@ -340,8 +343,103 @@ def get_player_id(init_data: str | None):
         raise HTTPException(401, "Не удалось проверить Telegram")
 
 
+# ---------------------------------------------------------
+# CHANNEL SUBSCRIPTION CHECK
+# ---------------------------------------------------------
+
+def is_channel_subscribed(user_id):
+    """
+    Проверяет подписку пользователя через Telegram Bot API.
+    Бот должен быть администратором канала.
+    """
+
+    if not BOT_TOKEN:
+        raise RuntimeError("BOT_TOKEN не задан в Render")
+
+    query = urllib.parse.urlencode({
+        "chat_id": CHANNEL_USERNAME,
+        "user_id": user_id
+    })
+
+    url = (
+        f"https://api.telegram.org/bot{BOT_TOKEN}/getChatMember?"
+        f"{query}"
+    )
+
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "PerekupGame/1.0"
+        },
+        method="GET"
+    )
+
+    try:
+        context = ssl.create_default_context()
+
+        with urllib.request.urlopen(
+            request,
+            timeout=15,
+            context=context
+        ) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+    except urllib.error.HTTPError as error:
+        print(
+            f"[SUBSCRIPTION HTTP ERROR] "
+            f"status={error.code}"
+        )
+        raise RuntimeError("Telegram не смог проверить подписку")
+
+    except urllib.error.URLError as error:
+        print(
+            f"[SUBSCRIPTION CONNECTION ERROR] "
+            f"{type(error).__name__}"
+        )
+        raise RuntimeError("Не удалось связаться с Telegram")
+
+    if not result.get("ok"):
+        description = str(result.get("description", ""))
+        print(
+            f"[SUBSCRIPTION TELEGRAM ERROR] "
+            f"{description[:300]}"
+        )
+        raise RuntimeError("Telegram вернул ошибку проверки подписки")
+
+    member = result.get("result") or {}
+    status = member.get("status")
+
+    if status in ("creator", "administrator", "member"):
+        return True
+
+    if status == "restricted" and member.get("is_member") is True:
+        return True
+
+    return False
+
+
 def player_id_from_header(x_telegram_init_data: str | None):
     player_id = get_player_id(x_telegram_init_data)
+
+    # Сначала проверяем подписку. Без неё игровые API недоступны.
+    try:
+        subscribed = is_channel_subscribed(player_id)
+    except Exception as error:
+        print(
+            f"[SUBSCRIPTION CHECK ERROR] "
+            f"{type(error).__name__}: {error}"
+        )
+        raise HTTPException(
+            503,
+            "Не удалось проверить подписку. Попробуй ещё раз."
+        )
+
+    if not subscribed:
+        raise HTTPException(
+            403,
+            "Для входа в игру подпишись на канал @perekupappgame"
+        )
 
     with db() as conn:
         conn.execute("""
@@ -351,6 +449,36 @@ def player_id_from_header(x_telegram_init_data: str | None):
         """, (player_id,))
 
     return player_id
+
+
+# ---------------------------------------------------------
+# PUBLIC SUBSCRIPTION ENDPOINT
+# ---------------------------------------------------------
+
+@app.get("/api/subscription")
+def api_subscription(
+    x_telegram_init_data: str | None = Header(default=None)
+):
+    # Проверяем подлинность Telegram-пользователя,
+    # но пока не создаём запись игрока в базе.
+    player_id = get_player_id(x_telegram_init_data)
+
+    try:
+        subscribed = is_channel_subscribed(player_id)
+    except Exception as error:
+        print(
+            f"[SUBSCRIPTION API ERROR] "
+            f"{type(error).__name__}: {error}"
+        )
+        raise HTTPException(
+            503,
+            "Не удалось проверить подписку. Попробуй ещё раз."
+        )
+
+    return {
+        "subscribed": subscribed,
+        "channel_url": CHANNEL_URL
+    }
 
 
 # ---------------------------------------------------------
@@ -1730,3 +1858,4 @@ def startup():
     init_db()
     print("[DATABASE OK] Neon PostgreSQL подключена")
     print("[GAME OK] ПЕРЕКУП запущен")
+    print("[SUBSCRIPTION OK] Проверка канала @perekupappgame включена")
