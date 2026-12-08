@@ -157,14 +157,15 @@ def get_groq_reply(messages):
     }
 
     request = urllib.request.Request(
-        GROQ_URL,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
+    GROQ_URL,
+    data=payload,
+    headers={
+        "Authorization": f"Bearer {GROQ_API_KEY}",
+        "Content-Type": "application/json",
+        "User-Agent": "Mozilla/5.0 PerekupGame/1.0",
+    },
+    method="POST",
+)
 
     try:
         with urllib.request.urlopen(request, timeout=35) as response:
