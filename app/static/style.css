@@ -2,7 +2,7 @@
 :root {
     --bg: #101019;
     --panel: #1b1b29;
-    --panel-light: #242438;
+    --panel-light: #252538;
     --purple: #8b5cf6;
     --purple-light: #a78bfa;
     --text: #f5f3ff;
@@ -35,7 +35,8 @@ body {
 
 button,
 input,
-textarea {
+textarea,
+select {
     font: inherit;
 }
 
@@ -121,7 +122,7 @@ button {
     transform: scale(0.96);
 }
 
-/* БАЛАНС */
+/* БАЛАНС И УРОВЕНЬ */
 
 .balance-card {
     position: relative;
@@ -149,17 +150,33 @@ button {
     letter-spacing: -0.8px;
 }
 
+.level-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 12px;
+}
+
 .progress-info {
-    margin-top: 17px;
     color: var(--purple-light);
     font-size: 12px;
     font-weight: 700;
 }
 
+.level-badge {
+    padding: 8px 11px;
+    border: 1px solid rgba(167,139,250,0.25);
+    border-radius: 10px;
+    background: rgba(139,92,246,0.16);
+    color: var(--purple-light);
+    font-size: 12px;
+    font-weight: 900;
+}
+
 .progress-track {
     height: 6px;
     overflow: hidden;
-    margin-top: 9px;
+    margin-top: 12px;
     border-radius: 20px;
     background: rgba(255,255,255,0.08);
 }
@@ -172,7 +189,7 @@ button {
     transition: width 0.3s ease;
 }
 
-/* ЗАГОЛОВКИ СЕКЦИЙ */
+/* ЗАГОЛОВКИ */
 
 .section-heading {
     display: flex;
@@ -196,7 +213,99 @@ button {
     font-weight: 700;
 }
 
-/* КАРТОЧКИ */
+/* МАСТЕРСКАЯ НА ГЛАВНОЙ */
+
+.workshop-card {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    padding: 16px;
+    border: 1px solid rgba(167,139,250,0.18);
+    border-radius: 18px;
+    background:
+        linear-gradient(110deg, rgba(139,92,246,0.13), transparent),
+        var(--panel);
+}
+
+.workshop-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 49px;
+    height: 49px;
+    flex-shrink: 0;
+    border-radius: 14px;
+    background: rgba(139,92,246,0.17);
+    font-size: 25px;
+}
+
+.workshop-info {
+    min-width: 0;
+    flex: 1;
+}
+
+.workshop-info h3 {
+    margin: 0;
+    font-size: 15px;
+}
+
+.workshop-info p {
+    margin: 5px 0 0;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.small-action-btn {
+    padding: 9px 12px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--purple);
+    color: white;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+/* ГЛАВНОЕ МЕНЮ */
+
+.main-menu-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 11px;
+}
+
+.menu-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    min-height: 128px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background: var(--panel);
+    color: var(--text);
+    text-align: left;
+    transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.menu-card:active {
+    transform: scale(0.97);
+}
+
+.menu-icon {
+    font-size: 26px;
+}
+
+.menu-card strong {
+    font-size: 14px;
+}
+
+.menu-card small {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+/* КАРТОЧКИ АВТОМОБИЛЕЙ */
 
 .cards-list {
     display: flex;
@@ -280,43 +389,38 @@ button {
     font-size: 14px;
 }
 
-/* БЫСТРЫЕ КНОПКИ */
+/* ДОСКА ОБЪЯВЛЕНИЙ */
 
-.home-shortcuts {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 11px;
-    margin-top: 24px;
-}
-
-.shortcut-card {
+.search-panel {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 7px;
-    min-height: 120px;
-    padding: 16px;
+    gap: 9px;
+    margin-bottom: 14px;
+}
+
+.search-panel input,
+.search-panel select,
+.filter-row select {
+    width: 100%;
+    min-height: 44px;
+    padding: 11px 13px;
+    outline: none;
     border: 1px solid var(--border);
-    border-radius: 17px;
+    border-radius: 12px;
     background: var(--panel);
     color: var(--text);
-    text-align: left;
-}
-
-.shortcut-card span {
-    font-size: 24px;
-}
-
-.shortcut-card strong {
     font-size: 13px;
 }
 
-.shortcut-card small {
+.search-panel input::placeholder {
     color: var(--muted);
-    font-size: 11px;
 }
 
-/* ДОСКА ОБЪЯВЛЕНИЙ */
+.search-panel select option,
+.filter-row select option {
+    background: var(--panel);
+    color: var(--text);
+}
 
 .board-tabs {
     display: grid;
@@ -343,15 +447,23 @@ button {
     color: white;
 }
 
-.board-description {
-    margin-bottom: 16px;
-    color: var(--muted);
-    font-size: 13px;
-    line-height: 1.5;
+.filter-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 15px;
 }
 
-.board-description p {
-    margin: 0;
+.filter-row span {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.filter-row select {
+    width: auto;
+    max-width: 190px;
 }
 
 .listing-tag {
@@ -366,7 +478,65 @@ button {
     letter-spacing: 0.7px;
 }
 
-/* ФОРМА ОБЪЯВЛЕНИЯ */
+/* ПРОДАЖИ */
+
+.sales-summary {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+
+.sales-summary > div {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: 15px;
+    background: var(--panel);
+}
+
+.sales-summary span {
+    color: var(--purple-light);
+    font-size: 24px;
+    font-weight: 900;
+}
+
+.sales-summary small {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+/* ГАРАЖ */
+
+.garage-summary {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    margin-bottom: 16px;
+    padding: 17px;
+    border: 1px solid var(--border);
+    border-radius: 17px;
+    background: var(--panel);
+}
+
+.garage-summary > span {
+    font-size: 30px;
+}
+
+.garage-summary strong,
+.garage-summary small {
+    display: block;
+}
+
+.garage-summary small {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+/* СОЗДАНИЕ ОБЪЯВЛЕНИЯ */
 
 .form-card {
     padding: 21px;
@@ -416,6 +586,138 @@ button {
     color: var(--muted);
     font-size: 12px;
     line-height: 1.5;
+}
+
+/* МАСТЕРСКАЯ */
+
+.workshop-main-card {
+    padding: 25px 20px;
+    border: 1px solid rgba(167,139,250,0.2);
+    border-radius: 20px;
+    background:
+        linear-gradient(140deg, rgba(139,92,246,0.17), transparent 70%),
+        var(--panel);
+    text-align: center;
+}
+
+.workshop-big-icon {
+    margin-bottom: 12px;
+    font-size: 48px;
+}
+
+.workshop-main-card h2 {
+    margin: 0 0 9px;
+    font-size: 20px;
+}
+
+.workshop-main-card p {
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+.coming-soon {
+    display: inline-block;
+    margin-top: 9px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: rgba(139,92,246,0.16);
+    color: var(--purple-light);
+    font-size: 10px;
+    font-weight: 900;
+    letter-spacing: 0.8px;
+}
+
+.workshop-feature-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.feature-row {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    padding: 15px;
+    border: 1px solid var(--border);
+    border-radius: 15px;
+    background: var(--panel);
+}
+
+.feature-row > span {
+    font-size: 24px;
+}
+
+.feature-row strong,
+.feature-row small {
+    display: block;
+}
+
+.feature-row strong {
+    font-size: 13px;
+}
+
+.feature-row small {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+/* НАСТРОЙКИ */
+
+.settings-card {
+    margin-bottom: 14px;
+    padding: 17px;
+    border: 1px solid var(--border);
+    border-radius: 17px;
+    background: var(--panel);
+}
+
+.settings-card h3 {
+    margin: 0 0 13px;
+    font-size: 16px;
+}
+
+.settings-card p {
+    margin: 7px 0;
+}
+
+.settings-card > small {
+    color: var(--muted);
+}
+
+.setting-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.setting-row:last-child {
+    border-bottom: 0;
+}
+
+.setting-row strong,
+.setting-row small {
+    display: block;
+}
+
+.setting-row strong {
+    font-size: 13px;
+}
+
+.setting-row small {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.setting-row input {
+    width: 21px;
+    height: 21px;
+    accent-color: var(--purple);
 }
 
 /* ЧАТЫ */
@@ -506,11 +808,6 @@ button {
     font-size: 11px;
 }
 
-.notification-card button {
-    width: 100%;
-    margin-top: 12px;
-}
-
 /* НИЖНЕЕ МЕНЮ */
 
 .bottom-nav {
@@ -578,5 +875,10 @@ button {
 
     .chat-actions {
         grid-template-columns: 1fr;
+    }
+
+    .menu-card {
+        min-height: 118px;
+        padding: 13px;
     }
 }
