@@ -23,7 +23,7 @@ DB_PATH = os.path.join(BASE_DIR, "game.db")
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3.5-32b")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3-32b")
 
 app = FastAPI(title="ПЕРЕКУП")
 
@@ -154,7 +154,6 @@ def init_db():
         );
         """)
 
-        # Миграции для старых баз данных
         add_column(conn, "players", "level", "INTEGER NOT NULL DEFAULT 1")
         add_column(conn, "players", "xp", "INTEGER NOT NULL DEFAULT 0")
 
@@ -174,7 +173,14 @@ def init_db():
         add_column(conn, "buyer_chats", "inspected", "INTEGER NOT NULL DEFAULT 0")
         add_column(conn, "buyer_chats", "status", "TEXT NOT NULL DEFAULT 'active'")
 
-        # Игровой NPC-автопарк создаётся только при пустом рынке.
+        add_column(conn, "car_negotiations", "current_price", "INTEGER NOT NULL DEFAULT 0")
+        add_column(conn, "car_negotiations", "original_price", "INTEGER NOT NULL DEFAULT 0")
+        add_column(conn, "car_negotiations", "inspected", "INTEGER NOT NULL DEFAULT 0")
+        add_column(conn, "car_negotiations", "updated_at", "TEXT")
+
+        add_column(conn, "chat_messages", "created_at", "TEXT")
+        add_column(conn, "buyer_chat_messages", "created_at", "TEXT")
+
         count = conn.execute(
             "SELECT COUNT(*) AS n FROM cars WHERE status='market'"
         ).fetchone()["n"]
@@ -209,7 +215,6 @@ def init_db():
                     sellers[i], description
                 ))
 
-        # Заявки покупателей — только персонажи ИИ.
         request_count = conn.execute(
             "SELECT COUNT(*) AS n FROM purchase_requests"
         ).fetchone()["n"]
@@ -279,7 +284,7 @@ def get_player_id(init_data: str | None):
     except Exception:
         raise HTTPException(401, "Не удалось проверить Telegram")
 
- 
+
 def player_id_from_header(x_telegram_init_data: str | None):
     player_id = get_player_id(x_telegram_init_data)
 
@@ -376,10 +381,6 @@ def parse_price(text):
 
 
 def negotiate_price(message, current_price, minimum_price):
-    """
-    Сервер сам рассчитывает новую цену.
-    ИИ не может самостоятельно менять стоимость машины.
-    """
     text = message.lower()
     proposed = parse_price(text)
 
@@ -388,7 +389,6 @@ def negotiate_price(message, current_price, minimum_price):
             return current_price, "low"
 
         if proposed < current_price:
-            # Принимаем реальное предложение игрока.
             return proposed, "accepted"
 
         return current_price, "high"
@@ -406,30 +406,83 @@ def negotiate_price(message, current_price, minimum_price):
     return current_price, "none"
 
 
-def get_ai_reply(system_prompt, history, user_message):
+# ---------------------------------------------------------
+# AI DIALOGUE
+# ---------------------------------------------------------
+
+def get_ai_reply(
+    system_prompt,
+    history,
+    user_message,
+    ai_sender="seller",
+    fallback=None
+):
+    """
+    Отправляет историю диалога в Groq.
+
+    ai_sender:
+      seller — сообщения ИИ-продавца;
+      buyer  — сообщения ИИ-покупателя.
+
+    Важно: сообщения игрока всегда получают роль user,
+    сообщения нужного ИИ — роль assistant.
+    """
+
+    if fallback is None:
+        if ai_sender == "buyer":
+            fallback = (
+                "Понял вас. Машина меня заинтересовала. "
+                "Расскажите, пожалуйста, подробнее о её состоянии."
+            )
+        else:
+            fallback = (
+                "Здравствуйте! Машина ещё продаётся. "
+                "Что именно вас интересует?"
+            )
+
     if not GROQ_API_KEY:
-        return "Давайте обсудим цену. Какое ваше предложение?"
+        print("[AI ERROR] GROQ_API_KEY не задан")
+        return fallback
 
-    messages = [{"role": "system", "content": system_prompt}]
+    messages = [
+        {
+            "role": "system",
+            "content": system_prompt
+        }
+    ]
 
-    for item in history[-12:]:
+    # Не передаём слишком длинную историю.
+    for item in history[-14:]:
+        sender = item["sender"]
+        content = str(item["message"]).strip()
+
+        if not content:
+            continue
+
+        role = "assistant" if sender == ai_sender else "user"
+
         messages.append({
-            "role": "assistant" if item["sender"] == "seller" else "user",
-            "content": item["message"]
+            "role": role,
+            "content": content
         })
 
-    messages.append({"role": "user", "content": user_message})
+    # Последнее сообщение игрока добавляется отдельно.
+    messages.append({
+        "role": "user",
+        "content": user_message
+    })
 
     payload = {
         "model": GROQ_MODEL,
         "messages": messages,
-        "temperature": 0.8,
-        "max_tokens": 250
+        "temperature": 0.85,
+        "max_tokens": 350,
+        "top_p": 0.9
     }
 
     request = urllib.request.Request(
         "https://api.groq.com/openai/v1/chat/completions",
-        data=json.dumps(payload).encode(),
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {GROQ_API_KEY}",
             "Content-Type": "application/json"
@@ -438,11 +491,50 @@ def get_ai_reply(system_prompt, history, user_message):
     )
 
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            result = json.loads(response.read().decode())
-            return result["choices"][0]["message"]["content"].strip()
-    except Exception:
-        return "Я вас услышал. Давайте продолжим торг."
+        with urllib.request.urlopen(request, timeout=35) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+        reply = (
+            result.get("choices", [{}])[0]
+            .get("message", {})
+            .get("content", "")
+        )
+
+        if isinstance(reply, list):
+            reply = "".join(
+                part.get("text", "")
+                for part in reply
+                if isinstance(part, dict)
+            )
+
+        reply = str(reply).strip()
+
+        if not reply:
+            print("[AI ERROR] Groq вернул пустой ответ:", result)
+            return fallback
+
+        print(f"[AI OK] model={GROQ_MODEL}, role={ai_sender}")
+        return reply[:2000]
+
+    except urllib.error.HTTPError as error:
+        try:
+            error_body = error.read().decode("utf-8", errors="replace")
+        except Exception:
+            error_body = "Не удалось прочитать ответ сервера"
+
+        print(
+            f"[GROQ HTTP ERROR] status={error.code}; "
+            f"model={GROQ_MODEL}; body={error_body[:2000]}"
+        )
+        return fallback
+
+    except urllib.error.URLError as error:
+        print(f"[GROQ CONNECTION ERROR] {error}")
+        return fallback
+
+    except Exception as error:
+        print(f"[GROQ UNKNOWN ERROR] {type(error).__name__}: {error}")
+        return fallback
 
 
 # ---------------------------------------------------------
@@ -528,7 +620,6 @@ def api_listings(
 
     with db() as conn:
         if type == "buying":
-            # Только ИИ-покупатели. Игроки не создают эти заявки.
             requests = conn.execute("""
                 SELECT id, buyer_name, car_name AS name,
                        budget, description
@@ -538,7 +629,6 @@ def api_listings(
 
             return [dict(item) for item in requests]
 
-        # В разделе «Продают» показываются исключительно NPC-продавцы.
         cars = conn.execute("""
             SELECT id, id AS car_id, name, year, mileage,
                    condition, price, description, seller_name
@@ -604,7 +694,6 @@ def api_favorite_toggle(
             """, (pid, data.car_id, now()))
             added = True
 
-        # Счётчик избранного в статистике объявления игрока.
         listing = conn.execute("""
             SELECT id FROM sale_listings
             WHERE car_id=? AND active=1
@@ -738,7 +827,6 @@ def api_listing_view(
         if not listing:
             raise HTTPException(404, "Объявление не найдено")
 
-        # Владелец не накручивает просмотры собственного объявления.
         if listing["player_id"] != pid:
             conn.execute(
                 "UPDATE sale_listings SET views=views+1 WHERE id=?",
@@ -769,8 +857,6 @@ def generate_buyer_chats(conn, pid, listing):
         ("Роман", 0.82),
     ]
 
-    # ИИ-покупатели появляются с бюджетом, близким к цене машины.
-    # Не создаём заведомо невозможные предложения.
     for name, factor in buyers:
         budget = int(listing["price"] * factor)
 
@@ -796,7 +882,9 @@ def generate_buyer_chats(conn, pid, listing):
             VALUES (?, 'buyer', ?, ?)
         """, (
             chat_id,
-            f"Здравствуйте! Увидел ваше объявление. Готов обсудить покупку. Могу предложить {offer:,} ₽.".replace(",", " "),
+            f"Здравствуйте! Увидел ваше объявление. "
+            f"Готов обсудить покупку. Могу предложить "
+            f"{offer:,} ₽.".replace(",", " "),
             now()
         ))
 
@@ -870,7 +958,8 @@ def api_buyer_chat_send(
     with db() as conn:
         chat = conn.execute("""
             SELECT bc.*, sl.price, sl.car_id, sl.id AS listing_id,
-                   c.name AS car_name, c.min_price
+                   c.name AS car_name, c.min_price,
+                   c.year, c.mileage, c.condition, c.description
             FROM buyer_chats bc
             JOIN sale_listings sl ON sl.id=bc.listing_id
             JOIN cars c ON c.id=sl.car_id
@@ -886,7 +975,6 @@ def api_buyer_chat_send(
             VALUES (?, 'player', ?, ?)
         """, (chat_id, message, now()))
 
-        # Сервер контролирует бюджет покупателя и его предложение.
         proposed = parse_price(message)
         current_offer = chat["offer"]
 
@@ -913,16 +1001,41 @@ def api_buyer_chat_send(
         """, (chat_id,)).fetchall()
 
         prompt = (
-            f"Ты покупатель автомобиля {chat['car_name']} в игре ПЕРЕКУП. "
-            f"Твой максимальный бюджет {chat['budget']} рублей. "
-            f"Твоё текущее предложение {new_offer} рублей. "
-            "Общайся естественно, как реальный покупатель. "
-            "Не обещай заплатить больше своего бюджета. "
-            "Не утверждай, что сделка завершена. "
-            "Решение о сделке принимает сервер."
+            f"Ты — {chat['buyer_name']}, покупатель автомобиля в игре «ПЕРЕКУП». "
+            f"Ты общаешься с владельцем машины {chat['car_name']} "
+            f"{chat['year']} года выпуска. "
+            f"Пробег: {chat['mileage']} км. "
+            f"Состояние: {chat['condition']}. "
+            f"Описание: {chat['description'] or 'Дополнительных сведений нет'}. "
+            f"Цена объявления: {chat['price']} рублей. "
+            f"Твой максимальный бюджет: {chat['budget']} рублей. "
+            f"Твоё актуальное предложение: {new_offer} рублей. "
+            "Твоя цель — купить автомобиль выгодно, но не выше своего бюджета. "
+            "Веди себя как живой человек, а не как бот. "
+            "Отвечай именно на смысл последнего сообщения владельца. "
+            "Если он задаёт вопрос — отвечай на вопрос. "
+            "Если он рассказывает о машине — реагируй на информацию. "
+            "Если он торгуется — аргументируй своё предложение и при необходимости "
+            "немного повышай его, но никогда не превышай бюджет. "
+            "Не повторяй одну и ту же фразу в каждом сообщении. "
+            "Не выдумывай факты о машине, которых нет в описании. "
+            "Не говори, что сделка завершена: её подтверждает только сервер. "
+            "Пиши по-русски, естественно, обычно 1–3 коротких предложения."
         )
 
-        reply = get_ai_reply(prompt, history[:-1], message)
+        fallback = (
+            f"Я пока рассматриваю вашу {chat['car_name']}. "
+            f"Моё предложение сейчас — {new_offer:,} рублей. "
+            "Что можете сказать о состоянии автомобиля?".replace(",", " ")
+        )
+
+        reply = get_ai_reply(
+            prompt,
+            history[:-1],
+            message,
+            ai_sender="buyer",
+            fallback=fallback
+        )
 
         conn.execute("""
             INSERT INTO buyer_chat_messages
@@ -1107,8 +1220,6 @@ def api_chat_send(
                 WHERE player_id=? AND car_id=?
             """, (pid, car_id)).fetchone()
 
-        # ВАЖНО: новая цена записывается в базу до ответа ИИ.
-        # Именно она затем используется при покупке.
         new_price, result = negotiate_price(
             message,
             negotiation["current_price"],
@@ -1133,20 +1244,45 @@ def api_chat_send(
         """, (pid, car_id)).fetchall()
 
         seller_prompt = (
-            f"Ты продавец по имени {car['seller_name']}. "
-            f"Продаёшь {car['name']} {car['year']} года. "
-            f"Начальная цена была {negotiation['original_price']} рублей. "
-            f"Текущая цена, которую установил сервер: {new_price} рублей. "
-            f"Минимальная цена продавца: {car['min_price']} рублей. "
+            f"Ты — {car['seller_name']}, частный продавец автомобиля "
+            f"{car['name']} {car['year']} года выпуска. "
+            f"Пробег автомобиля: {car['mileage']} км. "
+            f"Состояние: {car['condition']}. "
+            f"Описание: {car['description'] or 'Дополнительных сведений нет'}. "
+            f"Изначальная цена: {negotiation['original_price']} рублей. "
+            f"Текущая цена, установленная сервером: {new_price} рублей. "
+            f"Твоя нижняя граница: {car['min_price']} рублей. "
             f"Результат последнего предложения игрока: {result}. "
-            "Общайся естественно, короткими сообщениями. "
-            "Не называй цену ниже установленной сервером. "
-            "Не придумывай новую цену и не меняй цену самостоятельно. "
-            "Если предложение принято, подтверди текущую цену сервера. "
-            "Не утверждай, что автомобиль уже куплен."
+            "Ты хочешь продать машину выгодно, но не ниже своей нижней границы. "
+            "Общайся как настоящий продавец на автомобильном рынке. "
+            "Отвечай конкретно на вопрос игрока. "
+            "Если спрашивают о причине продажи — придумай обычную бытовую причину, "
+            "не противоречащую описанию. "
+            "Если спрашивают о состоянии, пробеге или ремонте — используй только "
+            "известные сведения из описания и характеристик. "
+            "Если игрок торгуется — реагируй на предложенную сумму. "
+            "Если предложение принято сервером, подтверди именно текущую цену. "
+            "Если предложение слишком низкое — вежливо откажи и объясни почему. "
+            "Если игрок просто здоровается — поздоровайся в ответ. "
+            "Не повторяй одинаковые фразы. Не отвечай постоянно только про торг. "
+            "Не придумывай цену и не меняй её самостоятельно. "
+            "Не утверждай, что автомобиль уже куплен. "
+            "Пиши по-русски, естественно, обычно 1–3 коротких предложения."
         )
 
-        reply = get_ai_reply(seller_prompt, history[:-1], message)
+        fallback = (
+            f"Здравствуйте! Я продаю {car['name']}. "
+            f"Сейчас цена составляет {new_price:,} рублей. "
+            "Что именно хотите узнать об автомобиле?".replace(",", " ")
+        )
+
+        reply = get_ai_reply(
+            seller_prompt,
+            history[:-1],
+            message,
+            ai_sender="seller",
+            fallback=fallback
+        )
 
         conn.execute("""
             INSERT INTO chat_messages
@@ -1209,7 +1345,6 @@ def api_buy(
         if not negotiation or not negotiation["inspected"]:
             raise HTTPException(400, "Сначала осмотри автомобиль")
 
-        # Покупка проходит по последней сохранённой цене торга.
         final_price = negotiation["current_price"]
 
         player = conn.execute(
