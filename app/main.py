@@ -4,10 +4,14 @@ import re
 import json
 import hmac
 import time
+import uuid
 import hashlib
 import sqlite3
+import threading
 import urllib.request
 import urllib.error
+import urllib.parse
+import ssl
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from urllib.parse import parse_qsl
@@ -22,8 +26,17 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "game.db")
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
-MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY", "")
-MISTRAL_MODEL = os.getenv("MISTRAL_MODEL", "mistral-small-latest")
+
+# GigaChat
+GIGACHAT_AUTH_KEY = os.getenv("GIGACHAT_AUTH_KEY", "").strip()
+GIGACHAT_MODEL = os.getenv("GIGACHAT_MODEL", "GigaChat-3-Ultra")
+
+GIGACHAT_TOKEN_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
+GIGACHAT_CHAT_URL = "https://api.giga.chat/v1/chat/completions"
+
+_gigachat_access_token = None
+_gigachat_token_expires_at = 0
+_gigachat_token_lock = threading.Lock()
 
 app = FastAPI(title="ПЕРЕКУП")
 
@@ -407,7 +420,100 @@ def negotiate_price(message, current_price, minimum_price):
 
 
 # ---------------------------------------------------------
-# AI DIALOGUE — MISTRAL
+# GIGACHAT AUTHORIZATION
+# ---------------------------------------------------------
+
+def get_gigachat_access_token():
+    """
+    Получает временный Access Token через Authorization Key.
+    Токен действует около 30 минут, поэтому сохраняем его
+    в памяти процесса и обновляем перед истечением срока.
+    """
+
+    global _gigachat_access_token
+    global _gigachat_token_expires_at
+
+    if not GIGACHAT_AUTH_KEY:
+        raise RuntimeError("GIGACHAT_AUTH_KEY не задан в Render")
+
+    with _gigachat_token_lock:
+        if (
+            _gigachat_access_token
+            and time.time() < _gigachat_token_expires_at - 60
+        ):
+            return _gigachat_access_token
+
+        body = urllib.parse.urlencode({
+            "scope": "GIGACHAT_API_PERS"
+        }).encode("utf-8")
+
+        request = urllib.request.Request(
+            GIGACHAT_TOKEN_URL,
+            data=body,
+            headers={
+                "Authorization": f"Basic {GIGACHAT_AUTH_KEY}",
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Accept": "application/json",
+                "RqUID": str(uuid.uuid4()),
+                "User-Agent": "PerekupGame/1.0"
+            },
+            method="POST"
+        )
+
+        context = ssl.create_default_context()
+
+        try:
+            with urllib.request.urlopen(
+                request,
+                timeout=30,
+                context=context
+            ) as response:
+                result = json.loads(
+                    response.read().decode("utf-8")
+                )
+
+            token = result.get("access_token")
+            expires_at = result.get("expires_at")
+
+            if not token:
+                raise RuntimeError(
+                    f"GigaChat не вернул access_token: {result}"
+                )
+
+            _gigachat_access_token = token
+
+            if expires_at:
+                _gigachat_token_expires_at = float(expires_at)
+            else:
+                _gigachat_token_expires_at = time.time() + 1700
+
+            print("[GIGACHAT AUTH OK] Access token получен")
+            return _gigachat_access_token
+
+        except urllib.error.HTTPError as error:
+            body_text = error.read().decode(
+                "utf-8", errors="replace"
+            )
+            print(
+                f"[GIGACHAT AUTH HTTP ERROR] "
+                f"status={error.code}; body={body_text[:1500]}"
+            )
+            raise
+
+        except urllib.error.URLError as error:
+            print(f"[GIGACHAT AUTH CONNECTION ERROR] {error}")
+            raise
+
+        except Exception as error:
+            print(
+                f"[GIGACHAT AUTH UNKNOWN ERROR] "
+                f"{type(error).__name__}: {error}"
+            )
+            raise
+
+
+# ---------------------------------------------------------
+# AI DIALOGUE — GIGACHAT
 # ---------------------------------------------------------
 
 def get_ai_reply(
@@ -418,7 +524,7 @@ def get_ai_reply(
     fallback=None
 ):
     """
-    Отправляет историю диалога в Mistral.
+    Отправляет историю диалога в GigaChat.
 
     ai_sender:
       seller — сообщения ИИ-продавца;
@@ -440,8 +546,8 @@ def get_ai_reply(
                 "Что именно вас интересует?"
             )
 
-    if not MISTRAL_API_KEY:
-        print("[AI ERROR] MISTRAL_API_KEY не задан в Render")
+    if not GIGACHAT_AUTH_KEY:
+        print("[AI ERROR] GIGACHAT_AUTH_KEY не задан в Render")
         return fallback
 
     messages = [
@@ -451,7 +557,6 @@ def get_ai_reply(
         }
     ]
 
-    # Не передаём слишком длинную историю.
     for item in history[-14:]:
         sender = item["sender"]
         content = str(item["message"]).strip()
@@ -466,35 +571,48 @@ def get_ai_reply(
             "content": content
         })
 
-    # Последнее сообщение игрока добавляется отдельно.
     messages.append({
         "role": "user",
         "content": user_message
     })
 
-    payload = {
-        "model": MISTRAL_MODEL,
-        "messages": messages,
-        "temperature": 0.85,
-        "max_tokens": 350,
-        "top_p": 0.9
-    }
-
-    request = urllib.request.Request(
-        "https://api.mistral.ai/v1/chat/completions",
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {MISTRAL_API_KEY}",
-            "Content-Type": "application/json",
-            "User-Agent": "PerekupGame/1.0",
-            "Accept": "application/json",
-        },
-        method="POST"
-    )
-
     try:
-        with urllib.request.urlopen(request, timeout=45) as response:
-            result = json.loads(response.read().decode("utf-8"))
+        access_token = get_gigachat_access_token()
+
+        payload = {
+            "model": GIGACHAT_MODEL,
+            "messages": messages,
+            "temperature": 0.85,
+            "max_tokens": 350,
+            "top_p": 0.9,
+            "stream": False
+        }
+
+        request = urllib.request.Request(
+            GIGACHAT_CHAT_URL,
+            data=json.dumps(
+                payload,
+                ensure_ascii=False
+            ).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "PerekupGame/1.0"
+            },
+            method="POST"
+        )
+
+        context = ssl.create_default_context()
+
+        with urllib.request.urlopen(
+            request,
+            timeout=60,
+            context=context
+        ) as response:
+            result = json.loads(
+                response.read().decode("utf-8")
+            )
 
         reply = (
             result.get("choices", [{}])[0]
@@ -512,30 +630,45 @@ def get_ai_reply(
         reply = str(reply).strip()
 
         if not reply:
-            print("[AI ERROR] Mistral вернул пустой ответ:", result)
+            print("[GIGACHAT ERROR] Модель вернула пустой ответ")
             return fallback
 
-        print(f"[AI OK] provider=Mistral, model={MISTRAL_MODEL}, role={ai_sender}")
+        print(
+            f"[AI OK] provider=GigaChat, "
+            f"model={GIGACHAT_MODEL}, role={ai_sender}"
+        )
+
         return reply[:2000]
 
     except urllib.error.HTTPError as error:
-        try:
-            error_body = error.read().decode("utf-8", errors="replace")
-        except Exception:
-            error_body = "Не удалось прочитать ответ сервера"
+        error_body = error.read().decode(
+            "utf-8", errors="replace"
+        )
 
         print(
-            f"[MISTRAL HTTP ERROR] status={error.code}; "
-            f"model={MISTRAL_MODEL}; body={error_body[:2000]}"
+            f"[GIGACHAT HTTP ERROR] "
+            f"status={error.code}; "
+            f"model={GIGACHAT_MODEL}; "
+            f"body={error_body[:2000]}"
         )
         return fallback
 
     except urllib.error.URLError as error:
-        print(f"[MISTRAL CONNECTION ERROR] {error}")
+        print(f"[GIGACHAT CONNECTION ERROR] {error}")
+
+        if "CERTIFICATE_VERIFY_FAILED" in str(error):
+            print(
+                "[GIGACHAT SSL NOTE] Возможно, для подключения "
+                "нужен сертификат НУЦ Минцифры."
+            )
+
         return fallback
 
     except Exception as error:
-        print(f"[MISTRAL UNKNOWN ERROR] {type(error).__name__}: {error}")
+        print(
+            f"[GIGACHAT UNKNOWN ERROR] "
+            f"{type(error).__name__}: {error}"
+        )
         return fallback
 
 
@@ -1412,4 +1545,10 @@ def api_notifications(
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "game": "ПЕРЕКУП", "ai": "Mistral"}
+    return {
+        "ok": True,
+        "game": "ПЕРЕКУП",
+        "ai": "GigaChat",
+        "model": GIGACHAT_MODEL,
+        "configured": bool(GIGACHAT_AUTH_KEY)
+    }
