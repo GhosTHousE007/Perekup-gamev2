@@ -488,7 +488,8 @@ def get_ai_reply(
             "Content-Type": "application/json",
             "User-Agent": "PerekupGame/1.0",
             "Accept": "application/json",
-    }
+        }
+    )
 
     try:
         with urllib.request.urlopen(request, timeout=35) as response:
