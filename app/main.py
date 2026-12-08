@@ -177,14 +177,14 @@ def get_groq_reply(messages):
 
         return reply
 
-    except urllib.error.HTTPError as error:
-        # Не выводим ключ и полный запрос в логи.
-        print("Groq HTTP error:", error.code)
-        raise HTTPException(
-            status_code=502,
-            detail="ИИ временно не ответил. Попробуй ещё раз позже.",
-        )
-
+except urllib.error.HTTPError as error:
+    error_body = error.read().decode("utf-8", errors="replace")
+    print("Groq HTTP error:", error.code, error_body[:1000])
+    raise HTTPException(
+        status_code=502,
+        detail="ИИ временно не ответил. Попробуй ещё раз позже.",
+    ) 
+    
     except (urllib.error.URLError, TimeoutError, KeyError, ValueError, IndexError):
         print("Groq connection or response error")
         raise HTTPException(
