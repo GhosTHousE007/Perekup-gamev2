@@ -13,11 +13,12 @@ body {
   background: #111019;
 }
 
-button {
+button, input {
   font: inherit;
   color: inherit;
-  cursor: pointer;
 }
+
+button { cursor: pointer; }
 
 header {
   position: sticky;
@@ -251,7 +252,6 @@ header {
 }
 
 .menu-icon { font-size: 25px; }
-
 .menu-card strong { font-size: 13px; }
 
 .menu-card small {
@@ -315,6 +315,208 @@ header {
   padding: 12px;
   font-weight: 800;
 }
+
+/* Чат с продавцом */
+
+.back-button {
+  border: 0;
+  background: transparent;
+  color: #c5a1f0;
+  padding: 5px 0 16px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.seller-card {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 15px;
+  background: #1b1924;
+  border: 1px solid #393044;
+  border-radius: 15px;
+}
+
+.seller-avatar {
+  width: 49px;
+  height: 49px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #30243f;
+  font-size: 27px;
+}
+
+.seller-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.seller-info strong { font-size: 15px; }
+.seller-info span { font-size: 11px; color: #b5acbf; }
+.seller-info small { font-size: 10px; color: #67c995; }
+
+.chat-car-card {
+  margin-top: 12px;
+  padding: 14px;
+  background: #201b2b;
+  border: 1px solid #49365f;
+  border-radius: 14px;
+}
+
+.chat-car-card h2 {
+  margin: 8px 0;
+  font-size: 17px;
+}
+
+.chat-car-card p {
+  margin: 0 0 10px;
+  color: #b5acbf;
+  font-size: 12px;
+}
+
+.chat-car-card strong {
+  color: #c5a1f0;
+  font-size: 17px;
+}
+
+.chat-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 21px 0 12px;
+}
+
+.chat-heading h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.chat-heading span {
+  color: #948b9e;
+  font-size: 10px;
+}
+
+.chat-messages {
+  min-height: 190px;
+  max-height: 340px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px;
+  background: #171521;
+  border: 1px solid #30283e;
+  border-radius: 14px;
+}
+
+.chat-placeholder {
+  color: #948b9e;
+  text-align: center;
+  font-size: 12px;
+  margin: auto;
+}
+
+.chat-message {
+  max-width: 88%;
+  padding: 11px 13px;
+  border-radius: 13px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.chat-message.seller {
+  align-self: flex-start;
+  background: #30243f;
+  border: 1px solid #49365f;
+  border-bottom-left-radius: 4px;
+}
+
+.chat-message.player {
+  align-self: flex-end;
+  background: #49365f;
+  border-bottom-right-radius: 4px;
+}
+
+.chat-message small {
+  display: block;
+  color: #b5a7c7;
+  font-size: 9px;
+  margin-top: 5px;
+}
+
+.chat-quick-actions {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 12px 0;
+}
+
+.chat-quick-actions button {
+  flex-shrink: 0;
+  background: #201b2b;
+  border: 1px solid #49365f;
+  border-radius: 20px;
+  padding: 9px 12px;
+  font-size: 10px;
+  color: #d3c4e5;
+}
+
+.chat-input-area {
+  display: flex;
+  gap: 8px;
+  padding: 10px;
+  background: #1b1924;
+  border: 1px solid #49365f;
+  border-radius: 13px;
+}
+
+.chat-input-area input {
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+  border: 0;
+  outline: none;
+  font-size: 13px;
+}
+
+.chat-input-area input::placeholder { color: #948b9e; }
+
+.chat-input-area button {
+  width: 39px;
+  height: 39px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 10px;
+  background: #76539b;
+  font-size: 18px;
+}
+
+.chat-bottom-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 13px;
+}
+
+.chat-bottom-actions button {
+  padding: 12px;
+  border: 1px solid #49365f;
+  border-radius: 10px;
+  background: #201b2b;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.chat-bottom-actions button:first-child {
+  background: #76539b;
+  border-color: #76539b;
+}
+
+/* Нижняя навигация */
 
 nav {
   position: fixed;
