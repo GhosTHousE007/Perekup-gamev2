@@ -1,5 +1,6 @@
 
 const tg = window.Telegram?.WebApp;
+
 if (tg) {
   tg.ready();
   tg.expand();
@@ -9,37 +10,7 @@ let state = null;
 let currentCar = null;
 let currentSeller = null;
 let inspected = false;
-
-// История каждого продавца отдельно.
-// Пока хранится в памяти открытой сессии.
-const conversations = {};
-
-const sellers = [
-  {
-    name: "Сергей",
-    type: "Честный продавец",
-    avatar: "👨",
-    style: "honest"
-  },
-  {
-    name: "Андрей",
-    type: "Хитрый продавец",
-    avatar: "🧔",
-    style: "sly"
-  },
-  {
-    name: "Виктор",
-    type: "Наглый продавец",
-    avatar: "😎",
-    style: "bold"
-  },
-  {
-    name: "Дмитрий",
-    type: "Осторожный продавец",
-    avatar: "👨‍🔧",
-    style: "careful"
-  }
-];
+let sending = false;
 
 function show(id) {
   document.querySelectorAll(".screen").forEach(x =>
@@ -57,19 +28,28 @@ function toast(msg) {
   const el = document.getElementById("toast");
   el.textContent = msg;
   el.style.display = "block";
-  setTimeout(() => el.style.display = "none", 2300);
+
+  setTimeout(() => {
+    el.style.display = "none";
+  }, 2300);
 }
 
 async function api(path, body) {
-  const r = await fetch(path, {
+  const response = await fetch(path, {
     method: body ? "POST" : "GET",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json"
+    },
     body: body ? JSON.stringify(body) : undefined
   });
 
-  const d = await r.json();
-  if (!r.ok) throw new Error(d.detail || "Ошибка");
-  return d;
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.detail || "Ошибка сервера");
+  }
+
+  return data;
 }
 
 function updateProgress(data) {
@@ -93,8 +73,10 @@ function updateProgress(data) {
   } else {
     document.getElementById("xpValue").textContent =
       "Система опыта подключается";
+
     document.getElementById("nextReward").textContent =
       "Награды за уровни";
+
     document.getElementById("xpBar").style.width = "0%";
   }
 }
@@ -147,96 +129,37 @@ async function load() {
           ).join("")
         : "<p class='muted'>Гараж пока пуст. Загляни на авторынок!</p>";
 
-  } catch (e) {
-    toast(e.message);
+  } catch (error) {
+    toast(error.message);
   }
 }
 
-// Открываем диалог с продавцом выбранного автомобиля.
-function openSeller(id) {
-  if (!state) return;
+function updateChatPrice(price) {
+  if (!currentCar) return;
 
-  currentCar = state.market.find(c => Number(c.id) === Number(id));
-
-  if (!currentCar) {
-    toast("Объявление больше недоступно");
-    return;
-  }
-
-  // Один и тот же автомобиль всегда имеет одного продавца.
-  currentSeller = sellers[Math.abs(Number(id)) % sellers.length];
-  inspected = false;
-
-  document.getElementById("sellerName").textContent =
-    currentSeller.name;
-
-  document.getElementById("sellerMeta").textContent =
-    currentSeller.type;
-
-  document.querySelector(".seller-avatar").textContent =
-    currentSeller.avatar;
-
-  document.getElementById("chatCarTitle").textContent =
-    `${currentCar.name} · ${currentCar.year}`;
-
-  document.getElementById("chatCarDetails").textContent =
-    `Пробег: ${Number(currentCar.mileage).toLocaleString("ru-RU")} км`;
+  currentCar.price = Number(price);
 
   document.getElementById("chatCarPrice").textContent =
-    `${Number(currentCar.price).toLocaleString("ru-RU")} ₽`;
+    `${Number(price).toLocaleString("ru-RU")} ₽`;
 
-  const actionButton = document.querySelector(
-    ".chat-bottom-actions button:first-child"
-  );
+  if (state) {
+    const marketCar = state.market.find(
+      car => Number(car.id) === Number(currentCar.id)
+    );
 
-  actionButton.textContent = "🔍 Перейти к осмотру";
-
-  const historyKey = String(currentCar.id);
-
-  if (!conversations[historyKey]) {
-    conversations[historyKey] = [
-      {
-        who: "seller",
-        text: getGreeting()
-      }
-    ];
+    if (marketCar) {
+      marketCar.price = Number(price);
+    }
   }
-
-  renderMessages();
-  show("chat");
 }
 
-function getGreeting() {
-  const greetings = {
-    honest: "Здравствуйте! Да, автомобиль ещё продаётся. Спрашивайте, расскажу всё как есть.",
-    sly: "О, покупатель! Машина интересная, долго не задержится. Что вас интересует?",
-    bold: "Привет! Машина хорошая, цена соответствует. Если есть вопросы — задавайте.",
-    careful: "Здравствуйте. Автомобиль продаю сам. Давайте обсудим, что именно хотите узнать."
-  };
-
-  return greetings[currentSeller.style];
-}
-
-// Добавляем сообщение в историю конкретного автомобиля.
-function addMessage(who, text) {
-  const historyKey = String(currentCar.id);
-
-  if (!conversations[historyKey]) {
-    conversations[historyKey] = [];
-  }
-
-  conversations[historyKey].push({ who, text });
-  renderMessages();
-}
-
-function renderMessages() {
+function renderMessages(history) {
   const box = document.getElementById("chatMessages");
   box.innerHTML = "";
 
-  const history = conversations[String(currentCar.id)] || [];
-
   history.forEach(message => {
     const bubble = document.createElement("div");
+
     bubble.className =
       "chat-message " +
       (message.who === "seller" ? "seller" : "player");
@@ -248,114 +171,77 @@ function renderMessages() {
   box.scrollTop = box.scrollHeight;
 }
 
-// Бесплатные демонстрационные ответы.
-// Это не настоящий генеративный ИИ.
-function getSellerReply(message) {
-  const text = message.toLowerCase();
-  const price = Number(currentCar.price);
-  const name = currentCar.name;
+async function openSeller(id) {
+  if (!state) return;
 
-  if (
-    text.includes("здрав") ||
-    text.includes("привет")
-  ) {
-    return "Здравствуйте! Да, слушаю вас. Что интересует по машине?";
+  currentCar = state.market.find(
+    car => Number(car.id) === Number(id)
+  );
+
+  if (!currentCar) {
+    toast("Объявление больше недоступно");
+    return;
   }
 
-  if (
-    text.includes("пробег") ||
-    text.includes("километр")
-  ) {
-    return `По объявлению пробег ${Number(currentCar.mileage).toLocaleString("ru-RU")} км. Можете проверить всё при осмотре.`;
+  currentSeller = null;
+  inspected = false;
+
+  document.getElementById("chatCarTitle").textContent =
+    `${currentCar.name} · ${currentCar.year}`;
+
+  document.getElementById("chatCarDetails").textContent =
+    `Пробег: ${Number(currentCar.mileage).toLocaleString("ru-RU")} км`;
+
+  updateChatPrice(currentCar.price);
+
+  document.getElementById("chatMessages").innerHTML =
+    "<div class='chat-placeholder'>Продавец отвечает...</div>";
+
+  const actionButton = document.querySelector(
+    ".chat-bottom-actions button:first-child"
+  );
+
+  actionButton.textContent = "🔍 Перейти к осмотру";
+  actionButton.onclick = inspectCar;
+
+  show("chat");
+
+  try {
+    const result = await api("/api/chat/open", {
+      car_id: currentCar.id
+    });
+
+    if (!currentCar) return;
+
+    currentSeller = result.seller_name;
+    inspected = result.inspected;
+
+    document.getElementById("sellerName").textContent =
+      result.seller_name;
+
+    document.querySelector(".seller-avatar").textContent =
+      result.seller_avatar;
+
+    updateChatPrice(result.price);
+    renderMessages(result.history);
+
+    if (inspected) {
+      actionButton.textContent = "🚗 Купить автомобиль";
+      actionButton.onclick = buyCurrentCar;
+    }
+
+  } catch (error) {
+    toast(error.message);
+    document.getElementById("chatMessages").innerHTML =
+      "<div class='chat-placeholder'>Не удалось связаться с продавцом. Попробуй ещё раз.</div>";
   }
-
-  if (
-    text.includes("состояни") ||
-    text.includes("неисправ") ||
-    text.includes("проблем")
-  ) {
-    if (currentSeller.style === "honest") {
-      return `В объявлении указано состояние: ${currentCar.condition}. Лучше лично посмотреть автомобиль, чтобы составить полное впечатление.`;
-    }
-
-    if (currentSeller.style === "sly") {
-      return "На первый взгляд всё нормально. Но сами понимаете, подержанная машина требует внимательного осмотра.";
-    }
-
-    if (currentSeller.style === "bold") {
-      return "Машина не новая, но за свои деньги вполне достойная. Приезжайте и смотрите.";
-    }
-
-    return "Не хочу ничего обещать по переписке. Лучше внимательно осмотреть машину.";
-  }
-
-  if (
-    text.includes("цен") ||
-    text.includes("уступ") ||
-    text.includes("скид") ||
-    text.includes("торг") ||
-    text.includes("дешев")
-  ) {
-    if (currentSeller.style === "honest") {
-      return `В объявлении цена ${price.toLocaleString("ru-RU")} ₽. Небольшой разумный торг готов обсудить после осмотра.`;
-    }
-
-    if (currentSeller.style === "sly") {
-      return "Сразу цену сбивать не будем. Сначала посмотрите автомобиль, а там поговорим.";
-    }
-
-    if (currentSeller.style === "bold") {
-      return "Цена и так нормальная. Большую скидку не ждите.";
-    }
-
-    return "Я не люблю торговаться вслепую. Сначала осмотр, потом разговор о цене.";
-  }
-
-  if (
-    text.includes("документ") ||
-    text.includes("владелец") ||
-    text.includes("птс")
-  ) {
-    return "Документы обязательно обсудим при встрече. Перед покупкой советую всё внимательно проверить.";
-  }
-
-  if (
-    text.includes("обмен")
-  ) {
-    return "Пока рассматриваю продажу за деньги. Но можете предложить свой вариант.";
-  }
-
-  const replies = {
-    honest: [
-      "Хороший вопрос. Я постараюсь ответить честно, спрашивайте подробнее.",
-      "Могу рассказать подробнее. Лучше всё проверить при личной встрече.",
-      "Я не хочу ничего скрывать от покупателя. Что именно вас интересует?"
-    ],
-    sly: [
-      "Тут всё не так однозначно. Давайте сначала посмотрим, насколько вы заинтересованы.",
-      "Машина интересная, поверьте. Такие объявления долго не висят.",
-      "Давайте не будем торопиться. Есть ещё желающие."
-    ],
-    bold: [
-      "Я уже всё написал в объявлении. Приезжайте и смотрите.",
-      "Если заинтересованы — можем продолжить разговор.",
-      "Машина стоит своих денег. Решать вам."
-    ],
-    careful: [
-      "Давайте по порядку. Что конкретно хотите узнать?",
-      "Я готов ответить на вопросы, но предпочитаю обсуждать детали лично.",
-      "Хорошо, давайте обсудим подробнее."
-    ]
-  };
-
-  const options = replies[currentSeller.style];
-  return options[Math.floor(Math.random() * options.length)];
 }
 
-function sendChatMessage() {
-  if (!currentCar || !currentSeller) return;
+async function sendChatMessage() {
+  if (!currentCar || !currentSeller || sending) return;
 
   const input = document.getElementById("chatInput");
+  const button = document.getElementById("sendChatMessage");
   const message = input.value.trim();
 
   if (!message) return;
@@ -365,40 +251,69 @@ function sendChatMessage() {
     return;
   }
 
-  addMessage("player", message);
+  sending = true;
   input.value = "";
+  button.disabled = true;
 
-  const reply = getSellerReply(message);
-  addMessage("seller", reply);
+  try {
+    const result = await api("/api/chat", {
+      car_id: currentCar.id,
+      message
+    });
+
+    if (!currentCar) return;
+
+    updateChatPrice(result.price);
+    renderMessages(result.history);
+
+  } catch (error) {
+    toast(error.message);
+    input.value = message;
+
+  } finally {
+    sending = false;
+    button.disabled = false;
+  }
 }
 
 function sendQuickMessage(message) {
-  if (!currentCar) return;
+  if (!currentCar || sending) return;
 
   document.getElementById("chatInput").value = message;
   sendChatMessage();
 }
 
-// Осмотр пока демонстрационный.
-// После него игрок может купить автомобиль или уйти.
-function inspectCar() {
-  if (!currentCar) return;
+async function inspectCar() {
+  if (!currentCar || inspected) return;
 
-  inspected = true;
+  try {
+    await api("/api/inspect", {
+      car_id: currentCar.id
+    });
 
-  const actionButton = document.querySelector(
-    ".chat-bottom-actions button:first-child"
-  );
+    inspected = true;
 
-  actionButton.textContent = "🚗 Купить автомобиль";
-  actionButton.onclick = buyCurrentCar;
+    const actionButton = document.querySelector(
+      ".chat-bottom-actions button:first-child"
+    );
 
-  addMessage(
-    "seller",
-    "Хорошо, осматривайте автомобиль. Если всё устраивает, можем обсудить сделку."
-  );
+    actionButton.textContent = "🚗 Купить автомобиль";
+    actionButton.onclick = buyCurrentCar;
 
-  toast("Осмотр завершён. Решение за вами.");
+    const box = document.getElementById("chatMessages");
+    const message = document.createElement("div");
+
+    message.className = "chat-message player";
+    message.textContent = "Я осмотрел автомобиль.";
+
+    box.appendChild(message);
+    box.scrollTop = box.scrollHeight;
+
+    toast("Осмотр завершён. Решение за тобой.");
+
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 async function buyCurrentCar() {
@@ -407,49 +322,63 @@ async function buyCurrentCar() {
     return;
   }
 
-  await buyCar(currentCar.id);
+  const carId = currentCar.id;
 
-  currentCar = null;
-  currentSeller = null;
-  inspected = false;
+  try {
+    await api("/api/buy", {
+      car_id: carId
+    });
 
-  show("market");
+    toast("Автомобиль куплен и добавлен в гараж");
+
+    currentCar = null;
+    currentSeller = null;
+    inspected = false;
+
+    await load();
+    show("garage");
+
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 function leaveChat() {
   currentCar = null;
   currentSeller = null;
   inspected = false;
+
   show("market");
   toast("Вы завершили разговор");
 }
 
-async function buyCar(id) {
-  try {
-    await api("/api/buy", { car_id: id });
-    toast("Автомобиль куплен и добавлен в гараж");
-    await load();
-  } catch (e) {
-    toast(e.message);
-  }
-}
-
 async function sellCar(id) {
   try {
-    const r = await api("/api/sell", { car_id: id });
-    toast("Продано за " + r.payout.toLocaleString("ru-RU") + " ₽");
+    const result = await api("/api/sell", {
+      car_id: id
+    });
+
+    toast(
+      "Продано за " +
+      result.payout.toLocaleString("ru-RU") +
+      " ₽"
+    );
+
     await load();
-  } catch (e) {
-    toast(e.message);
+
+  } catch (error) {
+    toast(error.message);
   }
 }
 
-// Отправка сообщения нажатием Enter.
-document.getElementById("chatInput").addEventListener("keydown", event => {
-  if (event.key === "Enter") {
-    event.preventDefault();
-    sendChatMessage();
+document.getElementById("chatInput").addEventListener(
+  "keydown",
+  event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      sendChatMessage();
+    }
   }
-});
+);
 
 load();
