@@ -1,5 +1,6 @@
 
 const tg = window.Telegram?.WebApp;
+
 if (tg) {
     tg.ready();
     tg.expand();
@@ -17,9 +18,11 @@ let currentBuyerInspected = false;
 
 function headers() {
     const result = { "Content-Type": "application/json" };
+
     if (tg?.initData) {
         result["X-Telegram-Init-Data"] = tg.initData;
     }
+
     return result;
 }
 
@@ -33,6 +36,7 @@ async function api(path, options = {}) {
     });
 
     let data;
+
     try {
         data = await response.json();
     } catch {
@@ -62,8 +66,13 @@ function safe(value) {
 
 function dateText(value) {
     if (!value) return "Неизвестно";
+
     const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return "Неизвестно";
+
+    if (Number.isNaN(date.getTime())) {
+        return "Неизвестно";
+    }
+
     return date.toLocaleString("ru-RU", {
         day: "2-digit",
         month: "2-digit",
@@ -87,7 +96,10 @@ function showScreen(name) {
     });
 
     const screen = document.getElementById(`screen-${name}`);
-    if (screen) screen.classList.add("active");
+
+    if (screen) {
+        screen.classList.add("active");
+    }
 
     document.querySelectorAll(".nav-item").forEach(item => {
         item.classList.remove("active");
@@ -110,6 +122,10 @@ function showScreen(name) {
     if (name === "favorites") loadFavorites();
     if (name === "notifications") loadNotifications();
 }
+
+// --------------------------------------------------
+// ГЛАВНЫЙ ЭКРАН
+// --------------------------------------------------
 
 async function loadState() {
     try {
@@ -138,17 +154,23 @@ function switchMarketTab(tab) {
     currentMarketTab = tab;
 
     document.getElementById("market-tab-selling").classList.toggle(
-        "active", tab === "selling"
+        "active",
+        tab === "selling"
     );
+
     document.getElementById("market-tab-mine").classList.toggle(
-        "active", tab === "mine"
+        "active",
+        tab === "mine"
     );
 
     document.getElementById("market-list").classList.toggle(
-        "hidden", tab !== "selling"
+        "hidden",
+        tab !== "selling"
     );
+
     document.getElementById("my-listings").classList.toggle(
-        "hidden", tab !== "mine"
+        "hidden",
+        tab !== "mine"
     );
 
     document.getElementById("market-section-title").textContent =
@@ -175,11 +197,13 @@ function showScreenWithoutReload(name) {
     document.querySelectorAll(".screen").forEach(screen => {
         screen.classList.remove("active");
     });
+
     document.getElementById(`screen-${name}`)?.classList.add("active");
 }
 
 async function loadMarketCars() {
     const container = document.getElementById("market-list");
+
     container.innerHTML = "<p class='muted'>Загружаем автомобили...</p>";
 
     try {
@@ -199,20 +223,28 @@ async function loadMarketCars() {
                         <h3>${safe(car.name)}</h3>
                         <p>${safe(car.year)} год · ${Number(car.mileage || 0).toLocaleString("ru-RU")} км</p>
                     </div>
-                    <button class="favorite-toggle ${favoriteIds.has(Number(car.id)) ? "selected" : ""}"
-                            onclick="toggleFavorite(${Number(car.id)})"
-                            aria-label="Добавить в избранное">
+
+                    <button
+                        class="favorite-toggle ${favoriteIds.has(Number(car.id)) ? "selected" : ""}"
+                        onclick="toggleFavorite(${Number(car.id)})"
+                        aria-label="Добавить в избранное"
+                    >
                         ${favoriteIds.has(Number(car.id)) ? "♥" : "♡"}
                     </button>
                 </div>
+
                 <div class="car-condition">${safe(car.condition || "Состояние не указано")}</div>
+
                 <p class="muted">${safe(car.description || "")}</p>
+
                 <div class="car-card-bottom">
                     <strong>${money(car.price)}</strong>
+
                     <button class="primary-button" onclick="openSellerChat(${Number(car.id)})">
                         Связаться с продавцом
                     </button>
                 </div>
+
                 <p class="muted">Продавец: ${safe(car.seller_name || "ИИ-продавец")}</p>
             </article>
         `).join("");
@@ -227,6 +259,7 @@ async function loadMarketCars() {
 
 async function loadMyListings() {
     const container = document.getElementById("my-listings");
+
     container.innerHTML = "<p class='muted'>Загружаем твои объявления...</p>";
 
     try {
@@ -238,6 +271,7 @@ async function loadMyListings() {
                     <div class="empty-icon">📢</div>
                     <h3>У тебя пока нет объявлений</h3>
                     <p>Выставь автомобиль из гаража. Его смогут увидеть ИИ-покупатели.</p>
+
                     <button class="primary-button" onclick="showScreen('garage')">
                         Перейти в гараж
                     </button>
@@ -253,6 +287,7 @@ async function loadMyListings() {
                         <h3>${safe(item.name)}</h3>
                         <p>${safe(item.year)} год · ${Number(item.mileage || 0).toLocaleString("ru-RU")} км</p>
                     </div>
+
                     <span class="listing-status">Опубликовано</span>
                 </div>
 
@@ -263,10 +298,12 @@ async function loadMyListings() {
                         <span>👁 Просмотры</span>
                         <strong>${Number(item.views || 0)}</strong>
                     </div>
+
                     <div class="listing-stat">
                         <span>♥ Избранное</span>
                         <strong>${Number(item.favorites || 0)}</strong>
                     </div>
+
                     <div class="listing-stat">
                         <span>💬 Обращения</span>
                         <strong>${Number(item.contacts || 0)}</strong>
@@ -276,12 +313,17 @@ async function loadMyListings() {
                 <p class="muted">Опубликовано: ${dateText(item.created_at)}</p>
 
                 <div class="car-card-actions">
-                    <button class="primary-button"
-                            onclick="openBuyerChats(${Number(item.listing_id || item.id)})">
+                    <button
+                        class="primary-button"
+                        onclick="openBuyerChats(${Number(item.listing_id || item.id)})"
+                    >
                         Покупатели
                     </button>
-                    <button class="secondary-button"
-                            onclick="removeListing(${Number(item.car_id)})">
+
+                    <button
+                        class="secondary-button"
+                        onclick="removeListing(${Number(item.car_id)})"
+                    >
                         Снять объявление
                     </button>
                 </div>
@@ -319,6 +361,7 @@ function showFavorites() {
 
 async function loadFavorites() {
     const container = document.getElementById("favorites-list");
+
     container.innerHTML = "<p class='muted'>Загружаем избранное...</p>";
 
     try {
@@ -336,13 +379,19 @@ async function loadFavorites() {
                         <h3>${safe(car.name)}</h3>
                         <p>${safe(car.year)} год · ${Number(car.mileage || 0).toLocaleString("ru-RU")} км</p>
                     </div>
-                    <button class="favorite-toggle selected"
-                            onclick="toggleFavorite(${Number(car.id)}); loadFavorites();">
+
+                    <button
+                        class="favorite-toggle selected"
+                        onclick="toggleFavorite(${Number(car.id)}); loadFavorites();"
+                    >
                         ♥
                     </button>
                 </div>
+
                 <strong>${money(car.price)}</strong>
+
                 <p class="muted">${safe(car.description || "")}</p>
+
                 ${car.status === "market"
                     ? `<button class="primary-button" onclick="openSellerChat(${Number(car.id)})">Открыть продавца</button>`
                     : `<p class="muted">Этот автомобиль больше не продаётся.</p>`
@@ -360,6 +409,7 @@ async function loadFavorites() {
 
 async function loadGarage() {
     const container = document.getElementById("garage-list");
+
     container.innerHTML = "<p class='muted'>Загружаем гараж...</p>";
 
     try {
@@ -372,6 +422,7 @@ async function loadGarage() {
                     <div class="empty-icon">🚗</div>
                     <h3>Гараж пока пуст</h3>
                     <p>Купи автомобиль у ИИ-продавца, и он появится здесь.</p>
+
                     <button class="primary-button" onclick="showScreen('market')">
                         На доску объявлений
                     </button>
@@ -387,11 +438,14 @@ async function loadGarage() {
                         <h3>${safe(car.name)}</h3>
                         <p>${safe(car.year)} год · ${Number(car.mileage || 0).toLocaleString("ru-RU")} км</p>
                     </div>
+
                     <span class="listing-status">
                         ${car.is_listed ? "На продаже" : "В гараже"}
                     </span>
                 </div>
+
                 <p class="muted">${safe(car.condition || "")}</p>
+
                 <div class="car-card-actions">
                     ${car.is_listed
                         ? `<button class="secondary-button" onclick="openMyOffers()">Статистика объявления</button>`
@@ -419,7 +473,9 @@ let listingCarId = null;
 async function prepareListing(carId) {
     try {
         const state = await api("/api/state");
-        const car = (state.garage || []).find(item => Number(item.id) === Number(carId));
+        const car = (state.garage || []).find(
+            item => Number(item.id) === Number(carId)
+        );
 
         if (!car) {
             notify("Автомобиль не найден в гараже");
@@ -435,6 +491,7 @@ async function prepareListing(carId) {
         `;
 
         document.getElementById("listing-price").value = "";
+
         showScreen("createListing");
     } catch (error) {
         notify(error.message);
@@ -464,6 +521,7 @@ async function createListing() {
         });
 
         listingCarId = null;
+
         notify("Объявление опубликовано!");
 
         showScreen("market");
@@ -475,6 +533,7 @@ async function createListing() {
 
 async function removeListing(carId) {
     const confirmed = confirm("Снять автомобиль с продажи?");
+
     if (!confirmed) return;
 
     try {
@@ -484,6 +543,7 @@ async function removeListing(carId) {
         });
 
         notify("Объявление снято");
+
         loadMyListings();
         loadGarage();
     } catch (error) {
@@ -516,6 +576,7 @@ async function openSellerChat(carId) {
         updateSellerPrice(result.current_price ?? result.price);
 
         const messages = result.messages || [];
+
         document.getElementById("chat-messages").innerHTML =
             messages.map(renderMessage).join("");
 
@@ -532,6 +593,7 @@ function updateSellerPrice(price) {
 
 function renderMessage(message) {
     const isPlayer = message.sender === "player";
+
     return `
         <div class="message ${isPlayer ? "message-player" : "message-ai"}">
             <div class="message-author">${isPlayer ? "Ты" : "ИИ-продавец"}</div>
@@ -542,7 +604,10 @@ function renderMessage(message) {
 
 function scrollChat(id) {
     const element = document.getElementById(id);
-    if (element) element.scrollTop = element.scrollHeight;
+
+    if (element) {
+        element.scrollTop = element.scrollHeight;
+    }
 }
 
 async function sendChatMessage() {
@@ -554,10 +619,12 @@ async function sendChatMessage() {
     input.value = "";
 
     const container = document.getElementById("chat-messages");
+
     container.insertAdjacentHTML("beforeend", renderMessage({
         sender: "player",
         message
     }));
+
     scrollChat("chat-messages");
 
     try {
@@ -571,8 +638,8 @@ async function sendChatMessage() {
             message: result.reply
         }));
 
-        // Цена обновляется по ответу сервера после каждого сообщения.
         updateSellerPrice(result.current_price ?? result.price);
+
         scrollChat("chat-messages");
     } catch (error) {
         notify(error.message);
@@ -600,6 +667,7 @@ async function buyCar() {
     if (!currentCarId) return;
 
     const price = document.getElementById("chat-price").textContent;
+
     if (!confirm(`Купить автомобиль за ${price}?`)) return;
 
     try {
@@ -609,6 +677,7 @@ async function buyCar() {
         });
 
         notify(result.message || "Автомобиль куплен!");
+
         currentCarId = null;
 
         await loadState();
@@ -643,8 +712,11 @@ async function openBuyerChats(listingId) {
                     <h3>${safe(chat.buyer_name)}</h3>
                     <p>Бюджет: ${money(chat.budget)}</p>
                     <strong>Предложение: ${money(chat.offer)}</strong>
-                    <button class="primary-button"
-                            onclick="openBuyerChat(${Number(chat.id)})">
+
+                    <button
+                        class="primary-button"
+                        onclick="openBuyerChat(${Number(chat.id)})"
+                    >
                         Открыть диалог
                     </button>
                 </article>
@@ -677,7 +749,9 @@ async function openBuyerChat(chatId) {
         document.getElementById("buyer-chat-messages").innerHTML =
             (result.messages || []).map(message => `
                 <div class="message ${message.sender === "player" ? "message-player" : "message-ai"}">
-                    <div class="message-author">${message.sender === "player" ? "Ты" : safe(result.chat.buyer_name)}</div>
+                    <div class="message-author">
+                        ${message.sender === "player" ? "Ты" : safe(result.chat.buyer_name)}
+                    </div>
                     <div>${safe(message.message)}</div>
                 </div>
             `).join("");
@@ -698,6 +772,7 @@ async function sendBuyerMessage() {
     input.value = "";
 
     const container = document.getElementById("buyer-chat-messages");
+
     container.insertAdjacentHTML("beforeend", `
         <div class="message message-player">
             <div class="message-author">Ты</div>
@@ -739,6 +814,7 @@ async function inspectBuyerCar() {
         });
 
         currentBuyerInspected = true;
+
         notify(result.message || "Покупатель осмотрел автомобиль");
     } catch (error) {
         notify(error.message);
@@ -764,6 +840,7 @@ async function completeBuyerDeal() {
         });
 
         notify(result.message || "Автомобиль продан!");
+
         currentBuyerChatId = null;
 
         await loadState();
@@ -779,6 +856,7 @@ async function completeBuyerDeal() {
 
 async function loadNotifications() {
     const container = document.getElementById("notifications-list");
+
     container.innerHTML = "<p class='muted'>Загружаем уведомления...</p>";
 
     try {
@@ -805,11 +883,15 @@ async function loadNotifications() {
 // --------------------------------------------------
 
 document.getElementById("chat-input")?.addEventListener("keydown", event => {
-    if (event.key === "Enter") sendChatMessage();
+    if (event.key === "Enter") {
+        sendChatMessage();
+    }
 });
 
 document.getElementById("buyer-chat-input")?.addEventListener("keydown", event => {
-    if (event.key === "Enter") sendBuyerMessage();
+    if (event.key === "Enter") {
+        sendBuyerMessage();
+    }
 });
 
 loadState();
