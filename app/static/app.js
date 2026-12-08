@@ -7,6 +7,7 @@ if (tg) {
 }
 
 const API = "";
+const CHANNEL_URL = "https://t.me/perekupappgame";
 
 let gameState = null;
 let currentMarketTab = "selling";
@@ -15,6 +16,8 @@ let currentListingId = null;
 let currentBuyerChatId = null;
 let currentBuyerChats = [];
 let currentBuyerInspected = false;
+let gameUnlocked = false;
+let subscriptionChecking = false;
 
 function headers() {
     const result = { "Content-Type": "application/json" };
@@ -90,7 +93,372 @@ function notify(message) {
     }
 }
 
+// --------------------------------------------------
+// ОБЯЗАТЕЛЬНАЯ ПОДПИСКА И ЗАГРУЗКА
+// --------------------------------------------------
+
+function createSubscriptionScreen() {
+    if (document.getElementById("subscription-gate")) return;
+
+    const style = document.createElement("style");
+
+    style.textContent = `
+        #subscription-gate {
+            position: fixed;
+            inset: 0;
+            z-index: 999999;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            box-sizing: border-box;
+            background: #101114;
+            color: #ffffff;
+            font-family: inherit;
+            overflow-y: auto;
+        }
+
+        #subscription-gate * {
+            box-sizing: border-box;
+        }
+
+        .subscription-card {
+            width: 100%;
+            max-width: 420px;
+            padding: 30px 22px;
+            border-radius: 22px;
+            background: #1b1d22;
+            border: 1px solid #34363d;
+            text-align: center;
+            box-shadow: 0 15px 50px rgba(0,0,0,.35);
+        }
+
+        .subscription-logo {
+            font-size: 55px;
+            margin-bottom: 12px;
+        }
+
+        .subscription-title {
+            font-size: 25px;
+            line-height: 1.2;
+            font-weight: 900;
+            margin: 0 0 14px;
+        }
+
+        .subscription-description {
+            color: #b7bac3;
+            font-size: 15px;
+            line-height: 1.55;
+            margin: 0 0 24px;
+        }
+
+        .subscription-button {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            min-height: 52px;
+            border: 0;
+            border-radius: 13px;
+            padding: 13px 16px;
+            margin-top: 12px;
+            font-size: 16px;
+            font-weight: 800;
+            cursor: pointer;
+            text-decoration: none;
+        }
+
+        .subscription-button:disabled {
+            opacity: .6;
+            cursor: wait;
+        }
+
+        .subscription-button-primary {
+            background: #e7a72b;
+            color: #171717;
+        }
+
+        .subscription-button-secondary {
+            background: #30333b;
+            color: #ffffff;
+        }
+
+        .subscription-status {
+            min-height: 24px;
+            margin-top: 17px;
+            color: #c3c6ce;
+            font-size: 13px;
+            line-height: 1.4;
+        }
+
+        .subscription-progress-wrap {
+            display: none;
+            margin-top: 28px;
+        }
+
+        .subscription-progress-title {
+            font-size: 17px;
+            font-weight: 800;
+            margin-bottom: 15px;
+        }
+
+        .subscription-progress-track {
+            width: 100%;
+            height: 13px;
+            border-radius: 20px;
+            background: #383b43;
+            overflow: hidden;
+        }
+
+        .subscription-progress-fill {
+            width: 0%;
+            height: 100%;
+            border-radius: 20px;
+            background: linear-gradient(90deg, #e49b20, #ffd36a);
+            transition: width .12s linear;
+        }
+
+        .subscription-progress-percent {
+            margin-top: 11px;
+            font-size: 22px;
+            font-weight: 900;
+            color: #ffd36a;
+        }
+
+        .subscription-loading-text {
+            margin-top: 9px;
+            font-size: 13px;
+            color: #aeb1ba;
+        }
+
+        .subscription-spinner {
+            display: inline-block;
+            width: 15px;
+            height: 15px;
+            border: 2px solid rgba(255,255,255,.25);
+            border-top-color: #ffffff;
+            border-radius: 50%;
+            animation: subscription-spin .7s linear infinite;
+            vertical-align: middle;
+            margin-right: 7px;
+        }
+
+        @keyframes subscription-spin {
+            to { transform: rotate(360deg); }
+        }
+    `;
+
+    document.head.appendChild(style);
+
+    const gate = document.createElement("div");
+
+    gate.id = "subscription-gate";
+
+    gate.innerHTML = `
+        <div class="subscription-card">
+            <div class="subscription-logo">🚨🚘</div>
+
+            <h1 class="subscription-title">ПЕРЕКУП</h1>
+
+            <p class="subscription-description">
+                Чтобы играть, подпишись на наш Telegram-канал.
+                После проверки подписки откроется игра.
+            </p>
+
+            <a
+                id="subscription-channel-button"
+                class="subscription-button subscription-button-primary"
+                href="${CHANNEL_URL}"
+            >
+                Подписаться на канал
+            </a>
+
+            <button
+                id="subscription-check-button"
+                class="subscription-button subscription-button-secondary"
+                type="button"
+            >
+                Проверить подписку
+            </button>
+
+            <div
+                id="subscription-status"
+                class="subscription-status"
+            >
+                После подписки нажми кнопку проверки.
+            </div>
+
+            <div
+                id="subscription-progress-wrap"
+                class="subscription-progress-wrap"
+            >
+                <div class="subscription-progress-title">
+                    Подготавливаем игру...
+                </div>
+
+                <div class="subscription-progress-track">
+                    <div
+                        id="subscription-progress-fill"
+                        class="subscription-progress-fill"
+                    ></div>
+                </div>
+
+                <div
+                    id="subscription-progress-percent"
+                    class="subscription-progress-percent"
+                >
+                    0%
+                </div>
+
+                <div class="subscription-loading-text">
+                    Загружаем твой игровой профиль
+                </div>
+            </div>
+        </div>
+    `;
+
+    document.body.appendChild(gate);
+    document.body.style.overflow = "hidden";
+
+    document.getElementById("subscription-channel-button")
+        .addEventListener("click", event => {
+            event.preventDefault();
+
+            if (tg?.openTelegramLink) {
+                tg.openTelegramLink(CHANNEL_URL);
+            } else {
+                window.open(CHANNEL_URL, "_blank");
+            }
+        });
+
+    document.getElementById("subscription-check-button")
+        .addEventListener("click", checkSubscription);
+}
+
+function setSubscriptionStatus(message) {
+    const element = document.getElementById("subscription-status");
+
+    if (element) {
+        element.textContent = message;
+    }
+}
+
+async function checkSubscription() {
+    if (subscriptionChecking || gameUnlocked) return;
+
+    subscriptionChecking = true;
+
+    const button = document.getElementById("subscription-check-button");
+
+    if (button) {
+        button.disabled = true;
+        button.innerHTML = `
+            <span class="subscription-spinner"></span>
+            Проверяем...
+        `;
+    }
+
+    setSubscriptionStatus("Проверяем подписку через Telegram...");
+
+    try {
+        if (!tg?.initData) {
+            throw new Error("Открой игру через Telegram, чтобы проверить подписку.");
+        }
+
+        const result = await api("/api/subscription");
+
+        if (!result.subscribed) {
+            setSubscriptionStatus(
+                "Подписка не найдена. Подпишись на канал и попробуй ещё раз."
+            );
+
+            if (button) {
+                button.disabled = false;
+                button.textContent = "Проверить подписку";
+            }
+
+            return;
+        }
+
+        setSubscriptionStatus("Подписка подтверждена!");
+
+        await startGameLoading();
+
+    } catch (error) {
+        console.error("Ошибка проверки подписки:", error);
+
+        setSubscriptionStatus(error.message || "Не удалось проверить подписку.");
+
+        if (button) {
+            button.disabled = false;
+            button.textContent = "Проверить подписку";
+        }
+    } finally {
+        subscriptionChecking = false;
+    }
+}
+
+async function startGameLoading() {
+    const channelButton = document.getElementById("subscription-channel-button");
+    const checkButton = document.getElementById("subscription-check-button");
+    const status = document.getElementById("subscription-status");
+    const progressWrap = document.getElementById("subscription-progress-wrap");
+    const progressFill = document.getElementById("subscription-progress-fill");
+    const progressPercent = document.getElementById("subscription-progress-percent");
+
+    if (channelButton) channelButton.style.display = "none";
+    if (checkButton) checkButton.style.display = "none";
+    if (status) status.style.display = "none";
+    if (progressWrap) progressWrap.style.display = "block";
+
+    let progress = 0;
+
+    const progressTimer = setInterval(() => {
+        if (progress < 90) {
+            progress += Math.random() * 5 + 1;
+            progress = Math.min(progress, 90);
+
+            progressFill.style.width = `${progress}%`;
+            progressPercent.textContent = `${Math.floor(progress)}%`;
+        }
+    }, 100);
+
+    try {
+        await loadState();
+
+        progress = 100;
+        progressFill.style.width = "100%";
+        progressPercent.textContent = "100%";
+
+        await new Promise(resolve => setTimeout(resolve, 450));
+
+        gameUnlocked = true;
+
+        const gate = document.getElementById("subscription-gate");
+
+        if (gate) {
+            gate.remove();
+        }
+
+        document.body.style.overflow = "";
+
+        showScreen("home");
+
+    } catch (error) {
+        console.error("Ошибка загрузки игры:", error);
+        setSubscriptionStatus("Не удалось загрузить игру. Попробуй ещё раз.");
+    } finally {
+        clearInterval(progressTimer);
+    }
+}
+
+// --------------------------------------------------
+// ПЕРЕКЛЮЧЕНИЕ ЭКРАНОВ
+// --------------------------------------------------
+
 function showScreen(name) {
+    if (!gameUnlocked) return;
+
     document.querySelectorAll(".screen").forEach(screen => {
         screen.classList.remove("active");
     });
@@ -140,9 +508,16 @@ async function loadState() {
 
         document.getElementById("xp-text").textContent = `${xp} / ${next} XP`;
         document.getElementById("xp-bar").style.width = `${percent}%`;
+
+        return true;
     } catch (error) {
         console.error(error);
-        notify(error.message);
+
+        if (gameUnlocked) {
+            notify(error.message);
+        }
+
+        throw error;
     }
 }
 
@@ -399,7 +774,7 @@ async function loadFavorites() {
             </article>
         `).join("");
     } catch (error) {
-        container.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
+        container.innerHTML = `<p class='muted'>${safe(error.message)}</p>`;
     }
 }
 
@@ -455,7 +830,7 @@ async function loadGarage() {
             </article>
         `).join("");
     } catch (error) {
-        container.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
+        container.innerHTML = `<p class='muted'>${safe(error.message)}</p>`;
     }
 }
 
@@ -894,4 +1269,10 @@ document.getElementById("buyer-chat-input")?.addEventListener("keydown", event =
     }
 });
 
-loadState();
+createSubscriptionScreen();
+
+if (!tg?.initData) {
+    setSubscriptionStatus("Открой игру через Telegram, чтобы проверить подписку.");
+} else {
+    checkSubscription();
+}
