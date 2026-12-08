@@ -120,7 +120,7 @@
   <section id="market" class="screen">
     <span class="eyebrow">ПОИСК ВЫГОДНЫХ СДЕЛОК</span>
     <h1>Авторынок</h1>
-    <p class="muted">Выбирай автомобиль и знакомься с объявлением.</p>
+    <p class="muted">Выбирай автомобиль, общайся с продавцом и торгуйся.</p>
     <div id="marketList"></div>
   </section>
 
@@ -129,6 +129,54 @@
     <h1>Мой гараж</h1>
     <p class="muted">Купленные автомобили.</p>
     <div id="garageList"></div>
+  </section>
+
+  <!-- Переписка с продавцом -->
+  <section id="chat" class="screen">
+    <button class="back-button" onclick="show('market')">← Назад на авторынок</button>
+
+    <div class="seller-card">
+      <div class="seller-avatar">👨</div>
+      <div class="seller-info">
+        <strong id="sellerName">Продавец</strong>
+        <span id="sellerMeta">Продавец автомобиля</span>
+        <small>На связи</small>
+      </div>
+    </div>
+
+    <div class="chat-car-card">
+      <span class="eyebrow">ОБСУЖДАЕМ АВТОМОБИЛЬ</span>
+      <h2 id="chatCarTitle">Автомобиль</h2>
+      <p id="chatCarDetails">Характеристики автомобиля</p>
+      <strong id="chatCarPrice">Цена не указана</strong>
+    </div>
+
+    <div class="chat-heading">
+      <h2>Переписка</h2>
+      <span>Личный диалог</span>
+    </div>
+
+    <div id="chatMessages" class="chat-messages">
+      <div class="chat-placeholder">
+        Здесь появится переписка с продавцом.
+      </div>
+    </div>
+
+    <div class="chat-quick-actions">
+      <button onclick="sendQuickMessage('Здравствуйте! Автомобиль ещё продаётся?')">Ещё продаётся?</button>
+      <button onclick="sendQuickMessage('Расскажите подробнее о состоянии автомобиля.')">Состояние авто</button>
+      <button onclick="sendQuickMessage('Готовы немного уступить в цене?')">Поторговаться</button>
+    </div>
+
+    <div class="chat-input-area">
+      <input id="chatInput" type="text" maxlength="500" placeholder="Напиши продавцу...">
+      <button id="sendChatMessage" onclick="sendChatMessage()">➤</button>
+    </div>
+
+    <div class="chat-bottom-actions">
+      <button onclick="inspectCar()">🔍 Перейти к осмотру</button>
+      <button onclick="leaveChat()">Завершить разговор</button>
+    </div>
   </section>
 
 </main>
