@@ -30,7 +30,6 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 
-# GigaChat
 GIGACHAT_AUTH_KEY = os.getenv("GIGACHAT_AUTH_KEY", "").strip()
 GIGACHAT_MODEL = os.getenv("GIGACHAT_MODEL", "GigaChat-2-Max")
 
@@ -283,11 +282,13 @@ def init_db():
                 ("Роман", "Любой автомобиль", 700000, "Рассмотрю разные варианты до моего бюджета."),
             ]
 
-            conn.executemany("""
-                INSERT INTO purchase_requests
-                (buyer_name, car_name, budget, description)
-                VALUES (%s, %s, %s, %s)
-            """, requests)
+            # В Psycopg 3 executemany вызывается у курсора.
+            with conn.cursor() as cur:
+                cur.executemany("""
+                    INSERT INTO purchase_requests
+                    (buyer_name, car_name, budget, description)
+                    VALUES (%s, %s, %s, %s)
+                """, requests)
 
 
 # ---------------------------------------------------------
