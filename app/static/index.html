@@ -1,14 +1,151 @@
-<!doctype html><html lang="ru"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>ПЕРЕКУП</title><script src="https://telegram.org/js/telegram-web-app.js"></script><link rel="stylesheet" href="/static/style.css">
-</head><body>
-<header><div class="brand">🚗 ПЕРЕКУП</div><div class="balance" id="balance">Загрузка…</div></header>
+
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#111019">
+  <title>ПЕРЕКУП</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <span class="brand-icon">🚘</span>
+    <div>
+      <strong>ПЕРЕКУП</strong>
+      <small>АВТОМОБИЛЬНАЯ ИМПЕРИЯ</small>
+    </div>
+  </div>
+  <div class="online"><span></span> ONLINE</div>
+</header>
+
 <main>
-<section id="home" class="screen active"><div class="hero"><div class="eyebrow">ТВОЙ АВТОБИЗНЕС</div><h1>Начни с первой сделки</h1><p>Ищи выгодные автомобили, покупай и развивай автопарк.</p></div>
-<div class="stats"><div><span>Уровень</span><b>1</b></div><div><span>Автомобилей</span><b id="garageCount">0</b></div><div><span>Репутация</span><b>Новичок</b></div></div>
-<h2>Быстрый доступ</h2><div class="quick"><button onclick="show('market')">🔎 Найти машину</button><button onclick="show('garage')">🚘 Мой гараж</button></div><p class="note">Демо-версия: тестовый профиль и учебные объявления.</p></section>
-<section id="market" class="screen"><h1>Авторынок</h1><p class="muted">Объявления тестового рынка</p><div id="marketList"></div></section>
-<section id="garage" class="screen"><h1>Мой гараж</h1><p class="muted">Купленные автомобили</p><div id="garageList"></div></section>
+  <section id="home" class="screen active">
+
+    <div class="level-card">
+      <div class="level-top">
+        <div>
+          <span class="eyebrow">ТВОЙ ПРОГРЕСС</span>
+          <h2>Уровень <b id="levelValue">1</b></h2>
+        </div>
+        <div class="level-icon">★</div>
+      </div>
+      <div class="xp-info">
+        <span id="xpValue">Опыт подключается</span>
+        <span id="nextReward">Награды за уровни</span>
+      </div>
+      <div class="progress">
+        <div id="xpBar"></div>
+      </div>
+      <p class="level-note">Развивай свой бизнес и открывай новые возможности</p>
+    </div>
+
+    <div class="balance-card">
+      <div class="balance-icon">₽</div>
+      <div class="balance-info">
+        <span>ТВОЙ БАЛАНС</span>
+        <strong id="balance">Загрузка…</strong>
+      </div>
+    </div>
+
+    <div class="section-heading">
+      <div>
+        <span class="eyebrow">НАЧНИ СВОЙ БИЗНЕС</span>
+        <h1>Главное меню</h1>
+      </div>
+    </div>
+
+    <button class="market-banner" onclick="show('market')">
+      <div>
+        <span class="market-label">ГЛАВНЫЙ РАЗДЕЛ</span>
+        <h2>Авторынок</h2>
+        <p>Ищи выгодные автомобили, общайся с продавцами и торгуйся.</p>
+        <span class="banner-link">Перейти на рынок →</span>
+      </div>
+      <div class="market-art">🚗</div>
+    </button>
+
+    <h2 class="section-title">Твой бизнес</h2>
+
+    <div class="menu-grid">
+      <button class="menu-card" onclick="show('garage')">
+        <span class="menu-icon">🚘</span>
+        <strong>Мой гараж</strong>
+        <small><span id="garageCount">0</span> автомобилей</small>
+      </button>
+
+      <div class="menu-card future-card">
+        <span class="menu-icon">🔧</span>
+        <strong>Мастерская</strong>
+        <small>Ремонт и запчасти</small>
+        <span class="coming">СКОРО</span>
+      </div>
+
+      <div class="menu-card future-card">
+        <span class="menu-icon">🌆</span>
+        <strong>Путешествия</strong>
+        <small>Города и рынки</small>
+        <span class="coming">СКОРО</span>
+      </div>
+
+      <div class="menu-card future-card">
+        <span class="menu-icon">👤</span>
+        <strong>Профиль</strong>
+        <small>Статистика игрока</small>
+        <span class="coming">СКОРО</span>
+      </div>
+
+      <div class="menu-card future-card">
+        <span class="menu-icon">🏆</span>
+        <strong>Достижения</strong>
+        <small>Награды и бонусы</small>
+        <span class="coming">СКОРО</span>
+      </div>
+
+      <div class="menu-card future-card">
+        <span class="menu-icon">⚙️</span>
+        <strong>Настройки</strong>
+        <small>Настрой игру</small>
+        <span class="coming">СКОРО</span>
+      </div>
+    </div>
+
+    <div class="footer-note">ТВОЯ ИСТОРИЯ НАЧИНАЕТСЯ ЗДЕСЬ</div>
+    <p class="note">Демо-версия игры. Функции постепенно добавляются.</p>
+  </section>
+
+  <section id="market" class="screen">
+    <span class="eyebrow">ПОИСК ВЫГОДНЫХ СДЕЛОК</span>
+    <h1>Авторынок</h1>
+    <p class="muted">Выбирай автомобиль и знакомься с объявлением.</p>
+    <div id="marketList"></div>
+  </section>
+
+  <section id="garage" class="screen">
+    <span class="eyebrow">ТВОЙ АВТОПАРК</span>
+    <h1>Мой гараж</h1>
+    <p class="muted">Купленные автомобили.</p>
+    <div id="garageList"></div>
+  </section>
+
 </main>
-<nav><button class="selected" data-screen="home" onclick="show('home')">⌂<small>Главная</small></button><button data-screen="market" onclick="show('market')">⌕<small>Рынок</small></button><button data-screen="garage" onclick="show('garage')">▣<small>Гараж</small></button></nav><div id="toast"></div>
-<script src="/static/app.js"></script></body></html>
+
+<nav>
+  <button class="selected" data-screen="home" onclick="show('home')">
+    <span>⌂</span><small>Главная</small>
+  </button>
+  <button data-screen="market" onclick="show('market')">
+    <span>⌕</span><small>Рынок</small>
+  </button>
+  <button data-screen="garage" onclick="show('garage')">
+    <span>▣</span><small>Гараж</small>
+  </button>
+</nav>
+
+<div id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
