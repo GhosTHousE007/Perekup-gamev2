@@ -158,7 +158,7 @@ def get_groq_reply(messages):
 
     request = urllib.request.Request(
         GROQ_URL,
-        data=payload,
+        data=json.dumps(payload).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {GROQ_API_KEY}",
             "Content-Type": "application/json",
