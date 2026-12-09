@@ -308,12 +308,15 @@ def init_db():
         ]:
             add_column(conn, "cars", name, definition)
 
+        # Независимые таймеры просмотров и покупателей.
         for name, definition in [
             ("views", "INTEGER NOT NULL DEFAULT 0"),
             ("favorites", "INTEGER NOT NULL DEFAULT 0"),
             ("active", "INTEGER NOT NULL DEFAULT 1"),
             ("created_at", "TEXT"),
             ("next_activity_at", "TIMESTAMPTZ"),
+            ("next_views_at", "TIMESTAMPTZ"),
+            ("next_buyer_at", "TIMESTAMPTZ"),
         ]:
             add_column(conn, "sale_listings", name, definition)
 
@@ -499,15 +502,19 @@ def create_live_buyer(conn, listing, profile, event_time):
 
 def process_live_activity(conn, player_id):
     """
-    Обрабатывает объявления только пока игрок онлайн.
+    Независимая активность объявлений.
 
-    При каждом наступившем событии:
-    - добавляет 1–4 просмотра;
-    - с вероятностью 25% добавляет избранное;
-    - постепенно создаёт покупателей;
+    Просмотры:
+    - каждые 15–20 секунд;
+    - за событие добавляется 1–4 просмотра;
+    - вероятность избранного 25%.
+
+    Покупатели:
+    - каждые 30–60 секунд;
     - максимум 5 разных покупателей на объявление.
 
-    Офлайн-события не рассчитываются и не накапливаются.
+    Активность работает только пока игрок онлайн.
+    Офлайн-события не накапливаются.
     """
 
     current_time = datetime.now(timezone.utc)
@@ -525,102 +532,143 @@ def process_live_activity(conn, player_id):
     for listing in listings:
         listing_id = listing["id"]
 
-        next_activity = parse_datetime(
-            listing["next_activity_at"]
+        # =========================================
+        # НЕЗАВИСИМОЕ РАСПИСАНИЕ ПРОСМОТРОВ
+        # =========================================
+
+        next_views = parse_datetime(
+            listing["next_views_at"]
         )
 
-        # Если расписания ещё нет или оно сильно устарело,
-        # начинаем новый отсчёт с текущего момента.
-        # Никаких накопленных офлайн-событий не начисляем.
         if (
-            next_activity is None
-            or next_activity < current_time - timedelta(minutes=5)
+            next_views is None
+            or next_views < current_time - timedelta(minutes=5)
         ):
-            next_activity = current_time + timedelta(
-                seconds=random.randint(60, 300)
+            next_views = current_time + timedelta(
+                seconds=random.randint(15, 20)
             )
 
             conn.execute("""
                 UPDATE sale_listings
-                SET next_activity_at=%s
+                SET next_views_at=%s
                 WHERE id=%s
             """, (
-                next_activity,
+                next_views,
                 listing_id
             ))
 
-            continue
+        elif next_views <= current_time:
+            views_added = random.randint(1, 4)
+            favorite_added = random.random() < 0.25
 
-        # Событие ещё не наступило.
-        if next_activity > current_time:
-            continue
-
-        # Одно событие за один цикл обработки.
-        views_added = random.randint(1, 4)
-        favorite_added = random.random() < 0.25
-
-        conn.execute("""
-            UPDATE sale_listings
-            SET views=views+%s,
-                favorites=favorites+%s
-            WHERE id=%s
-              AND active=1
-        """, (
-            views_added,
-            1 if favorite_added else 0,
-            listing_id
-        ))
-
-        if favorite_added:
-            add_notification(
-                conn,
-                player_id,
-                f"Кому-то понравилось ваше объявление: {listing['name']}"
-            )
-
-        existing_names = {
-            row["buyer_name"]
-            for row in conn.execute("""
-                SELECT buyer_name
-                FROM buyer_chats
-                WHERE listing_id=%s
-                  AND player_id=%s
+            conn.execute("""
+                UPDATE sale_listings
+                SET views=views+%s,
+                    favorites=favorites+%s
+                WHERE id=%s
+                  AND active=1
             """, (
-                listing_id,
-                player_id
-            )).fetchall()
-        }
+                views_added,
+                1 if favorite_added else 0,
+                listing_id
+            ))
 
-        available_profiles = [
-            profile
-            for profile in BUYER_PROFILES
-            if profile["name"] not in existing_names
-        ]
+            if favorite_added:
+                add_notification(
+                    conn,
+                    player_id,
+                    f"Кому-то понравилось ваше объявление: {listing['name']}"
+                )
 
-        if available_profiles:
-            profile = random.choice(available_profiles)
-
-            create_live_buyer(
-                conn,
-                listing,
-                profile,
-                current_time
+            next_views = current_time + timedelta(
+                seconds=random.randint(15, 20)
             )
 
-        # Следующее событие через случайные 1–5 минут.
-        next_activity = current_time + timedelta(
-            seconds=random.randint(60, 300)
+            conn.execute("""
+                UPDATE sale_listings
+                SET next_views_at=%s
+                WHERE id=%s
+                  AND active=1
+            """, (
+                next_views,
+                listing_id
+            ))
+
+        # =========================================
+        # НЕЗАВИСИМОЕ РАСПИСАНИЕ ПОКУПАТЕЛЕЙ
+        # =========================================
+
+        next_buyer = parse_datetime(
+            listing["next_buyer_at"]
         )
 
-        conn.execute("""
-            UPDATE sale_listings
-            SET next_activity_at=%s
-            WHERE id=%s
-              AND active=1
-        """, (
-            next_activity,
-            listing_id
-        ))
+        if (
+            next_buyer is None
+            or next_buyer < current_time - timedelta(minutes=5)
+        ):
+            next_buyer = current_time + timedelta(
+                seconds=random.randint(30, 60)
+            )
+
+            conn.execute("""
+                UPDATE sale_listings
+                SET next_buyer_at=%s
+                WHERE id=%s
+            """, (
+                next_buyer,
+                listing_id
+            ))
+
+        elif next_buyer <= current_time:
+            existing_names = {
+                row["buyer_name"]
+                for row in conn.execute("""
+                    SELECT buyer_name
+                    FROM buyer_chats
+                    WHERE listing_id=%s
+                      AND player_id=%s
+                """, (
+                    listing_id,
+                    player_id
+                )).fetchall()
+            }
+
+            available_profiles = [
+                profile
+                for profile in BUYER_PROFILES
+                if profile["name"] not in existing_names
+            ]
+
+            if available_profiles:
+                profile = random.choice(available_profiles)
+
+                create_live_buyer(
+                    conn,
+                    listing,
+                    profile,
+                    current_time
+                )
+
+                next_buyer = current_time + timedelta(
+                    seconds=random.randint(30, 60)
+                )
+
+                conn.execute("""
+                    UPDATE sale_listings
+                    SET next_buyer_at=%s
+                    WHERE id=%s
+                      AND active=1
+                """, (
+                    next_buyer,
+                    listing_id
+                ))
+
+            else:
+                conn.execute("""
+                    UPDATE sale_listings
+                    SET next_buyer_at=NULL
+                    WHERE id=%s
+                """, (listing_id,))
 
     conn.execute("""
         UPDATE player_activity
