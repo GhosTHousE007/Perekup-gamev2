@@ -63,6 +63,7 @@ button {
 }
 
 .icon-button {
+    position: relative;
     width: 42px;
     height: 42px;
     border: 1px solid var(--border);
@@ -90,6 +91,7 @@ main {
         opacity: 0;
         transform: translateY(5px);
     }
+
     to {
         opacity: 1;
         transform: translateY(0);
@@ -456,6 +458,129 @@ button:active {
     font-size: 18px;
 }
 
+/* ПЕРЕПИСКИ */
+
+.message-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 15px;
+    text-align: left;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 15px;
+    background: var(--panel);
+}
+
+.message-card.unread {
+    border-color: #78552e;
+    background: #242019;
+}
+
+.message-avatar {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 45px;
+    height: 45px;
+    border-radius: 14px;
+    background: var(--panel-light);
+    font-size: 23px;
+}
+
+.message-card-content {
+    flex: 1;
+    min-width: 0;
+}
+
+.message-card-title {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 5px;
+    font-size: 14px;
+    font-weight: 800;
+}
+
+.message-card-preview {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.message-card-car {
+    margin-top: 5px;
+    color: var(--accent);
+    font-size: 11px;
+}
+
+.message-card-time {
+    flex-shrink: 0;
+    color: var(--muted);
+    font-size: 10px;
+}
+
+.unread-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 19px;
+    height: 19px;
+    padding: 0 5px;
+    border-radius: 20px;
+    background: var(--red);
+    color: white;
+    font-size: 10px;
+    font-weight: 850;
+}
+
+.notification-badge {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border: 2px solid #15171d;
+    border-radius: 20px;
+    background: var(--red);
+    color: white;
+    font-size: 10px;
+    font-weight: 850;
+}
+
+.nav-item {
+    position: relative;
+}
+
+.nav-badge {
+    position: absolute;
+    top: 0;
+    left: calc(50% + 9px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border: 2px solid #15171d;
+    border-radius: 20px;
+    background: var(--red);
+    color: white;
+    font-size: 9px;
+    font-weight: 850;
+}
+
+/* ПУСТЫЕ СОСТОЯНИЯ */
+
 .empty-state {
     padding: 28px 18px;
     text-align: center;
@@ -473,6 +598,8 @@ button:active {
     margin-bottom: 12px;
     font-size: 38px;
 }
+
+/* ПАНЕЛИ И ФОРМЫ */
 
 .panel {
     margin: 12px 0;
@@ -513,6 +640,8 @@ input:focus {
     width: 100%;
     margin-top: 15px;
 }
+
+/* ЦЕНА И ПЕРЕГОВОРЫ */
 
 .price-panel {
     display: flex;
@@ -609,6 +738,75 @@ input:focus {
     width: 100%;
 }
 
+/* ВСПЛЫВАЮЩИЕ УВЕДОМЛЕНИЯ */
+
+.toast-container {
+    position: fixed;
+    z-index: 1000;
+    top: calc(12px + env(safe-area-inset-top));
+    left: 50%;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    width: calc(100% - 28px);
+    max-width: 440px;
+    transform: translateX(-50%);
+    pointer-events: none;
+}
+
+.toast {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: #222630;
+    color: var(--text);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+    font-size: 13px;
+    line-height: 1.4;
+    animation: toastIn 0.25s ease;
+    pointer-events: auto;
+}
+
+.toast.success {
+    border-color: #286d50;
+}
+
+.toast.error {
+    border-color: #874343;
+}
+
+.toast.warning {
+    border-color: #78552e;
+}
+
+.toast.removing {
+    animation: toastOut 0.2s ease forwards;
+}
+
+@keyframes toastIn {
+    from {
+        opacity: 0;
+        transform: translateY(-12px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes toastOut {
+    to {
+        opacity: 0;
+        transform: translateY(-10px);
+    }
+}
+
+/* НИЖНЯЯ НАВИГАЦИЯ */
+
 .bottom-nav {
     position: fixed;
     z-index: 20;
@@ -652,6 +850,8 @@ input:focus {
     display: none !important;
 }
 
+/* МОБИЛЬНЫЕ ЭКРАНЫ */
+
 @media (max-width: 380px) {
     main {
         padding: 14px;
@@ -679,5 +879,19 @@ input:focus {
 
     .listing-stat strong {
         font-size: 16px;
+    }
+
+    .nav-item small {
+        font-size: 9px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        scroll-behavior: auto !important;
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
     }
 }
