@@ -19,7 +19,8 @@ let currentBuyerInspected = false;
 let gameUnlocked = false;
 let subscriptionChecking = false;
 let listingCarId = null;
-let toastTimer = null;
+let unreadMessagesCount = 0;
+let unreadNotificationsCount = 0;
 
 // --------------------------------------------------
 // API И ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
@@ -89,6 +90,71 @@ function dateText(value) {
         hour: "2-digit",
         minute: "2-digit"
     });
+}
+
+function shortDateText(value) {
+    if (!value) return "";
+
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) {
+        return "";
+    }
+
+    return date.toLocaleString("ru-RU", {
+        day: "2-digit",
+        month: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit"
+    });
+}
+
+// --------------------------------------------------
+// СЧЁТЧИКИ НЕПРОЧИТАННОГО
+// --------------------------------------------------
+
+function updateBadge(elementId, count) {
+    const element = document.getElementById(elementId);
+
+    if (!element) return;
+
+    const value = Number(count || 0);
+
+    element.textContent = value > 99 ? "99+" : String(value);
+    element.style.display = value > 0 ? "flex" : "none";
+}
+
+function updateUnreadBadges() {
+    updateBadge("game-notification-badge", unreadNotificationsCount);
+    updateBadge("game-messages-badge", unreadMessagesCount);
+}
+
+async function refreshUnreadCounts() {
+    try {
+        const [messagesResult, notificationsResult] = await Promise.all([
+            api("/api/messages"),
+            api("/api/notifications/unread-count")
+        ]);
+
+        const chats = Array.isArray(messagesResult)
+            ? messagesResult
+            : (messagesResult.chats || messagesResult.messages || []);
+
+        unreadMessagesCount = chats.reduce((total, chat) => {
+            return total + Number(chat.unread_count || 0);
+        }, 0);
+
+        unreadNotificationsCount = Number(
+            notificationsResult.count ??
+            notificationsResult.unread_count ??
+            notificationsResult.total ??
+            0
+        );
+
+        updateUnreadBadges();
+    } catch (error) {
+        console.warn("Не удалось обновить счётчики:", error);
+    }
 }
 
 // --------------------------------------------------
@@ -247,18 +313,6 @@ function createNotificationButton() {
 
     if (!topbar) return;
 
-    const button = document.createElement("button");
-
-    button.id = "game-notification-button";
-    button.type = "button";
-    button.className = "game-notification-button";
-    button.title = "Уведомления";
-    button.setAttribute("aria-label", "Открыть уведомления");
-
-    button.innerHTML = `
-        <span class="game-notification-icon">🔔</span>
-    `;
-
     const style = document.createElement("style");
 
     style.textContent = `
@@ -283,9 +337,147 @@ function createNotificationButton() {
         .game-notification-button:active {
             transform: scale(.95);
         }
+
+        .game-unread-badge {
+            position: absolute;
+            top: -5px;
+            right: -5px;
+            min-width: 19px;
+            height: 19px;
+            padding: 0 5px;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            border-radius: 20px;
+            background: #e34d4d;
+            color: #fff;
+            border: 2px solid #17191e;
+            font-size: 10px;
+            line-height: 1;
+            font-weight: 900;
+        }
+
+        .message-card {
+            position: relative;
+            display: flex;
+            align-items: center;
+            gap: 13px;
+            padding: 15px;
+            margin-bottom: 11px;
+            border-radius: 15px;
+            background: #24262d;
+            border: 1px solid #393c45;
+            cursor: pointer;
+            transition: border-color .2s, transform .15s;
+        }
+
+        .message-card:active {
+            transform: scale(.99);
+        }
+
+        .message-card.unread {
+            border-color: #9b762d;
+            background: #292820;
+        }
+
+        .message-avatar {
+            width: 45px;
+            height: 45px;
+            flex: 0 0 45px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 14px;
+            background: #353842;
+            font-size: 22px;
+        }
+
+        .message-card-content {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .message-card-title {
+            color: #fff;
+            font-weight: 800;
+            font-size: 15px;
+            margin-bottom: 4px;
+        }
+
+        .message-card-preview {
+            color: #aeb1ba;
+            font-size: 13px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .message-card-car {
+            color: #d7a744;
+            font-size: 11px;
+            margin-top: 5px;
+        }
+
+        .message-card-time {
+            color: #858994;
+            font-size: 10px;
+            white-space: nowrap;
+            align-self: flex-start;
+        }
+
+        .message-card-badge {
+            min-width: 19px;
+            height: 19px;
+            padding: 0 5px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 20px;
+            background: #e34d4d;
+            color: #fff;
+            font-size: 10px;
+            font-weight: 900;
+        }
+
+        .message-card-side {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 8px;
+        }
+
+        .game-messages-nav-badge {
+            position: absolute;
+            top: -5px;
+            right: -5px;
+            min-width: 18px;
+            height: 18px;
+            padding: 0 4px;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            border-radius: 20px;
+            background: #e34d4d;
+            color: #fff;
+            font-size: 10px;
+            font-weight: 900;
+        }
     `;
 
     document.head.appendChild(style);
+
+    const button = document.createElement("button");
+
+    button.id = "game-notification-button";
+    button.type = "button";
+    button.className = "game-notification-button";
+    button.title = "Уведомления";
+    button.setAttribute("aria-label", "Открыть уведомления");
+
+    button.innerHTML = `
+        <span class="game-notification-icon">🔔</span>
+        <span id="game-notification-badge" class="game-unread-badge"></span>
+    `;
 
     button.addEventListener("click", () => {
         showScreen("notifications");
@@ -298,6 +490,31 @@ function createNotificationButton() {
     } else {
         topbar.appendChild(button);
     }
+
+    createMessagesNavBadge();
+    updateUnreadBadges();
+}
+
+function createMessagesNavBadge() {
+    const navItems = document.querySelectorAll(".nav-item");
+
+    // Четвёртая вкладка нижней навигации — сообщения.
+    const messagesNav = navItems[3];
+
+    if (!messagesNav || document.getElementById("game-messages-badge")) {
+        return;
+    }
+
+    if (getComputedStyle(messagesNav).position === "static") {
+        messagesNav.style.position = "relative";
+    }
+
+    const badge = document.createElement("span");
+
+    badge.id = "game-messages-badge";
+    badge.className = "game-messages-nav-badge";
+
+    messagesNav.appendChild(badge);
 }
 
 // --------------------------------------------------
@@ -625,19 +842,21 @@ async function startGameLoading() {
             progress += Math.random() * 5 + 1;
             progress = Math.min(progress, 90);
 
-            progressFill.style.width = `${progress}%`;
-            progressPercent.textContent = `${Math.floor(progress)}%`;
+            if (progressFill) progressFill.style.width = `${progress}%`;
+            if (progressPercent) progressPercent.textContent = `${Math.floor(progress)}%`;
         }
     }, 100);
 
     try {
-        // Сервер обрабатывает накопившуюся активность игрока
-        // при загрузке профиля. Здесь не запускается фоновый расчёт.
+        // Сервер обрабатывает накопившуюся активность
+        // при загрузке профиля. Фоновый расчёт не запускается.
         await loadState();
+        await refreshUnreadCounts();
 
         progress = 100;
-        progressFill.style.width = "100%";
-        progressPercent.textContent = "100%";
+
+        if (progressFill) progressFill.style.width = "100%";
+        if (progressPercent) progressPercent.textContent = "100%";
 
         await new Promise(resolve => setTimeout(resolve, 450));
 
@@ -693,11 +912,12 @@ function showScreen(name) {
         item.classList.remove("active");
     });
 
+    // Порядок вкладок в установленном Index.html:
+    // 0 — главная, 1 — мои объявления, 2 — авторынок, 3 — сообщения.
     const nav = {
         home: 0,
-        market: 1,
-        garage: 2,
-        notifications: 3
+        market: 2,
+        messages: 3
     };
 
     if (nav[name] !== undefined) {
@@ -709,6 +929,7 @@ function showScreen(name) {
     if (name === "garage") loadGarage();
     if (name === "favorites") loadFavorites();
     if (name === "notifications") loadNotifications();
+    if (name === "messages") loadMessages();
 }
 
 function showScreenWithoutReload(name) {
@@ -1090,13 +1311,18 @@ async function prepareListing(carId) {
 
         listingCarId = carId;
 
-        document.getElementById("listing-car-info").innerHTML = `
-            <h3>${safe(car.name)}</h3>
-            <p>${safe(car.year)} год · ${Number(car.mileage || 0).toLocaleString("ru-RU")} км</p>
-            <p>${safe(car.condition || "")}</p>
-        `;
+        const info = document.getElementById("listing-car-info");
+        const priceInput = document.getElementById("listing-price");
 
-        document.getElementById("listing-price").value = "";
+        if (info) {
+            info.innerHTML = `
+                <h3>${safe(car.name)}</h3>
+                <p>${safe(car.year)} год · ${Number(car.mileage || 0).toLocaleString("ru-RU")} км</p>
+                <p>${safe(car.condition || "")}</p>
+            `;
+        }
+
+        if (priceInput) priceInput.value = "";
 
         showScreen("createListing");
     } catch (error) {
@@ -1105,7 +1331,8 @@ async function prepareListing(carId) {
 }
 
 async function createListing() {
-    const price = Number(document.getElementById("listing-price").value);
+    const priceInput = document.getElementById("listing-price");
+    const price = Number(priceInput?.value);
 
     if (!listingCarId) {
         notify("Сначала выбери автомобиль");
@@ -1170,21 +1397,29 @@ async function openSellerChat(carId) {
             body: JSON.stringify({ car_id: carId })
         });
 
-        document.getElementById("chat-title").textContent =
-            result.car.seller_name || "ИИ-продавец";
+        const title = document.getElementById("chat-title");
+        if (title) {
+            title.textContent = result.car.seller_name || "ИИ-продавец";
+        }
 
-        document.getElementById("chat-car-info").innerHTML = `
-            <h3>${safe(result.car.name)}</h3>
-            <p>${safe(result.car.year)} год · ${Number(result.car.mileage || 0).toLocaleString("ru-RU")} км</p>
-            <p>${safe(result.car.description || "")}</p>
-        `;
+        const info = document.getElementById("chat-car-info");
+
+        if (info) {
+            info.innerHTML = `
+                <h3>${safe(result.car.name)}</h3>
+                <p>${safe(result.car.year)} год · ${Number(result.car.mileage || 0).toLocaleString("ru-RU")} км</p>
+                <p>${safe(result.car.description || "")}</p>
+            `;
+        }
 
         updateSellerPrice(result.current_price ?? result.price);
 
         const messages = result.messages || [];
+        const container = document.getElementById("chat-messages");
 
-        document.getElementById("chat-messages").innerHTML =
-            messages.map(renderMessage).join("");
+        if (container) {
+            container.innerHTML = messages.map(renderMessage).join("");
+        }
 
         showScreen("chat");
         scrollChat("chat-messages");
@@ -1222,7 +1457,7 @@ function scrollChat(id) {
 
 async function sendChatMessage() {
     const input = document.getElementById("chat-input");
-    const message = input.value.trim();
+    const message = input?.value.trim();
 
     if (!message || !currentCarId) return;
 
@@ -1230,12 +1465,14 @@ async function sendChatMessage() {
 
     const container = document.getElementById("chat-messages");
 
-    container.insertAdjacentHTML("beforeend", renderMessage({
-        sender: "player",
-        message
-    }));
+    if (container) {
+        container.insertAdjacentHTML("beforeend", renderMessage({
+            sender: "player",
+            message
+        }));
 
-    scrollChat("chat-messages");
+        scrollChat("chat-messages");
+    }
 
     try {
         const result = await api(`/api/chat/${currentCarId}`, {
@@ -1243,10 +1480,12 @@ async function sendChatMessage() {
             body: JSON.stringify({ message })
         });
 
-        container.insertAdjacentHTML("beforeend", renderMessage({
-            sender: "seller",
-            message: result.reply
-        }));
+        if (container) {
+            container.insertAdjacentHTML("beforeend", renderMessage({
+                sender: "seller",
+                message: result.reply
+            }));
+        }
 
         updateSellerPrice(result.current_price ?? result.price);
 
@@ -1278,7 +1517,8 @@ async function inspectCar() {
 async function buyCar() {
     if (!currentCarId) return;
 
-    const price = document.getElementById("chat-price").textContent;
+    const priceElement = document.getElementById("chat-price");
+    const price = priceElement?.textContent || "указанную цену";
 
     if (!confirm(`Купить автомобиль за ${price}?`)) return;
 
@@ -1300,7 +1540,7 @@ async function buyCar() {
 }
 
 // --------------------------------------------------
-// ИИ-ПОКУПАТЕЛИ И ПРОДАЖА СВОЕЙ МАШИНЫ
+// СПИСОК ПОКУПАТЕЛЕЙ ПО ОБЪЯВЛЕНИЮ
 // --------------------------------------------------
 
 async function openBuyerChats(listingId) {
@@ -1349,6 +1589,107 @@ async function openBuyerChats(listingId) {
     }
 }
 
+// --------------------------------------------------
+// ОБЩИЙ СПИСОК СООБЩЕНИЙ
+// --------------------------------------------------
+
+async function loadMessages() {
+    const container = document.getElementById("messages-list");
+
+    if (!container) return;
+
+    container.innerHTML = "<p class='muted'>Загружаем диалоги...</p>";
+
+    try {
+        const result = await api("/api/messages");
+
+        const chats = Array.isArray(result)
+            ? result
+            : (result.chats || result.messages || []);
+
+        if (!chats.length) {
+            container.innerHTML = `
+                <div class="empty-state">
+                    <div class="empty-icon">💬</div>
+                    <h3>Пока нет сообщений</h3>
+                    <p>
+                        Когда ИИ-покупатели заинтересуются твоими автомобилями,
+                        здесь появятся отдельные диалоги с ними.
+                    </p>
+                </div>
+            `;
+
+            unreadMessagesCount = 0;
+            updateUnreadBadges();
+            return;
+        }
+
+        unreadMessagesCount = chats.reduce((total, chat) => {
+            return total + Number(chat.unread_count || 0);
+        }, 0);
+
+        updateUnreadBadges();
+
+        container.innerHTML = chats.map(chat => {
+            const unread = Number(chat.unread_count || 0);
+            const buyerName = chat.buyer_name || "ИИ-покупатель";
+            const preview =
+                chat.last_message ||
+                chat.last_message_text ||
+                "Начните общение";
+
+            const carName =
+                chat.car_name ||
+                chat.listing_name ||
+                chat.vehicle_name ||
+                "Автомобиль";
+
+            return `
+                <article
+                    class="message-card ${unread > 0 ? "unread" : ""}"
+                    onclick="openBuyerChat(${Number(chat.id)})"
+                >
+                    <div class="message-avatar">👤</div>
+
+                    <div class="message-card-content">
+                        <div class="message-card-title">${safe(buyerName)}</div>
+                        <div class="message-card-preview">${safe(preview)}</div>
+                        <div class="message-card-car">🚗 ${safe(carName)}</div>
+                    </div>
+
+                    <div class="message-card-side">
+                        <div class="message-card-time">
+                            ${shortDateText(chat.updated_at || chat.last_message_at || chat.created_at)}
+                        </div>
+
+                        ${unread > 0
+                            ? `<span class="message-card-badge">${unread > 99 ? "99+" : unread}</span>`
+                            : ""
+                        }
+                    </div>
+                </article>
+            `;
+        }).join("");
+
+    } catch (error) {
+        console.error("Ошибка загрузки сообщений:", error);
+
+        container.innerHTML = `
+            <div class="empty-state">
+                <h3>Не удалось загрузить сообщения</h3>
+                <p>${safe(error.message)}</p>
+                <button class="primary-button" onclick="loadMessages()">
+                    Повторить
+                </button>
+            </div>
+        `;
+    }
+}
+
+// --------------------------------------------------
+// ЧАТ С ИИ-ПОКУПАТЕЛЕМ
+// --------------------------------------------------
+
 async function openBuyerChat(chatId) {
     try {
         currentBuyerChatId = chatId;
@@ -1360,28 +1701,45 @@ async function openBuyerChat(chatId) {
             result.chat.is_inspected
         );
 
-        document.getElementById("buyer-chat-title").textContent =
-            result.chat.buyer_name;
+        const title = document.getElementById("buyer-chat-title");
 
-        document.getElementById("buyer-chat-info").innerHTML = `
-            <p>Бюджет покупателя: <strong>${money(result.chat.budget)}</strong></p>
-        `;
+        if (title) {
+            title.textContent = result.chat.buyer_name || "ИИ-покупатель";
+        }
 
-        document.getElementById("buyer-offer").textContent =
-            money(result.chat.offer);
+        const info = document.getElementById("buyer-chat-info");
 
-        document.getElementById("buyer-chat-messages").innerHTML =
-            (result.messages || []).map(message => `
+        if (info) {
+            info.innerHTML = `
+                <p>Бюджет покупателя: <strong>${money(result.chat.budget)}</strong></p>
+            `;
+        }
+
+        const offer = document.getElementById("buyer-offer");
+
+        if (offer) {
+            offer.textContent = money(result.chat.offer);
+        }
+
+        const messages = document.getElementById("buyer-chat-messages");
+
+        if (messages) {
+            messages.innerHTML = (result.messages || []).map(message => `
                 <div class="message ${message.sender === "player" ? "message-player" : "message-ai"}">
                     <div class="message-author">
-                        ${message.sender === "player" ? "Ты" : safe(result.chat.buyer_name)}
+                        ${message.sender === "player" ? "Ты" : safe(result.chat.buyer_name || "ИИ-покупатель")}
                     </div>
                     <div>${safe(message.message)}</div>
                 </div>
             `).join("");
+        }
+
+        // Сервер отмечает сообщения прочитанными при открытии диалога.
+        await refreshUnreadCounts();
 
         showScreen("buyerChat");
         scrollChat("buyer-chat-messages");
+
     } catch (error) {
         toast(error.message, "error");
     }
@@ -1389,7 +1747,7 @@ async function openBuyerChat(chatId) {
 
 async function sendBuyerMessage() {
     const input = document.getElementById("buyer-chat-input");
-    const message = input.value.trim();
+    const message = input?.value.trim();
 
     if (!message || !currentBuyerChatId) return;
 
@@ -1397,14 +1755,16 @@ async function sendBuyerMessage() {
 
     const container = document.getElementById("buyer-chat-messages");
 
-    container.insertAdjacentHTML("beforeend", `
-        <div class="message message-player">
-            <div class="message-author">Ты</div>
-            <div>${safe(message)}</div>
-        </div>
-    `);
+    if (container) {
+        container.insertAdjacentHTML("beforeend", `
+            <div class="message message-player">
+                <div class="message-author">Ты</div>
+                <div>${safe(message)}</div>
+            </div>
+        `);
 
-    scrollChat("buyer-chat-messages");
+        scrollChat("buyer-chat-messages");
+    }
 
     try {
         const result = await api(`/api/buyer-chat/${currentBuyerChatId}`, {
@@ -1412,17 +1772,24 @@ async function sendBuyerMessage() {
             body: JSON.stringify({ message })
         });
 
-        container.insertAdjacentHTML("beforeend", `
-            <div class="message message-ai">
-                <div class="message-author">ИИ-покупатель</div>
-                <div>${safe(result.reply)}</div>
-            </div>
-        `);
+        if (container) {
+            container.insertAdjacentHTML("beforeend", `
+                <div class="message message-ai">
+                    <div class="message-author">ИИ-покупатель</div>
+                    <div>${safe(result.reply)}</div>
+                </div>
+            `);
+        }
 
-        document.getElementById("buyer-offer").textContent =
-            money(result.offer);
+        const offer = document.getElementById("buyer-offer");
+
+        if (offer) {
+            offer.textContent = money(result.offer);
+        }
 
         scrollChat("buyer-chat-messages");
+        await refreshUnreadCounts();
+
     } catch (error) {
         toast(error.message, "error");
     }
@@ -1444,6 +1811,7 @@ async function inspectBuyerCar() {
             "success",
             5000
         );
+
     } catch (error) {
         toast(error.message, "error");
     }
@@ -1457,7 +1825,8 @@ async function completeBuyerDeal() {
         return;
     }
 
-    const price = document.getElementById("buyer-offer").textContent;
+    const priceElement = document.getElementById("buyer-offer");
+    const price = priceElement?.textContent || "предложенную цену";
 
     if (!confirm(`Подтвердить продажу автомобиля за ${price}?`)) return;
 
@@ -1473,7 +1842,10 @@ async function completeBuyerDeal() {
         currentBuyerInspected = false;
 
         await loadState();
+        await refreshUnreadCounts();
+
         showScreen("garage");
+
     } catch (error) {
         toast(error.message, "error");
     }
@@ -1493,6 +1865,9 @@ async function loadNotifications() {
     try {
         const items = await api("/api/notifications");
 
+        unreadNotificationsCount = 0;
+        updateUnreadBadges();
+
         if (!items.length) {
             container.innerHTML = `
                 <div class="empty-state">
@@ -1504,12 +1879,24 @@ async function loadNotifications() {
             return;
         }
 
-        container.innerHTML = items.map(item => `
-            <article class="car-card">
-                <p>${safe(item.message)}</p>
-                <small class="muted">${dateText(item.created_at)}</small>
-            </article>
-        `).join("");
+        container.innerHTML = items.map(item => {
+            const chatId = Number(item.chat_id || item.buyer_chat_id || 0);
+
+            return `
+                <article
+                    class="car-card"
+                    ${chatId > 0 ? `style="cursor:pointer" onclick="openBuyerChat(${chatId})"` : ""}
+                >
+                    <p>${safe(item.message)}</p>
+                    <small class="muted">${dateText(item.created_at)}</small>
+                    ${chatId > 0 ? `<p class="muted">Нажми, чтобы открыть диалог →</p>` : ""}
+                </article>
+            `;
+        }).join("");
+
+        // Сервер помечает уведомления прочитанными при загрузке.
+        await refreshUnreadCounts();
+
     } catch (error) {
         container.innerHTML = `<p class='muted'>${safe(error.message)}</p>`;
     }
