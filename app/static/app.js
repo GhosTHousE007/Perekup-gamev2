@@ -1,4 +1,4 @@
- 
+
 const tg = window.Telegram?.WebApp;
 
 if (tg) {
@@ -18,6 +18,12 @@ let currentBuyerChats = [];
 let currentBuyerInspected = false;
 let gameUnlocked = false;
 let subscriptionChecking = false;
+let listingCarId = null;
+let toastTimer = null;
+
+// --------------------------------------------------
+// API И ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+// --------------------------------------------------
 
 function headers() {
     const result = { "Content-Type": "application/json" };
@@ -85,11 +91,212 @@ function dateText(value) {
     });
 }
 
+// --------------------------------------------------
+// ВСПЛЫВАЮЩИЕ УВЕДОМЛЕНИЯ
+// --------------------------------------------------
+
+function createToastContainer() {
+    if (document.getElementById("game-toast-container")) return;
+
+    const style = document.createElement("style");
+
+    style.textContent = `
+        #game-toast-container {
+            position: fixed;
+            top: max(14px, env(safe-area-inset-top));
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 999998;
+            width: calc(100% - 28px);
+            max-width: 430px;
+            display: flex;
+            flex-direction: column;
+            gap: 9px;
+            pointer-events: none;
+        }
+
+        .game-toast {
+            display: flex;
+            align-items: center;
+            gap: 11px;
+            padding: 14px 16px;
+            border-radius: 15px;
+            background: #252830;
+            border: 1px solid #41444e;
+            color: #fff;
+            box-shadow: 0 8px 28px rgba(0,0,0,.35);
+            font-size: 14px;
+            line-height: 1.4;
+            animation: toast-in .25s ease-out;
+            pointer-events: auto;
+        }
+
+        .game-toast-icon {
+            flex: 0 0 27px;
+            width: 27px;
+            height: 27px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 9px;
+            background: rgba(231,167,43,.16);
+            font-size: 16px;
+        }
+
+        .game-toast-message {
+            flex: 1;
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+
+        .game-toast-close {
+            border: 0;
+            background: transparent;
+            color: #aeb1ba;
+            font-size: 20px;
+            padding: 0 2px;
+            cursor: pointer;
+        }
+
+        .game-toast.toast-error {
+            border-color: #8d4141;
+        }
+
+        .game-toast.toast-success {
+            border-color: #527d56;
+        }
+
+        @keyframes toast-in {
+            from {
+                opacity: 0;
+                transform: translateY(-12px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        @keyframes toast-out {
+            to {
+                opacity: 0;
+                transform: translateY(-10px);
+            }
+        }
+    `;
+
+    document.head.appendChild(style);
+
+    const container = document.createElement("div");
+    container.id = "game-toast-container";
+
+    document.body.appendChild(container);
+}
+
+function toast(message, type = "info", duration = 3500) {
+    createToastContainer();
+
+    const container = document.getElementById("game-toast-container");
+    const element = document.createElement("div");
+
+    const icons = {
+        info: "🔔",
+        success: "✅",
+        error: "⚠️"
+    };
+
+    element.className = `game-toast toast-${type}`;
+
+    element.innerHTML = `
+        <div class="game-toast-icon">${icons[type] || icons.info}</div>
+        <div class="game-toast-message">${safe(message)}</div>
+        <button class="game-toast-close" type="button" aria-label="Закрыть">×</button>
+    `;
+
+    element.querySelector(".game-toast-close").addEventListener("click", () => {
+        element.remove();
+    });
+
+    container.appendChild(element);
+
+    while (container.children.length > 4) {
+        container.firstElementChild.remove();
+    }
+
+    setTimeout(() => {
+        if (!element.isConnected) return;
+
+        element.style.animation = "toast-out .2s ease forwards";
+
+        setTimeout(() => element.remove(), 220);
+    }, duration);
+}
+
 function notify(message) {
-    if (tg?.showAlert) {
-        tg.showAlert(message);
+    toast(message, "info");
+}
+
+// --------------------------------------------------
+// КНОПКА УВЕДОМЛЕНИЙ В ШАПКЕ
+// --------------------------------------------------
+
+function createNotificationButton() {
+    if (document.getElementById("game-notification-button")) return;
+
+    const topbar = document.querySelector(".topbar");
+
+    if (!topbar) return;
+
+    const button = document.createElement("button");
+
+    button.id = "game-notification-button";
+    button.type = "button";
+    button.className = "game-notification-button";
+    button.title = "Уведомления";
+    button.setAttribute("aria-label", "Открыть уведомления");
+
+    button.innerHTML = `
+        <span class="game-notification-icon">🔔</span>
+    `;
+
+    const style = document.createElement("style");
+
+    style.textContent = `
+        .game-notification-button {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 42px;
+            height: 42px;
+            margin-left: auto;
+            margin-right: 8px;
+            border: 1px solid #3b3e47;
+            border-radius: 12px;
+            background: #24262d;
+            color: #fff;
+            font-size: 19px;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .game-notification-button:active {
+            transform: scale(.95);
+        }
+    `;
+
+    document.head.appendChild(style);
+
+    button.addEventListener("click", () => {
+        showScreen("notifications");
+    });
+
+    const settingsButton = topbar.querySelector("button");
+
+    if (settingsButton) {
+        topbar.insertBefore(button, settingsButton);
     } else {
-        alert(message);
+        topbar.appendChild(button);
     }
 }
 
@@ -424,6 +631,8 @@ async function startGameLoading() {
     }, 100);
 
     try {
+        // Сервер обрабатывает накопившуюся активность игрока
+        // при загрузке профиля. Здесь не запускается фоновый расчёт.
         await loadState();
 
         progress = 100;
@@ -442,11 +651,22 @@ async function startGameLoading() {
 
         document.body.style.overflow = "";
 
+        createNotificationButton();
         showScreen("home");
 
     } catch (error) {
         console.error("Ошибка загрузки игры:", error);
         setSubscriptionStatus("Не удалось загрузить игру. Попробуй ещё раз.");
+
+        if (channelButton) channelButton.style.display = "";
+        if (checkButton) {
+            checkButton.style.display = "";
+            checkButton.disabled = false;
+            checkButton.textContent = "Проверить подписку";
+        }
+
+        if (status) status.style.display = "";
+        if (progressWrap) progressWrap.style.display = "none";
     } finally {
         clearInterval(progressTimer);
     }
@@ -491,6 +711,14 @@ function showScreen(name) {
     if (name === "notifications") loadNotifications();
 }
 
+function showScreenWithoutReload(name) {
+    document.querySelectorAll(".screen").forEach(screen => {
+        screen.classList.remove("active");
+    });
+
+    document.getElementById(`screen-${name}`)?.classList.add("active");
+}
+
 // --------------------------------------------------
 // ГЛАВНЫЙ ЭКРАН
 // --------------------------------------------------
@@ -499,15 +727,20 @@ async function loadState() {
     try {
         gameState = await api("/api/state");
 
-        document.getElementById("balance").textContent = money(gameState.balance);
-        document.getElementById("level").textContent = gameState.level;
+        const balance = document.getElementById("balance");
+        const level = document.getElementById("level");
+        const xpText = document.getElementById("xp-text");
+        const xpBar = document.getElementById("xp-bar");
+
+        if (balance) balance.textContent = money(gameState.balance);
+        if (level) level.textContent = gameState.level;
 
         const xp = Number(gameState.xp || 0);
         const next = Number(gameState.next_level_xp || 500);
         const percent = Math.min(100, next ? xp / next * 100 : 0);
 
-        document.getElementById("xp-text").textContent = `${xp} / ${next} XP`;
-        document.getElementById("xp-bar").style.width = `${percent}%`;
+        if (xpText) xpText.textContent = `${xp} / ${next} XP`;
+        if (xpBar) xpBar.style.width = `${percent}%`;
 
         return true;
     } catch (error) {
@@ -528,33 +761,30 @@ async function loadState() {
 function switchMarketTab(tab) {
     currentMarketTab = tab;
 
-    document.getElementById("market-tab-selling").classList.toggle(
-        "active",
-        tab === "selling"
-    );
+    const sellingTab = document.getElementById("market-tab-selling");
+    const mineTab = document.getElementById("market-tab-mine");
+    const marketList = document.getElementById("market-list");
+    const myListings = document.getElementById("my-listings");
+    const title = document.getElementById("market-section-title");
+    const description = document.getElementById("market-section-description");
 
-    document.getElementById("market-tab-mine").classList.toggle(
-        "active",
-        tab === "mine"
-    );
+    sellingTab?.classList.toggle("active", tab === "selling");
+    mineTab?.classList.toggle("active", tab === "mine");
 
-    document.getElementById("market-list").classList.toggle(
-        "hidden",
-        tab !== "selling"
-    );
+    marketList?.classList.toggle("hidden", tab !== "selling");
+    myListings?.classList.toggle("hidden", tab !== "mine");
 
-    document.getElementById("my-listings").classList.toggle(
-        "hidden",
-        tab !== "mine"
-    );
+    if (title) {
+        title.textContent =
+            tab === "selling" ? "Машины ИИ-продавцов" : "Твои объявления";
+    }
 
-    document.getElementById("market-section-title").textContent =
-        tab === "selling" ? "Машины ИИ-продавцов" : "Твои объявления";
-
-    document.getElementById("market-section-description").textContent =
-        tab === "selling"
-            ? "Выбирай автомобиль и торгуйся с продавцом"
-            : "Просмотры, избранное и обращения ИИ-покупателей";
+    if (description) {
+        description.textContent =
+            tab === "selling"
+                ? "Выбирай автомобиль и торгуйся с продавцом"
+                : "Просмотры, избранное и обращения ИИ-покупателей";
+    }
 
     if (tab === "selling") {
         loadMarketCars();
@@ -568,16 +798,10 @@ async function loadMarket() {
     switchMarketTab(currentMarketTab);
 }
 
-function showScreenWithoutReload(name) {
-    document.querySelectorAll(".screen").forEach(screen => {
-        screen.classList.remove("active");
-    });
-
-    document.getElementById(`screen-${name}`)?.classList.add("active");
-}
-
 async function loadMarketCars() {
     const container = document.getElementById("market-list");
+
+    if (!container) return;
 
     container.innerHTML = "<p class='muted'>Загружаем автомобили...</p>";
 
@@ -629,11 +853,13 @@ async function loadMarketCars() {
 }
 
 // --------------------------------------------------
-// МОИ ПРЕДЛОЖЕНИЯ И СТАТИСТИКА
+// МОИ ОБЪЯВЛЕНИЯ И СТАТИСТИКА
 // --------------------------------------------------
 
 async function loadMyListings() {
     const container = document.getElementById("my-listings");
+
+    if (!container) return;
 
     container.innerHTML = "<p class='muted'>Загружаем твои объявления...</p>";
 
@@ -720,13 +946,16 @@ async function toggleFavorite(carId) {
             body: JSON.stringify({ car_id: carId })
         });
 
-        notify(result.added ? "Добавлено в избранное" : "Удалено из избранного");
+        toast(
+            result.added ? "Добавлено в избранное" : "Удалено из избранного",
+            "success"
+        );
 
         if (currentMarketTab === "selling") {
             loadMarketCars();
         }
     } catch (error) {
-        notify(error.message);
+        toast(error.message, "error");
     }
 }
 
@@ -736,6 +965,8 @@ function showFavorites() {
 
 async function loadFavorites() {
     const container = document.getElementById("favorites-list");
+
+    if (!container) return;
 
     container.innerHTML = "<p class='muted'>Загружаем избранное...</p>";
 
@@ -757,7 +988,7 @@ async function loadFavorites() {
 
                     <button
                         class="favorite-toggle selected"
-                        onclick="toggleFavorite(${Number(car.id)}); loadFavorites();"
+                        onclick="toggleFavorite(${Number(car.id)}); setTimeout(loadFavorites, 250);"
                     >
                         ♥
                     </button>
@@ -784,6 +1015,8 @@ async function loadFavorites() {
 
 async function loadGarage() {
     const container = document.getElementById("garage-list");
+
+    if (!container) return;
 
     container.innerHTML = "<p class='muted'>Загружаем гараж...</p>";
 
@@ -843,8 +1076,6 @@ function openMyOffers() {
 // СОЗДАНИЕ ОБЪЯВЛЕНИЯ
 // --------------------------------------------------
 
-let listingCarId = null;
-
 async function prepareListing(carId) {
     try {
         const state = await api("/api/state");
@@ -897,12 +1128,12 @@ async function createListing() {
 
         listingCarId = null;
 
-        notify("Объявление опубликовано!");
+        toast("Объявление опубликовано!", "success");
 
         showScreen("market");
         switchMarketTab("mine");
     } catch (error) {
-        notify(error.message);
+        toast(error.message, "error");
     }
 }
 
@@ -917,12 +1148,12 @@ async function removeListing(carId) {
             body: JSON.stringify({ car_id: carId })
         });
 
-        notify("Объявление снято");
+        toast("Объявление снято", "success");
 
         loadMyListings();
         loadGarage();
     } catch (error) {
-        notify(error.message);
+        toast(error.message, "error");
     }
 }
 
@@ -958,12 +1189,16 @@ async function openSellerChat(carId) {
         showScreen("chat");
         scrollChat("chat-messages");
     } catch (error) {
-        notify(error.message);
+        toast(error.message, "error");
     }
 }
 
 function updateSellerPrice(price) {
-    document.getElementById("chat-price").textContent = money(price);
+    const element = document.getElementById("chat-price");
+
+    if (element) {
+        element.textContent = money(price);
+    }
 }
 
 function renderMessage(message) {
@@ -1017,7 +1252,7 @@ async function sendChatMessage() {
 
         scrollChat("chat-messages");
     } catch (error) {
-        notify(error.message);
+        toast(error.message, "error");
     }
 }
 
@@ -1030,11 +1265,13 @@ async function inspectCar() {
             body: JSON.stringify({ car_id: currentCarId })
         });
 
-        notify(
-            `Осмотр завершён.\nСостояние: ${result.condition}\nПробег: ${Number(result.mileage).toLocaleString("ru-RU")} км\n${result.description || ""}`
+        toast(
+            `Осмотр завершён. Состояние: ${result.condition}. Пробег: ${Number(result.mileage).toLocaleString("ru-RU")} км. ${result.description || ""}`,
+            "success",
+            6000
         );
     } catch (error) {
-        notify(error.message);
+        toast(error.message, "error");
     }
 }
 
@@ -1051,14 +1288,14 @@ async function buyCar() {
             body: JSON.stringify({ car_id: currentCarId })
         });
 
-        notify(result.message || "Автомобиль куплен!");
+        toast(result.message || "Автомобиль куплен!", "success");
 
         currentCarId = null;
 
         await loadState();
         showScreen("garage");
     } catch (error) {
-        notify(error.message);
+        toast(error.message, "error");
     }
 }
 
@@ -1079,8 +1316,16 @@ async function openBuyerChats(listingId) {
 
         const container = document.getElementById("buyer-chats-list");
 
+        if (!container) return;
+
         if (!currentBuyerChats.length) {
-            container.innerHTML = "<p class='muted'>Пока нет покупателей.</p>";
+            container.innerHTML = `
+                <div class="empty-state">
+                    <div class="empty-icon">💬</div>
+                    <h3>Пока нет покупателей</h3>
+                    <p>ИИ-покупатели будут находить объявление постепенно.</p>
+                </div>
+            `;
         } else {
             container.innerHTML = currentBuyerChats.map(chat => `
                 <article class="car-card">
@@ -1100,16 +1345,20 @@ async function openBuyerChats(listingId) {
 
         showScreen("buyerChats");
     } catch (error) {
-        notify(error.message);
+        toast(error.message, "error");
     }
 }
 
 async function openBuyerChat(chatId) {
     try {
         currentBuyerChatId = chatId;
-        currentBuyerInspected = false;
 
         const result = await api(`/api/buyer-chat/${chatId}`);
+
+        currentBuyerInspected = Boolean(
+            result.chat.inspected ||
+            result.chat.is_inspected
+        );
 
         document.getElementById("buyer-chat-title").textContent =
             result.chat.buyer_name;
@@ -1134,7 +1383,7 @@ async function openBuyerChat(chatId) {
         showScreen("buyerChat");
         scrollChat("buyer-chat-messages");
     } catch (error) {
-        notify(error.message);
+        toast(error.message, "error");
     }
 }
 
@@ -1175,7 +1424,7 @@ async function sendBuyerMessage() {
 
         scrollChat("buyer-chat-messages");
     } catch (error) {
-        notify(error.message);
+        toast(error.message, "error");
     }
 }
 
@@ -1190,9 +1439,13 @@ async function inspectBuyerCar() {
 
         currentBuyerInspected = true;
 
-        notify(result.message || "Покупатель осмотрел автомобиль");
+        toast(
+            result.message || "Покупатель осмотрел автомобиль",
+            "success",
+            5000
+        );
     } catch (error) {
-        notify(error.message);
+        toast(error.message, "error");
     }
 }
 
@@ -1200,7 +1453,7 @@ async function completeBuyerDeal() {
     if (!currentBuyerChatId) return;
 
     if (!currentBuyerInspected) {
-        notify("Сначала покупатель должен осмотреть автомобиль");
+        toast("Сначала покупатель должен осмотреть автомобиль", "error");
         return;
     }
 
@@ -1214,14 +1467,15 @@ async function completeBuyerDeal() {
             body: JSON.stringify({ chat_id: currentBuyerChatId })
         });
 
-        notify(result.message || "Автомобиль продан!");
+        toast(result.message || "Автомобиль продан!", "success");
 
         currentBuyerChatId = null;
+        currentBuyerInspected = false;
 
         await loadState();
         showScreen("garage");
     } catch (error) {
-        notify(error.message);
+        toast(error.message, "error");
     }
 }
 
@@ -1232,13 +1486,21 @@ async function completeBuyerDeal() {
 async function loadNotifications() {
     const container = document.getElementById("notifications-list");
 
+    if (!container) return;
+
     container.innerHTML = "<p class='muted'>Загружаем уведомления...</p>";
 
     try {
         const items = await api("/api/notifications");
 
         if (!items.length) {
-            container.innerHTML = "<p class='muted'>Пока нет уведомлений.</p>";
+            container.innerHTML = `
+                <div class="empty-state">
+                    <div class="empty-icon">🔔</div>
+                    <h3>Пока нет уведомлений</h3>
+                    <p>Здесь появятся сообщения о покупателях, просмотрах и сделках.</p>
+                </div>
+            `;
             return;
         }
 
@@ -1269,6 +1531,7 @@ document.getElementById("buyer-chat-input")?.addEventListener("keydown", event =
     }
 });
 
+createToastContainer();
 createSubscriptionScreen();
 
 if (!tg?.initData) {
