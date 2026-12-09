@@ -384,6 +384,11 @@ def init_db():
 # OFFLINE ACTIVITY
 # ---------------------------------------------------------
 
+
+# ---------------------------------------------------------
+# OFFLINE ACTIVITY
+# ---------------------------------------------------------
+
 BUYER_PROFILES = [
     {"name": "Алексей", "factor": 1.05},
     {"name": "Павел", "factor": 0.98},
@@ -427,6 +432,7 @@ def create_offline_buyer(conn, listing, profile, event_time):
     seed = int(hashlib.sha256(
         f"{listing['player_id']}:{listing['id']}:{profile['name']}".encode()
     ).hexdigest()[:12], 16)
+
     message = random.Random(seed).choice(first_messages)
 
     conn.execute("""
@@ -440,13 +446,19 @@ def create_offline_buyer(conn, listing, profile, event_time):
         listing["player_id"],
         f"{profile['name']} заинтересовался автомобилем {listing['name']} и написал вам"
     )
+
     return True
 
 
 def process_offline_activity(conn, player_id):
     """
-    Обрабатывает полные 30-минутные интервалы только при входе игрока.
-    Неполный интервал сохраняется и не теряется при повторном входе.
+    Рассчитывает активность объявлений при входе игрока.
+
+    Для каждого объявления события происходят через случайные
+    интервалы от 1 до 5 минут.
+
+    Покупатели, просмотры и избранное рассчитываются отдельно
+    для каждого объявления. Результаты сохраняются в базе.
     """
 
     current_time = datetime.now(timezone.utc)
@@ -467,17 +479,23 @@ def process_offline_activity(conn, player_id):
         return
 
     last_time = activity["processed_at"]
+
     if last_time.tzinfo is None:
         last_time = last_time.replace(tzinfo=timezone.utc)
 
-    # Ограничиваем обработку одним входом 14 днями.
-    start_time = max(last_time, current_time - timedelta(days=14))
+    # Максимум 14 дней офлайн-расчёта за один вход.
+    start_time = max(
+        last_time,
+        current_time - timedelta(days=14)
+    )
 
-    elapsed_seconds = max(0, (current_time - start_time).total_seconds())
-    intervals = min(672, int(elapsed_seconds // 1800))
+    # Обрабатываем только завершённые минуты.
+    processed_time = current_time.replace(
+        second=0,
+        microsecond=0
+    )
 
-    # Важно: если 30 минут ещё не прошло, время НЕ сбрасываем.
-    if intervals <= 0:
+    if processed_time <= start_time:
         return
 
     listings = conn.execute("""
@@ -489,74 +507,117 @@ def process_offline_activity(conn, player_id):
     """, (player_id,)).fetchall()
 
     for listing in listings:
-        listing_created = parse_datetime(listing["created_at"]) or start_time
-        eligible_start = max(start_time, listing_created)
-
-        first_bucket = max(
-            0,
-            int((eligible_start - start_time).total_seconds() // 1800)
+        listing_created = (
+            parse_datetime(listing["created_at"]) or start_time
         )
 
-        for bucket in range(first_bucket, intervals):
-            event_time = start_time + timedelta(minutes=30 * (bucket + 1))
+        event_time = max(start_time, listing_created)
 
-            seed_text = (
-                f"{player_id}:{listing['id']}:"
-                f"{int(event_time.timestamp()) // 1800}"
-            )
-            seed = int(hashlib.sha256(seed_text.encode()).hexdigest()[:12], 16)
-            rng = random.Random(seed)
+        # У каждого объявления собственное расписание.
+        schedule_seed = int(hashlib.sha256(
+            f"{player_id}:{listing['id']}:schedule".encode()
+        ).hexdigest()[:12], 16)
 
-            if rng.random() < 0.72:
-                views = rng.randint(1, 4)
-                conn.execute("""
-                    UPDATE sale_listings
-                    SET views=views+%s
-                    WHERE id=%s AND active=1
-                """, (views, listing["id"]))
+        schedule_rng = random.Random(schedule_seed)
 
-            if rng.random() < 0.13:
-                conn.execute("""
-                    UPDATE sale_listings
-                    SET favorites=favorites+1
-                    WHERE id=%s AND active=1
-                """, (listing["id"],))
+        # Первый интервал также составляет от 1 до 5 минут.
+        event_time += timedelta(
+            seconds=schedule_rng.randint(60, 300)
+        )
 
-                add_notification(
-                    conn,
+        total_views = 0
+        total_favorites = 0
+        favorite_notification_sent = False
+
+        existing_count = conn.execute("""
+            SELECT COUNT(*) AS n
+            FROM buyer_chats
+            WHERE listing_id=%s AND player_id=%s
+        """, (listing["id"], player_id)).fetchone()["n"]
+
+        available_profiles = []
+
+        if existing_count < len(BUYER_PROFILES):
+            for profile in BUYER_PROFILES:
+                exists = conn.execute("""
+                    SELECT 1 FROM buyer_chats
+                    WHERE listing_id=%s
+                      AND player_id=%s
+                      AND buyer_name=%s
+                """, (
+                    listing["id"],
                     player_id,
-                    f"Кому-то понравилось ваше объявление: {listing['name']}"
+                    profile["name"]
+                )).fetchone()
+
+                if not exists:
+                    available_profiles.append(profile)
+
+        # Перебираем события до момента следующего входа.
+        while event_time <= processed_time:
+            event_seed = int(hashlib.sha256(
+                (
+                    f"{player_id}:{listing['id']}:"
+                    f"{int(event_time.timestamp())}"
+                ).encode()
+            ).hexdigest()[:12], 16)
+
+            rng = random.Random(event_seed)
+
+            # Просмотры на каждом событии.
+            total_views += rng.randint(1, 4)
+
+            # Увеличенный шанс добавления в избранное.
+            if rng.random() < 0.25:
+                total_favorites += 1
+                favorite_notification_sent = True
+
+            # Каждый следующий покупатель появляется
+            # на очередном событии, пока не закончатся профили.
+            if available_profiles:
+                profile_index = rng.randrange(
+                    len(available_profiles)
                 )
 
-            existing_count = conn.execute("""
-                SELECT COUNT(*) AS n
-                FROM buyer_chats
-                WHERE listing_id=%s AND player_id=%s
-            """, (listing["id"], player_id)).fetchone()["n"]
+                profile = available_profiles.pop(profile_index)
 
-            if existing_count < len(BUYER_PROFILES) and rng.random() < 0.11:
-                available = []
+                create_offline_buyer(
+                    conn,
+                    listing,
+                    profile,
+                    event_time
+                )
 
-                for profile in BUYER_PROFILES:
-                    exists = conn.execute("""
-                        SELECT 1 FROM buyer_chats
-                        WHERE listing_id=%s AND player_id=%s AND buyer_name=%s
-                    """, (
-                        listing["id"], player_id, profile["name"]
-                    )).fetchone()
+            # Следующее событие через случайные 1–5 минут.
+            event_time += timedelta(
+                seconds=schedule_rng.randint(60, 300)
+            )
 
-                    if not exists:
-                        available.append(profile)
+        # Сохраняем накопленные просмотры одним запросом.
+        if total_views:
+            conn.execute("""
+                UPDATE sale_listings
+                SET views=views+%s
+                WHERE id=%s AND active=1
+            """, (total_views, listing["id"]))
 
-                if available:
-                    create_offline_buyer(
-                        conn, listing, rng.choice(available), event_time
-                    )
+        # Сохраняем накопленное избранное одним запросом.
+        if total_favorites:
+            conn.execute("""
+                UPDATE sale_listings
+                SET favorites=favorites+%s
+                WHERE id=%s AND active=1
+            """, (total_favorites, listing["id"]))
 
-    # Сохраняем только обработанные полные интервалы.
-    # Остаток минут останется для следующего входа.
-    processed_time = start_time + timedelta(minutes=30 * intervals)
+        if favorite_notification_sent:
+            add_notification(
+                conn,
+                player_id,
+                f"Кому-то понравилось ваше объявление: {listing['name']}"
+            )
 
+    # Сохраняем время обработки.
+    # Остаток до следующей полной минуты не теряется.
     conn.execute("""
         UPDATE player_activity
         SET processed_at=%s
