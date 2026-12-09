@@ -26,6 +26,10 @@ let liveUpdateRunning = false;
 let previousMessagesCount = null;
 let previousNotificationsCount = null;
 
+// HEARTBEAT
+let heartbeatTimer = null;
+let heartbeatRunning = false;
+
 // --------------------------------------------------
 // API И ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
 // --------------------------------------------------
@@ -185,6 +189,40 @@ async function refreshUnreadCounts(showToasts = false) {
 }
 
 // --------------------------------------------------
+// HEARTBEAT — ПОДТВЕРЖДЕНИЕ ПРИСУТСТВИЯ ИГРОКА
+// --------------------------------------------------
+
+async function sendHeartbeat() {
+    if (!gameUnlocked || heartbeatRunning) return;
+
+    if (document.visibilityState === "hidden") return;
+
+    heartbeatRunning = true;
+
+    try {
+        await api("/api/heartbeat", {
+            method: "POST"
+        });
+    } catch (error) {
+        console.warn("Не удалось отправить heartbeat:", error);
+    } finally {
+        heartbeatRunning = false;
+    }
+}
+
+function startHeartbeat() {
+    if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+    }
+
+    sendHeartbeat();
+
+    heartbeatTimer = setInterval(() => {
+        sendHeartbeat();
+    }, 5000);
+}
+
+// --------------------------------------------------
 // АВТОМАТИЧЕСКОЕ ОБНОВЛЕНИЕ ИГРЫ
 // --------------------------------------------------
 
@@ -246,6 +284,7 @@ document.addEventListener("visibilitychange", () => {
         document.visibilityState === "visible" &&
         gameUnlocked
     ) {
+        sendHeartbeat();
         updateGameLive();
     }
 });
@@ -950,6 +989,9 @@ async function startGameLoading() {
         await new Promise(resolve => setTimeout(resolve, 450));
 
         gameUnlocked = true;
+
+        // Запускаем подтверждение присутствия игрока на сервере.
+        startHeartbeat();
 
         const gate = document.getElementById("subscription-gate");
 
