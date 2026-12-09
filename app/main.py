@@ -76,12 +76,15 @@ def columns(conn, table):
         FROM information_schema.columns
         WHERE table_schema='public' AND table_name=%s
     """, (table,)).fetchall()
+
     return {row["column_name"] for row in rows}
 
 
 def add_column(conn, table, name, definition):
     if name not in columns(conn, table):
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+        conn.execute(
+            f"ALTER TABLE {table} ADD COLUMN {name} {definition}"
+        )
 
 
 def now():
@@ -310,7 +313,6 @@ def init_db():
             ("favorites", "INTEGER NOT NULL DEFAULT 0"),
             ("active", "INTEGER NOT NULL DEFAULT 1"),
             ("created_at", "TEXT"),
-            # Следующее запланированное событие объявления.
             ("next_activity_at", "TIMESTAMPTZ"),
         ]:
             add_column(conn, "sale_listings", name, definition)
@@ -335,6 +337,14 @@ def init_db():
 
         add_column(conn, "chat_messages", "created_at", "TEXT")
         add_column(conn, "buyer_chat_messages", "created_at", "TEXT")
+
+        # Новое поле: до какого времени игрок считается онлайн.
+        add_column(
+            conn,
+            "player_activity",
+            "online_until",
+            "TIMESTAMPTZ"
+        )
 
         count = conn.execute(
             "SELECT COUNT(*) AS n FROM cars WHERE status='market'"
@@ -401,7 +411,7 @@ def init_db():
 
 
 # ---------------------------------------------------------
-# OFFLINE ACTIVITY
+# LIVE ACTIVITY
 # ---------------------------------------------------------
 
 BUYER_PROFILES = [
@@ -412,8 +422,14 @@ BUYER_PROFILES = [
     {"name": "Роман", "factor": 0.82},
 ]
 
+MARKET_WORKER_INTERVAL = 5
+ONLINE_TTL_SECONDS = 20
 
-def create_offline_buyer(conn, listing, profile, event_time):
+_market_worker_stop = threading.Event()
+_market_worker_thread = None
+
+
+def create_live_buyer(conn, listing, profile, event_time):
     existing = conn.execute("""
         SELECT id
         FROM buyer_chats
@@ -481,67 +497,21 @@ def create_offline_buyer(conn, listing, profile, event_time):
     return True
 
 
-def process_offline_activity(conn, player_id):
+def process_live_activity(conn, player_id):
     """
-    Рассчитывает активность объявлений только при входе игрока.
+    Обрабатывает объявления только пока игрок онлайн.
 
-    У каждого объявления есть собственное сохранённое время
-    следующего события: next_activity_at.
-
-    Благодаря этому расписание не сбрасывается между входами,
-    а уже обработанные события не начисляются повторно.
-
-    Для каждого объявления:
-    - событие происходит через случайные 1–5 минут;
-    - за событие добавляется 1–4 просмотра;
-    - вероятность добавления в избранное — 25%;
-    - постепенно появляются покупатели;
+    При каждом наступившем событии:
+    - добавляет 1–4 просмотра;
+    - с вероятностью 25% добавляет избранное;
+    - постепенно создаёт покупателей;
     - максимум 5 разных покупателей на объявление.
 
-    Максимальный период расчёта за один вход — 14 дней.
+    Офлайн-события не рассчитываются и не накапливаются.
     """
 
     current_time = datetime.now(timezone.utc)
 
-    activity = conn.execute("""
-        SELECT processed_at
-        FROM player_activity
-        WHERE player_id=%s
-        FOR UPDATE
-    """, (player_id,)).fetchone()
-
-    # Первый вход: начинаем отсчёт с текущего времени.
-    if not activity:
-        conn.execute("""
-            INSERT INTO player_activity (player_id, processed_at)
-            VALUES (%s, %s)
-            ON CONFLICT (player_id) DO NOTHING
-        """, (player_id, current_time))
-
-        return
-
-    last_time = activity["processed_at"]
-
-    if last_time.tzinfo is None:
-        last_time = last_time.replace(tzinfo=timezone.utc)
-
-    # Не рассчитываем больше 14 дней за один вход.
-    start_time = max(
-        last_time,
-        current_time - timedelta(days=14)
-    )
-
-    # Обрабатываем только завершённые минуты.
-    processed_time = current_time.replace(
-        second=0,
-        microsecond=0
-    )
-
-    if processed_time <= start_time:
-        return
-
-    # Блокируем объявления на время расчёта,
-    # чтобы параллельные запросы не начислили события дважды.
     listings = conn.execute("""
         SELECT sl.*, c.name, c.year, c.mileage, c.condition
         FROM sale_listings sl
@@ -555,38 +525,59 @@ def process_offline_activity(conn, player_id):
     for listing in listings:
         listing_id = listing["id"]
 
-        listing_created = (
-            parse_datetime(listing["created_at"])
-            or start_time
-        )
-
-        # Получаем сохранённое время следующего события.
         next_activity = parse_datetime(
             listing["next_activity_at"]
         )
 
-        # Для старых объявлений создаём расписание один раз.
-        if next_activity is None:
-            base_time = max(
-                start_time,
-                listing_created
+        # Если расписания ещё нет или оно сильно устарело,
+        # начинаем новый отсчёт с текущего момента.
+        # Никаких накопленных офлайн-событий не начисляем.
+        if (
+            next_activity is None
+            or next_activity < current_time - timedelta(minutes=5)
+        ):
+            next_activity = current_time + timedelta(
+                seconds=random.randint(60, 300)
             )
 
-            init_seed = int(hashlib.sha256(
-                f"{player_id}:{listing_id}:initial".encode()
-            ).hexdigest()[:12], 16)
+            conn.execute("""
+                UPDATE sale_listings
+                SET next_activity_at=%s
+                WHERE id=%s
+            """, (
+                next_activity,
+                listing_id
+            ))
 
-            init_rng = random.Random(init_seed)
+            continue
 
-            next_activity = base_time + timedelta(
-                seconds=init_rng.randint(60, 300)
+        # Событие ещё не наступило.
+        if next_activity > current_time:
+            continue
+
+        # Одно событие за один цикл обработки.
+        views_added = random.randint(1, 4)
+        favorite_added = random.random() < 0.25
+
+        conn.execute("""
+            UPDATE sale_listings
+            SET views=views+%s,
+                favorites=favorites+%s
+            WHERE id=%s
+              AND active=1
+        """, (
+            views_added,
+            1 if favorite_added else 0,
+            listing_id
+        ))
+
+        if favorite_added:
+            add_notification(
+                conn,
+                player_id,
+                f"Кому-то понравилось ваше объявление: {listing['name']}"
             )
 
-        total_views = 0
-        total_favorites = 0
-        favorite_notification_sent = False
-
-        # Получаем покупателей, которые уже писали по объявлению.
         existing_names = {
             row["buyer_name"]
             for row in conn.execute("""
@@ -600,109 +591,131 @@ def process_offline_activity(conn, player_id):
             )).fetchall()
         }
 
-        # Оставляем только ещё не появлявшихся покупателей.
         available_profiles = [
             profile
             for profile in BUYER_PROFILES
             if profile["name"] not in existing_names
         ]
 
-        # Обрабатываем события, время которых уже наступило.
-        while next_activity <= processed_time:
-            event_seed = int(hashlib.sha256(
-                (
-                    f"{player_id}:{listing_id}:"
-                    f"{int(next_activity.timestamp())}"
-                ).encode()
-            ).hexdigest()[:12], 16)
+        if available_profiles:
+            profile = random.choice(available_profiles)
 
-            event_rng = random.Random(event_seed)
-
-            # Просмотры.
-            total_views += event_rng.randint(1, 4)
-
-            # Избранное: вероятность 25% на событие.
-            if event_rng.random() < 0.25:
-                total_favorites += 1
-                favorite_notification_sent = True
-
-            # Создаём нового покупателя, если профили ещё остались.
-            if available_profiles:
-                profile_index = event_rng.randrange(
-                    len(available_profiles)
-                )
-
-                profile = available_profiles.pop(profile_index)
-
-                create_offline_buyer(
-                    conn,
-                    listing,
-                    profile,
-                    next_activity
-                )
-
-            # Интервал до следующего события — 1–5 минут.
-            # Seed зависит от текущего события, поэтому интервал
-            # останется тем же даже после следующего входа.
-            interval_rng = random.Random(
-                event_seed ^ 0x5A17
-            )
-
-            next_activity += timedelta(
-                seconds=interval_rng.randint(60, 300)
-            )
-
-        # Сохраняем просмотры одним запросом.
-        if total_views:
-            conn.execute("""
-                UPDATE sale_listings
-                SET views=views+%s
-                WHERE id=%s
-                  AND active=1
-            """, (
-                total_views,
-                listing_id
-            ))
-
-        # Сохраняем избранное одним запросом.
-        if total_favorites:
-            conn.execute("""
-                UPDATE sale_listings
-                SET favorites=favorites+%s
-                WHERE id=%s
-                  AND active=1
-            """, (
-                total_favorites,
-                listing_id
-            ))
-
-        if favorite_notification_sent:
-            add_notification(
+            create_live_buyer(
                 conn,
-                player_id,
-                f"Кому-то понравилось ваше объявление: {listing['name']}"
+                listing,
+                profile,
+                current_time
             )
 
-        # Запоминаем следующее событие.
-        # При следующем входе расчёт продолжится с этого момента.
+        # Следующее событие через случайные 1–5 минут.
+        next_activity = current_time + timedelta(
+            seconds=random.randint(60, 300)
+        )
+
         conn.execute("""
             UPDATE sale_listings
             SET next_activity_at=%s
             WHERE id=%s
+              AND active=1
         """, (
             next_activity,
             listing_id
         ))
 
-    # Сохраняем время последнего расчёта игрока.
     conn.execute("""
         UPDATE player_activity
         SET processed_at=%s
         WHERE player_id=%s
     """, (
-        processed_time,
+        current_time,
         player_id
     ))
+
+
+def market_worker_loop():
+    print(
+        "[LIVE MARKET WORKER] Фоновая обработка запущена"
+    )
+
+    while not _market_worker_stop.is_set():
+        try:
+            with db() as conn:
+                online_players = conn.execute("""
+                    SELECT player_id
+                    FROM player_activity
+                    WHERE online_until > NOW()
+                    ORDER BY player_id
+                """).fetchall()
+
+            for item in online_players:
+                if _market_worker_stop.is_set():
+                    break
+
+                player_id = item["player_id"]
+
+                try:
+                    with db() as conn:
+                        # Блокируем строку игрока, чтобы несколько
+                        # процессов сервера не обработали его одновременно.
+                        activity = conn.execute("""
+                            SELECT online_until
+                            FROM player_activity
+                            WHERE player_id=%s
+                            FOR UPDATE
+                        """, (player_id,)).fetchone()
+
+                        current_time = datetime.now(timezone.utc)
+
+                        if (
+                            not activity
+                            or not activity["online_until"]
+                            or activity["online_until"] <= current_time
+                        ):
+                            continue
+
+                        process_live_activity(
+                            conn,
+                            player_id
+                        )
+
+                except Exception as error:
+                    print(
+                        f"[MARKET WORKER PLAYER ERROR] "
+                        f"player={player_id}; "
+                        f"{type(error).__name__}: {error}"
+                    )
+
+        except Exception as error:
+            print(
+                f"[MARKET WORKER ERROR] "
+                f"{type(error).__name__}: {error}"
+            )
+
+        _market_worker_stop.wait(MARKET_WORKER_INTERVAL)
+
+
+def start_market_worker():
+    global _market_worker_thread
+
+    if (
+        _market_worker_thread
+        and _market_worker_thread.is_alive()
+    ):
+        return
+
+    _market_worker_stop.clear()
+
+    _market_worker_thread = threading.Thread(
+        target=market_worker_loop,
+        daemon=True,
+        name="market-activity-worker"
+    )
+
+    _market_worker_thread.start()
+
+
+def stop_market_worker():
+    _market_worker_stop.set()
 
 
 # ---------------------------------------------------------
@@ -803,6 +816,7 @@ def is_channel_subscribed(user_id):
         print(
             f"[SUBSCRIPTION HTTP ERROR] status={error.code}"
         )
+
         raise RuntimeError(
             "Telegram не смог проверить подписку"
         )
@@ -811,6 +825,7 @@ def is_channel_subscribed(user_id):
         print(
             f"[SUBSCRIPTION CONNECTION ERROR] {type(error).__name__}"
         )
+
         raise RuntimeError(
             "Не удалось связаться с Telegram"
         )
@@ -820,6 +835,7 @@ def is_channel_subscribed(user_id):
             "[SUBSCRIPTION TELEGRAM ERROR] "
             f"{str(result.get('description', ''))[:300]}"
         )
+
         raise RuntimeError(
             "Telegram вернул ошибку проверки подписки"
         )
@@ -905,6 +921,51 @@ def api_subscription(
     return {
         "subscribed": subscribed,
         "channel_url": CHANNEL_URL
+    }
+
+
+# ---------------------------------------------------------
+# HEARTBEAT
+# ---------------------------------------------------------
+
+@app.post("/api/heartbeat")
+def api_heartbeat(
+    x_telegram_init_data: str | None = Header(default=None)
+):
+    # Проверяем подпись Telegram, но не обращаемся к Telegram
+    # за проверкой подписки при каждом heartbeat.
+    pid = get_player_id(
+        x_telegram_init_data
+    )
+
+    current_time = datetime.now(timezone.utc)
+    online_until = current_time + timedelta(
+        seconds=ONLINE_TTL_SECONDS
+    )
+
+    with db() as conn:
+        conn.execute("""
+            INSERT INTO players (id)
+            VALUES (%s)
+            ON CONFLICT (id) DO NOTHING
+        """, (pid,))
+
+        conn.execute("""
+            INSERT INTO player_activity
+                (player_id, processed_at, online_until)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (player_id)
+            DO UPDATE SET online_until=EXCLUDED.online_until
+        """, (
+            pid,
+            current_time,
+            online_until
+        ))
+
+    return {
+        "ok": True,
+        "online": True,
+        "online_until": online_until.isoformat()
     }
 
 
@@ -1235,6 +1296,7 @@ def get_gigachat_access_token():
             print(
                 f"[GIGACHAT AUTH CONNECTION ERROR] {error}"
             )
+
             raise
 
 
@@ -1256,6 +1318,7 @@ def get_ai_reply(
         print(
             "[AI ERROR] GIGACHAT_AUTH_KEY не задан в Render"
         )
+
         return fallback
 
     messages = [
@@ -1422,9 +1485,7 @@ def api_state(
     )
 
     with db() as conn:
-        # Офлайн-события рассчитываются при входе игрока.
-        process_offline_activity(conn, pid)
-
+        # Никакие офлайн-события здесь больше не рассчитываются.
         player = conn.execute(
             "SELECT * FROM players WHERE id=%s",
             (pid,)
@@ -1787,8 +1848,8 @@ def api_listing_view(
 # ---------------------------------------------------------
 
 def generate_buyer_chats(conn, pid, listing):
-    # Покупатели создаются только офлайн-расчётом
-    # при следующем входе игрока.
+    # Покупатели появляются в live worker,
+    # пока владелец объявления находится онлайн.
     return
 
 
@@ -1838,11 +1899,6 @@ def api_buyer_chat_open(
 def api_messages(
     x_telegram_init_data: str | None = Header(default=None)
 ):
-    """
-    Общий список диалогов с покупателями.
-    Возвращает последнее сообщение и количество непрочитанных сообщений.
-    """
-
     pid = player_id_from_header(
         x_telegram_init_data
     )
@@ -2212,25 +2268,10 @@ def api_buyer_inspect(
             )
         )
 
-        average_condition = (
-            "средн" in condition
-        )
-
-        accepted = False
         result = "renegotiate"
 
-        if poor_condition and ratio < 0.94:
-            result = (
-                "refused"
-                if ratio < 0.82
-                else "renegotiate"
-            )
-
-        elif ratio >= (
-            0.94 if average_condition else 0.89
-        ):
-            accepted = True
-            result = "accepted"
+        if poor_condition and ratio < 0.82:
+            result = "refused"
 
         elif ratio < 0.78:
             result = "refused"
@@ -2238,30 +2279,26 @@ def api_buyer_inspect(
         else:
             result = "renegotiate"
 
+        # ВАЖНО: осмотр сам по себе никогда не означает согласие.
+        # Покупатель должен отдельно принять финальную цену в чате.
         conn.execute("""
             UPDATE buyer_chats
             SET inspected=1,
-                buyer_accepted=%s,
+                buyer_accepted=0,
                 inspection_result=%s,
                 status=%s
             WHERE id=%s
         """, (
-            1 if accepted else 0,
             result,
             "refused" if result == "refused" else "active",
             data.chat_id
         ))
 
-        if result == "accepted":
+        if result == "renegotiate":
             message = (
-                f"Осмотр завершён. {chat['buyer_name']} доволен состоянием "
-                "автомобиля и согласен на предложенную цену. Можно оформлять сделку."
-            )
-
-        elif result == "renegotiate":
-            message = (
-                f"Осмотр завершён. {chat['buyer_name']} заметил нюансы "
-                "и хочет ещё поторговаться. Напишите ему, чтобы обсудить цену."
+                f"Осмотр завершён. {chat['buyer_name']} осмотрел автомобиль. "
+                "Теперь нужно обсудить окончательную цену в чате. "
+                "Покупатель ещё не согласился на сделку."
             )
 
         else:
@@ -2289,7 +2326,7 @@ def api_buyer_inspect(
         return {
             "ok": True,
             "result": result,
-            "accepted": accepted,
+            "accepted": False,
             "message": message,
             "condition": chat["condition"],
             "mileage": chat["mileage"],
@@ -2895,12 +2932,14 @@ def health():
 
 
 # ---------------------------------------------------------
-# STARTUP
+# STARTUP AND SHUTDOWN
 # ---------------------------------------------------------
 
 @app.on_event("startup")
 def startup():
     init_db()
+
+    start_market_worker()
 
     print(
         "[DATABASE OK] Neon PostgreSQL подключена"
@@ -2915,6 +2954,20 @@ def startup():
     )
 
     print(
-        "[OFFLINE ACTIVITY OK] "
-        "Стабильный расчёт событий выполняется при входе игрока"
+        "[LIVE ACTIVITY OK] "
+        "События объявлений обрабатываются только для онлайн-игроков"
+    )
+
+    print(
+        "[HEARTBEAT OK] "
+        "Ожидание heartbeat от App.js каждые 5 секунд"
+    )
+
+
+@app.on_event("shutdown")
+def shutdown():
+    stop_market_worker()
+
+    print(
+        "[LIVE MARKET WORKER] Остановка фоновой обработки"
     )
