@@ -1,4 +1,3 @@
-
 const tg = window.Telegram?.WebApp;
 
 if (tg) {
@@ -21,6 +20,11 @@ let subscriptionChecking = false;
 let listingCarId = null;
 let unreadMessagesCount = 0;
 let unreadNotificationsCount = 0;
+
+let liveUpdateTimer = null;
+let liveUpdateRunning = false;
+let previousMessagesCount = null;
+let previousNotificationsCount = null;
 
 // --------------------------------------------------
 // API И ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
@@ -129,7 +133,7 @@ function updateUnreadBadges() {
     updateBadge("game-messages-badge", unreadMessagesCount);
 }
 
-async function refreshUnreadCounts() {
+async function refreshUnreadCounts(showToasts = false) {
     try {
         const [messagesResult, notificationsResult] = await Promise.all([
             api("/api/messages"),
@@ -140,22 +144,111 @@ async function refreshUnreadCounts() {
             ? messagesResult
             : (messagesResult.chats || messagesResult.messages || []);
 
-        unreadMessagesCount = chats.reduce((total, chat) => {
+        const newMessagesCount = chats.reduce((total, chat) => {
             return total + Number(chat.unread_count || 0);
         }, 0);
 
-        unreadNotificationsCount = Number(
+        const newNotificationsCount = Number(
             notificationsResult.count ??
             notificationsResult.unread_count ??
             notificationsResult.total ??
             0
         );
 
+        if (
+            showToasts &&
+            previousMessagesCount !== null &&
+            newMessagesCount > previousMessagesCount
+        ) {
+            toast("У тебя новое сообщение от покупателя!", "info");
+        }
+
+        if (
+            showToasts &&
+            previousNotificationsCount !== null &&
+            newNotificationsCount > previousNotificationsCount
+        ) {
+            toast("У тебя новое игровое уведомление!", "info");
+        }
+
+        previousMessagesCount = newMessagesCount;
+        previousNotificationsCount = newNotificationsCount;
+
+        unreadMessagesCount = newMessagesCount;
+        unreadNotificationsCount = newNotificationsCount;
+
         updateUnreadBadges();
+
     } catch (error) {
         console.warn("Не удалось обновить счётчики:", error);
     }
 }
+
+// --------------------------------------------------
+// АВТОМАТИЧЕСКОЕ ОБНОВЛЕНИЕ ИГРЫ
+// --------------------------------------------------
+
+async function updateGameLive() {
+    if (!gameUnlocked || liveUpdateRunning) return;
+
+    if (document.visibilityState === "hidden") return;
+
+    liveUpdateRunning = true;
+
+    try {
+        await refreshUnreadCounts(true);
+
+        const marketScreen = document.getElementById("screen-market");
+        const listingsScreen = document.getElementById("screen-myListings");
+
+        if (
+            marketScreen?.classList.contains("active") &&
+            currentMarketTab === "mine"
+        ) {
+            await loadMyListings(true);
+        }
+
+        if (listingsScreen?.classList.contains("active")) {
+            await loadMyListings(true);
+        }
+
+        if (
+            document.getElementById("screen-messages")
+                ?.classList.contains("active")
+        ) {
+            await loadMessages(true);
+        }
+
+        if (
+            document.getElementById("screen-notifications")
+                ?.classList.contains("active")
+        ) {
+            await loadNotifications(true);
+        }
+
+    } catch (error) {
+        console.warn("Ошибка автоматического обновления:", error);
+    } finally {
+        liveUpdateRunning = false;
+    }
+}
+
+function startLiveUpdates() {
+    if (liveUpdateTimer) {
+        clearInterval(liveUpdateTimer);
+    }
+
+    liveUpdateTimer = setInterval(updateGameLive, 15000);
+}
+
+document.addEventListener("visibilitychange", () => {
+    if (
+        document.visibilityState === "visible" &&
+        gameUnlocked
+    ) {
+        updateGameLive();
+    }
+});
 
 // --------------------------------------------------
 // ВСПЛЫВАЮЩИЕ УВЕДОМЛЕНИЯ
@@ -497,8 +590,6 @@ function createNotificationButton() {
 
 function createMessagesNavBadge() {
     const navItems = document.querySelectorAll(".nav-item");
-
-    // Четвёртая вкладка нижней навигации — сообщения.
     const messagesNav = navItems[3];
 
     if (!messagesNav || document.getElementById("game-messages-badge")) {
@@ -848,8 +939,6 @@ async function startGameLoading() {
     }, 100);
 
     try {
-        // Сервер обрабатывает накопившуюся активность
-        // при загрузке профиля. Фоновый расчёт не запускается.
         await loadState();
         await refreshUnreadCounts();
 
@@ -872,6 +961,7 @@ async function startGameLoading() {
 
         createNotificationButton();
         showScreen("home");
+        startLiveUpdates();
 
     } catch (error) {
         console.error("Ошибка загрузки игры:", error);
@@ -912,8 +1002,6 @@ function showScreen(name) {
         item.classList.remove("active");
     });
 
-    // Порядок вкладок в установленном Index.html:
-    // 0 — главная, 1 — мои объявления, 2 — авторынок, 3 — сообщения.
     const nav = {
         home: 0,
         market: 2,
@@ -1077,12 +1165,14 @@ async function loadMarketCars() {
 // МОИ ОБЪЯВЛЕНИЯ И СТАТИСТИКА
 // --------------------------------------------------
 
-async function loadMyListings() {
+async function loadMyListings(silent = false) {
     const container = document.getElementById("my-listings");
 
     if (!container) return;
 
-    container.innerHTML = "<p class='muted'>Загружаем твои объявления...</p>";
+    if (!silent) {
+        container.innerHTML = "<p class='muted'>Загружаем твои объявления...</p>";
+    }
 
     try {
         const listings = await api("/api/my-listings");
@@ -1152,7 +1242,11 @@ async function loadMyListings() {
             </article>
         `).join("");
     } catch (error) {
-        container.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
+        if (!silent) {
+            container.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
+        } else {
+            console.warn("Не удалось обновить объявления:", error);
+        }
     }
 }
 
@@ -1398,6 +1492,7 @@ async function openSellerChat(carId) {
         });
 
         const title = document.getElementById("chat-title");
+
         if (title) {
             title.textContent = result.car.seller_name || "ИИ-продавец";
         }
@@ -1593,12 +1688,14 @@ async function openBuyerChats(listingId) {
 // ОБЩИЙ СПИСОК СООБЩЕНИЙ
 // --------------------------------------------------
 
-async function loadMessages() {
+async function loadMessages(silent = false) {
     const container = document.getElementById("messages-list");
 
     if (!container) return;
 
-    container.innerHTML = "<p class='muted'>Загружаем диалоги...</p>";
+    if (!silent) {
+        container.innerHTML = "<p class='muted'>Загружаем диалоги...</p>";
+    }
 
     try {
         const result = await api("/api/messages");
@@ -1606,6 +1703,13 @@ async function loadMessages() {
         const chats = Array.isArray(result)
             ? result
             : (result.chats || result.messages || []);
+
+        const newCount = chats.reduce((total, chat) => {
+            return total + Number(chat.unread_count || 0);
+        }, 0);
+
+        unreadMessagesCount = newCount;
+        updateUnreadBadges();
 
         if (!chats.length) {
             container.innerHTML = `
@@ -1618,17 +1722,8 @@ async function loadMessages() {
                     </p>
                 </div>
             `;
-
-            unreadMessagesCount = 0;
-            updateUnreadBadges();
             return;
         }
-
-        unreadMessagesCount = chats.reduce((total, chat) => {
-            return total + Number(chat.unread_count || 0);
-        }, 0);
-
-        updateUnreadBadges();
 
         container.innerHTML = chats.map(chat => {
             const unread = Number(chat.unread_count || 0);
@@ -1674,15 +1769,17 @@ async function loadMessages() {
     } catch (error) {
         console.error("Ошибка загрузки сообщений:", error);
 
-        container.innerHTML = `
-            <div class="empty-state">
-                <h3>Не удалось загрузить сообщения</h3>
-                <p>${safe(error.message)}</p>
-                <button class="primary-button" onclick="loadMessages()">
-                    Повторить
-                </button>
-            </div>
-        `;
+        if (!silent) {
+            container.innerHTML = `
+                <div class="empty-state">
+                    <h3>Не удалось загрузить сообщения</h3>
+                    <p>${safe(error.message)}</p>
+                    <button class="primary-button" onclick="loadMessages()">
+                        Повторить
+                    </button>
+                </div>
+            `;
+        }
     }
 }
 
@@ -1734,7 +1831,6 @@ async function openBuyerChat(chatId) {
             `).join("");
         }
 
-        // Сервер отмечает сообщения прочитанными при открытии диалога.
         await refreshUnreadCounts();
 
         showScreen("buyerChat");
@@ -1855,18 +1951,17 @@ async function completeBuyerDeal() {
 // УВЕДОМЛЕНИЯ
 // --------------------------------------------------
 
-async function loadNotifications() {
+async function loadNotifications(silent = false) {
     const container = document.getElementById("notifications-list");
 
     if (!container) return;
 
-    container.innerHTML = "<p class='muted'>Загружаем уведомления...</p>";
+    if (!silent) {
+        container.innerHTML = "<p class='muted'>Загружаем уведомления...</p>";
+    }
 
     try {
         const items = await api("/api/notifications");
-
-        unreadNotificationsCount = 0;
-        updateUnreadBadges();
 
         if (!items.length) {
             container.innerHTML = `
@@ -1894,11 +1989,12 @@ async function loadNotifications() {
             `;
         }).join("");
 
-        // Сервер помечает уведомления прочитанными при загрузке.
         await refreshUnreadCounts();
 
     } catch (error) {
-        container.innerHTML = `<p class='muted'>${safe(error.message)}</p>`;
+        if (!silent) {
+            container.innerHTML = `<p class='muted'>${safe(error.message)}</p>`;
+        }
     }
 }
 
