@@ -134,11 +134,12 @@ def get_listing(conn, listing_id, player_id=None):
     return conn.execute(query, args).fetchone()
 
 
-def add_notification(conn, player_id, message):
+def add_notification(conn, player_id, message, chat_id=None):
     conn.execute("""
-        INSERT INTO notifications (player_id, message, created_at, is_read)
-        VALUES (%s, %s, %s, 0)
-    """, (player_id, message, now()))
+        INSERT INTO notifications
+        (player_id, message, created_at, is_read, chat_id)
+        VALUES (%s, %s, %s, 0, %s)
+    """, (player_id, message, now(), chat_id))
 
 
 def xp_reward(conn, player_id, amount):
@@ -341,6 +342,9 @@ def init_db():
         add_column(conn, "chat_messages", "created_at", "TEXT")
         add_column(conn, "buyer_chat_messages", "created_at", "TEXT")
 
+        # Ссылка из уведомления на диалог с покупателем.
+        add_column(conn, "notifications", "chat_id", "BIGINT")
+
         # Новое поле: до какого времени игрок считается онлайн.
         add_column(
             conn,
@@ -494,7 +498,8 @@ def create_live_buyer(conn, listing, profile, event_time):
     add_notification(
         conn,
         listing["player_id"],
-        f"{profile['name']} заинтересовался автомобилем {listing['name']} и написал вам"
+        f"{profile['name']} заинтересовался автомобилем {listing['name']} и написал вам",
+        chat_id=chat_id
     )
 
     return True
@@ -2235,7 +2240,8 @@ def api_buyer_chat_send(
         add_notification(
             conn,
             pid,
-            f"{chat['buyer_name']} ответил в переписке по автомобилю {chat['car_name']}"
+            f"{chat['buyer_name']} ответил в переписке по автомобилю {chat['car_name']}",
+            chat_id=chat_id
         )
 
         return {
@@ -2368,7 +2374,8 @@ def api_buyer_inspect(
         add_notification(
             conn,
             pid,
-            f"{chat['buyer_name']} завершил осмотр автомобиля {chat['car_name']}"
+            f"{chat['buyer_name']} завершил осмотр автомобиля {chat['car_name']}",
+            chat_id=data.chat_id
         )
 
         return {
