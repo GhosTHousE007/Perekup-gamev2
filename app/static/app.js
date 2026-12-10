@@ -47,46 +47,122 @@ let heartbeatRunning = false;
 // ФОТОГРАФИИ АВТОМОБИЛЕЙ
 // --------------------------------------------------
 
-const CAR_IMAGES = {
-    "ваз": "https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=900&auto=format&fit=crop",
-    "лада": "https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?w=900&auto=format&fit=crop",
-    "lada": "https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?w=900&auto=format&fit=crop",
-    "bmw": "https://images.unsplash.com/photo-1555215695-3004980ad54e?w=900&auto=format&fit=crop",
-    "mercedes": "https://images.unsplash.com/photo-1618843479313-40f8afb4b4d8?w=900&auto=format&fit=crop",
-    "volkswagen": "https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?w=900&auto=format&fit=crop",
-    "toyota": "https://images.unsplash.com/photo-1621007947382-bb3c3994e3fb?w=900&auto=format&fit=crop",
-    "kia": "https://images.unsplash.com/photo-1533473359331-0135ef1b58bf?w=900&auto=format&fit=crop",
-    "hyundai": "https://images.unsplash.com/photo-1507136566006-cfc505b114fc?w=900&auto=format&fit=crop",
-    "skoda": "https://images.unsplash.com/photo-1507136566006-cfc505b114fc?w=900&auto=format&fit=crop",
-    "ford": "https://images.unsplash.com/photo-1494976388531-d1058494cdd8?w=900&auto=format&fit=crop",
-    "renault": "https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?w=900&auto=format&fit=crop",
-    "nissan": "https://images.unsplash.com/photo-1511919884226-fd3cad34687c?w=900&auto=format&fit=crop",
-    "mazda": "https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?w=900&auto=format&fit=crop",
-    "default": "https://images.unsplash.com/photo-1503736334956-4c8f8e92946d?w=900&auto=format&fit=crop"
+// Своё фото модели можно положить в app/static/cars/<slug>.jpg —
+// тогда игра покажет его. Пока фото нет, рисуется иллюстрация
+// с правильным типом кузова (седан, хэтчбек, кроссовер).
+const CAR_MODELS = [
+    { match: "2114", slug: "vaz-2114", body: "hatch" },
+    { match: "granta", slug: "lada-granta", body: "sedan" },
+    { match: "vesta", slug: "lada-vesta", body: "sedan" },
+    { match: "rio", slug: "kia-rio", body: "sedan" },
+    { match: "solaris", slug: "hyundai-solaris", body: "sedan" },
+    { match: "polo", slug: "vw-polo", body: "sedan" },
+    { match: "octavia", slug: "skoda-octavia", body: "sedan" },
+    { match: "camry", slug: "toyota-camry", body: "sedan" },
+    { match: "passat", slug: "vw-passat", body: "sedan" },
+    { match: "focus", slug: "ford-focus", body: "hatch" },
+    { match: "logan", slug: "renault-logan", body: "sedan" },
+    { match: "mazda", slug: "mazda-6", body: "sedan" },
+    { match: "bmw", slug: "bmw-3", body: "sedan" },
+    { match: "mercedes", slug: "mercedes-e-class", body: "sedan" },
+    { match: "qashqai", slug: "nissan-qashqai", body: "suv" }
+];
+
+const CAR_COLORS = [
+    "#c4c8ce", "#24272d", "#e9e9e6", "#a8232b",
+    "#1f4f8f", "#5b616b", "#2f5b49", "#b39b76"
+];
+
+function carModel(car) {
+    const name = String(car?.name || "").toLowerCase();
+    return CAR_MODELS.find(item => name.includes(item.match)) || { slug: "", body: "sedan" };
+}
+
+function shade(hex, amount) {
+    const value = parseInt(hex.slice(1), 16);
+    const clamp = v => Math.max(0, Math.min(255, v));
+    const r = clamp((value >> 16) + amount);
+    const g = clamp(((value >> 8) & 255) + amount);
+    const b = clamp((value & 255) + amount);
+    return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
+}
+
+const BODY_SHAPES = {
+    sedan: {
+        body: "M38,150 L38,126 Q40,114 58,111 L112,104 L150,78 Q160,71 176,71 L254,71 Q270,71 283,81 L316,104 L352,109 Q368,112 370,128 L370,150 Z",
+        glass: "M128,104 L158,82 Q165,77 177,77 L212,77 L212,104 Z M218,77 L251,77 Q263,77 273,85 L296,104 L218,104 Z",
+        wheels: [105, 302], wheelY: 150, r: 26, door: 214, light: 354, tail: 40
+    },
+    hatch: {
+        body: "M58,150 L58,114 Q60,100 72,95 L104,74 Q112,70 124,70 L222,70 Q242,70 256,82 L290,104 L336,110 Q352,113 354,128 L354,150 Z",
+        glass: "M80,104 L106,81 Q112,77 122,77 L160,77 L160,104 Z M166,77 L220,77 Q232,77 242,85 L266,104 L166,104 Z",
+        wheels: [112, 292], wheelY: 150, r: 26, door: 163, light: 338, tail: 60
+    },
+    suv: {
+        body: "M46,146 L46,106 Q48,84 68,79 L120,77 L150,72 L232,72 Q250,72 262,84 L290,104 L342,111 Q362,114 364,130 L364,146 Z",
+        glass: "M72,104 L78,86 Q82,81 92,81 L160,79 L160,104 Z M166,79 L230,79 Q242,79 251,88 L270,104 L166,104 Z",
+        wheels: [110, 294], wheelY: 150, r: 31, door: 163, light: 348, tail: 48
+    }
 };
 
-function getCarImage(car) {
-    const name = String(car?.name || "").toLowerCase();
+const carSvgCache = new Map();
 
-    for (const [model, url] of Object.entries(CAR_IMAGES)) {
-        if (model !== "default" && name.includes(model)) {
-            return url;
-        }
-    }
+function carIllustration(car) {
+    const model = carModel(car);
+    const color = CAR_COLORS[(Number(car?.id || 0) * 7) % CAR_COLORS.length];
+    const key = `${model.body}:${color}`;
 
-    return CAR_IMAGES.default;
+    if (carSvgCache.has(key)) return carSvgCache.get(key);
+
+    const shape = BODY_SHAPES[model.body] || BODY_SHAPES.sedan;
+    const light = shade(color, 45);
+    const dark = shade(color, -45);
+    const y = shape.wheelY;
+
+    const wheel = x => `
+        <circle cx="${x}" cy="${y}" r="${shape.r + 5}" fill="#15171c"/>
+        <circle cx="${x}" cy="${y}" r="${shape.r}" fill="#0b0c0f"/>
+        <circle cx="${x}" cy="${y}" r="${shape.r - 9}" fill="url(#rim)"/>
+        <circle cx="${x}" cy="${y}" r="5" fill="#2b2e35"/>`;
+
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 408 220">
+        <defs>
+            <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#262a33"/><stop offset="1" stop-color="#15171c"/>
+            </linearGradient>
+            <linearGradient id="paint" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="${light}"/><stop offset=".55" stop-color="${color}"/><stop offset="1" stop-color="${dark}"/>
+            </linearGradient>
+            <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#9fb4c8"/><stop offset="1" stop-color="#2a3442"/>
+            </linearGradient>
+            <radialGradient id="rim"><stop offset="0" stop-color="#d9dce1"/><stop offset="1" stop-color="#6d727b"/></radialGradient>
+        </defs>
+        <rect width="408" height="220" fill="url(#bg)"/>
+        <ellipse cx="204" cy="${y + 26}" rx="180" ry="12" fill="#000" opacity=".45"/>
+        <path d="${shape.body}" fill="url(#paint)" stroke="${dark}" stroke-width="1.5"/>
+        <path d="${shape.glass}" fill="url(#glass)" opacity=".9"/>
+        <line x1="${shape.door}" y1="${y - 44}" x2="${shape.door}" y2="${y - 6}" stroke="${dark}" stroke-width="1.5"/>
+        <path d="M60,${y - 36} L350,${y - 36}" stroke="#fff" stroke-opacity=".18" stroke-width="2"/>
+        <rect x="${shape.light}" y="${y - 32}" width="14" height="7" rx="3" fill="#fff2c4"/>
+        <rect x="${shape.tail}" y="${y - 32}" width="8" height="8" rx="2" fill="#d8403a"/>
+        ${shape.wheels.map(wheel).join("")}
+    </svg>`;
+
+    const uri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.replace(/\s+/g, " "))}`;
+    carSvgCache.set(key, uri);
+    return uri;
 }
 
 function carImageHTML(car, size = "") {
+    const model = carModel(car);
+    const photo = model.slug
+        ? `<img class="car-photo" src="/static/cars/${model.slug}.jpg" alt="${safe(car?.name || "")}" loading="lazy" onerror="this.remove()">`
+        : "";
+
     return `
-        <div class="car-photo-wrap ${size}">
-            <img
-                class="car-photo"
-                src="${getCarImage(car)}"
-                alt="${safe(car?.name || "Автомобиль")}"
-                loading="lazy"
-                onerror="this.onerror=null;this.src='${CAR_IMAGES.default}'"
-            >
+        <div class="car-photo-wrap ${size}" style="background-image:url('${carIllustration(car)}')">
+            ${photo}
         </div>
     `;
 }
@@ -954,19 +1030,45 @@ async function removeListing(carId) {
 // СООБЩЕНИЯ В ЧАТАХ
 // --------------------------------------------------
 
+function timeText(value) {
+    if (!value) return "";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime())
+        ? ""
+        : date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+}
+
 function messageHTML(message, aiName) {
     if (message.sender === "system") {
         return `<div class="message message-system">${safe(message.message)}</div>`;
     }
 
     const isPlayer = message.sender === "player";
+    const time = timeText(message.created_at || new Date().toISOString());
 
     return `
-        <div class="message ${isPlayer ? "message-player" : "message-ai"}">
-            <div class="message-author">${isPlayer ? "Ты" : safe(aiName)}</div>
-            <div>${safe(message.message)}</div>
+        <div class="message-row ${isPlayer ? "mine" : ""}">
+            ${isPlayer ? "" : avatarHTML(aiName, "small")}
+            <div class="message ${isPlayer ? "message-player" : "message-ai"}">
+                ${isPlayer ? "" : `<div class="message-author">${safe(aiName)}</div>`}
+                <div class="message-text">${safe(message.message)}</div>
+                <div class="message-time">${time}</div>
+            </div>
         </div>
     `;
+}
+
+const AVATAR_COLORS = ["#e07a3f", "#3f8fe0", "#4caf7a", "#a35ed1", "#d9534f", "#2fa5a5", "#c9a227"];
+
+function avatarHTML(name, size = "") {
+    const text = String(name || "?").trim();
+    let hash = 0;
+
+    for (const char of text) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+
+    const color = AVATAR_COLORS[hash % AVATAR_COLORS.length];
+
+    return `<div class="avatar ${size}" style="background:${color}">${safe(text.charAt(0).toUpperCase())}</div>`;
 }
 
 function scrollChat(id) {
@@ -981,9 +1083,11 @@ function showTyping(containerId, name) {
     if (!container) return;
 
     container.insertAdjacentHTML("beforeend", `
-        <div class="message message-ai typing" data-typing>
-            <div class="message-author">${safe(name)}</div>
-            <div class="typing-dots"><span></span><span></span><span></span></div>
+        <div class="message-row" data-typing>
+            ${avatarHTML(name, "small")}
+            <div class="message message-ai typing">
+                <div class="typing-dots"><span></span><span></span><span></span></div>
+            </div>
         </div>
     `);
 
@@ -1189,20 +1293,29 @@ async function openBuyerChats(listingId) {
                 </div>
             `;
         } else {
-            container.innerHTML = chats.map(chat => `
-                <article class="car-card">
-                    <div class="car-card-top">
-                        <h3>${safe(chat.buyer_name)}</h3>
-                        ${chat.status !== "active" ? `<span class="listing-status refused">${CHAT_STATUS_TEXT[chat.status] || chat.status}</span>` : ""}
-                        ${chat.status === "active" && chat.buyer_accepted ? `<span class="listing-status">Согласен</span>` : ""}
-                    </div>
-                    <strong class="listing-price">Предлагает: ${money(chat.offer)}</strong>
+            container.innerHTML = chats.map(chat => {
+                let status = "";
 
-                    <div class="car-card-actions">
-                        <button class="primary-button" onclick="openBuyerChat(${Number(chat.id)}, 'buyerChats')">Открыть диалог</button>
-                    </div>
-                </article>
-            `).join("");
+                if (chat.status === "refused") status = `<span class="chip chip-red">Отказался</span>`;
+                else if (chat.status === "closed") status = `<span class="chip">Закрыт</span>`;
+                else if (chat.buyer_accepted) status = `<span class="chip chip-green">Согласен</span>`;
+
+                return `
+                    <article class="message-card ${chat.status !== "active" ? "inactive" : ""}" onclick="openBuyerChat(${Number(chat.id)}, 'buyerChats')">
+                        <div class="message-card-avatar">${avatarHTML(chat.buyer_name)}</div>
+                        <div class="message-card-content">
+                            <div class="message-card-head">
+                                <span class="message-card-title">${safe(chat.buyer_name)}</span>
+                            </div>
+                            <div class="message-card-preview">Предлагает ${money(chat.offer)}</div>
+                            <div class="message-card-meta">
+                                ${chat.inspected ? `<span class="chip">Осмотрел</span>` : ""}
+                                ${status}
+                            </div>
+                        </div>
+                    </article>
+                `;
+            }).join("");
         }
 
         showScreen("buyerChats");
@@ -1243,21 +1356,39 @@ async function loadMessages(silent = false) {
 
         container.innerHTML = chats.map(chat => {
             const unread = Number(chat.unread_count || 0);
-            const statusText = CHAT_STATUS_TEXT[chat.status] || "";
+            const name = chat.buyer_name || "Покупатель";
+            const prefix = chat.last_sender === "player" ? "<span class='preview-me'>Вы:</span> " : "";
+
+            let status = "";
+
+            if (chat.status === "refused") {
+                status = `<span class="chip chip-red">Отказался</span>`;
+            } else if (chat.status === "closed") {
+                status = `<span class="chip">Закрыт</span>`;
+            } else if (chat.buyer_accepted) {
+                status = `<span class="chip chip-green">Согласен</span>`;
+            }
 
             return `
-                <article class="message-card ${unread > 0 ? "unread" : ""}" onclick="openBuyerChat(${Number(chat.id)}, 'messages')">
-                    <div class="message-avatar">👤</div>
-
-                    <div class="message-card-content">
-                        <div class="message-card-title">${safe(chat.buyer_name || "Покупатель")}${statusText ? ` <span class="muted small">· ${statusText}</span>` : ""}</div>
-                        <div class="message-card-preview">${safe(chat.last_message || "Начните общение")}</div>
-                        <div class="message-card-car">🚗 ${safe(chat.car_name || "Автомобиль")}</div>
+                <article class="message-card ${unread > 0 ? "unread" : ""} ${chat.status !== "active" ? "inactive" : ""}" onclick="openBuyerChat(${Number(chat.id)}, 'messages')">
+                    <div class="message-card-avatar">
+                        ${avatarHTML(name)}
+                        ${unread > 0 ? `<span class="avatar-badge">${unread > 99 ? "99+" : unread}</span>` : ""}
                     </div>
 
-                    <div class="message-card-side">
-                        <div class="message-card-time">${dateText(chat.last_message_at || chat.created_at, true)}</div>
-                        ${unread > 0 ? `<span class="unread-badge">${unread > 99 ? "99+" : unread}</span>` : ""}
+                    <div class="message-card-content">
+                        <div class="message-card-head">
+                            <span class="message-card-title">${safe(name)}</span>
+                            <span class="message-card-time">${dateText(chat.last_message_at || chat.created_at, true)}</span>
+                        </div>
+
+                        <div class="message-card-preview">${prefix}${safe(chat.last_message || "Начните общение")}</div>
+
+                        <div class="message-card-meta">
+                            <span class="chip chip-car">🚗 ${safe(chat.car_name || "Автомобиль")}</span>
+                            <span class="chip chip-offer">${money(chat.offer)}</span>
+                            ${status}
+                        </div>
                     </div>
                 </article>
             `;

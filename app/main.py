@@ -1487,9 +1487,27 @@ async def tg_webhook(secret: str, request: Request):
 # STATIC PAGES
 # ---------------------------------------------------------
 
+NO_CACHE = {"Cache-Control": "no-cache, must-revalidate"}
+
+
+@app.middleware("http")
+async def no_cache_static(request: Request, call_next):
+    response = await call_next(request)
+
+    # Telegram сильно кеширует мини-апп. no-cache заставляет
+    # проверять обновления при каждом открытии.
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = NO_CACHE["Cache-Control"]
+
+    return response
+
+
 @app.get("/")
 def index():
-    return FileResponse(os.path.join(BASE_DIR, "static", "index.html"))
+    return FileResponse(
+        os.path.join(BASE_DIR, "static", "index.html"),
+        headers=NO_CACHE
+    )
 
 
 app.mount(
