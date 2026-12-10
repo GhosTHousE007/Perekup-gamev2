@@ -1,0 +1,51 @@
+[
+ {
+  "slug": "vaz-2114",
+  "model": "ВАЗ 2114",
+  "author": "Throwawayacc222",
+  "license": "CC0",
+  "source": "https://commons.wikimedia.org/wiki/File%3A2007_VAZ_21144_silver_front.jpg"
+ },
+ {
+  "slug": "lada-granta",
+  "model": "Lada Granta",
+  "author": "Throwawayacc222",
+  "license": "CC0",
+  "source": "https://commons.wikimedia.org/wiki/File%3A2014_Lada_Granta_219010_sedan_silver_front.jpg"
+ },
+ {
+  "slug": "lada-vesta",
+  "model": "Lada Vesta",
+  "author": "Throwawayacc222",
+  "license": "CC0",
+  "source": "https://commons.wikimedia.org/wiki/File%3A2016_Lada_Vesta_sedan_GFL130_brown_front.jpg"
+ },
+ {
+  "slug": "kia-rio",
+  "model": "Kia Rio",
+  "author": "Self-Proclaimed-Car-Enthusiast",
+  "license": "CC BY-SA 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File%3AKia_Rio_QB_Sedan_%28front%29.jpg"
+ },
+ {
+  "slug": "hyundai-solaris",
+  "model": "Hyundai Solaris",
+  "author": "Self-Proclaimed-Car-Enthusiast",
+  "license": "CC BY-SA 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File%3A2014-2017_Hyundai_Solaris_Sedan_%28front%29.jpg"
+ },
+ {
+  "slug": "vw-polo",
+  "model": "Volkswagen Polo",
+  "author": "Rutger van der Maar",
+  "license": "CC BY 2.0",
+  "source": "https://commons.wikimedia.org/wiki/File%3A2015_Volkswagen_Polo_sedan_1.6.jpg"
+ },
+ {
+  "slug": "skoda-octavia",
+  "model": "Škoda Octavia",
+  "author": "Cutlass",
+  "license": "CC0",
+  "source": "https://commons.wikimedia.org/wiki/File%3A2015_%C5%A0koda_Octavia_in_Brilliant_Silver_Metallic%2C_front_right%2C_06-05-2025.jpg"
+ }
+]

@@ -618,6 +618,29 @@ function showScreen(name) {
     if (name === "favorites") loadFavorites();
     if (name === "notifications") loadNotifications();
     if (name === "messages") loadMessages();
+    if (name === "settings") loadPhotoCredits();
+}
+
+async function loadPhotoCredits() {
+    const container = document.getElementById("photo-credits");
+
+    if (!container || container.dataset.loaded) return;
+
+    try {
+        const response = await fetch("/static/cars/credits.json");
+        const items = await response.json();
+
+        container.innerHTML = items.map(item => `
+            <li>
+                <strong>${safe(item.model)}</strong> — ${safe(item.author)},
+                <a href="${safe(item.source)}" target="_blank" rel="noopener">${safe(item.license)}</a>
+            </li>
+        `).join("");
+
+        container.dataset.loaded = "1";
+    } catch {
+        container.innerHTML = "<li>Не удалось загрузить список авторов.</li>";
+    }
 }
 
 function openMarket() {

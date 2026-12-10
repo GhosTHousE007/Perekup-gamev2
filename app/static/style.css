@@ -756,6 +756,18 @@ p {
 .chip-green { background: var(--green-dark); color: var(--green); }
 .chip-red { background: var(--red-dark); color: var(--red); }
 
+.credits-list {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.credits-list a {
+    color: var(--accent);
+}
+
 /* ПУСТЫЕ СОСТОЯНИЯ */
 
 .empty-state {
