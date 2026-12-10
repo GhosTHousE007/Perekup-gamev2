@@ -1152,38 +1152,40 @@ def player_id_from_header(init_data):
 # PRICE PARSING AND NEGOTIATION
 # ---------------------------------------------------------
 
-def parse_price(text):
-    """
-    Достаёт цену из сообщения.
-    Пробег («150 тыс км») и годы («2014 года») ценой не считаются.
-    """
-    if not text:
-        return None
+MILEAGE_UNIT = r"(?:тыс\w*\.?|т\.?|к)?"
 
+
+def clean_price_text(text):
+    """Убирает из текста пробег и годы, чтобы их не приняли за цену."""
     value = (
-        str(text).lower()
-        .replace(" ", " ")
+        str(text or "").lower()
+        .replace("\u00a0", " ")
         .replace("ё", "е")
     )
 
-    # Убираем пробег и годы.
+    # «150 тыс км», «150000 км»
+    value = re.sub(r"\d+(?:[.,]\d+)?\s*" + MILEAGE_UNIT + r"\s*км\b", " ", value)
+    # «пробег 160 тыс», «пробег почти 160000»
     value = re.sub(
-        r"\d+(?:[.,]\d+)?\s*(?:тыс\w*\.?\s*|т\.?\s*)?км\b",
-        " ",
-        value
+        r"пробег\w*\s*(?:у\s+нее|у\s+нeе|всего|около|почти|меньше|больше|под|до|чуть|примерно)?\s*"
+        r"\d+(?:[.,]\d+)?\s*" + MILEAGE_UNIT,
+        " ", value
     )
+    # «160 тыс рабочий пробег», «160к пробега»
     value = re.sub(
-        r"\b(?:19|20)\d{2}\s*(?:г\.|г\b|год\w*)",
-        " ",
-        value
+        r"\d+(?:[.,]\d+)?\s*" + MILEAGE_UNIT + r"\s*(?:[а-я]+\s+){0,2}пробег\w*",
+        " ", value
     )
+    # «2014 года», «2014 г.»
+    value = re.sub(r"\b(?:19|20)\d{2}\s*(?:г\.|г\b|год\w*)", " ", value)
 
-    def to_number(raw, multiplier):
-        try:
-            result = int(float(raw.replace(",", ".")) * multiplier)
-            return result if result > 0 else None
-        except ValueError:
-            return None
+    return value
+
+
+def extract_prices(text):
+    """Все суммы из текста, по порядку появления."""
+    value = clean_price_text(text)
+    found = []
 
     patterns = [
         (r"(\d+(?:[.,]\d+)?)\s*(?:млн|миллион)\w*", 1_000_000),
@@ -1192,28 +1194,65 @@ def parse_price(text):
     ]
 
     for pattern, multiplier in patterns:
-        matches = re.findall(pattern, value)
+        for match in re.finditer(pattern, value):
+            try:
+                amount = int(float(match.group(1).replace(",", ".")) * multiplier)
+            except ValueError:
+                continue
 
-        if matches:
-            result = to_number(matches[-1], multiplier)
+            if amount > 0:
+                found.append((match.start(), amount))
 
-            if result:
-                return result
+            value = value[:match.start()] + " " * (match.end() - match.start()) + value[match.end():]
 
-    plain = re.findall(
-        r"(?<!\d)(\d{1,3}(?: \d{3})+|\d{4,9})(?!\d)",
-        value
-    )
+    for match in re.finditer(r"(?<!\d)(\d{1,3}(?: \d{3})+|\d{4,9})(?!\d)", value):
+        amount = int(re.sub(r"\D", "", match.group(1)))
 
-    numbers = [
-        int(re.sub(r"\D", "", item))
-        for item in plain
-    ]
+        # Машины не стоят меньше 10 000 ₽ — меньшие числа это не цена.
+        if amount >= 10_000:
+            found.append((match.start(), amount))
 
-    # Машины не стоят меньше 10 000 ₽ — меньшие числа это не цена.
-    numbers = [number for number in numbers if number >= 10_000]
+    return [amount for _, amount in sorted(found)]
 
-    return numbers[-1] if numbers else None
+
+def parse_price(text):
+    """Цена из сообщения: последняя названная сумма."""
+    prices = extract_prices(text)
+    return prices[-1] if prices else None
+
+
+PRICE_INTENT_WORDS = [
+    "₽", "руб", "р.", "отдам", "отдадите", "отдашь", "продам", "продаю", "за ",
+    "цена", "цену", "хочу", "давай", "могу", "прошу", "уступ", "минимум",
+    "последн", "итог", "дадите", "дашь", "предлагаю", "согласен на", "возьмете",
+    "возьмешь", "дешевле", "скинь", "скинете",
+]
+
+
+def has_price_intent(text):
+    """Отличает предложение цены от упоминания числа в разговоре."""
+    value = str(text or "").lower().replace("ё", "е").strip()
+
+    if re.fullmatch(r"[\d\s.,]+(?:к|тыс\w*|млн\w*|₽|руб\w*|р)?\.?\??", value):
+        return True
+
+    return any(word in value for word in PRICE_INTENT_WORDS)
+
+
+def offered_price(text):
+    """Цена, которую игрок предлагает, или None, если он просто разговаривает."""
+    return parse_price(text) if has_price_intent(text) else None
+
+
+def reply_mentions_wrong_price(reply, allowed):
+    """ИИ назвал сумму, которой нет в решении сервера."""
+    allowed = [int(item) for item in allowed if item]
+
+    for amount in extract_prices(reply):
+        if not any(abs(amount - item) <= max(1000, item * 0.01) for item in allowed):
+            return True
+
+    return False
 
 
 BARGAIN_WORDS = [
@@ -1228,7 +1267,7 @@ def negotiate_price(message, current_price, minimum_price, rounds, patience):
     Продавец уступает постепенно, а его терпение ограничено.
     """
     text = message.lower()
-    proposed = parse_price(message)
+    proposed = offered_price(message)
     bargaining = proposed is not None or any(
         word in text for word in BARGAIN_WORDS
     )
@@ -1285,7 +1324,7 @@ def buyer_decision(message, offer, budget, rounds, patience):
     Решения: talk, accepted, counter, over_budget, final, leave.
     """
     text = message.lower().replace("ё", "е")
-    proposed = parse_price(message)
+    proposed = offered_price(message)
 
     if proposed is None:
         negative = any(word in text for word in ("не согласен", "не продам", "мало"))
@@ -2053,7 +2092,9 @@ def api_buyer_chat_send(
             + (f"На осмотре ты нашёл: {', '.join(defects)}. " if defects else "")
             + f"Цена в объявлении: {chat['price']} рублей. "
             + BUYER_INSTRUCTIONS[decision].format(offer=new_offer)
-            + " Не называй других сумм. Веди себя как живой человек, "
+            + " Не называй других сумм. Время встречи сам не назначай и не предлагай: "
+            "если речь об осмотре — попроси продавца назначить время осмотра в приложении. "
+            "Веди себя как живой человек, "
             "не выдумывай факты о машине. Пиши по-русски, 1–3 коротких предложения."
         )
 
@@ -2071,6 +2112,10 @@ def api_buyer_chat_send(
             prompt, history[:-1], message,
             ai_sender="buyer", fallback=fallbacks[decision]
         )
+
+        # ИИ не должен называть суммы, о которых не договаривались.
+        if reply_mentions_wrong_price(reply, [new_offer, chat["price"]]):
+            reply = fallbacks[decision]
 
         # ---------- ШАГ 3: сохраняем ответ ----------
         with db() as conn:
@@ -2484,6 +2529,8 @@ def api_chat_send(
             + defects_text
             + SELLER_INSTRUCTIONS[result].format(price=new_price)
             + " Не называй других сумм и не говори, что машина уже продана. "
+            "Время встречи сам не назначай: если покупатель хочет посмотреть машину, "
+            "предложи ему выбрать время осмотра в приложении. "
             "Общайся как живой человек. Пиши по-русски, 1–3 коротких предложения."
         )
 
@@ -2491,6 +2538,9 @@ def api_chat_send(
 
         # ---------- ШАГ 2: ответ ИИ ----------
         reply = get_ai_reply(prompt, history[:-1], message, ai_sender="seller", fallback=fallback)
+
+        if reply_mentions_wrong_price(reply, [new_price, negotiation["original_price"]]):
+            reply = fallback
 
         # ---------- ШАГ 3: сохраняем ----------
         with db() as conn:
