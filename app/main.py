@@ -156,6 +156,48 @@ def round_price(value, step=1000):
     return int(round(value / step) * step)
 
 
+# ---------------------------------------------------------
+# ИГРОВОЕ ВРЕМЯ: 1 реальная минута = 1 игровой час
+# ---------------------------------------------------------
+
+GAME_SPEED = 60
+GAME_TZ = timezone(timedelta(hours=3))
+REAL_EPOCH = datetime(2026, 12, 11, 0, 0, tzinfo=timezone.utc)
+GAME_EPOCH = datetime(2026, 12, 11, 6, 0, tzinfo=timezone.utc)  # 09:00 по Москве
+
+MONTHS = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]
+
+
+def game_now(real=None):
+    real = real or datetime.now(timezone.utc)
+    return GAME_EPOCH + (real - REAL_EPOCH) * GAME_SPEED
+
+
+def game_label(moment):
+    local = moment.astimezone(GAME_TZ)
+    today = game_now().astimezone(GAME_TZ).date()
+    day = local.date()
+
+    if day == today:
+        prefix = "сегодня"
+    elif day == today + timedelta(days=1):
+        prefix = "завтра"
+    else:
+        prefix = f"{local.day} {MONTHS[local.month - 1]}"
+
+    return f"{local:%H:%M} {prefix}"
+
+
+def game_clock_info():
+    return {
+        "game_now": game_now().isoformat(),
+        "speed": GAME_SPEED,
+        "real_epoch": REAL_EPOCH.isoformat(),
+        "game_epoch": GAME_EPOCH.isoformat(),
+        "server_now": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def get_car(conn, car_id, lock=False):
     query = "SELECT * FROM cars WHERE id=%s"
 
@@ -518,6 +560,20 @@ def init_db():
             CREATE TABLE IF NOT EXISTS player_activity (
                 player_id BIGINT PRIMARY KEY,
                 processed_at TIMESTAMPTZ NOT NULL
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS appointments (
+                id BIGSERIAL PRIMARY KEY,
+                player_id BIGINT NOT NULL,
+                kind TEXT NOT NULL,
+                chat_id BIGINT,
+                car_id BIGINT,
+                scheduled_at TIMESTAMPTZ NOT NULL,
+                status TEXT NOT NULL DEFAULT 'scheduled',
+                inspected INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT
             )
         """)
 
@@ -1554,7 +1610,16 @@ def api_heartbeat(x_telegram_init_data: str | None = Header(default=None)):
             DO UPDATE SET online_until=EXCLUDED.online_until
         """, (pid, current_time, online_until))
 
-    return {"ok": True, "online": True, "online_until": online_until.isoformat()}
+        appointments = refresh_appointments(conn, pid)
+
+    return {
+        "ok": True,
+        "online": True,
+        "online_until": online_until.isoformat(),
+        "arrived": [item for item in appointments if item["status"] in ("arrived", "inspecting")],
+        "appointments": appointments,
+        **game_clock_info(),
+    }
 
 
 # ---------------------------------------------------------
@@ -1595,6 +1660,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             "level": player["level"],
             "xp": player["xp"],
             "next_level_xp": player["level"] * 500,
+            **game_clock_info(),
             "garage": cars
         }
 
@@ -1897,7 +1963,8 @@ def api_buyer_chat_history(
 
         return {
             "chat": dict(chat),
-            "messages": [dict(message) for message in messages]
+            "messages": [dict(message) for message in messages],
+            "appointment": active_appointment(conn, pid, "sell", chat_id),
         }
 
 
@@ -2037,8 +2104,224 @@ def api_buyer_chat_send(
 
 
 # ---------------------------------------------------------
-# BUYER INSPECTION AND DEAL
+# ОСМОТР: УЗЛЫ МАШИНЫ
 # ---------------------------------------------------------
+
+INSPECTION_STAGES = [
+    ("body", "Кузов и ЛКП", "🚗"),
+    ("engine", "Двигатель", "⚙️"),
+    ("gearbox", "Коробка передач", "🔧"),
+    ("suspension", "Подвеска и тормоза", "🛞"),
+    ("electric", "Электрика и диагностика", "🔌"),
+    ("interior", "Салон", "💺"),
+    ("drive", "Тест-драйв", "🏁"),
+]
+
+DEFECT_STAGE = {
+    "Скручен пробег": "electric",
+    "Крашеное крыло после ДТП": "body",
+    "Подтекает масло из двигателя": "engine",
+    "Изношены тормозные диски": "suspension",
+    "Стучит передняя подвеска": "suspension",
+    "Ржавчина на порогах": "body",
+    "Не работает кондиционер": "interior",
+    "Трещина на лобовом стекле": "body",
+    "Горит Check Engine": "electric",
+    "Проблемы с коробкой передач": "gearbox",
+    "Битая фара": "body",
+    "Изношена резина": "suspension",
+}
+
+
+def lower_first(text):
+    return text[:1].lower() + text[1:]
+
+
+def build_stages(defects):
+    stages = []
+
+    for key, title, icon in INSPECTION_STAGES:
+        issues = [item for item in defects if DEFECT_STAGE.get(item, "body") == key]
+
+        if key == "drive":
+            felt = [
+                item for item in defects
+                if DEFECT_STAGE.get(item) in ("engine", "gearbox", "suspension")
+            ]
+            issues = ["На ходу чувствуются проблемы"] if felt else []
+
+        stages.append({
+            "key": key,
+            "title": title,
+            "icon": icon,
+            "issues": issues,
+            "ok": not issues,
+            "note": "Без замечаний" if not issues else "; ".join(issues),
+        })
+
+    return stages
+
+
+# ---------------------------------------------------------
+# ПРОДАЖА: ОСМОТР ПОКУПАТЕЛЕМ И СДЕЛКА
+# ---------------------------------------------------------
+
+def get_active_buyer_chat(conn, pid, chat_id, lock=False):
+    return conn.execute(f"""
+        SELECT bc.*, sl.car_id, sl.id AS listing_id, sl.price AS listing_price,
+               c.name AS car_name, c.price AS car_price, c.hidden_defects,
+               c.purchase_price, c.year, c.mileage
+        FROM buyer_chats bc
+        JOIN sale_listings sl ON sl.id=bc.listing_id
+        JOIN cars c ON c.id=sl.car_id
+        WHERE bc.id=%s AND bc.player_id=%s
+          AND bc.status='active' AND sl.active=1
+        {"FOR UPDATE OF bc" if lock else ""}
+    """, (chat_id, pid)).fetchone()
+
+
+def do_buyer_inspection(conn, pid, chat_id):
+    chat = get_active_buyer_chat(conn, pid, chat_id, lock=True)
+
+    if not chat:
+        raise HTTPException(404, "Покупатель не найден или уже ушёл")
+
+    defects = parse_defects(chat["hidden_defects"])
+    stages = build_stages(defects)
+
+    if chat["inspected"]:
+        return {
+            "result": chat["inspection_result"],
+            "accepted": bool(chat["buyer_accepted"]),
+            "message": "Осмотр уже проведён.",
+            "defects": defects,
+            "stages": stages,
+            "offer": int(chat["offer"]),
+            "status": chat["status"],
+        }
+
+    value = car_value({"price": chat["car_price"], "hidden_defects": chat["hidden_defects"]})
+    offer = int(chat["offer"])
+    budget = int(chat["budget"])
+    accepted = bool(chat["buyer_accepted"])
+    result = "ok"
+
+    if len(defects) >= 3 and random.random() < 0.35:
+        result = "refused"
+
+    elif offer > value * 1.1:
+        offer = round_price(value * random.uniform(0.95, 1.02))
+        budget = min(budget, round_price(value * 1.08))
+        accepted = False
+        result = "renegotiate"
+
+    found = ", ".join(lower_first(item) for item in defects)
+
+    if result == "refused":
+        message = f"Нашёл: {found}. Слишком много проблем, я откажусь. Извините."
+    elif result == "renegotiate":
+        message = f"Нашёл: {found}. С такими проблемами готов дать только {money_text(offer)} ₽."
+    elif defects:
+        message = f"Есть нюансы: {found}. Но меня устраивает, предлагаю {money_text(offer)} ₽."
+    else:
+        message = f"Машина в порядке, всё понравилось. Готов взять за {money_text(offer)} ₽."
+
+    status = "refused" if result == "refused" else "active"
+
+    conn.execute("""
+        UPDATE buyer_chats
+        SET inspected=1, offer=%s, budget=%s,
+            buyer_accepted=%s, inspection_result=%s, status=%s
+        WHERE id=%s
+    """, (offer, budget, 1 if accepted else 0, result, status, chat_id))
+
+    conn.execute("""
+        INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
+        VALUES (%s, 'buyer', %s, %s)
+    """, (chat_id, "После осмотра: " + lower_first(message), now()))
+
+    return {
+        "result": result,
+        "accepted": accepted,
+        "message": message,
+        "defects": defects,
+        "stages": stages,
+        "offer": offer,
+        "status": status,
+    }
+
+
+def do_deal(conn, pid, chat_id):
+    chat = conn.execute("""
+        SELECT bc.*, sl.car_id, sl.id AS listing_id,
+               c.name AS car_name, c.purchase_price
+        FROM buyer_chats bc
+        JOIN sale_listings sl ON sl.id=bc.listing_id
+        JOIN cars c ON c.id=sl.car_id
+        WHERE bc.id=%s AND bc.player_id=%s
+          AND bc.status='active' AND sl.active=1
+        FOR UPDATE OF bc, sl
+    """, (chat_id, pid)).fetchone()
+
+    if not chat:
+        raise HTTPException(404, "Сделка недоступна")
+
+    if not chat["inspected"]:
+        raise HTTPException(400, "Сначала покупатель должен осмотреть автомобиль")
+
+    if not chat["buyer_accepted"]:
+        raise HTTPException(400, "Покупатель ещё не согласился на цену")
+
+    final_price = int(chat["offer"])
+
+    if final_price <= 0 or final_price > int(chat["budget"]):
+        raise HTTPException(400, "Некорректная цена сделки")
+
+    updated = conn.execute("""
+        UPDATE cars SET owner_id=NULL, status='sold'
+        WHERE id=%s AND owner_id=%s
+        RETURNING id
+    """, (chat["car_id"], pid)).fetchone()
+
+    if not updated:
+        raise HTTPException(409, "Автомобиль уже продан или недоступен")
+
+    conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (final_price, pid))
+    conn.execute("UPDATE sale_listings SET active=0 WHERE id=%s", (chat["listing_id"],))
+    conn.execute("""
+        UPDATE buyer_chats SET status='closed', pending_offer=NULL
+        WHERE listing_id=%s
+    """, (chat["listing_id"],))
+
+    # Другие записи на осмотр этой машины больше не нужны.
+    conn.execute("""
+        UPDATE appointments SET status='cancelled'
+        WHERE kind='sell' AND status IN ('scheduled', 'arrived', 'inspecting')
+          AND chat_id IN (SELECT id FROM buyer_chats WHERE listing_id=%s)
+    """, (chat["listing_id"],))
+
+    profit = None
+    profit_text = ""
+
+    if chat["purchase_price"]:
+        profit = final_price - int(chat["purchase_price"])
+        sign = "+" if profit >= 0 else "−"
+        profit_text = f" Прибыль: {sign}{money_text(abs(profit))} ₽."
+
+    add_notification(
+        conn, pid,
+        f"Автомобиль {chat['car_name']} продан за {money_text(final_price)} ₽.{profit_text}"
+    )
+
+    xp_reward(conn, pid, 50 + max(0, (profit or 0) // 10_000))
+
+    return {
+        "ok": True,
+        "price": final_price,
+        "profit": profit,
+        "message": f"Сделка завершена! Получено {money_text(final_price)} ₽.{profit_text}"
+    }
+
 
 @app.post("/api/buyer/inspect")
 def api_buyer_inspect(
@@ -2048,92 +2331,7 @@ def api_buyer_inspect(
     pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
-        chat = conn.execute("""
-            SELECT bc.*, c.name AS car_name, c.price AS car_price,
-                   c.hidden_defects
-            FROM buyer_chats bc
-            JOIN sale_listings sl ON sl.id=bc.listing_id
-            JOIN cars c ON c.id=sl.car_id
-            WHERE bc.id=%s AND bc.player_id=%s
-              AND bc.status='active' AND sl.active=1
-            FOR UPDATE OF bc
-        """, (data.chat_id, pid)).fetchone()
-
-        if not chat:
-            raise HTTPException(404, "Покупатель не найден")
-
-        defects = parse_defects(chat["hidden_defects"])
-
-        if chat["inspected"]:
-            return {
-                "ok": True,
-                "result": chat["inspection_result"],
-                "accepted": bool(chat["buyer_accepted"]),
-                "message": "Осмотр уже проведён.",
-                "defects": defects,
-                "offer": chat["offer"],
-            }
-
-        value = car_value({"price": chat["car_price"], "hidden_defects": chat["hidden_defects"]})
-        offer = int(chat["offer"])
-        budget = int(chat["budget"])
-        accepted = bool(chat["buyer_accepted"])
-        result = "ok"
-
-        if len(defects) >= 3 and random.random() < 0.35:
-            result = "refused"
-
-        elif offer > value * 1.1:
-            # Нашёл проблемы — снижает цену.
-            offer = round_price(value * random.uniform(0.95, 1.02))
-            budget = min(budget, round_price(value * 1.08))
-            accepted = False
-            result = "renegotiate"
-
-        found = ", ".join(defects) if defects else "серьёзных проблем не найдено"
-
-        if result == "refused":
-            message = (
-                f"Посмотрел машину. Нашёл: {found}. "
-                "Слишком много проблем, я откажусь. Извините."
-            )
-        elif result == "renegotiate":
-            message = (
-                f"Посмотрел машину. Нашёл: {found}. "
-                f"С такими проблемами готов дать только {money_text(offer)} ₽."
-            )
-        else:
-            message = (
-                f"Посмотрел машину. {found[0].upper() + found[1:]}. "
-                + (f"Готов брать за {money_text(offer)} ₽, как договаривались."
-                   if accepted else
-                   f"Моё предложение в силе — {money_text(offer)} ₽.")
-            )
-
-        conn.execute("""
-            UPDATE buyer_chats
-            SET inspected=1, offer=%s, budget=%s,
-                buyer_accepted=%s, inspection_result=%s, status=%s
-            WHERE id=%s
-        """, (
-            offer, budget, 1 if accepted else 0, result,
-            "refused" if result == "refused" else "active",
-            data.chat_id
-        ))
-
-        conn.execute("""
-            INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
-            VALUES (%s, 'buyer', %s, %s)
-        """, (data.chat_id, message, now()))
-
-        return {
-            "ok": True,
-            "result": result,
-            "accepted": accepted,
-            "message": message,
-            "defects": defects,
-            "offer": offer,
-        }
+        return {"ok": True, **do_buyer_inspection(conn, pid, data.chat_id)}
 
 
 @app.post("/api/buyer/deal")
@@ -2144,73 +2342,7 @@ def api_buyer_deal(
     pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
-        chat = conn.execute("""
-            SELECT bc.*, sl.car_id, sl.id AS listing_id,
-                   c.name AS car_name, c.purchase_price
-            FROM buyer_chats bc
-            JOIN sale_listings sl ON sl.id=bc.listing_id
-            JOIN cars c ON c.id=sl.car_id
-            WHERE bc.id=%s AND bc.player_id=%s
-              AND bc.status='active' AND sl.active=1
-            FOR UPDATE OF bc, sl
-        """, (data.chat_id, pid)).fetchone()
-
-        if not chat:
-            raise HTTPException(404, "Сделка недоступна")
-
-        if not chat["inspected"]:
-            raise HTTPException(400, "Сначала покупатель должен осмотреть автомобиль")
-
-        if not chat["buyer_accepted"]:
-            raise HTTPException(400, "Покупатель ещё не согласился на цену. Продолжи переговоры.")
-
-        final_price = int(chat["offer"])
-
-        if final_price <= 0 or final_price > int(chat["budget"]):
-            raise HTTPException(400, "Некорректная цена сделки")
-
-        updated = conn.execute("""
-            UPDATE cars SET owner_id=NULL, status='sold'
-            WHERE id=%s AND owner_id=%s
-            RETURNING id
-        """, (chat["car_id"], pid)).fetchone()
-
-        if not updated:
-            raise HTTPException(409, "Автомобиль уже продан или недоступен")
-
-        conn.execute(
-            "UPDATE players SET balance=balance+%s WHERE id=%s",
-            (final_price, pid)
-        )
-
-        conn.execute("UPDATE sale_listings SET active=0 WHERE id=%s", (chat["listing_id"],))
-
-        conn.execute("""
-            UPDATE buyer_chats SET status='closed', pending_offer=NULL
-            WHERE listing_id=%s
-        """, (chat["listing_id"],))
-
-        profit = None
-        profit_text = ""
-
-        if chat["purchase_price"]:
-            profit = final_price - int(chat["purchase_price"])
-            sign = "+" if profit >= 0 else "−"
-            profit_text = f" Прибыль: {sign}{money_text(abs(profit))} ₽."
-
-        add_notification(
-            conn, pid,
-            f"Автомобиль {chat['car_name']} продан за {money_text(final_price)} ₽.{profit_text}"
-        )
-
-        xp_reward(conn, pid, 50 + max(0, (profit or 0) // 10_000))
-
-        return {
-            "ok": True,
-            "price": final_price,
-            "profit": profit,
-            "message": f"Сделка завершена! Получено {money_text(final_price)} ₽.{profit_text}"
-        }
+        return do_deal(conn, pid, data.chat_id)
 
 
 # ---------------------------------------------------------
@@ -2269,7 +2401,8 @@ def api_chat_open(
             "current_price": negotiation["current_price"],
             "inspected": bool(negotiation["inspected"]),
             "defects": parse_defects(car["hidden_defects"]) if negotiation["inspected"] else [],
-            "messages": [dict(item) for item in messages]
+            "messages": [dict(item) for item in messages],
+            "appointment": active_appointment(conn, pid, "buy", data.car_id),
         }
 
 
@@ -2374,6 +2507,111 @@ def api_chat_send(
     }
 
 
+def do_seller_inspection(conn, pid, car):
+    negotiation = ensure_negotiation(conn, pid, car)
+    defects = parse_defects(car["hidden_defects"])
+    old_price = int(negotiation["current_price"])
+    price = old_price
+
+    if not negotiation["inspected"]:
+        minimum = int(car["min_price"])
+
+        if defects:
+            # Найденные проблемы — повод для торга.
+            minimum = round_price(minimum * (1 - 0.04 * len(defects)))
+            price = max(minimum, round_price(price * (1 - 0.03 * len(defects))))
+
+        conn.execute("""
+            UPDATE car_negotiations
+            SET inspected=1, min_price=%s, current_price=%s, updated_at=%s
+            WHERE player_id=%s AND car_id=%s
+        """, (minimum, price, now(), pid, car["id"]))
+
+        note = (
+            "🔍 Осмотр: " + "; ".join(defects) + ". Продавец снизил цену до "
+            + money_text(price) + " ₽."
+            if defects else
+            "🔍 Осмотр: серьёзных проблем не найдено."
+        )
+
+        conn.execute("""
+            INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
+            VALUES (%s, %s, 'system', %s, %s)
+        """, (pid, car["id"], note, now()))
+
+    if defects and price < old_price:
+        message = (
+            f"Да, есть такое… ({', '.join(lower_first(item) for item in defects)}). "
+            f"Ладно, уступлю: {money_text(price)} ₽."
+        )
+    elif defects:
+        message = f"Ну да, машина не новая. Цена — {money_text(price)} ₽."
+    else:
+        message = f"Как видите, машина в порядке. Цена — {money_text(price)} ₽."
+
+    return {
+        "defects": defects,
+        "stages": build_stages(defects),
+        "price": price,
+        "old_price": old_price,
+        "message": message,
+        "condition": car["condition"],
+        "mileage": car["mileage"],
+        "description": car["description"],
+    }
+
+
+def do_buy(conn, pid, car_id):
+    # Блокируем машину: два игрока не купят её одновременно.
+    car = get_car(conn, car_id, lock=True)
+
+    if not car or car["status"] != "market" or car["owner_id"] is not None:
+        raise HTTPException(404, "Автомобиль уже недоступен")
+
+    negotiation = conn.execute("""
+        SELECT * FROM car_negotiations
+        WHERE player_id=%s AND car_id=%s
+    """, (pid, car_id)).fetchone()
+
+    if not negotiation or not negotiation["inspected"]:
+        raise HTTPException(400, "Сначала осмотри автомобиль")
+
+    final_price = int(negotiation["current_price"])
+
+    # Списание с проверкой баланса одной командой — двойная покупка невозможна.
+    paid = conn.execute("""
+        UPDATE players SET balance=balance-%s
+        WHERE id=%s AND balance>=%s
+        RETURNING balance
+    """, (final_price, pid, final_price)).fetchone()
+
+    if not paid:
+        raise HTTPException(400, "Недостаточно денег")
+
+    conn.execute("""
+        UPDATE cars
+        SET owner_id=%s, status='owned', purchase_price=%s
+        WHERE id=%s
+    """, (pid, final_price, car_id))
+
+    conn.execute("""
+        UPDATE appointments SET status='cancelled'
+        WHERE kind='buy' AND car_id=%s AND status IN ('scheduled', 'arrived', 'inspecting')
+    """, (car_id,))
+
+    xp_reward(conn, pid, 25)
+    add_notification(conn, pid, f"Ты купил {car['name']} за {money_text(final_price)} ₽")
+
+    # На место купленной машины приходит новая.
+    ensure_market(conn)
+
+    return {
+        "ok": True,
+        "price": final_price,
+        "message": f"Автомобиль куплен за {money_text(final_price)} ₽"
+    }
+
+
 @app.post("/api/inspect")
 def api_inspect(
     data: FavoriteInput,
@@ -2384,45 +2622,7 @@ def api_inspect(
     with db() as conn:
         car = get_car(conn, data.car_id)
         check_market_car(car)
-
-        negotiation = ensure_negotiation(conn, pid, car)
-        defects = parse_defects(car["hidden_defects"])
-        price = int(negotiation["current_price"])
-
-        if not negotiation["inspected"]:
-            minimum = int(car["min_price"])
-
-            if defects:
-                # Найденные проблемы — повод для торга.
-                minimum = round_price(minimum * (1 - 0.04 * len(defects)))
-                price = max(minimum, round_price(price * (1 - 0.03 * len(defects))))
-
-            conn.execute("""
-                UPDATE car_negotiations
-                SET inspected=1, min_price=%s, current_price=%s, updated_at=%s
-                WHERE player_id=%s AND car_id=%s
-            """, (minimum, price, now(), pid, data.car_id))
-
-            note = (
-                "🔍 Осмотр: " + "; ".join(defects) + ". Продавец снизил цену до "
-                + money_text(price) + " ₽."
-                if defects else
-                "🔍 Осмотр: серьёзных проблем не найдено."
-            )
-
-            conn.execute("""
-                INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
-                VALUES (%s, %s, 'system', %s, %s)
-            """, (pid, data.car_id, note, now()))
-
-        return {
-            "ok": True,
-            "condition": car["condition"],
-            "mileage": car["mileage"],
-            "description": car["description"],
-            "defects": defects,
-            "price": price,
-        }
+        return {"ok": True, **do_seller_inspection(conn, pid, car)}
 
 
 @app.post("/api/buy")
@@ -2433,50 +2633,464 @@ def api_buy(
     pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
-        # Блокируем машину: два игрока не купят её одновременно.
-        car = get_car(conn, data.car_id, lock=True)
+        return do_buy(conn, pid, data.car_id)
 
-        if not car or car["status"] != "market" or car["owner_id"] is not None:
-            raise HTTPException(404, "Автомобиль уже недоступен")
 
+# ---------------------------------------------------------
+# ЗАПИСЬ НА ОСМОТР
+# ---------------------------------------------------------
+
+WORK_HOURS = range(9, 21)  # осмотры с 9:00 до 20:00 по игровому времени
+SLOT_COUNT = 8
+
+
+def available_slots():
+    current = game_now()
+    start = (current + timedelta(hours=1)).astimezone(GAME_TZ)
+    start = start.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+
+    slots = []
+    moment = start
+
+    while len(slots) < SLOT_COUNT:
+        if moment.hour in WORK_HOURS:
+            slots.append({
+                "at": moment.astimezone(timezone.utc).isoformat(),
+                "label": game_label(moment),
+                "real_minutes": round((moment - current).total_seconds() / 60 / GAME_SPEED, 1),
+            })
+        moment += timedelta(hours=1)
+
+    return slots
+
+
+class AppointmentInput(BaseModel):
+    kind: str
+    target_id: int
+    at: str
+
+
+class PriceInput(BaseModel):
+    price: int
+
+
+BUYER_PHRASES = {
+    "talk": "Я пока думаю. Моё предложение — {offer} ₽.",
+    "accepted": "Договорились, беру за {offer} ₽!",
+    "counter": "Давайте сойдёмся на {offer} ₽?",
+    "over_budget": "Столько у меня нет. Максимум — {offer} ₽.",
+    "final": "{offer} ₽ — моё последнее слово.",
+    "leave": "Извините, так не пойдёт. Поищу другую машину.",
+}
+
+SELLER_PHRASES = {
+    "none": "Цена — {price} ₽.",
+    "high": "Хорошо, {price} ₽ меня устраивает.",
+    "insult": "Нет, это несерьёзно. Цена — {price} ₽.",
+    "accepted": "Ладно, по рукам: {price} ₽.",
+    "counter": "Могу уступить до {price} ₽.",
+    "final": "Ниже не опущусь. {price} ₽ — окончательно.",
+}
+
+
+def appointment_view(conn, row):
+    item = {
+        "id": row["id"],
+        "kind": row["kind"],
+        "status": row["status"],
+        "at": parse_datetime(row["scheduled_at"]).isoformat(),
+        "label": game_label(parse_datetime(row["scheduled_at"])),
+        "inspected": bool(row["inspected"]),
+        "chat_id": row["chat_id"],
+        "car_id": row["car_id"],
+    }
+
+    if row["kind"] == "sell":
+        chat = conn.execute("""
+            SELECT bc.buyer_name, bc.offer, bc.status AS chat_status,
+                   bc.buyer_accepted, c.id AS car_id, c.name, c.year, c.mileage
+            FROM buyer_chats bc
+            JOIN sale_listings sl ON sl.id=bc.listing_id
+            JOIN cars c ON c.id=sl.car_id
+            WHERE bc.id=%s
+        """, (row["chat_id"],)).fetchone()
+
+        if chat:
+            item.update({
+                "person": chat["buyer_name"],
+                "car": {"id": chat["car_id"], "name": chat["name"], "year": chat["year"], "mileage": chat["mileage"]},
+                "price": int(chat["offer"]),
+                "accepted": bool(chat["buyer_accepted"]),
+                "chat_status": chat["chat_status"],
+            })
+    else:
+        car = get_car(conn, row["car_id"])
         negotiation = conn.execute("""
-            SELECT * FROM car_negotiations
+            SELECT current_price FROM car_negotiations
             WHERE player_id=%s AND car_id=%s
-        """, (pid, data.car_id)).fetchone()
+        """, (row["player_id"], row["car_id"])).fetchone()
 
-        if not negotiation or not negotiation["inspected"]:
-            raise HTTPException(400, "Сначала осмотри автомобиль")
+        if car:
+            item.update({
+                "person": car["seller_name"],
+                "car": {"id": car["id"], "name": car["name"], "year": car["year"], "mileage": car["mileage"]},
+                "price": int(negotiation["current_price"]) if negotiation else int(car["price"]),
+            })
 
-        final_price = int(negotiation["current_price"])
+    return item
 
-        # Списание с проверкой баланса одной командой — двойная покупка невозможна.
-        paid = conn.execute("""
-            UPDATE players SET balance=balance-%s
-            WHERE id=%s AND balance>=%s
-            RETURNING balance
-        """, (final_price, pid, final_price)).fetchone()
 
-        if not paid:
-            raise HTTPException(400, "Недостаточно денег")
+def refresh_appointments(conn, pid):
+    """Отменяет неактуальные записи и отмечает приезд, когда подошло время."""
+    current = game_now()
+
+    rows = conn.execute("""
+        SELECT * FROM appointments
+        WHERE player_id=%s AND status IN ('scheduled', 'arrived', 'inspecting')
+        ORDER BY scheduled_at
+    """, (pid,)).fetchall()
+
+    result = []
+
+    for row in rows:
+        valid = True
+
+        if row["kind"] == "sell":
+            valid = get_active_buyer_chat(conn, pid, row["chat_id"]) is not None
+        else:
+            car = get_car(conn, row["car_id"])
+            valid = bool(car and car["status"] == "market" and car["owner_id"] is None)
+
+        if not valid:
+            conn.execute("UPDATE appointments SET status='cancelled' WHERE id=%s", (row["id"],))
+            continue
+
+        row = dict(row)
+
+        if row["status"] == "scheduled" and parse_datetime(row["scheduled_at"]) <= current:
+            conn.execute("UPDATE appointments SET status='arrived' WHERE id=%s", (row["id"],))
+            row["status"] = "arrived"
+
+            view = appointment_view(conn, row)
+            text = (
+                f"{view.get('person', 'Покупатель')} приехал на осмотр {view.get('car', {}).get('name', '')}"
+                if row["kind"] == "sell" else
+                f"Пора на осмотр: {view.get('car', {}).get('name', '')} у продавца {view.get('person', '')}"
+            )
+            add_notification(conn, pid, text, chat_id=row["chat_id"] if row["kind"] == "sell" else None)
+
+        result.append(appointment_view(conn, row))
+
+    return result
+
+
+def active_appointment(conn, pid, kind, target_id):
+    column = "chat_id" if kind == "sell" else "car_id"
+    row = conn.execute(f"""
+        SELECT * FROM appointments
+        WHERE player_id=%s AND kind=%s AND {column}=%s
+          AND status IN ('scheduled', 'arrived', 'inspecting')
+        ORDER BY id DESC LIMIT 1
+    """, (pid, kind, target_id)).fetchone()
+
+    return appointment_view(conn, row) if row else None
+
+
+def get_appointment(conn, pid, appointment_id):
+    row = conn.execute("""
+        SELECT * FROM appointments
+        WHERE id=%s AND player_id=%s
+        FOR UPDATE
+    """, (appointment_id, pid)).fetchone()
+
+    if not row:
+        raise HTTPException(404, "Запись на осмотр не найдена")
+
+    return row
+
+
+@app.get("/api/time")
+def api_time():
+    return game_clock_info()
+
+
+@app.get("/api/slots")
+def api_slots(x_telegram_init_data: str | None = Header(default=None)):
+    player_id_from_header(x_telegram_init_data)
+    return {"slots": available_slots(), **game_clock_info()}
+
+
+@app.get("/api/appointments")
+def api_appointments(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        return {"appointments": refresh_appointments(conn, pid), **game_clock_info()}
+
+
+@app.post("/api/appointments")
+def api_appointment_create(
+    data: AppointmentInput,
+    x_telegram_init_data: str | None = Header(default=None)
+):
+    pid = player_id_from_header(x_telegram_init_data)
+
+    if data.kind not in ("sell", "buy"):
+        raise HTTPException(400, "Неизвестный тип осмотра")
+
+    slot = next((item for item in available_slots() if item["at"] == data.at), None)
+
+    if not slot:
+        raise HTTPException(400, "Это время уже недоступно, выбери другое")
+
+    with db() as conn:
+        if data.kind == "sell":
+            chat = get_active_buyer_chat(conn, pid, data.target_id)
+
+            if not chat:
+                raise HTTPException(404, "Покупатель не найден или уже ушёл")
+
+            if chat["inspected"]:
+                raise HTTPException(400, "Этот покупатель уже осматривал машину")
+
+            active = conn.execute("""
+                SELECT id FROM appointments
+                WHERE kind='sell' AND chat_id=%s
+                  AND status IN ('scheduled', 'arrived', 'inspecting')
+            """, (data.target_id,)).fetchone()
+        else:
+            car = get_car(conn, data.target_id)
+            check_market_car(car)
+            ensure_negotiation(conn, pid, car)
+
+            active = conn.execute("""
+                SELECT id FROM appointments
+                WHERE kind='buy' AND car_id=%s AND player_id=%s
+                  AND status IN ('scheduled', 'arrived', 'inspecting')
+            """, (data.target_id, pid)).fetchone()
+
+        if active:
+            conn.execute("UPDATE appointments SET status='cancelled' WHERE id=%s", (active["id"],))
+
+        appointment_id = conn.execute("""
+            INSERT INTO appointments
+            (player_id, kind, chat_id, car_id, scheduled_at, status, created_at)
+            VALUES (%s, %s, %s, %s, %s, 'scheduled', %s)
+            RETURNING id
+        """, (
+            pid, data.kind,
+            data.target_id if data.kind == "sell" else None,
+            data.target_id if data.kind == "buy" else None,
+            parse_datetime(slot["at"]), now()
+        )).fetchone()["id"]
+
+        label = slot["label"]
+
+        if data.kind == "sell":
+            for sender, text in (
+                ("player", f"Приезжайте на осмотр в {label}?"),
+                ("buyer", f"Хорошо, подъеду в {label} 👍"),
+            ):
+                conn.execute("""
+                    INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
+                    VALUES (%s, %s, %s, %s)
+                """, (data.target_id, sender, text, now()))
+        else:
+            for sender, text in (
+                ("player", f"Можно подъехать посмотреть машину в {label}?"),
+                ("seller", f"Да, жду вас в {label}. Адрес скину перед выездом."),
+            ):
+                conn.execute("""
+                    INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
+                    VALUES (%s, %s, %s, %s, %s)
+                """, (pid, data.target_id, sender, text, now()))
+
+        row = conn.execute("SELECT * FROM appointments WHERE id=%s", (appointment_id,)).fetchone()
+
+        return {"ok": True, "appointment": appointment_view(conn, row)}
+
+
+@app.post("/api/appointments/{appointment_id}/inspect")
+def api_appointment_inspect(
+    appointment_id: int,
+    x_telegram_init_data: str | None = Header(default=None)
+):
+    pid = player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        refresh_appointments(conn, pid)
+        row = get_appointment(conn, pid, appointment_id)
+
+        if row["status"] == "scheduled":
+            raise HTTPException(400, "Ещё рано: осмотр в " + game_label(parse_datetime(row["scheduled_at"])))
+
+        if row["status"] not in ("arrived", "inspecting"):
+            raise HTTPException(400, "Этот осмотр уже завершён")
+
+        if row["kind"] == "sell":
+            result = do_buyer_inspection(conn, pid, row["chat_id"])
+            price = result["offer"]
+            finished = result["status"] != "active"
+        else:
+            car = get_car(conn, row["car_id"])
+            check_market_car(car)
+            result = do_seller_inspection(conn, pid, car)
+            price = result["price"]
+            finished = False
 
         conn.execute("""
-            UPDATE cars
-            SET owner_id=%s, status='owned', purchase_price=%s
-            WHERE id=%s
-        """, (pid, final_price, data.car_id))
+            UPDATE appointments SET status=%s, inspected=1 WHERE id=%s
+        """, ("cancelled" if finished else "inspecting", appointment_id))
 
-        xp_reward(conn, pid, 25)
-
-        add_notification(conn, pid, f"Ты купил {car['name']} за {money_text(final_price)} ₽")
-
-        # На место купленной машины приходит новая.
-        ensure_market(conn)
+        row = conn.execute("SELECT * FROM appointments WHERE id=%s", (appointment_id,)).fetchone()
 
         return {
             "ok": True,
-            "price": final_price,
-            "message": f"Автомобиль куплен за {money_text(final_price)} ₽"
+            **result,
+            "price": price,
+            "finished": finished,
+            "appointment": appointment_view(conn, row),
         }
+
+
+@app.post("/api/appointments/{appointment_id}/bargain")
+def api_appointment_bargain(
+    appointment_id: int,
+    data: PriceInput,
+    x_telegram_init_data: str | None = Header(default=None)
+):
+    pid = player_id_from_header(x_telegram_init_data)
+
+    if data.price <= 0:
+        raise HTTPException(400, "Укажи цену")
+
+    with db() as conn:
+        row = get_appointment(conn, pid, appointment_id)
+
+        if row["status"] != "inspecting":
+            raise HTTPException(400, "Сначала проведите осмотр")
+
+        if row["kind"] == "sell":
+            chat = get_active_buyer_chat(conn, pid, row["chat_id"], lock=True)
+
+            if not chat:
+                raise HTTPException(404, "Покупатель уже ушёл")
+
+            decision, offer, rounds = buyer_decision(
+                str(data.price), int(chat["offer"]), int(chat["budget"]),
+                int(chat["rounds"]), int(chat["patience"])
+            )
+
+            accepted = decision == "accepted"
+            status = "refused" if decision == "leave" else "active"
+            reply = BUYER_PHRASES[decision].format(offer=money_text(offer))
+
+            conn.execute("""
+                UPDATE buyer_chats
+                SET offer=%s, rounds=%s, status=%s, buyer_accepted=%s
+                WHERE id=%s
+            """, (offer, rounds, status, 1 if accepted else 0, row["chat_id"]))
+
+            for sender, text in (("player", f"Отдам за {money_text(data.price)} ₽"), ("buyer", reply)):
+                conn.execute("""
+                    INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
+                    VALUES (%s, %s, %s, %s)
+                """, (row["chat_id"], sender, text, now()))
+
+            if status != "active":
+                conn.execute("UPDATE appointments SET status='cancelled' WHERE id=%s", (appointment_id,))
+
+            return {
+                "ok": True, "decision": decision, "price": offer,
+                "accepted": accepted, "finished": status != "active", "reply": reply,
+            }
+
+        car = get_car(conn, row["car_id"])
+        check_market_car(car)
+        negotiation = ensure_negotiation(conn, pid, car)
+        minimum = int(negotiation["min_price"] or car["min_price"])
+
+        price, result, rounds = negotiate_price(
+            str(data.price), int(negotiation["current_price"]), minimum,
+            int(negotiation["rounds"]), int(negotiation["patience"])
+        )
+
+        conn.execute("""
+            UPDATE car_negotiations SET current_price=%s, rounds=%s, updated_at=%s
+            WHERE player_id=%s AND car_id=%s
+        """, (price, rounds, now(), pid, car["id"]))
+
+        reply = SELLER_PHRASES[result].format(price=money_text(price))
+
+        for sender, text in (("player", f"Отдадите за {money_text(data.price)} ₽?"), ("seller", reply)):
+            conn.execute("""
+                INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
+                VALUES (%s, %s, %s, %s, %s)
+            """, (pid, car["id"], sender, text, now()))
+
+        return {
+            "ok": True, "decision": result, "price": price,
+            "accepted": result in ("accepted", "high"), "finished": False, "reply": reply,
+        }
+
+
+@app.post("/api/appointments/{appointment_id}/accept")
+def api_appointment_accept(
+    appointment_id: int,
+    x_telegram_init_data: str | None = Header(default=None)
+):
+    pid = player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        row = get_appointment(conn, pid, appointment_id)
+
+        if row["status"] != "inspecting":
+            raise HTTPException(400, "Сначала проведите осмотр")
+
+        if row["kind"] == "sell":
+            # Игрок соглашается на текущее предложение покупателя.
+            conn.execute(
+                "UPDATE buyer_chats SET buyer_accepted=1 WHERE id=%s AND player_id=%s",
+                (row["chat_id"], pid)
+            )
+            result = do_deal(conn, pid, row["chat_id"])
+        else:
+            result = do_buy(conn, pid, row["car_id"])
+
+        conn.execute("UPDATE appointments SET status='done' WHERE id=%s", (appointment_id,))
+        return result
+
+
+@app.post("/api/appointments/{appointment_id}/decline")
+def api_appointment_decline(
+    appointment_id: int,
+    x_telegram_init_data: str | None = Header(default=None)
+):
+    pid = player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        row = get_appointment(conn, pid, appointment_id)
+
+        if row["status"] in ("done", "cancelled"):
+            return {"ok": True}
+
+        if row["kind"] == "sell":
+            chat = get_active_buyer_chat(conn, pid, row["chat_id"])
+
+            if chat:
+                conn.execute("UPDATE buyer_chats SET status='refused' WHERE id=%s", (row["chat_id"],))
+                conn.execute("""
+                    INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
+                    VALUES (%s, 'buyer', %s, %s)
+                """, (row["chat_id"], "Жаль, что не договорились. Удачи с продажей!", now()))
+        else:
+            conn.execute("""
+                INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
+                VALUES (%s, %s, 'system', %s, %s)
+            """, (pid, row["car_id"], "Ты уехал с осмотра без покупки.", now()))
+
+        conn.execute("UPDATE appointments SET status='cancelled' WHERE id=%s", (appointment_id,))
+        return {"ok": True}
 
 
 # ---------------------------------------------------------

@@ -226,22 +226,18 @@ function safe(value) {
 function dateText(value, short = false) {
     if (!value) return short ? "" : "Неизвестно";
 
-    const date = new Date(value);
+    const date = toGameDate(value);
 
     if (Number.isNaN(date.getTime())) {
         return short ? "" : "Неизвестно";
     }
 
-    const options = {
-        day: "2-digit",
-        month: "2-digit",
+    return fmtGame(date, {
+        day: "numeric",
+        month: "short",
         hour: "2-digit",
         minute: "2-digit"
-    };
-
-    if (!short) options.year = "numeric";
-
-    return date.toLocaleString("ru-RU", options);
+    });
 }
 
 function defectsHTML(defects) {
@@ -331,6 +327,7 @@ function updateBadge(elementId, count) {
 function updateUnreadBadges() {
     updateBadge("notification-badge", unreadNotificationsCount);
     updateBadge("messages-badge", unreadMessagesCount);
+    updateBadge("badge-market", unreadMessagesCount);
 }
 
 function countUnread(chats) {
@@ -384,7 +381,9 @@ async function sendHeartbeat() {
     heartbeatRunning = true;
 
     try {
-        await api("/api/heartbeat", { method: "POST" });
+        const result = await api("/api/heartbeat", { method: "POST" });
+        syncClock(result);
+        handleAppointments(result.appointments, result.arrived);
     } catch (error) {
         console.warn("Не удалось отправить heartbeat:", error);
     } finally {
@@ -408,7 +407,7 @@ async function updateGameLive() {
     try {
         await refreshUnreadCounts(true);
 
-        if (currentScreen === "market" && currentMarketTab === "mine") {
+        if (currentScreen === "myListings") {
             await loadMyListings(true);
         }
 
@@ -568,27 +567,9 @@ async function startGameLoading() {
 // ПЕРЕКЛЮЧЕНИЕ ЭКРАНОВ
 // --------------------------------------------------
 
-// Какая кнопка нижнего меню подсвечивается на каком экране.
-const NAV_FOR_SCREEN = {
-    home: "home",
-    garage: "home",
-    workshop: "home",
-    settings: "home",
-    notifications: "home",
-    market: "market",
-    favorites: "market",
-    chat: "market",
-    createListing: "listings",
-    buyerChats: "listings",
-    messages: "messages",
-    buyerChat: "messages"
-};
-
-function setActiveNav(key) {
-    document.querySelectorAll(".nav-item").forEach(item => {
-        item.classList.toggle("active", item.dataset.nav === key);
-    });
-}
+// Экраны приложения «Авторынок» с нижними вкладками.
+const MARKET_TABS = ["market", "favorites", "myListings", "messages"];
+const MARKET_SCREENS = [...MARKET_TABS, "chat", "buyerChats", "buyerChat", "createListing"];
 
 function activateScreen(name) {
     document.querySelectorAll(".screen").forEach(screen => {
@@ -597,6 +578,17 @@ function activateScreen(name) {
 
     currentScreen = name;
     window.scrollTo(0, 0);
+
+    const inMarket = MARKET_TABS.includes(name);
+
+    document.getElementById("market-tabbar")?.classList.toggle("hidden", !inMarket);
+    document.getElementById("home-bar")?.classList.toggle("hidden", name === "home");
+    document.body.classList.toggle("on-home", name === "home");
+    document.body.classList.toggle("with-tabbar", inMarket);
+
+    document.querySelectorAll(".tab-item").forEach(item => {
+        item.classList.toggle("active", item.dataset.tab === name);
+    });
 }
 
 function showScreen(name) {
@@ -604,21 +596,26 @@ function showScreen(name) {
 
     activateScreen(name);
 
-    let navKey = NAV_FOR_SCREEN[name] || "home";
-
-    if (name === "market" && currentMarketTab === "mine") {
-        navKey = "listings";
+    if (name === "home") {
+        loadState().catch(() => {});
+        loadAppointments();
     }
 
-    setActiveNav(navKey);
-
-    if (name === "home") loadState().catch(() => {});
-    if (name === "market") switchMarketTab(currentMarketTab);
+    if (name === "market") loadMarketCars();
+    if (name === "myListings") loadMyListings();
     if (name === "garage") loadGarage();
     if (name === "favorites") loadFavorites();
     if (name === "notifications") loadNotifications();
     if (name === "messages") loadMessages();
     if (name === "settings") loadPhotoCredits();
+    if (name === "calendar") {
+        renderCalendar();
+        loadAppointments();
+    }
+}
+
+function goHome() {
+    showScreen("home");
 }
 
 async function loadPhotoCredits() {
@@ -644,13 +641,11 @@ async function loadPhotoCredits() {
 }
 
 function openMarket() {
-    currentMarketTab = "selling";
     showScreen("market");
 }
 
 function openMyOffers() {
-    currentMarketTab = "mine";
-    showScreen("market");
+    showScreen("myListings");
 }
 
 function goBackFromBuyerChat() {
@@ -668,6 +663,7 @@ function goBackFromBuyerChat() {
 async function loadState() {
     try {
         gameState = await api("/api/state");
+        syncClock(gameState);
 
         const xp = Number(gameState.xp || 0);
         const next = Number(gameState.next_level_xp || 500);
@@ -691,38 +687,6 @@ async function loadState() {
 // --------------------------------------------------
 // АВТОРЫНОК
 // --------------------------------------------------
-
-function switchMarketTab(tab) {
-    currentMarketTab = tab;
-
-    document.getElementById("market-tab-selling")?.classList.toggle("active", tab === "selling");
-    document.getElementById("market-tab-mine")?.classList.toggle("active", tab === "mine");
-    document.getElementById("market-list")?.classList.toggle("hidden", tab !== "selling");
-    document.getElementById("my-listings")?.classList.toggle("hidden", tab !== "mine");
-
-    const title = document.getElementById("market-section-title");
-    const description = document.getElementById("market-section-description");
-
-    if (title) {
-        title.textContent = tab === "selling" ? "Машины ИИ-продавцов" : "Мои объявления";
-    }
-
-    if (description) {
-        description.textContent = tab === "selling"
-            ? "Выбирай автомобиль и торгуйся с продавцом"
-            : "Просмотры, избранное и обращения ИИ-покупателей";
-    }
-
-    if (currentScreen === "market") {
-        setActiveNav(tab === "mine" ? "listings" : "market");
-    }
-
-    if (tab === "selling") {
-        loadMarketCars();
-    } else {
-        loadMyListings();
-    }
-}
 
 async function loadMarketCars() {
     const container = document.getElementById("market-list");
@@ -864,7 +828,7 @@ async function toggleFavorite(carId, reloadFavorites = false) {
 
         if (reloadFavorites) {
             loadFavorites();
-        } else if (currentScreen === "market" && currentMarketTab === "selling") {
+        } else if (currentScreen === "market") {
             loadMarketCars();
         }
     } catch (error) {
@@ -1055,10 +1019,8 @@ async function removeListing(carId) {
 
 function timeText(value) {
     if (!value) return "";
-    const date = new Date(value);
-    return Number.isNaN(date.getTime())
-        ? ""
-        : date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    const date = toGameDate(value);
+    return Number.isNaN(date.getTime()) ? "" : fmtGame(date, { hour: "2-digit", minute: "2-digit" });
 }
 
 function messageHTML(message, aiName) {
@@ -1144,7 +1106,7 @@ function renderSellerInspection(inspected, defects) {
 
     element.innerHTML = inspected
         ? defectsHTML(defects)
-        : `<div class="defects defects-unknown">🔍 Машина не осмотрена. Перед покупкой обязательно осмотри её — у многих машин есть скрытые проблемы.</div>`;
+        : `<div class="defects defects-unknown">🔍 Машина не осмотрена. Договорись с продавцом об осмотре — купить можно только после него.</div>`;
 }
 
 async function openSellerChat(carId) {
@@ -1166,10 +1128,18 @@ async function openSellerChat(carId) {
             <p>${safe(result.car.year)} год · ${km(result.car.mileage)} · ${safe(result.car.condition || "")}</p>
             <p>${safe(result.car.description || "")}</p>
             <div id="chat-inspection"></div>
+            <div id="chat-appointment" class="chat-appointment hidden"></div>
         `;
 
         renderSellerInspection(result.inspected, result.defects);
         updateSellerPrice(result.current_price ?? result.price);
+
+        if (result.appointment && !appointments.some(item => item.id === result.appointment.id)) {
+            appointments.push(result.appointment);
+        }
+
+        renderChatAppointment("buy", carId);
+        document.getElementById("chat-buy").disabled = !result.inspected;
 
         const messages = result.messages || [];
         const container = document.getElementById("chat-messages");
@@ -1456,12 +1426,12 @@ function updateBuyerDealStatus() {
         text = "✅ Покупатель осмотрел машину и согласен на цену. Можно подтверждать продажу";
     } else if (accepted) {
         cls = "waiting";
-        text = "🤝 Цена согласована. Теперь покажи машину — нажми «Осмотр»";
+        text = "🤝 Цена согласована. Назначь осмотр — покупатель приедет и проверит машину";
     } else if (inspected) {
         cls = "waiting";
         text = "🔍 Осмотр проведён. Договорись о цене в чате";
     } else {
-        text = "💬 Договорись о цене, затем покажи машину на осмотре";
+        text = "💬 Обсуди машину и назначь время осмотра. Окончательный торг — на осмотре";
     }
 
     element.className = `deal-status ${cls}`;
@@ -1471,7 +1441,7 @@ function updateBuyerDealStatus() {
 
     document.getElementById("buyer-chat-input").disabled = closed;
     document.getElementById("buyer-send").disabled = closed;
-    document.getElementById("buyer-inspect").disabled = closed || inspected;
+    document.getElementById("buyer-schedule").disabled = closed || inspected;
     document.getElementById("buyer-deal").disabled = closed || !(accepted && inspected);
 }
 
@@ -1497,13 +1467,19 @@ async function openBuyerChat(chatId, returnScreen) {
         document.getElementById("buyer-chat-info").innerHTML = `
             <p>🚗 ${safe(chat.car_name || "")}</p>
             <div id="buyer-deal-status" class="deal-status"></div>
+            <div id="buyer-appointment" class="chat-appointment hidden"></div>
         `;
 
         document.getElementById("buyer-offer").textContent = money(chat.offer);
         document.getElementById("buyer-chat-messages").innerHTML =
             (result.messages || []).map(item => messageHTML(item, currentBuyerName)).join("");
 
+        if (result.appointment && !appointments.some(item => item.id === result.appointment.id)) {
+            appointments.push(result.appointment);
+        }
+
         updateBuyerDealStatus();
+        renderChatAppointment("sell", chatId);
         refreshUnreadCounts();
 
         showScreen("buyerChat");
@@ -1688,4 +1664,530 @@ if (!tg?.initData) {
     setSubscriptionStatus("Открой игру через Telegram, чтобы проверить подписку.");
 } else {
     checkSubscription();
+}
+
+// --------------------------------------------------
+// ИГРОВОЕ ВРЕМЯ (1 реальная минута = 1 игровой час)
+// --------------------------------------------------
+
+const GAME_TZ = "Europe/Moscow";
+
+let gameClock = null;
+
+function syncClock(info) {
+    if (!info?.game_now) return;
+
+    gameClock = {
+        gameAtSync: new Date(info.game_now).getTime(),
+        localAtSync: Date.now(),
+        speed: Number(info.speed || 60),
+        realEpoch: new Date(info.real_epoch).getTime(),
+        gameEpoch: new Date(info.game_epoch).getTime()
+    };
+
+    renderClock();
+}
+
+function gameNowDate() {
+    if (!gameClock) return new Date();
+    return new Date(gameClock.gameAtSync + (Date.now() - gameClock.localAtSync) * gameClock.speed);
+}
+
+// Перевод реального времени сообщения в игровое.
+function toGameDate(value) {
+    const date = value instanceof Date ? value : new Date(value);
+
+    if (!gameClock || Number.isNaN(date.getTime())) return date;
+
+    return new Date(gameClock.gameEpoch + (date.getTime() - gameClock.realEpoch) * gameClock.speed);
+}
+
+function fmtGame(date, options) {
+    return date.toLocaleString("ru-RU", { timeZone: GAME_TZ, ...options });
+}
+
+function renderClock() {
+    const now = gameNowDate();
+    const time = fmtGame(now, { hour: "2-digit", minute: "2-digit" });
+    const date = fmtGame(now, { weekday: "short", day: "numeric", month: "long" });
+
+    const statusTime = document.getElementById("sb-time");
+    const homeTime = document.getElementById("home-clock");
+    const homeDate = document.getElementById("home-date");
+    const statusDate = document.getElementById("sb-date");
+
+    if (statusTime) statusTime.textContent = time;
+    if (statusDate) statusDate.textContent = fmtGame(now, { day: "numeric", month: "short" });
+    if (homeTime) homeTime.textContent = time;
+    if (homeDate) homeDate.textContent = date;
+
+    updateAppointmentCountdowns();
+}
+
+setInterval(renderClock, 1000);
+
+function realMinutesUntil(iso) {
+    const diff = new Date(iso).getTime() - gameNowDate().getTime();
+    return Math.max(0, diff / 60000 / (gameClock?.speed || 60));
+}
+
+function countdownText(iso) {
+    const minutes = realMinutesUntil(iso);
+
+    if (minutes <= 0) return "уже на месте";
+    if (minutes < 1) return `через ${Math.ceil(minutes * 60)} сек`;
+    return `через ${Math.ceil(minutes)} мин`;
+}
+
+function updateAppointmentCountdowns() {
+    document.querySelectorAll("[data-countdown]").forEach(element => {
+        element.textContent = countdownText(element.dataset.countdown);
+    });
+}
+
+// --------------------------------------------------
+// ЗАПИСИ НА ОСМОТР
+// --------------------------------------------------
+
+let appointments = [];
+const promptedArrivals = new Set();
+
+function handleAppointments(list, arrived) {
+    appointments = list || [];
+
+    renderHomeAppointments();
+    updateBadge("badge-calendar", appointments.filter(item => item.status !== "scheduled").length);
+
+    if (currentScreen === "calendar") renderCalendar();
+    if (currentScreen === "chat") renderChatAppointment("buy", currentCarId);
+    if (currentScreen === "buyerChat") renderChatAppointment("sell", currentBuyerChatId);
+
+    for (const item of arrived || []) {
+        if (promptedArrivals.has(item.id) || inspection.open) continue;
+
+        promptedArrivals.add(item.id);
+        haptic("success");
+        toast(
+            item.kind === "sell"
+                ? `${item.person} приехал на осмотр ${item.car?.name || ""}`
+                : `Пора на осмотр: ${item.car?.name || ""}`,
+            "info",
+            5000
+        );
+        openInspection(item);
+        break;
+    }
+}
+
+async function loadAppointments() {
+    try {
+        const result = await api("/api/appointments");
+        syncClock(result);
+        handleAppointments(result.appointments, []);
+    } catch (error) {
+        console.warn("Не удалось загрузить записи:", error);
+    }
+}
+
+function appointmentStatusText(item) {
+    if (item.status === "scheduled") {
+        return `📅 ${item.label} · <span data-countdown="${safe(item.at)}">${countdownText(item.at)}</span>`;
+    }
+
+    if (item.status === "inspecting") return "🔍 Осмотр идёт";
+    return item.kind === "sell" ? "🚗 Покупатель приехал" : "🚗 Ты на месте";
+}
+
+function appointmentCardHTML(item) {
+    const title = item.kind === "sell"
+        ? `Покупатель: ${safe(item.person || "")}`
+        : `Продавец: ${safe(item.person || "")}`;
+
+    const ready = item.status !== "scheduled";
+
+    return `
+        <article class="appointment-card ${ready ? "ready" : ""}">
+            <div class="appointment-icon">${item.kind === "sell" ? "💰" : "🛒"}</div>
+            <div class="appointment-body">
+                <div class="appointment-title">${safe(item.car?.name || "")}</div>
+                <div class="appointment-sub">${title}</div>
+                <div class="appointment-time">${appointmentStatusText(item)}</div>
+            </div>
+            ${ready ? `<button class="primary-button small-button" onclick="openInspectionById(${item.id})">Осмотр</button>` : ""}
+        </article>
+    `;
+}
+
+function renderHomeAppointments() {
+    const container = document.getElementById("home-appointments");
+
+    if (!container) return;
+
+    if (!appointments.length) {
+        container.innerHTML = "";
+        container.classList.add("hidden");
+        return;
+    }
+
+    container.classList.remove("hidden");
+    container.innerHTML = `
+        <div class="widget-title">Ближайшие осмотры</div>
+        ${appointments.slice(0, 3).map(appointmentCardHTML).join("")}
+    `;
+}
+
+function renderCalendar() {
+    const container = document.getElementById("calendar-list");
+
+    if (!container) return;
+
+    container.innerHTML = appointments.length
+        ? appointments.map(appointmentCardHTML).join("")
+        : `
+            <div class="empty-state">
+                <div class="empty-icon">📅</div>
+                <h3>Нет записей</h3>
+                <p>Договорись об осмотре в чате с продавцом или покупателем.</p>
+            </div>
+        `;
+}
+
+function renderChatAppointment(kind, targetId) {
+    const element = document.getElementById(kind === "buy" ? "chat-appointment" : "buyer-appointment");
+
+    if (!element) return;
+
+    const item = appointments.find(entry =>
+        entry.kind === kind && Number(kind === "buy" ? entry.car_id : entry.chat_id) === Number(targetId)
+    );
+
+    const button = document.querySelector(kind === "buy" ? "#screen-chat .chat-actions .secondary-button" : "#buyer-schedule");
+
+    if (button) {
+        button.textContent = item
+            ? "📅 Перенести осмотр"
+            : kind === "buy" ? "📅 Договориться об осмотре" : "📅 Назначить осмотр";
+    }
+
+    if (!item) {
+        element.innerHTML = "";
+        element.classList.add("hidden");
+        return;
+    }
+
+    element.classList.remove("hidden");
+    element.innerHTML = `
+        <span>${appointmentStatusText(item)}</span>
+        ${item.status !== "scheduled"
+            ? `<button class="primary-button small-button" onclick="openInspectionById(${item.id})">Начать осмотр</button>`
+            : ""}
+    `;
+}
+
+function openInspectionById(id) {
+    const item = appointments.find(entry => entry.id === id);
+    if (item) openInspection(item);
+}
+
+// ---------- Выбор времени ----------
+
+async function openSlotPicker(kind, targetId) {
+    if (!targetId) return;
+
+    const sheet = document.getElementById("sheet");
+    const body = document.getElementById("sheet-body");
+
+    document.getElementById("sheet-title").textContent =
+        kind === "sell" ? "Когда покупателю приехать на осмотр?" : "Когда поедешь смотреть машину?";
+
+    body.innerHTML = "<p class='muted'>Загружаем свободное время...</p>";
+    sheet.classList.remove("hidden");
+
+    try {
+        const result = await api("/api/slots");
+        syncClock(result);
+
+        body.innerHTML = `
+            <div class="slot-grid">
+                ${result.slots.map(slot => `
+                    <button class="slot-button" onclick="bookSlot('${kind}', ${Number(targetId)}, '${safe(slot.at)}')">
+                        <strong>${safe(slot.label)}</strong>
+                        <span>через ${slot.real_minutes < 1 ? "<1" : Math.round(slot.real_minutes)} мин</span>
+                    </button>
+                `).join("")}
+            </div>
+            <p class="muted small">1 минута в реальности = 1 час в игре. Осмотры проходят с 9:00 до 20:00.</p>
+        `;
+    } catch (error) {
+        body.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
+    }
+}
+
+function closeSheet() {
+    document.getElementById("sheet").classList.add("hidden");
+}
+
+async function bookSlot(kind, targetId, at) {
+    try {
+        const result = await api("/api/appointments", {
+            method: "POST",
+            body: JSON.stringify({ kind, target_id: targetId, at })
+        });
+
+        closeSheet();
+        toast(`Осмотр назначен на ${result.appointment.label}`, "success");
+        haptic("success");
+
+        await loadAppointments();
+
+        if (kind === "buy") openSellerChat(targetId);
+        else openBuyerChat(targetId);
+    } catch (error) {
+        toast(error.message, "error");
+    }
+}
+
+// ---------- Окно осмотра ----------
+
+const inspection = {
+    open: false,
+    item: null,
+    price: 0,
+    running: false
+};
+
+function setInspectionPrice(price) {
+    inspection.price = Number(price || 0);
+
+    document.getElementById("insp-price").textContent = money(inspection.price);
+    document.getElementById("insp-accept").textContent =
+        inspection.item.kind === "sell"
+            ? `Продать за ${money(inspection.price)}`
+            : `Купить за ${money(inspection.price)}`;
+}
+
+function inspectionSay(text, who = "them") {
+    const log = document.getElementById("insp-dialog");
+    const name = inspection.item.person || "";
+
+    log.insertAdjacentHTML("beforeend", messageHTML(
+        { sender: who === "me" ? "player" : "ai", message: text, created_at: new Date().toISOString() },
+        name
+    ));
+    log.scrollTop = log.scrollHeight;
+}
+
+function openInspection(item) {
+    inspection.open = true;
+    inspection.item = item;
+    inspection.running = false;
+
+    const modal = document.getElementById("inspection");
+    const isSell = item.kind === "sell";
+
+    document.getElementById("insp-title").textContent = isSell ? "Осмотр покупателем" : "Осмотр у продавца";
+    document.getElementById("insp-car").innerHTML = `
+        ${carImageHTML(item.car || {}, "small")}
+        <div class="insp-car-row">
+            <div>
+                <h3>${safe(item.car?.name || "")}</h3>
+                <p class="muted small">${safe(item.car?.year || "")} год · ${km(item.car?.mileage)}</p>
+            </div>
+            <div class="insp-person">${avatarHTML(item.person)}<span>${safe(item.person || "")}</span></div>
+        </div>
+    `;
+
+    document.getElementById("insp-intro").innerHTML = isSell
+        ? `<p><strong>${safe(item.person)}</strong> приехал посмотреть машину. Покажи ему автомобиль — он проверит все узлы и вынесет вердикт.</p>`
+        : `<p>Ты приехал к продавцу <strong>${safe(item.person)}</strong>. Проверь машину по всем узлам перед покупкой.</p>`;
+
+    document.getElementById("insp-stages").innerHTML = "";
+    document.getElementById("insp-progress-fill").style.width = "0%";
+    document.getElementById("insp-progress-text").textContent = "0%";
+    document.getElementById("insp-dialog").innerHTML = "";
+
+    document.getElementById("insp-start-block").classList.remove("hidden");
+    document.getElementById("insp-progress-block").classList.add("hidden");
+    document.getElementById("insp-deal-block").classList.add("hidden");
+    document.getElementById("insp-closed-block").classList.add("hidden");
+
+    modal.classList.remove("hidden");
+    document.body.classList.add("locked");
+
+    // Повторное открытие после осмотра — сразу к торгу.
+    if (item.status === "inspecting") startInspection(true);
+}
+
+function closeInspection() {
+    if (inspection.running) return;
+
+    inspection.open = false;
+    document.getElementById("inspection").classList.add("hidden");
+    document.body.classList.remove("locked");
+    loadAppointments();
+
+    if (currentScreen === "chat" && currentCarId) openSellerChat(currentCarId);
+    if (currentScreen === "buyerChat" && currentBuyerChatId) openBuyerChat(currentBuyerChatId);
+}
+
+function stageRowHTML(stage, state) {
+    const icon = state === "pending"
+        ? `<span class="stage-spinner"></span>`
+        : state === "wait" ? "⏳" : stage.ok ? "✅" : "⚠️";
+
+    return `
+        <div class="stage-row ${state === "done" ? (stage.ok ? "ok" : "bad") : state}" id="stage-${stage.key}">
+            <span class="stage-icon">${stage.icon}</span>
+            <div class="stage-body">
+                <div class="stage-title">${safe(stage.title)}</div>
+                <div class="stage-note">${state === "done" ? safe(stage.note) : state === "pending" ? "Проверяем..." : "Ожидает"}</div>
+            </div>
+            <span class="stage-status">${icon}</span>
+        </div>
+    `;
+}
+
+async function startInspection(skipAnimation = false) {
+    if (inspection.running) return;
+
+    const item = inspection.item;
+    inspection.running = true;
+
+    document.getElementById("insp-start-block").classList.add("hidden");
+    document.getElementById("insp-progress-block").classList.remove("hidden");
+
+    try {
+        const result = await api(`/api/appointments/${item.id}/inspect`, { method: "POST" });
+        const stages = result.stages || [];
+        const list = document.getElementById("insp-stages");
+        const fill = document.getElementById("insp-progress-fill");
+        const text = document.getElementById("insp-progress-text");
+
+        list.innerHTML = stages.map(stage => stageRowHTML(stage, skipAnimation ? "done" : "wait")).join("");
+
+        if (!skipAnimation) {
+            for (let index = 0; index < stages.length; index++) {
+                const stage = stages[index];
+                document.getElementById(`stage-${stage.key}`).outerHTML = stageRowHTML(stage, "pending");
+                await new Promise(resolve => setTimeout(resolve, 900 + Math.random() * 700));
+                document.getElementById(`stage-${stage.key}`).outerHTML = stageRowHTML(stage, "done");
+
+                const percent = Math.round((index + 1) / stages.length * 100);
+                fill.style.width = `${percent}%`;
+                text.textContent = `${percent}%`;
+
+                if (!stage.ok) haptic("warning");
+            }
+        } else {
+            fill.style.width = "100%";
+            text.textContent = "100%";
+        }
+
+        const problems = stages.filter(stage => !stage.ok && stage.key !== "drive").length;
+        document.getElementById("insp-verdict").innerHTML = problems
+            ? `<div class="verdict bad">⚠️ Найдено проблем: ${(result.defects || []).length}</div>`
+            : `<div class="verdict good">✅ Серьёзных проблем не найдено</div>`;
+
+        if (result.message) inspectionSay(result.message);
+
+        if (result.finished) {
+            document.getElementById("insp-closed-text").textContent =
+                item.kind === "sell" ? "Покупатель отказался от покупки и уехал." : "Осмотр завершён.";
+            document.getElementById("insp-closed-block").classList.remove("hidden");
+            haptic("error");
+            return;
+        }
+
+        setInspectionPrice(result.price);
+        document.getElementById("insp-offer-input").value = "";
+        document.getElementById("insp-price-label").textContent =
+            item.kind === "sell" ? "Предложение покупателя" : "Цена продавца";
+        document.getElementById("insp-decline").textContent =
+            item.kind === "sell" ? "Не продавать" : "Уехать без покупки";
+        document.getElementById("insp-deal-block").classList.remove("hidden");
+    } catch (error) {
+        toast(error.message, "error");
+        document.getElementById("insp-start-block").classList.remove("hidden");
+        document.getElementById("insp-progress-block").classList.add("hidden");
+    } finally {
+        inspection.running = false;
+    }
+}
+
+async function inspectionBargain() {
+    const input = document.getElementById("insp-offer-input");
+    const price = Number(String(input.value).replace(/\D/g, ""));
+
+    if (!price) {
+        toast("Введи сумму", "error");
+        return;
+    }
+
+    const item = inspection.item;
+    inspectionSay(
+        item.kind === "sell" ? `Отдам за ${money(price)}` : `Отдадите за ${money(price)}?`,
+        "me"
+    );
+    input.value = "";
+
+    try {
+        const result = await api(`/api/appointments/${item.id}/bargain`, {
+            method: "POST",
+            body: JSON.stringify({ price })
+        });
+
+        inspectionSay(result.reply);
+        setInspectionPrice(result.price);
+
+        if (result.accepted) haptic("success");
+
+        if (result.finished) {
+            document.getElementById("insp-deal-block").classList.add("hidden");
+            document.getElementById("insp-closed-text").textContent = "Покупатель уехал. Сделка не состоялась.";
+            document.getElementById("insp-closed-block").classList.remove("hidden");
+            haptic("error");
+        }
+    } catch (error) {
+        toast(error.message, "error");
+    }
+}
+
+async function inspectionAccept() {
+    const item = inspection.item;
+    const question = item.kind === "sell"
+        ? `Продать ${item.car?.name || "машину"} за ${money(inspection.price)}?`
+        : `Купить ${item.car?.name || "машину"} за ${money(inspection.price)}?`;
+
+    if (!(await askConfirm(question))) return;
+
+    try {
+        const result = await api(`/api/appointments/${item.id}/accept`, { method: "POST" });
+
+        haptic("success");
+        document.getElementById("insp-deal-block").classList.add("hidden");
+        document.getElementById("insp-closed-text").textContent = result.message || "Сделка завершена!";
+        document.getElementById("insp-closed-block").classList.remove("hidden");
+
+        await loadState().catch(() => {});
+        refreshUnreadCounts();
+    } catch (error) {
+        toast(error.message, "error");
+    }
+}
+
+async function inspectionDecline() {
+    const item = inspection.item;
+    const question = item.kind === "sell"
+        ? "Отказаться от сделки? Покупатель уедет."
+        : "Уехать без покупки? Позже машину можно будет купить из чата.";
+
+    if (!(await askConfirm(question))) return;
+
+    try {
+        await api(`/api/appointments/${item.id}/decline`, { method: "POST" });
+        inspection.running = false;
+        closeInspection();
+    } catch (error) {
+        toast(error.message, "error");
+    }
 }
