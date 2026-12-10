@@ -1,25 +1,68 @@
-
 <!DOCTYPE html>
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="theme-color" content="#111318">
     <title>ПЕРЕКУП</title>
     <link rel="stylesheet" href="/static/style.css">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
-<body>
+<body class="locked">
+
+<!-- ЭКРАН ПОДПИСКИ -->
+<div id="subscription-gate">
+    <div class="subscription-card">
+        <div class="subscription-logo">🚨🚘</div>
+        <h1 class="subscription-title">ПЕРЕКУП</h1>
+
+        <p class="subscription-description">
+            Чтобы играть, подпишись на наш Telegram-канал.
+            После проверки подписки откроется игра.
+        </p>
+
+        <a
+            id="subscription-channel-button"
+            class="subscription-button subscription-button-primary"
+            href="https://t.me/perekupappgame"
+        >Подписаться на канал</a>
+
+        <button
+            id="subscription-check-button"
+            class="subscription-button subscription-button-secondary"
+            type="button"
+        >Проверить подписку</button>
+
+        <div id="subscription-status" class="subscription-status">
+            После подписки нажми кнопку проверки.
+        </div>
+
+        <div id="subscription-progress-wrap" class="subscription-progress-wrap hidden">
+            <div class="subscription-progress-title">Подготавливаем игру...</div>
+            <div class="subscription-progress-track">
+                <div id="subscription-progress-fill" class="subscription-progress-fill"></div>
+            </div>
+            <div id="subscription-progress-percent" class="subscription-progress-percent">0%</div>
+            <div class="subscription-loading-text">Загружаем твой игровой профиль</div>
+        </div>
+    </div>
+</div>
+
+<div id="toast-container"></div>
+
 <div class="app">
 
     <header class="topbar">
         <div class="brand">🚨 ПЕРЕКУП 🚘</div>
 
-        <button
-            class="icon-button"
-            onclick="showScreen('settings')"
-            aria-label="Настройки"
-        >⚙️</button>
+        <div class="topbar-actions">
+            <button class="icon-button" onclick="showScreen('notifications')" aria-label="Уведомления">
+                🔔
+                <span id="notification-badge" class="badge hidden"></span>
+            </button>
+
+            <button class="icon-button" onclick="showScreen('settings')" aria-label="Настройки">⚙️</button>
+        </div>
     </header>
 
     <main>
@@ -49,7 +92,6 @@
                     <span>Опыт</span>
                     <span id="xp-text">0 / 500 XP</span>
                 </div>
-
                 <div class="xp-track">
                     <div id="xp-bar" class="xp-fill"></div>
                 </div>
@@ -58,8 +100,7 @@
             <h2>Твой бизнес</h2>
 
             <div class="home-actions">
-
-                <button class="action-card" onclick="showScreen('market')">
+                <button class="action-card" onclick="openMarket()">
                     <span class="action-icon">🏪</span>
                     <span class="action-title">Авторынок</span>
                     <span class="action-subtitle">Покупай автомобили у ИИ-продавцов</span>
@@ -77,18 +118,17 @@
                     <span class="action-subtitle">Твои автомобили</span>
                 </button>
 
-                <button class="action-card" onclick="showScreen('workshop')">
-                    <span class="action-icon">🔧</span>
-                    <span class="action-title">Мастерская</span>
-                    <span class="action-subtitle">Обслуживание и улучшение автомобилей</span>
-                </button>
-
                 <button class="action-card" onclick="showScreen('messages')">
                     <span class="action-icon">💬</span>
                     <span class="action-title">Сообщения</span>
                     <span class="action-subtitle">Переписки с ИИ-покупателями</span>
                 </button>
 
+                <button class="action-card" onclick="showScreen('workshop')">
+                    <span class="action-icon">🔧</span>
+                    <span class="action-title">Мастерская <span class="soon">скоро</span></span>
+                    <span class="action-subtitle">Ремонт и улучшение автомобилей</span>
+                </button>
             </div>
         </section>
 
@@ -97,7 +137,6 @@
         <section id="screen-market" class="screen">
             <div class="screen-heading">
                 <button class="back-button" onclick="showScreen('home')">←</button>
-
                 <div>
                     <div class="eyebrow">АВТОРЫНОК</div>
                     <h1>Авторынок</h1>
@@ -105,34 +144,17 @@
             </div>
 
             <div class="market-tabs">
-                <button
-                    id="market-tab-selling"
-                    class="market-tab active"
-                    onclick="switchMarketTab('selling')"
-                >
-                    Продают
-                </button>
-
-                <button
-                    id="market-tab-mine"
-                    class="market-tab"
-                    onclick="switchMarketTab('mine')"
-                >
-                    Мои предложения
-                </button>
+                <button id="market-tab-selling" class="market-tab active" onclick="switchMarketTab('selling')">Продают</button>
+                <button id="market-tab-mine" class="market-tab" onclick="switchMarketTab('mine')">Мои объявления</button>
             </div>
 
             <div class="market-toolbar">
                 <div>
                     <strong id="market-section-title">Машины ИИ-продавцов</strong>
-                    <p id="market-section-description">
-                        Выбирай автомобиль и торгуйся с продавцом
-                    </p>
+                    <p id="market-section-description">Выбирай автомобиль и торгуйся с продавцом</p>
                 </div>
 
-                <button class="favorite-button" onclick="showFavorites()">
-                    ♡ Избранное
-                </button>
+                <button class="favorite-button" onclick="showScreen('favorites')">♡ Избранное</button>
             </div>
 
             <div id="market-list" class="car-list"></div>
@@ -144,37 +166,13 @@
         <section id="screen-favorites" class="screen">
             <div class="screen-heading">
                 <button class="back-button" onclick="showScreen('market')">←</button>
-
                 <div>
                     <div class="eyebrow">СОХРАНЁННЫЕ МАШИНЫ</div>
                     <h1>Избранное</h1>
                 </div>
             </div>
 
-            <p class="muted">
-                Здесь находятся автомобили, которые ты отметил.
-            </p>
-
             <div id="favorites-list" class="car-list"></div>
-        </section>
-
-
-        <!-- МОИ ОБЪЯВЛЕНИЯ -->
-        <section id="screen-myListings" class="screen">
-            <div class="screen-heading">
-                <button class="back-button" onclick="showScreen('home')">←</button>
-
-                <div>
-                    <div class="eyebrow">ТВОИ ПРОДАЖИ</div>
-                    <h1>Мои объявления</h1>
-                </div>
-            </div>
-
-            <p class="muted">
-                Следи за просмотрами, избранным и предложениями покупателей.
-            </p>
-
-            <div id="my-listings-page" class="car-list"></div>
         </section>
 
 
@@ -182,25 +180,13 @@
         <section id="screen-messages" class="screen">
             <div class="screen-heading">
                 <button class="back-button" onclick="showScreen('home')">←</button>
-
                 <div>
                     <div class="eyebrow">ТВОИ ДИАЛОГИ</div>
                     <h1>Сообщения</h1>
                 </div>
             </div>
 
-            <p class="muted">
-                Здесь будут появляться переписки с ИИ-покупателями,
-                которые заинтересовались твоими автомобилями.
-            </p>
-
-            <div id="messages-list" class="car-list">
-                <div class="empty-state">
-                    <div class="empty-icon">💬</div>
-                    <h3>Загрузка сообщений</h3>
-                    <p>Здесь появятся твои диалоги с покупателями.</p>
-                </div>
-            </div>
+            <div id="messages-list" class="car-list"></div>
         </section>
 
 
@@ -208,17 +194,13 @@
         <section id="screen-garage" class="screen">
             <div class="screen-heading">
                 <button class="back-button" onclick="showScreen('home')">←</button>
-
                 <div>
                     <div class="eyebrow">ТВОИ АВТОМОБИЛИ</div>
                     <h1>Мой гараж</h1>
                 </div>
             </div>
 
-            <p class="muted">
-                Все купленные автомобили. Машины остаются здесь,
-                пока сделка продажи не завершена.
-            </p>
+            <p class="muted">Машины остаются здесь, пока сделка продажи не завершена.</p>
 
             <div id="garage-list" class="car-list"></div>
         </section>
@@ -228,7 +210,6 @@
         <section id="screen-createListing" class="screen">
             <div class="screen-heading">
                 <button class="back-button" onclick="showScreen('garage')">←</button>
-
                 <div>
                     <div class="eyebrow">ПРОДАЖА АВТОМОБИЛЯ</div>
                     <h1>Новое объявление</h1>
@@ -238,16 +219,10 @@
             <div id="listing-car-info" class="panel"></div>
 
             <label for="listing-price">Цена продажи, ₽</label>
-            <input
-                id="listing-price"
-                type="number"
-                min="1"
-                placeholder="Например, 850000"
-            >
+            <input id="listing-price" type="number" inputmode="numeric" min="1" placeholder="Например, 850000">
+            <p class="muted small">Завысишь цену — покупатели будут писать реже. Найденные дефекты снижают реальную стоимость.</p>
 
-            <button class="primary-button" onclick="createListing()">
-                Опубликовать объявление
-            </button>
+            <button class="primary-button full" onclick="createListing()">Опубликовать объявление</button>
         </section>
 
 
@@ -255,9 +230,8 @@
         <section id="screen-chat" class="screen">
             <div class="screen-heading">
                 <button class="back-button" onclick="showScreen('market')">←</button>
-
                 <div>
-                    <div class="eyebrow">ПЕРЕГОВОРЫ</div>
+                    <div class="eyebrow">ПЕРЕГОВОРЫ С ПРОДАВЦОМ</div>
                     <h1 id="chat-title">Продавец</h1>
                 </div>
             </div>
@@ -272,33 +246,39 @@
             <div id="chat-messages" class="chat-messages"></div>
 
             <div class="chat-input-row">
-                <input
-                    id="chat-input"
-                    type="text"
-                    placeholder="Напиши продавцу..."
-                >
-                <button onclick="sendChatMessage()">➤</button>
+                <input id="chat-input" type="text" enterkeyhint="send" placeholder="Напиши продавцу...">
+                <button id="chat-send" onclick="sendChatMessage()">➤</button>
             </div>
 
             <div class="chat-actions">
-                <button class="secondary-button" onclick="inspectCar()">
-                    🔍 Осмотреть
-                </button>
-
-                <button class="primary-button" onclick="buyCar()">
-                    Купить
-                </button>
+                <button class="secondary-button" onclick="inspectCar()">🔍 Осмотреть</button>
+                <button class="primary-button" onclick="buyCar()">Купить</button>
             </div>
+        </section>
+
+
+        <!-- СПИСОК ПОКУПАТЕЛЕЙ -->
+        <section id="screen-buyerChats" class="screen">
+            <div class="screen-heading">
+                <button class="back-button" onclick="openMyOffers()">←</button>
+                <div>
+                    <div class="eyebrow">ТВОЁ ОБЪЯВЛЕНИЕ</div>
+                    <h1>Покупатели</h1>
+                </div>
+            </div>
+
+            <p id="buyer-chats-car" class="muted"></p>
+
+            <div id="buyer-chats-list" class="car-list"></div>
         </section>
 
 
         <!-- ЧАТ С ИИ-ПОКУПАТЕЛЕМ -->
         <section id="screen-buyerChat" class="screen">
             <div class="screen-heading">
-                <button class="back-button" onclick="showScreen('messages')">←</button>
-
+                <button class="back-button" onclick="goBackFromBuyerChat()">←</button>
                 <div>
-                    <div class="eyebrow">ПОКУПАТЕЛЬ ИИ</div>
+                    <div class="eyebrow">ПЕРЕГОВОРЫ С ПОКУПАТЕЛЕМ</div>
                     <h1 id="buyer-chat-title">Покупатель</h1>
                 </div>
             </div>
@@ -313,38 +293,14 @@
             <div id="buyer-chat-messages" class="chat-messages"></div>
 
             <div class="chat-input-row">
-                <input
-                    id="buyer-chat-input"
-                    type="text"
-                    placeholder="Ответь покупателю..."
-                >
-                <button onclick="sendBuyerMessage()">➤</button>
+                <input id="buyer-chat-input" type="text" enterkeyhint="send" placeholder="Ответь покупателю...">
+                <button id="buyer-send" onclick="sendBuyerMessage()">➤</button>
             </div>
 
             <div class="chat-actions">
-                <button class="secondary-button" onclick="inspectBuyerCar()">
-                    🔍 Осмотр
-                </button>
-
-                <button class="primary-button" onclick="completeBuyerDeal()">
-                    Подтвердить продажу
-                </button>
+                <button id="buyer-inspect" class="secondary-button" onclick="inspectBuyerCar()">🔍 Осмотр</button>
+                <button id="buyer-deal" class="primary-button" onclick="completeBuyerDeal()">Подтвердить продажу</button>
             </div>
-        </section>
-
-
-        <!-- СПИСОК ПОКУПАТЕЛЕЙ -->
-        <section id="screen-buyerChats" class="screen">
-            <div class="screen-heading">
-                <button class="back-button" onclick="showScreen('market')">←</button>
-
-                <div>
-                    <div class="eyebrow">ТВОЁ ОБЪЯВЛЕНИЕ</div>
-                    <h1>Покупатели</h1>
-                </div>
-            </div>
-
-            <div id="buyer-chats-list" class="car-list"></div>
         </section>
 
 
@@ -352,21 +308,17 @@
         <section id="screen-workshop" class="screen">
             <div class="screen-heading">
                 <button class="back-button" onclick="showScreen('home')">←</button>
-
                 <div>
                     <div class="eyebrow">ОБСЛУЖИВАНИЕ</div>
                     <h1>Мастерская</h1>
                 </div>
             </div>
 
-            <div id="workshop-content" class="panel">
-                <p>
-                    Выбери автомобиль в гараже, чтобы перейти к его обслуживанию.
-                </p>
-
-                <button class="primary-button" onclick="showScreen('garage')">
-                    Открыть гараж
-                </button>
+            <div class="empty-state">
+                <div class="empty-icon">🔧</div>
+                <h3>Мастерская скоро откроется</h3>
+                <p>Здесь можно будет чинить найденные неисправности и продавать машины дороже.</p>
+                <button class="primary-button" onclick="showScreen('garage')">Открыть гараж</button>
             </div>
         </section>
 
@@ -375,7 +327,6 @@
         <section id="screen-settings" class="screen">
             <div class="screen-heading">
                 <button class="back-button" onclick="showScreen('home')">←</button>
-
                 <div>
                     <div class="eyebrow">ПАРАМЕТРЫ ИГРЫ</div>
                     <h1>Настройки</h1>
@@ -384,10 +335,8 @@
 
             <div class="panel">
                 <h3>ПЕРЕКУП</h3>
-                <p>Настройки игрового приложения.</p>
-                <p class="muted">
-                    Все сделки совершаются с персонажами ИИ.
-                </p>
+                <p>Все продавцы и покупатели в игре — персонажи ИИ.</p>
+                <p>Как играть: найди машину на рынке, осмотри её, сторгуйся, купи, а потом выставь объявление и продай дороже.</p>
             </div>
         </section>
 
@@ -396,7 +345,6 @@
         <section id="screen-notifications" class="screen">
             <div class="screen-heading">
                 <button class="back-button" onclick="showScreen('home')">←</button>
-
                 <div>
                     <div class="eyebrow">СОБЫТИЯ</div>
                     <h1>Уведомления</h1>
@@ -411,27 +359,26 @@
 
     <!-- НИЖНЯЯ НАВИГАЦИЯ -->
     <nav class="bottom-nav">
-
-        <button class="nav-item active" onclick="showScreen('home')">
+        <button class="nav-item active" data-nav="home" onclick="showScreen('home')">
             <span>🏠</span>
             <small>Главная</small>
         </button>
 
-        <button class="nav-item" onclick="openMyOffers()">
+        <button class="nav-item" data-nav="listings" onclick="openMyOffers()">
             <span>📢</span>
-            <small>Мои объявления</small>
+            <small>Объявления</small>
         </button>
 
-        <button class="nav-item" onclick="showScreen('market')">
+        <button class="nav-item" data-nav="market" onclick="openMarket()">
             <span>🏪</span>
             <small>Авторынок</small>
         </button>
 
-        <button class="nav-item" onclick="showScreen('messages')">
+        <button class="nav-item" data-nav="messages" onclick="showScreen('messages')">
             <span>💬</span>
             <small>Сообщения</small>
+            <span id="messages-badge" class="badge nav-badge hidden"></span>
         </button>
-
     </nav>
 
 </div>
