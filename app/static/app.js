@@ -1,3 +1,4 @@
+
 const tg = window.Telegram?.WebApp;
 
 if (tg) {
@@ -26,9 +27,155 @@ let liveUpdateRunning = false;
 let previousMessagesCount = null;
 let previousNotificationsCount = null;
 
-// HEARTBEAT
 let heartbeatTimer = null;
 let heartbeatRunning = false;
+
+// --------------------------------------------------
+// ФОТОГРАФИИ АВТОМОБИЛЕЙ
+// --------------------------------------------------
+
+const CAR_IMAGES = {
+    "ваз 2114": "https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=900&auto=format&fit=crop",
+    "ваз 2110": "https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?w=900&auto=format&fit=crop",
+    "ваз 2107": "https://images.unsplash.com/photo-1503736334956-4c8f8e92946d?w=900&auto=format&fit=crop",
+    "лада": "https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?w=900&auto=format&fit=crop",
+    "bmw": "https://images.unsplash.com/photo-1555215695-3004980ad54e?w=900&auto=format&fit=crop",
+    "mercedes": "https://images.unsplash.com/photo-1618843479313-40f8afb4b4d8?w=900&auto=format&fit=crop",
+    "passat": "https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?w=900&auto=format&fit=crop",
+    "volkswagen": "https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?w=900&auto=format&fit=crop",
+    "camry": "https://images.unsplash.com/photo-1621007947382-bb3c3994e3fb?w=900&auto=format&fit=crop",
+    "toyota": "https://images.unsplash.com/photo-1621007947382-bb3c3994e3fb?w=900&auto=format&fit=crop",
+    "kia": "https://images.unsplash.com/photo-1533473359331-0135ef1b58bf?w=900&auto=format&fit=crop",
+    "rio": "https://images.unsplash.com/photo-1533473359331-0135ef1b58bf?w=900&auto=format&fit=crop",
+    "hyundai": "https://images.unsplash.com/photo-1507136566006-cfc505b114fc?w=900&auto=format&fit=crop",
+    "audi": "https://images.unsplash.com/photo-1603584173870-7f23fdae1b7a?w=900&auto=format&fit=crop",
+    "ford": "https://images.unsplash.com/photo-1494976388531-d1058494cdd8?w=900&auto=format&fit=crop",
+    "honda": "https://images.unsplash.com/photo-1594070319944-7c0cbebb6f58?w=900&auto=format&fit=crop",
+    "renault": "https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?w=900&auto=format&fit=crop",
+    "nissan": "https://images.unsplash.com/photo-1511919884226-fd3cad34687c?w=900&auto=format&fit=crop",
+    "skoda": "https://images.unsplash.com/photo-1507136566006-cfc505b114fc?w=900&auto=format&fit=crop",
+    "mazda": "https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?w=900&auto=format&fit=crop",
+    "chevrolet": "https://images.unsplash.com/photo-1552519507-da3b142c6e3d?w=900&auto=format&fit=crop",
+    "default": "https://images.unsplash.com/photo-1503736334956-4c8f8e92946d?w=900&auto=format&fit=crop"
+};
+
+function getCarImage(car) {
+    const name = String(car?.name || "").toLowerCase();
+
+    for (const [model, url] of Object.entries(CAR_IMAGES)) {
+        if (model !== "default" && name.includes(model)) {
+            return url;
+        }
+    }
+
+    return CAR_IMAGES.default;
+}
+
+function carImageHTML(car, className = "car-photo") {
+    const url = getCarImage(car);
+
+    return `
+        <div class="${className}-wrap">
+            <img
+                class="${className}"
+                src="${url}"
+                alt="${safe(car?.name || "Автомобиль")}"
+                loading="lazy"
+                onerror="this.onerror=null;this.src='${CAR_IMAGES.default}'"
+            >
+        </div>
+    `;
+}
+
+function createCarPhotoStyles() {
+    if (document.getElementById("game-car-photo-styles")) return;
+
+    const style = document.createElement("style");
+    style.id = "game-car-photo-styles";
+
+    style.textContent = `
+        .car-photo-wrap {
+            width: 100%;
+            height: 185px;
+            overflow: hidden;
+            border-radius: 13px;
+            margin-bottom: 13px;
+            background: #20232a;
+        }
+
+        .car-photo {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transition: transform .25s ease;
+        }
+
+        .car-card:active .car-photo {
+            transform: scale(1.02);
+        }
+
+        .garage-car-photo-wrap,
+        .favorite-car-photo-wrap,
+        .listing-car-photo-wrap {
+            width: 100%;
+            height: 165px;
+            overflow: hidden;
+            border-radius: 13px;
+            margin-bottom: 13px;
+            background: #20232a;
+        }
+
+        .garage-car-photo,
+        .favorite-car-photo,
+        .listing-car-photo {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .listing-preview-photo-wrap {
+            width: 100%;
+            height: 180px;
+            overflow: hidden;
+            border-radius: 13px;
+            margin-bottom: 14px;
+            background: #20232a;
+        }
+
+        .listing-preview-photo {
+            width: 100%;
+            height: 100%;
+            display: block;
+            object-fit: cover;
+        }
+
+        .car-image-placeholder {
+            display: flex;
+            width: 100%;
+            height: 100%;
+            align-items: center;
+            justify-content: center;
+            color: #777;
+            font-size: 45px;
+        }
+
+        @media (max-width: 380px) {
+            .car-photo-wrap {
+                height: 155px;
+            }
+
+            .garage-car-photo-wrap,
+            .favorite-car-photo-wrap,
+            .listing-car-photo-wrap {
+                height: 145px;
+            }
+        }
+    `;
+
+    document.head.appendChild(style);
+}
 
 // --------------------------------------------------
 // API И ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
@@ -189,12 +336,11 @@ async function refreshUnreadCounts(showToasts = false) {
 }
 
 // --------------------------------------------------
-// HEARTBEAT — ПОДТВЕРЖДЕНИЕ ПРИСУТСТВИЯ ИГРОКА
+// HEARTBEAT
 // --------------------------------------------------
 
 async function sendHeartbeat() {
     if (!gameUnlocked || heartbeatRunning) return;
-
     if (document.visibilityState === "hidden") return;
 
     heartbeatRunning = true;
@@ -228,7 +374,6 @@ function startHeartbeat() {
 
 async function updateGameLive() {
     if (!gameUnlocked || liveUpdateRunning) return;
-
     if (document.visibilityState === "hidden") return;
 
     liveUpdateRunning = true;
@@ -990,7 +1135,6 @@ async function startGameLoading() {
 
         gameUnlocked = true;
 
-        // Запускаем подтверждение присутствия игрока на сервере.
         startHeartbeat();
 
         const gate = document.getElementById("subscription-gate");
@@ -1001,6 +1145,7 @@ async function startGameLoading() {
 
         document.body.style.overflow = "";
 
+        createCarPhotoStyles();
         createNotificationButton();
         showScreen("home");
         startLiveUpdates();
@@ -1168,6 +1313,8 @@ async function loadMarketCars() {
 
         container.innerHTML = cars.map(car => `
             <article class="car-card">
+                ${carImageHTML(car)}
+
                 <div class="car-card-top">
                     <div>
                         <h3>${safe(car.name)}</h3>
@@ -1236,6 +1383,8 @@ async function loadMyListings(silent = false) {
 
         container.innerHTML = listings.map(item => `
             <article class="car-card">
+                ${carImageHTML(item, "listing-car-photo")}
+
                 <div class="car-card-top">
                     <div>
                         <h3>${safe(item.name)}</h3>
@@ -1337,6 +1486,8 @@ async function loadFavorites() {
 
         container.innerHTML = cars.map(car => `
             <article class="car-card">
+                ${carImageHTML(car, "favorite-car-photo")}
+
                 <div class="car-card-top">
                     <div>
                         <h3>${safe(car.name)}</h3>
@@ -1398,6 +1549,8 @@ async function loadGarage() {
 
         container.innerHTML = cars.map(car => `
             <article class="car-card">
+                ${carImageHTML(car, "garage-car-photo")}
+
                 <div class="car-card-top">
                     <div>
                         <h3>${safe(car.name)}</h3>
@@ -1452,6 +1605,7 @@ async function prepareListing(carId) {
 
         if (info) {
             info.innerHTML = `
+                ${carImageHTML(car, "listing-preview-photo")}
                 <h3>${safe(car.name)}</h3>
                 <p>${safe(car.year)} год · ${Number(car.mileage || 0).toLocaleString("ru-RU")} км</p>
                 <p>${safe(car.condition || "")}</p>
@@ -1543,6 +1697,7 @@ async function openSellerChat(carId) {
 
         if (info) {
             info.innerHTML = `
+                ${carImageHTML(result.car, "listing-preview-photo")}
                 <h3>${safe(result.car.name)}</h3>
                 <p>${safe(result.car.year)} год · ${Number(result.car.mileage || 0).toLocaleString("ru-RU")} км</p>
                 <p>${safe(result.car.description || "")}</p>
