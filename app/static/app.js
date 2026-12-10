@@ -1,4 +1,3 @@
-
 const tg = window.Telegram?.WebApp;
 
 if (tg) {
@@ -16,6 +15,11 @@ let currentListingId = null;
 let currentBuyerChatId = null;
 let currentBuyerChats = [];
 let currentBuyerInspected = false;
+let currentBuyerState = {
+    inspected: false,
+    accepted: false,
+    status: "active"
+};
 let gameUnlocked = false;
 let subscriptionChecking = false;
 let listingCarId = null;
@@ -1146,6 +1150,7 @@ async function startGameLoading() {
         document.body.style.overflow = "";
 
         createCarPhotoStyles();
+        createBuyerStatusStyles();
         createNotificationButton();
         showScreen("home");
         startLiveUpdates();
@@ -1984,16 +1989,92 @@ async function loadMessages(silent = false) {
 // ЧАТ С ИИ-ПОКУПАТЕЛЕМ
 // --------------------------------------------------
 
+function createBuyerStatusStyles() {
+    if (document.getElementById("buyer-status-styles")) return;
+
+    const style = document.createElement("style");
+    style.id = "buyer-status-styles";
+
+    style.textContent = `
+        .buyer-deal-status {
+            margin-top: 10px;
+            padding: 11px 13px;
+            border-radius: 12px;
+            font-size: 13px;
+            line-height: 1.4;
+            border: 1px solid #41444e;
+            background: #252830;
+            color: #d5d8e0;
+        }
+
+        .buyer-deal-status.accepted {
+            border-color: #527d56;
+            background: #20301f;
+            color: #b9f0bd;
+        }
+
+        .buyer-deal-status.waiting {
+            border-color: #9b762d;
+            background: #292820;
+            color: #ffd36a;
+        }
+
+        .buyer-deal-status.refused {
+            border-color: #8d4141;
+            background: #321f1f;
+            color: #ffb9b9;
+        }
+    `;
+
+    document.head.appendChild(style);
+}
+
+function updateBuyerDealStatus() {
+    const element = document.getElementById("buyer-deal-status");
+
+    if (!element) return;
+
+    const { inspected, accepted, status } = currentBuyerState;
+
+    let cls = "";
+    let text = "";
+
+    if (status === "refused") {
+        cls = "refused";
+        text = "❌ Покупатель отказался от покупки";
+    } else if (status === "closed") {
+        cls = "refused";
+        text = "🔒 Автомобиль уже продан";
+    } else if (accepted && inspected) {
+        cls = "accepted";
+        text = "✅ Покупатель согласен на цену. Можно завершать сделку";
+    } else if (accepted) {
+        cls = "waiting";
+        text = "🤝 Покупатель согласен на цену. Теперь он должен осмотреть автомобиль, после осмотра цену нужно будет подтвердить ещё раз";
+    } else if (inspected) {
+        cls = "waiting";
+        text = "🔍 Осмотр проведён. Обсуди окончательную цену в чате, покупатель ещё не согласился";
+    } else {
+        text = "💬 Договорись о цене, затем покупатель осмотрит автомобиль";
+    }
+
+    element.className = `buyer-deal-status ${cls}`;
+    element.textContent = text;
+}
+
 async function openBuyerChat(chatId) {
     try {
         currentBuyerChatId = chatId;
 
         const result = await api(`/api/buyer-chat/${chatId}`);
 
-        currentBuyerInspected = Boolean(
-            result.chat.inspected ||
-            result.chat.is_inspected
-        );
+        currentBuyerInspected = Boolean(result.chat.inspected);
+
+        currentBuyerState = {
+            inspected: currentBuyerInspected,
+            accepted: Boolean(result.chat.buyer_accepted),
+            status: result.chat.status || "active"
+        };
 
         const title = document.getElementById("buyer-chat-title");
 
@@ -2006,7 +2087,10 @@ async function openBuyerChat(chatId) {
         if (info) {
             info.innerHTML = `
                 <p>Бюджет покупателя: <strong>${money(result.chat.budget)}</strong></p>
+                <div id="buyer-deal-status" class="buyer-deal-status"></div>
             `;
+
+            updateBuyerDealStatus();
         }
 
         const offer = document.getElementById("buyer-offer");
@@ -2080,6 +2164,9 @@ async function sendBuyerMessage() {
             offer.textContent = money(result.offer);
         }
 
+        currentBuyerState.accepted = Boolean(result.buyer_accepted);
+        updateBuyerDealStatus();
+
         scrollChat("buyer-chat-messages");
         await refreshUnreadCounts();
 
@@ -2097,13 +2184,15 @@ async function inspectBuyerCar() {
             body: JSON.stringify({ chat_id: currentBuyerChatId })
         });
 
-        currentBuyerInspected = true;
-
         toast(
             result.message || "Покупатель осмотрел автомобиль",
             "success",
             5000
         );
+
+        // Перезагружаем диалог: появится сообщение об осмотре
+        // и обновится плашка статуса сделки.
+        await openBuyerChat(currentBuyerChatId);
 
     } catch (error) {
         toast(error.message, "error");
@@ -2115,6 +2204,11 @@ async function completeBuyerDeal() {
 
     if (!currentBuyerInspected) {
         toast("Сначала покупатель должен осмотреть автомобиль", "error");
+        return;
+    }
+
+    if (!currentBuyerState.accepted) {
+        toast("Покупатель ещё не согласился на цену. Продолжи переговоры", "error");
         return;
     }
 
@@ -2133,6 +2227,11 @@ async function completeBuyerDeal() {
 
         currentBuyerChatId = null;
         currentBuyerInspected = false;
+        currentBuyerState = {
+            inspected: false,
+            accepted: false,
+            status: "active"
+        };
 
         await loadState();
         await refreshUnreadCounts();
