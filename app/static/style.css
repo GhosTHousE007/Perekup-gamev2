@@ -1,4 +1,3 @@
-
 :root {
     --bg: #111318;
     --panel: #1b1e26;
@@ -8,8 +7,13 @@
     --muted: #9299a8;
     --accent: #ff9f32;
     --accent-hover: #ffb454;
+    --accent-dark: #302419;
+    --accent-border: #79552f;
     --green: #39c98a;
+    --green-dark: #17392e;
     --red: #ef6262;
+    --red-dark: #3a2024;
+    --app-height: var(--tg-viewport-stable-height, 100dvh);
 }
 
 * {
@@ -30,6 +34,10 @@ body {
     font-size: 15px;
 }
 
+body.locked {
+    overflow: hidden;
+}
+
 button,
 input {
     font: inherit;
@@ -39,27 +47,55 @@ button {
     cursor: pointer;
 }
 
+button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.hidden {
+    display: none !important;
+}
+
+.muted {
+    color: var(--muted);
+}
+
+.small {
+    font-size: 12px;
+}
+
 .app {
     width: 100%;
     max-width: 650px;
-    min-height: 100vh;
+    min-height: var(--app-height);
     margin: 0 auto;
-    padding-bottom: 90px;
+    padding-bottom: calc(90px + env(safe-area-inset-bottom));
 }
 
+/* ШАПКА */
+
 .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 15;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 17px 18px;
+    padding: 14px 18px;
     border-bottom: 1px solid var(--border);
-    background: #15171d;
+    background: rgba(21, 23, 29, 0.97);
+    backdrop-filter: blur(15px);
 }
 
 .brand {
     font-size: 19px;
     font-weight: 900;
     letter-spacing: 0.4px;
+}
+
+.topbar-actions {
+    display: flex;
+    gap: 8px;
 }
 
 .icon-button {
@@ -70,7 +106,26 @@ button {
     border-radius: 13px;
     background: var(--panel);
     color: white;
-    font-size: 20px;
+    font-size: 19px;
+}
+
+.badge {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 19px;
+    height: 19px;
+    padding: 0 5px;
+    border: 2px solid #15171d;
+    border-radius: 20px;
+    background: var(--red);
+    color: white;
+    font-size: 10px;
+    font-weight: 900;
+    line-height: 1;
 }
 
 main {
@@ -87,16 +142,11 @@ main {
 }
 
 @keyframes appear {
-    from {
-        opacity: 0;
-        transform: translateY(5px);
-    }
-
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
+    from { opacity: 0; transform: translateY(5px); }
+    to { opacity: 1; transform: translateY(0); }
 }
+
+/* ТИПОГРАФИКА */
 
 .welcome {
     padding: 15px 0 20px;
@@ -131,10 +181,11 @@ p {
     line-height: 1.45;
 }
 
-.welcome p,
-.muted {
+.welcome p {
     color: var(--muted);
 }
+
+/* ГЛАВНАЯ */
 
 .stats-grid {
     display: grid;
@@ -223,7 +274,10 @@ p {
 }
 
 .action-card:active,
-button:active {
+.primary-button:active,
+.secondary-button:active,
+.back-button:active,
+.icon-button:active {
     transform: scale(0.985);
 }
 
@@ -240,6 +294,19 @@ button:active {
     color: var(--muted);
     font-size: 12px;
 }
+
+.soon {
+    margin-left: 6px;
+    padding: 2px 7px;
+    border-radius: 7px;
+    background: var(--accent-dark);
+    color: var(--accent);
+    font-size: 10px;
+    font-weight: 800;
+    vertical-align: middle;
+}
+
+/* ЗАГОЛОВКИ ЭКРАНОВ */
 
 .screen-heading {
     display: flex;
@@ -262,6 +329,8 @@ button:active {
 .screen-heading h1 {
     font-size: 23px;
 }
+
+/* РЫНОК */
 
 .market-tabs {
     display: grid;
@@ -310,13 +379,15 @@ button:active {
 .favorite-button {
     flex-shrink: 0;
     padding: 10px 12px;
-    border: 1px solid #79502d;
+    border: 1px solid var(--accent-border);
     border-radius: 12px;
-    background: #302419;
+    background: var(--accent-dark);
     color: var(--accent);
     font-size: 12px;
     font-weight: 750;
 }
+
+/* КАРТОЧКИ МАШИН */
 
 .car-list {
     display: grid;
@@ -328,6 +399,30 @@ button:active {
     border: 1px solid var(--border);
     border-radius: 17px;
     background: var(--panel);
+}
+
+.car-card.clickable {
+    cursor: pointer;
+}
+
+.car-photo-wrap {
+    width: 100%;
+    height: 185px;
+    overflow: hidden;
+    border-radius: 13px;
+    margin-bottom: 13px;
+    background: #20232a;
+}
+
+.car-photo-wrap.small {
+    height: 160px;
+}
+
+.car-photo {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
 }
 
 .car-card-top {
@@ -351,10 +446,6 @@ button:active {
     background: var(--panel-light);
     color: var(--muted);
     font-size: 11px;
-}
-
-.car-card > .muted {
-    font-size: 12px;
 }
 
 .favorite-toggle {
@@ -385,6 +476,7 @@ button:active {
 
 .car-card-bottom > strong,
 .listing-price {
+    display: block;
     color: var(--accent);
     font-size: 21px;
     font-weight: 850;
@@ -396,6 +488,8 @@ button:active {
     gap: 9px;
     margin-top: 14px;
 }
+
+/* КНОПКИ */
 
 .primary-button,
 .secondary-button {
@@ -422,13 +516,31 @@ button:active {
     color: var(--text);
 }
 
+.full {
+    width: 100%;
+    margin-top: 15px;
+}
+
+/* ОБЪЯВЛЕНИЯ */
+
 .listing-status {
+    flex-shrink: 0;
     padding: 6px 9px;
     border-radius: 9px;
-    background: #17392e;
+    background: var(--green-dark);
     color: var(--green);
     font-size: 10px;
     font-weight: 800;
+}
+
+.listing-status.neutral {
+    background: var(--panel-light);
+    color: var(--muted);
+}
+
+.listing-status.refused {
+    background: var(--red-dark);
+    color: var(--red);
 }
 
 .listing-stat-grid {
@@ -458,7 +570,41 @@ button:active {
     font-size: 18px;
 }
 
-/* ПЕРЕПИСКИ */
+/* ДЕФЕКТЫ */
+
+.defects {
+    margin: 10px 0;
+    padding: 11px 13px;
+    border: 1px solid var(--accent-border);
+    border-radius: 12px;
+    background: var(--accent-dark);
+    color: #ffd8a8;
+    font-size: 13px;
+    line-height: 1.45;
+}
+
+.defects ul {
+    margin: 6px 0 0;
+    padding-left: 18px;
+}
+
+.defects-title {
+    font-weight: 800;
+}
+
+.defects-ok {
+    border-color: #286d50;
+    background: #1b2f26;
+    color: #b9f0d4;
+}
+
+.defects-unknown {
+    border-color: var(--border);
+    background: var(--panel-light);
+    color: var(--muted);
+}
+
+/* ДИАЛОГИ */
 
 .message-card {
     display: flex;
@@ -471,10 +617,15 @@ button:active {
     border: 1px solid var(--border);
     border-radius: 15px;
     background: var(--panel);
+    cursor: pointer;
+}
+
+.message-card:active {
+    transform: scale(0.99);
 }
 
 .message-card.unread {
-    border-color: #78552e;
+    border-color: var(--accent-border);
     background: #242019;
 }
 
@@ -496,10 +647,6 @@ button:active {
 }
 
 .message-card-title {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
     margin-bottom: 5px;
     font-size: 14px;
     font-weight: 800;
@@ -519,10 +666,18 @@ button:active {
     font-size: 11px;
 }
 
+.message-card-side {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    align-self: flex-start;
+    gap: 8px;
+}
+
 .message-card-time {
-    flex-shrink: 0;
     color: var(--muted);
     font-size: 10px;
+    white-space: nowrap;
 }
 
 .unread-badge {
@@ -536,46 +691,6 @@ button:active {
     background: var(--red);
     color: white;
     font-size: 10px;
-    font-weight: 850;
-}
-
-.notification-badge {
-    position: absolute;
-    top: -5px;
-    right: -5px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
-    border: 2px solid #15171d;
-    border-radius: 20px;
-    background: var(--red);
-    color: white;
-    font-size: 10px;
-    font-weight: 850;
-}
-
-.nav-item {
-    position: relative;
-}
-
-.nav-badge {
-    position: absolute;
-    top: 0;
-    left: calc(50% + 9px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 17px;
-    height: 17px;
-    padding: 0 4px;
-    border: 2px solid #15171d;
-    border-radius: 20px;
-    background: var(--red);
-    color: white;
-    font-size: 9px;
     font-weight: 850;
 }
 
@@ -630,15 +745,16 @@ input {
     border-radius: 12px;
     background: var(--panel);
     color: var(--text);
+    /* 16px — иначе iPhone приближает экран при вводе */
+    font-size: 16px;
 }
 
 input:focus {
     border-color: var(--accent);
 }
 
-#screen-createListing > .primary-button {
-    width: 100%;
-    margin-top: 15px;
+input:disabled {
+    opacity: 0.5;
 }
 
 /* ЦЕНА И ПЕРЕГОВОРЫ */
@@ -650,9 +766,9 @@ input:focus {
     gap: 12px;
     margin: 12px 0;
     padding: 14px;
-    border: 1px solid #79552f;
+    border: 1px solid var(--accent-border);
     border-radius: 14px;
-    background: #302419;
+    background: var(--accent-dark);
 }
 
 .price-panel span {
@@ -666,13 +782,43 @@ input:focus {
     white-space: nowrap;
 }
 
+.deal-status {
+    margin-top: 10px;
+    padding: 11px 13px;
+    border-radius: 12px;
+    font-size: 13px;
+    line-height: 1.4;
+    border: 1px solid var(--border);
+    background: var(--panel-light);
+    color: #d5d8e0;
+}
+
+.deal-status.accepted {
+    border-color: #527d56;
+    background: #20301f;
+    color: #b9f0bd;
+}
+
+.deal-status.waiting {
+    border-color: var(--accent-border);
+    background: #292820;
+    color: #ffd36a;
+}
+
+.deal-status.refused {
+    border-color: #8d4141;
+    background: #321f1f;
+    color: #ffb9b9;
+}
+
 .chat-messages {
     display: flex;
     flex-direction: column;
     gap: 10px;
     min-height: 180px;
-    max-height: 43vh;
+    max-height: calc(var(--app-height) * 0.45);
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 12px;
     border: 1px solid var(--border);
     border-radius: 15px;
@@ -683,7 +829,7 @@ input:focus {
     max-width: 88%;
     padding: 11px 13px;
     border-radius: 13px;
-    font-size: 13px;
+    font-size: 14px;
     line-height: 1.45;
     overflow-wrap: anywhere;
 }
@@ -699,11 +845,42 @@ input:focus {
     background: #594020;
 }
 
+.message-system {
+    align-self: center;
+    max-width: 95%;
+    background: var(--panel-light);
+    color: var(--muted);
+    font-size: 12px;
+    text-align: center;
+}
+
 .message-author {
     margin-bottom: 5px;
     color: var(--accent);
     font-size: 10px;
     font-weight: 800;
+}
+
+.typing-dots {
+    display: flex;
+    gap: 4px;
+    padding: 4px 0;
+}
+
+.typing-dots span {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--muted);
+    animation: typing 1.2s infinite ease-in-out;
+}
+
+.typing-dots span:nth-child(2) { animation-delay: 0.15s; }
+.typing-dots span:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes typing {
+    0%, 80%, 100% { opacity: 0.3; transform: translateY(0); }
+    40% { opacity: 1; transform: translateY(-3px); }
 }
 
 .chat-input-row {
@@ -740,16 +917,16 @@ input:focus {
 
 /* ВСПЛЫВАЮЩИЕ УВЕДОМЛЕНИЯ */
 
-.toast-container {
+#toast-container {
     position: fixed;
-    z-index: 1000;
-    top: calc(12px + env(safe-area-inset-top));
+    z-index: 1000000;
+    top: max(14px, env(safe-area-inset-top));
     left: 50%;
     display: flex;
     flex-direction: column;
     gap: 9px;
     width: calc(100% - 28px);
-    max-width: 440px;
+    max-width: 430px;
     transform: translateX(-50%);
     pointer-events: none;
 }
@@ -757,52 +934,194 @@ input:focus {
 .toast {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 11px;
     padding: 14px 16px;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    background: #222630;
+    border: 1px solid #41444e;
+    border-radius: 15px;
+    background: #252830;
     color: var(--text);
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
-    font-size: 13px;
+    font-size: 14px;
     line-height: 1.4;
-    animation: toastIn 0.25s ease;
+    animation: toast-in 0.25s ease-out;
     pointer-events: auto;
 }
 
-.toast.success {
-    border-color: #286d50;
+.toast-icon {
+    flex: 0 0 27px;
+    width: 27px;
+    height: 27px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9px;
+    background: rgba(255, 159, 50, 0.16);
+    font-size: 16px;
 }
 
-.toast.error {
-    border-color: #874343;
+.toast-message {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
-.toast.warning {
-    border-color: #78552e;
+.toast-close {
+    border: 0;
+    background: transparent;
+    color: #aeb1ba;
+    font-size: 20px;
+    padding: 0 2px;
 }
+
+.toast-success { border-color: #527d56; }
+.toast-error { border-color: #8d4141; }
 
 .toast.removing {
-    animation: toastOut 0.2s ease forwards;
+    animation: toast-out 0.2s ease forwards;
 }
 
-@keyframes toastIn {
-    from {
-        opacity: 0;
-        transform: translateY(-12px);
-    }
-
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
+@keyframes toast-in {
+    from { opacity: 0; transform: translateY(-12px); }
+    to { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes toastOut {
-    to {
-        opacity: 0;
-        transform: translateY(-10px);
-    }
+@keyframes toast-out {
+    to { opacity: 0; transform: translateY(-10px); }
+}
+
+/* ЭКРАН ПОДПИСКИ */
+
+#subscription-gate {
+    position: fixed;
+    inset: 0;
+    z-index: 999999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: #101114;
+    overflow-y: auto;
+}
+
+.subscription-card {
+    width: 100%;
+    max-width: 420px;
+    padding: 30px 22px;
+    border-radius: 22px;
+    background: #1b1d22;
+    border: 1px solid #34363d;
+    text-align: center;
+    box-shadow: 0 15px 50px rgba(0, 0, 0, 0.35);
+}
+
+.subscription-logo {
+    font-size: 55px;
+    margin-bottom: 12px;
+}
+
+.subscription-title {
+    font-size: 25px;
+    font-weight: 900;
+    margin: 0 0 14px;
+}
+
+.subscription-description {
+    color: #b7bac3;
+    font-size: 15px;
+    line-height: 1.55;
+    margin: 0 0 24px;
+}
+
+.subscription-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 52px;
+    border: 0;
+    border-radius: 13px;
+    padding: 13px 16px;
+    margin-top: 12px;
+    font-size: 16px;
+    font-weight: 800;
+    text-decoration: none;
+}
+
+.subscription-button:disabled {
+    cursor: wait;
+}
+
+.subscription-button-primary {
+    background: var(--accent);
+    color: #171717;
+}
+
+.subscription-button-secondary {
+    background: #30333b;
+    color: #ffffff;
+}
+
+.subscription-status {
+    min-height: 24px;
+    margin-top: 17px;
+    color: #c3c6ce;
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+.subscription-progress-wrap {
+    margin-top: 28px;
+}
+
+.subscription-progress-title {
+    font-size: 17px;
+    font-weight: 800;
+    margin-bottom: 15px;
+}
+
+.subscription-progress-track {
+    width: 100%;
+    height: 13px;
+    border-radius: 20px;
+    background: #383b43;
+    overflow: hidden;
+}
+
+.subscription-progress-fill {
+    width: 0%;
+    height: 100%;
+    border-radius: 20px;
+    background: linear-gradient(90deg, var(--accent), #ffd36a);
+    transition: width 0.12s linear;
+}
+
+.subscription-progress-percent {
+    margin-top: 11px;
+    font-size: 22px;
+    font-weight: 900;
+    color: #ffd36a;
+}
+
+.subscription-loading-text {
+    margin-top: 9px;
+    font-size: 13px;
+    color: #aeb1ba;
+}
+
+.spinner {
+    display: inline-block;
+    width: 15px;
+    height: 15px;
+    border: 2px solid rgba(255, 255, 255, 0.25);
+    border-top-color: #ffffff;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    vertical-align: middle;
+    margin-right: 7px;
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
 }
 
 /* НИЖНЯЯ НАВИГАЦИЯ */
@@ -824,6 +1143,7 @@ input:focus {
 }
 
 .nav-item {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -834,7 +1154,7 @@ input:focus {
     color: var(--muted);
 }
 
-.nav-item span {
+.nav-item > span:first-child {
     font-size: 20px;
 }
 
@@ -846,44 +1166,25 @@ input:focus {
     color: var(--accent);
 }
 
-.hidden {
-    display: none !important;
+.nav-badge {
+    top: 0;
+    right: auto;
+    left: calc(50% + 6px);
 }
 
-/* МОБИЛЬНЫЕ ЭКРАНЫ */
+/* МАЛЕНЬКИЕ ЭКРАНЫ */
 
 @media (max-width: 380px) {
-    main {
-        padding: 14px;
-    }
-
-    h1 {
-        font-size: 23px;
-    }
-
-    .market-toolbar {
-        align-items: flex-start;
-    }
-
-    .favorite-button {
-        padding: 9px;
-    }
-
-    .listing-stat {
-        padding: 9px 6px;
-    }
-
-    .listing-stat span {
-        font-size: 9px;
-    }
-
-    .listing-stat strong {
-        font-size: 16px;
-    }
-
-    .nav-item small {
-        font-size: 9px;
-    }
+    main { padding: 14px; }
+    h1 { font-size: 23px; }
+    .market-toolbar { align-items: flex-start; }
+    .favorite-button { padding: 9px; }
+    .listing-stat { padding: 9px 6px; }
+    .listing-stat span { font-size: 9px; }
+    .listing-stat strong { font-size: 16px; }
+    .nav-item small { font-size: 9px; }
+    .car-photo-wrap { height: 155px; }
+    .car-photo-wrap.small { height: 140px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
