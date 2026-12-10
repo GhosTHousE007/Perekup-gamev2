@@ -60,7 +60,7 @@ const CAR_MODELS = [
     { match: "octavia", slug: "skoda-octavia", body: "sedan" },
     { match: "camry", slug: "toyota-camry", body: "sedan" },
     { match: "passat", slug: "vw-passat", body: "sedan" },
-    { match: "focus", slug: "ford-focus", body: "hatch" },
+    { match: "focus", slug: "ford-focus", body: "sedan" },
     { match: "logan", slug: "renault-logan", body: "sedan" },
     { match: "mazda", slug: "mazda-6", body: "sedan" },
     { match: "bmw", slug: "bmw-3", body: "sedan" },

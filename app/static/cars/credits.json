@@ -47,5 +47,47 @@
   "author": "Cutlass",
   "license": "CC0",
   "source": "https://commons.wikimedia.org/wiki/File%3A2015_%C5%A0koda_Octavia_in_Brilliant_Silver_Metallic%2C_front_right%2C_06-05-2025.jpg"
+ },
+ {
+  "slug": "vw-passat",
+  "model": "Volkswagen Passat",
+  "author": "Kruglovsasha",
+  "license": "CC BY-SA 3.0",
+  "source": "https://commons.wikimedia.org/wiki/File%3AVolkswagen_Passat_B7_%282011%29.JPG"
+ },
+ {
+  "slug": "ford-focus",
+  "model": "Ford Focus",
+  "author": "Vauxford",
+  "license": "CC BY-SA 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File%3A2015_Ford_Focus_Titanium_1.0_Front.jpg"
+ },
+ {
+  "slug": "mazda-6",
+  "model": "Mazda 6",
+  "author": "Mr.choppers",
+  "license": "CC BY-SA 3.0",
+  "source": "https://commons.wikimedia.org/wiki/File%3A2011_Mazda6i_Touring_Sedan_front_left_side.jpg"
+ },
+ {
+  "slug": "bmw-3",
+  "model": "BMW 3 серии",
+  "author": "Elise240SX",
+  "license": "CC BY-SA 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File%3A2016_BMW_320i_xDrive_Sedan_in_Melbourne_Red_Metallic%2C_front_right%2C_2021-11-21.jpg"
+ },
+ {
+  "slug": "mercedes-e-class",
+  "model": "Mercedes-Benz E-Class",
+  "author": "Tokumeigakarinoaoshima",
+  "license": "CC BY-SA 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File%3AMercedes-Benz_E220_BLUETEC_AVANTGARDE_%28W212%29_front.JPG"
+ },
+ {
+  "slug": "nissan-qashqai",
+  "model": "Nissan Qashqai",
+  "author": "Harvey Bold",
+  "license": "CC BY 4.0",
+  "source": "https://commons.wikimedia.org/wiki/File%3A2015_Nissan_Qashqai_Acenta_dCi_-_1461cc_1.5_%28110PS%29_Diesel_-_White_-_04-2024%2C_Front.jpg"
  }
 ]
