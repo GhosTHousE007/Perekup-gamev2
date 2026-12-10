@@ -12,22 +12,24 @@ import urllib.error
 import urllib.parse
 import ssl
 
-from contextlib import contextmanager
+from contextlib import contextmanager, asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from urllib.parse import parse_qsl
 
-import psycopg
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from . import telegram_admin
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
-BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 
 GIGACHAT_AUTH_KEY = os.getenv("GIGACHAT_AUTH_KEY", "").strip()
 GIGACHAT_MODEL = os.getenv("GIGACHAT_MODEL", "GigaChat-2-Max")
@@ -38,36 +40,70 @@ CHANNEL_URL = "https://t.me/perekupappgame"
 GIGACHAT_TOKEN_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 GIGACHAT_CHAT_URL = "https://api.giga.chat/v1/chat/completions"
 
+# Сколько машин ИИ-продавцов всегда должно быть на рынке.
+MARKET_SIZE = int(os.getenv("MARKET_SIZE", "12"))
+DB_POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "10"))
+
+# Кеш подписки: подписанных проверяем раз в 10 минут,
+# неподписанных — раз в 20 секунд.
+SUBSCRIPTION_TTL_OK = 600
+SUBSCRIPTION_TTL_FAIL = 20
+
 _gigachat_access_token = None
 _gigachat_token_expires_at = 0
 _gigachat_token_lock = threading.Lock()
 
-app = FastAPI(title="ПЕРЕКУП")
-
 
 # ---------------------------------------------------------
-# DATABASE
+# DATABASE (пул соединений)
 # ---------------------------------------------------------
 
-@contextmanager
-def db():
+_pool = None
+
+
+def open_pool():
+    global _pool
+
     if not DATABASE_URL:
         raise RuntimeError("DATABASE_URL не задан в Render")
 
-    conn = psycopg.connect(
+    if _pool is not None:
+        return
+
+    _pool = ConnectionPool(
         DATABASE_URL,
-        row_factory=dict_row,
-        connect_timeout=15
+        min_size=1,
+        max_size=DB_POOL_SIZE,
+        max_idle=240,
+        kwargs={
+            "row_factory": dict_row,
+            "connect_timeout": 15,
+            # Neon pooler: без серверных prepared statements
+            "prepare_threshold": None,
+        },
+        check=ConnectionPool.check_connection,
+        open=True,
     )
 
-    try:
+    _pool.wait(timeout=30)
+
+
+def close_pool():
+    global _pool
+
+    if _pool is not None:
+        _pool.close()
+        _pool = None
+
+
+@contextmanager
+def db():
+    if _pool is None:
+        raise RuntimeError("База данных ещё не подключена")
+
+    # Пул сам делает commit при успехе и rollback при ошибке.
+    with _pool.connection() as conn:
         yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
 
 
 def columns(conn, table):
@@ -95,6 +131,9 @@ def parse_datetime(value):
     if not value:
         return None
 
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
     try:
         result = datetime.fromisoformat(
             str(value).replace("Z", "+00:00")
@@ -109,11 +148,21 @@ def parse_datetime(value):
         return None
 
 
-def get_car(conn, car_id):
-    return conn.execute(
-        "SELECT * FROM cars WHERE id=%s",
-        (car_id,)
-    ).fetchone()
+def money_text(value):
+    return f"{int(value):,}".replace(",", " ")
+
+
+def round_price(value, step=1000):
+    return int(round(value / step) * step)
+
+
+def get_car(conn, car_id, lock=False):
+    query = "SELECT * FROM cars WHERE id=%s"
+
+    if lock:
+        query += " FOR UPDATE"
+
+    return conn.execute(query, (car_id,)).fetchone()
 
 
 def get_listing(conn, listing_id, player_id=None):
@@ -143,15 +192,10 @@ def add_notification(conn, player_id, message, chat_id=None):
 
 
 def xp_reward(conn, player_id, amount):
-    conn.execute(
-        "UPDATE players SET xp=xp+%s WHERE id=%s",
-        (amount, player_id)
-    )
-
-    player = conn.execute(
-        "SELECT xp, level FROM players WHERE id=%s",
-        (player_id,)
-    ).fetchone()
+    player = conn.execute("""
+        UPDATE players SET xp=xp+%s WHERE id=%s
+        RETURNING xp, level
+    """, (amount, player_id)).fetchone()
 
     xp = player["xp"]
     level = player["level"]
@@ -165,6 +209,188 @@ def xp_reward(conn, player_id, amount):
         (xp, level, player_id)
     )
 
+
+# ---------------------------------------------------------
+# ЗАЩИТА ОТ ДВОЙНЫХ СООБЩЕНИЙ
+# ---------------------------------------------------------
+
+_busy = set()
+_busy_lock = threading.Lock()
+
+
+@contextmanager
+def busy(key):
+    with _busy_lock:
+        if key in _busy:
+            raise HTTPException(
+                429,
+                "Подожди, собеседник ещё отвечает"
+            )
+
+        _busy.add(key)
+
+    try:
+        yield
+    finally:
+        with _busy_lock:
+            _busy.discard(key)
+
+
+# ---------------------------------------------------------
+# СКРЫТЫЕ НЕИСПРАВНОСТИ И СТОИМОСТЬ МАШИНЫ
+# ---------------------------------------------------------
+
+DEFECTS = [
+    "Скручен пробег",
+    "Крашеное крыло после ДТП",
+    "Подтекает масло из двигателя",
+    "Изношены тормозные диски",
+    "Стучит передняя подвеска",
+    "Ржавчина на порогах",
+    "Не работает кондиционер",
+    "Трещина на лобовом стекле",
+    "Горит Check Engine",
+    "Проблемы с коробкой передач",
+    "Битая фара",
+    "Изношена резина",
+]
+
+DEFECTS_BY_CONDITION = {
+    "Отличное": (0, 1),
+    "Хорошее": (0, 2),
+    "Среднее": (1, 3),
+    "Уставшее": (2, 4),
+}
+
+
+def generate_defects(condition):
+    low, high = DEFECTS_BY_CONDITION.get(condition, (0, 2))
+    count = random.randint(low, high)
+    return random.sample(DEFECTS, count)
+
+
+def parse_defects(value):
+    if not value:
+        return []
+
+    try:
+        result = json.loads(value)
+        return result if isinstance(result, list) else []
+    except (ValueError, TypeError):
+        return []
+
+
+def car_value(car):
+    """Реальная рыночная стоимость с учётом скрытых неисправностей."""
+    base = int(car["price"] or 0)
+    defects = parse_defects(car.get("hidden_defects"))
+    return int(base * max(0.5, 1 - 0.06 * len(defects)))
+
+
+# ---------------------------------------------------------
+# ГЕНЕРАЦИЯ РЫНКА
+# ---------------------------------------------------------
+
+# (модель, год от, год до, цена старой, цена новой)
+MARKET_TEMPLATES = [
+    ("ВАЗ 2114", 2006, 2013, 110_000, 220_000),
+    ("Lada Granta", 2014, 2022, 380_000, 750_000),
+    ("Lada Vesta", 2016, 2023, 750_000, 1_250_000),
+    ("Kia Rio", 2012, 2020, 550_000, 1_150_000),
+    ("Hyundai Solaris", 2012, 2020, 520_000, 1_100_000),
+    ("Volkswagen Polo", 2011, 2020, 500_000, 1_050_000),
+    ("Skoda Octavia", 2010, 2019, 650_000, 1_500_000),
+    ("Toyota Camry", 2010, 2019, 1_000_000, 2_300_000),
+    ("Volkswagen Passat", 2010, 2018, 700_000, 1_500_000),
+    ("Ford Focus", 2010, 2018, 450_000, 950_000),
+    ("Renault Logan", 2012, 2021, 380_000, 800_000),
+    ("Mazda 6", 2011, 2019, 850_000, 1_800_000),
+    ("BMW 3 серии", 2009, 2017, 750_000, 1_900_000),
+    ("Mercedes-Benz E-Class", 2009, 2016, 950_000, 2_200_000),
+    ("Nissan Qashqai", 2011, 2019, 750_000, 1_600_000),
+]
+
+CONDITION_FACTOR = {
+    "Отличное": 1.08,
+    "Хорошее": 1.0,
+    "Среднее": 0.9,
+    "Уставшее": 0.78,
+}
+
+DESCRIPTIONS = {
+    "Отличное": [
+        "Ухоженный автомобиль, один владелец.",
+        "Гаражное хранение, вложений не требует.",
+    ],
+    "Хорошее": [
+        "Обслуживался вовремя, есть мелкие сколы.",
+        "Семейный автомобиль, всё работает.",
+    ],
+    "Среднее": [
+        "Есть недочёты по кузову, на ходу.",
+        "Требует небольших вложений, торг уместен.",
+    ],
+    "Уставшее": [
+        "Машина на каждый день, нужен ремонт.",
+        "Продаю как есть, торг у капота.",
+    ],
+}
+
+SELLER_NAMES = [
+    "Сергей", "Андрей", "Виктор", "Дмитрий", "Игорь",
+    "Максим", "Олег", "Николай", "Артём", "Евгений",
+]
+
+
+def generate_market_car(conn):
+    name, year_from, year_to, price_old, price_new = random.choice(
+        MARKET_TEMPLATES
+    )
+
+    year = random.randint(year_from, year_to)
+    share = (year - year_from) / max(1, year_to - year_from)
+    base = price_old + (price_new - price_old) * share
+
+    age = max(1, datetime.now().year - year)
+    mileage = max(15_000, round_price(age * random.randint(12_000, 25_000)))
+
+    condition = random.choices(
+        ["Отличное", "Хорошее", "Среднее", "Уставшее"],
+        weights=[15, 45, 28, 12]
+    )[0]
+
+    price = round_price(
+        base * CONDITION_FACTOR[condition] * random.uniform(0.95, 1.08),
+        5000
+    )
+    min_price = round_price(price * random.uniform(0.83, 0.9), 5000)
+
+    conn.execute("""
+        INSERT INTO cars
+        (owner_id, name, year, mileage, condition, price, min_price,
+         status, seller_name, description, hidden_defects)
+        VALUES (NULL, %s, %s, %s, %s, %s, %s, 'market', %s, %s, %s)
+    """, (
+        name, year, mileage, condition, price, min_price,
+        random.choice(SELLER_NAMES),
+        random.choice(DESCRIPTIONS[condition]),
+        json.dumps(generate_defects(condition), ensure_ascii=False),
+    ))
+
+
+def ensure_market(conn):
+    count = conn.execute("""
+        SELECT COUNT(*) AS n FROM cars
+        WHERE status='market' AND owner_id IS NULL
+    """).fetchone()["n"]
+
+    for _ in range(max(0, MARKET_SIZE - count)):
+        generate_market_car(conn)
+
+
+# ---------------------------------------------------------
+# СОЗДАНИЕ ТАБЛИЦ
+# ---------------------------------------------------------
 
 def init_db():
     with db() as conn:
@@ -306,10 +532,11 @@ def init_db():
             ("status", "TEXT DEFAULT 'market'"),
             ("seller_name", "TEXT DEFAULT 'Автосалон'"),
             ("description", "TEXT DEFAULT ''"),
+            ("hidden_defects", "TEXT DEFAULT '[]'"),
+            ("purchase_price", "BIGINT"),
         ]:
             add_column(conn, "cars", name, definition)
 
-        # Независимые таймеры просмотров и покупателей.
         for name, definition in [
             ("views", "INTEGER NOT NULL DEFAULT 0"),
             ("favorites", "INTEGER NOT NULL DEFAULT 0"),
@@ -328,6 +555,8 @@ def init_db():
             ("buyer_accepted", "INTEGER NOT NULL DEFAULT 0"),
             ("inspection_result", "TEXT NOT NULL DEFAULT 'pending'"),
             ("last_read_message_id", "BIGINT NOT NULL DEFAULT 0"),
+            ("rounds", "INTEGER NOT NULL DEFAULT 0"),
+            ("patience", "INTEGER NOT NULL DEFAULT 4"),
         ]:
             add_column(conn, "buyer_chats", name, definition)
 
@@ -336,60 +565,16 @@ def init_db():
             ("original_price", "BIGINT NOT NULL DEFAULT 0"),
             ("inspected", "INTEGER NOT NULL DEFAULT 0"),
             ("updated_at", "TEXT"),
+            ("rounds", "INTEGER NOT NULL DEFAULT 0"),
+            ("patience", "INTEGER NOT NULL DEFAULT 5"),
+            ("min_price", "BIGINT"),
         ]:
             add_column(conn, "car_negotiations", name, definition)
 
         add_column(conn, "chat_messages", "created_at", "TEXT")
         add_column(conn, "buyer_chat_messages", "created_at", "TEXT")
-
-        # Ссылка из уведомления на диалог с покупателем.
         add_column(conn, "notifications", "chat_id", "BIGINT")
-
-        # Новое поле: до какого времени игрок считается онлайн.
-        add_column(
-            conn,
-            "player_activity",
-            "online_until",
-            "TIMESTAMPTZ"
-        )
-
-        count = conn.execute(
-            "SELECT COUNT(*) AS n FROM cars WHERE status='market'"
-        ).fetchone()["n"]
-
-        if count == 0:
-            npc_cars = [
-                ("ВАЗ 2114", 2008, 185000, "Уставшее", 145000, 110000,
-                 "Есть мелкие недочёты по кузову. На ходу."),
-                ("BMW 3 серии", 2012, 210000, "Хорошее", 780000, 680000,
-                 "Нужна небольшая косметика. Двигатель работает ровно."),
-                ("Volkswagen Passat", 2015, 165000, "Хорошее", 950000, 830000,
-                 "Семейный автомобиль, есть история обслуживания."),
-                ("Toyota Camry", 2014, 190000, "Отличное", 1450000, 1300000,
-                 "Ухоженный автомобиль, без серьёзных вложений."),
-                ("Kia Rio", 2017, 120000, "Хорошее", 850000, 740000,
-                 "Экономичный автомобиль для города."),
-                ("Mercedes-Benz E-Class", 2011, 230000, "Среднее", 1100000, 920000,
-                 "Есть вопросы по подвеске, торг у капота."),
-            ]
-
-            sellers = [
-                "Сергей", "Андрей", "Виктор",
-                "Дмитрий", "Игорь", "Максим"
-            ]
-
-            for i, car in enumerate(npc_cars):
-                name, year, mileage, condition, price, minimum, description = car
-
-                conn.execute("""
-                    INSERT INTO cars
-                    (owner_id, name, year, mileage, condition, price,
-                     min_price, status, seller_name, description)
-                    VALUES (NULL, %s, %s, %s, %s, %s, %s, 'market', %s, %s)
-                """, (
-                    name, year, mileage, condition, price, minimum,
-                    sellers[i], description
-                ))
+        add_column(conn, "player_activity", "online_until", "TIMESTAMPTZ")
 
         request_count = conn.execute(
             "SELECT COUNT(*) AS n FROM purchase_requests"
@@ -416,9 +601,11 @@ def init_db():
                     VALUES (%s, %s, %s, %s)
                 """, requests)
 
+        ensure_market(conn)
+
 
 # ---------------------------------------------------------
-# LIVE ACTIVITY
+# LIVE ACTIVITY (просмотры и покупатели)
 # ---------------------------------------------------------
 
 BUYER_PROFILES = [
@@ -427,40 +614,74 @@ BUYER_PROFILES = [
     {"name": "Денис", "factor": 0.92},
     {"name": "Михаил", "factor": 0.88},
     {"name": "Роман", "factor": 0.82},
+    {"name": "Ольга", "factor": 1.0},
+    {"name": "Тимур", "factor": 0.95},
 ]
 
 MARKET_WORKER_INTERVAL = 5
+MARKET_REFILL_INTERVAL = 60
 ONLINE_TTL_SECONDS = 20
 
 _market_worker_stop = threading.Event()
 _market_worker_thread = None
 
 
-def create_live_buyer(conn, listing, profile, event_time):
+def buyer_chance(ratio):
+    if ratio <= 1.0:
+        return 1.0
+    if ratio <= 1.15:
+        return 0.75
+    if ratio <= 1.3:
+        return 0.4
+    if ratio <= 1.5:
+        return 0.12
+    return 0.03
+
+
+def matching_requests(conn, car_name):
+    rows = conn.execute(
+        "SELECT * FROM purchase_requests ORDER BY id"
+    ).fetchall()
+
+    name = car_name.lower()
+
+    return [
+        row for row in rows
+        if row["car_name"].lower() in name
+        or row["car_name"].lower().startswith("любой")
+    ]
+
+
+def create_live_buyer(conn, listing, profile, event_time, value):
     existing = conn.execute("""
-        SELECT id
-        FROM buyer_chats
-        WHERE listing_id=%s
-          AND player_id=%s
-          AND buyer_name=%s
-    """, (
-        listing["id"],
-        listing["player_id"],
-        profile["name"]
-    )).fetchone()
+        SELECT id FROM buyer_chats
+        WHERE listing_id=%s AND player_id=%s AND buyer_name=%s
+    """, (listing["id"], listing["player_id"], profile["name"])).fetchone()
 
     if existing:
         return False
 
     price = int(listing["price"])
-    budget = max(1, int(price * profile["factor"]))
-    offer = min(budget, int(price * 0.94))
+
+    budget = round_price(
+        value * profile["factor"] * random.uniform(0.97, 1.05)
+    )
+
+    if profile.get("budget_cap"):
+        budget = min(budget, int(profile["budget_cap"]))
+
+    budget = max(1000, budget)
+
+    offer = round_price(min(
+        budget * random.uniform(0.88, 0.95),
+        price * random.uniform(0.88, 0.95)
+    ))
 
     chat_id = conn.execute("""
         INSERT INTO buyer_chats
         (player_id, listing_id, buyer_name, budget, offer,
-         inspected, status, created_at)
-        VALUES (%s, %s, %s, %s, %s, 0, 'active', %s)
+         inspected, status, created_at, patience)
+        VALUES (%s, %s, %s, %s, %s, 0, 'active', %s, %s)
         RETURNING id
     """, (
         listing["player_id"],
@@ -468,32 +689,28 @@ def create_live_buyer(conn, listing, profile, event_time):
         profile["name"],
         budget,
         offer,
-        event_time.isoformat()
+        event_time.isoformat(),
+        random.randint(3, 6),
     )).fetchone()["id"]
 
-    formatted = f"{offer:,}".replace(",", " ")
+    formatted = money_text(offer)
 
-    first_messages = [
-        f"Здравствуйте! Увидел ваше объявление о продаже автомобиля. Могу предложить {formatted} ₽. Машина ещё продаётся?",
-        f"Добрый день! Заинтересовал ваш автомобиль. Готов обсудить цену, моё предложение — {formatted} ₽.",
-        f"Здравствуйте! Рассматриваю вашу машину. По цене {formatted} ₽ готовы разговаривать?",
-    ]
-
-    seed = int(hashlib.sha256(
-        f"{listing['player_id']}:{listing['id']}:{profile['name']}".encode()
-    ).hexdigest()[:12], 16)
-
-    message = random.Random(seed).choice(first_messages)
+    if profile.get("from_request"):
+        message = (
+            f"Здравствуйте! Давно ищу {listing['name']}, увидел ваше "
+            f"объявление. Готов предложить {formatted} ₽. Ещё продаёте?"
+        )
+    else:
+        message = random.choice([
+            f"Здравствуйте! Увидел ваше объявление. Могу предложить {formatted} ₽. Машина ещё продаётся?",
+            f"Добрый день! Заинтересовал ваш автомобиль. Моё предложение — {formatted} ₽.",
+            f"Здравствуйте! Рассматриваю вашу машину. За {formatted} ₽ готовы разговаривать?",
+        ])
 
     conn.execute("""
-        INSERT INTO buyer_chat_messages
-        (chat_id, sender, message, created_at)
+        INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
         VALUES (%s, 'buyer', %s, %s)
-    """, (
-        chat_id,
-        message,
-        event_time.isoformat()
-    ))
+    """, (chat_id, message, event_time.isoformat()))
 
     add_notification(
         conn,
@@ -505,76 +722,80 @@ def create_live_buyer(conn, listing, profile, event_time):
     return True
 
 
+def pick_buyer_profile(conn, listing, existing_names):
+    requests = [
+        row for row in matching_requests(conn, listing["name"])
+        if row["buyer_name"] not in existing_names
+    ]
+
+    if requests and random.random() < 0.6:
+        request = random.choice(requests)
+        return {
+            "name": request["buyer_name"],
+            "factor": 1.03,
+            "budget_cap": int(request["budget"]),
+            "from_request": True,
+        }
+
+    available = [
+        profile for profile in BUYER_PROFILES
+        if profile["name"] not in existing_names
+    ]
+
+    return random.choice(available) if available else None
+
+
 def process_live_activity(conn, player_id):
     """
-    Независимая активность объявлений.
-
-    Просмотры:
-    - каждые 15–20 секунд;
-    - за событие добавляется 1–4 просмотра;
-    - вероятность избранного 25%.
-
-    Покупатели:
-    - каждые 30–60 секунд;
-    - максимум 5 разных покупателей на объявление.
-
-    Активность работает только пока игрок онлайн.
-    Офлайн-события не накапливаются.
+    Просмотры: каждые 15–20 секунд, 1–4 просмотра.
+    Покупатели: каждые 30–60 секунд, но реже, если цена завышена.
+    Работает только пока игрок онлайн.
     """
 
     current_time = datetime.now(timezone.utc)
 
     listings = conn.execute("""
-        SELECT sl.*, c.name, c.year, c.mileage, c.condition
+        SELECT sl.*, c.name, c.year, c.mileage, c.condition,
+               c.price AS car_price, c.hidden_defects
         FROM sale_listings sl
         JOIN cars c ON c.id=sl.car_id
-        WHERE sl.player_id=%s
-          AND sl.active=1
+        WHERE sl.player_id=%s AND sl.active=1
         ORDER BY sl.id
         FOR UPDATE OF sl
     """, (player_id,)).fetchall()
 
-    for listing in listings:
+    for row in listings:
+        listing = dict(row)
         listing_id = listing["id"]
 
-        # =========================================
-        # НЕЗАВИСИМОЕ РАСПИСАНИЕ ПРОСМОТРОВ
-        # =========================================
+        # Реальная стоимость машины против цены в объявлении.
+        value = max(1, car_value({
+            "price": listing["car_price"],
+            "hidden_defects": listing["hidden_defects"],
+        }))
+        ratio = int(listing["price"]) / value
 
-        next_views = parse_datetime(
-            listing["next_views_at"]
-        )
+        # ---------- ПРОСМОТРЫ ----------
+        next_views = parse_datetime(listing["next_views_at"])
 
-        if (
-            next_views is None
-            or next_views < current_time - timedelta(minutes=5)
-        ):
-            next_views = current_time + timedelta(
-                seconds=random.randint(15, 20)
+        if next_views is None or next_views < current_time - timedelta(minutes=5):
+            conn.execute(
+                "UPDATE sale_listings SET next_views_at=%s WHERE id=%s",
+                (current_time + timedelta(seconds=random.randint(15, 20)), listing_id)
             )
 
-            conn.execute("""
-                UPDATE sale_listings
-                SET next_views_at=%s
-                WHERE id=%s
-            """, (
-                next_views,
-                listing_id
-            ))
-
         elif next_views <= current_time:
-            views_added = random.randint(1, 4)
-            favorite_added = random.random() < 0.25
+            views_added = random.randint(0, 2) if ratio > 1.3 else random.randint(1, 4)
+            favorite_added = random.random() < 0.25 * min(1.0, 1 / ratio)
 
             conn.execute("""
                 UPDATE sale_listings
-                SET views=views+%s,
-                    favorites=favorites+%s
+                SET views=views+%s, favorites=favorites+%s, next_views_at=%s
                 WHERE id=%s
-                  AND active=1
             """, (
                 views_added,
                 1 if favorite_added else 0,
+                current_time + timedelta(seconds=random.randint(15, 20)),
                 listing_id
             ))
 
@@ -585,117 +806,66 @@ def process_live_activity(conn, player_id):
                     f"Кому-то понравилось ваше объявление: {listing['name']}"
                 )
 
-            next_views = current_time + timedelta(
-                seconds=random.randint(15, 20)
+        # ---------- ПОКУПАТЕЛИ ----------
+        next_buyer = parse_datetime(listing["next_buyer_at"])
+
+        if next_buyer is None or next_buyer < current_time - timedelta(minutes=5):
+            conn.execute(
+                "UPDATE sale_listings SET next_buyer_at=%s WHERE id=%s",
+                (current_time + timedelta(seconds=random.randint(30, 60)), listing_id)
             )
+            continue
 
-            conn.execute("""
-                UPDATE sale_listings
-                SET next_views_at=%s
-                WHERE id=%s
-                  AND active=1
-            """, (
-                next_views,
-                listing_id
-            ))
+        if next_buyer > current_time:
+            continue
 
-        # =========================================
-        # НЕЗАВИСИМОЕ РАСПИСАНИЕ ПОКУПАТЕЛЕЙ
-        # =========================================
+        existing_names = {
+            item["buyer_name"]
+            for item in conn.execute("""
+                SELECT buyer_name FROM buyer_chats
+                WHERE listing_id=%s AND player_id=%s
+            """, (listing_id, player_id)).fetchall()
+        }
 
-        next_buyer = parse_datetime(
-            listing["next_buyer_at"]
+        profile = pick_buyer_profile(conn, listing, existing_names)
+
+        if profile is None:
+            # Все покупатели уже написали — новых не будет.
+            conn.execute(
+                "UPDATE sale_listings SET next_buyer_at=%s WHERE id=%s",
+                (current_time + timedelta(days=3650), listing_id)
+            )
+            continue
+
+        if random.random() < buyer_chance(ratio):
+            create_live_buyer(conn, listing, profile, current_time, value)
+
+        conn.execute(
+            "UPDATE sale_listings SET next_buyer_at=%s WHERE id=%s",
+            (current_time + timedelta(seconds=random.randint(30, 60)), listing_id)
         )
 
-        if (
-            next_buyer is None
-            or next_buyer < current_time - timedelta(minutes=5)
-        ):
-            next_buyer = current_time + timedelta(
-                seconds=random.randint(30, 60)
-            )
-
-            conn.execute("""
-                UPDATE sale_listings
-                SET next_buyer_at=%s
-                WHERE id=%s
-            """, (
-                next_buyer,
-                listing_id
-            ))
-
-        elif next_buyer <= current_time:
-            existing_names = {
-                row["buyer_name"]
-                for row in conn.execute("""
-                    SELECT buyer_name
-                    FROM buyer_chats
-                    WHERE listing_id=%s
-                      AND player_id=%s
-                """, (
-                    listing_id,
-                    player_id
-                )).fetchall()
-            }
-
-            available_profiles = [
-                profile
-                for profile in BUYER_PROFILES
-                if profile["name"] not in existing_names
-            ]
-
-            if available_profiles:
-                profile = random.choice(available_profiles)
-
-                create_live_buyer(
-                    conn,
-                    listing,
-                    profile,
-                    current_time
-                )
-
-                next_buyer = current_time + timedelta(
-                    seconds=random.randint(30, 60)
-                )
-
-                conn.execute("""
-                    UPDATE sale_listings
-                    SET next_buyer_at=%s
-                    WHERE id=%s
-                      AND active=1
-                """, (
-                    next_buyer,
-                    listing_id
-                ))
-
-            else:
-                conn.execute("""
-                    UPDATE sale_listings
-                    SET next_buyer_at=NULL
-                    WHERE id=%s
-                """, (listing_id,))
-
-    conn.execute("""
-        UPDATE player_activity
-        SET processed_at=%s
-        WHERE player_id=%s
-    """, (
-        current_time,
-        player_id
-    ))
+    conn.execute(
+        "UPDATE player_activity SET processed_at=%s WHERE player_id=%s",
+        (current_time, player_id)
+    )
 
 
 def market_worker_loop():
-    print(
-        "[LIVE MARKET WORKER] Фоновая обработка запущена"
-    )
+    print("[LIVE MARKET WORKER] Фоновая обработка запущена")
+
+    last_refill = 0
 
     while not _market_worker_stop.is_set():
         try:
+            if time.time() - last_refill > MARKET_REFILL_INTERVAL:
+                with db() as conn:
+                    ensure_market(conn)
+                last_refill = time.time()
+
             with db() as conn:
                 online_players = conn.execute("""
-                    SELECT player_id
-                    FROM player_activity
+                    SELECT player_id FROM player_activity
                     WHERE online_until > NOW()
                     ORDER BY player_id
                 """).fetchall()
@@ -708,41 +878,29 @@ def market_worker_loop():
 
                 try:
                     with db() as conn:
-                        # Блокируем строку игрока, чтобы несколько
-                        # процессов сервера не обработали его одновременно.
                         activity = conn.execute("""
-                            SELECT online_until
-                            FROM player_activity
+                            SELECT online_until FROM player_activity
                             WHERE player_id=%s
-                            FOR UPDATE
+                            FOR UPDATE SKIP LOCKED
                         """, (player_id,)).fetchone()
-
-                        current_time = datetime.now(timezone.utc)
 
                         if (
                             not activity
                             or not activity["online_until"]
-                            or activity["online_until"] <= current_time
+                            or activity["online_until"] <= datetime.now(timezone.utc)
                         ):
                             continue
 
-                        process_live_activity(
-                            conn,
-                            player_id
-                        )
+                        process_live_activity(conn, player_id)
 
                 except Exception as error:
                     print(
-                        f"[MARKET WORKER PLAYER ERROR] "
-                        f"player={player_id}; "
+                        f"[MARKET WORKER PLAYER ERROR] player={player_id}; "
                         f"{type(error).__name__}: {error}"
                     )
 
         except Exception as error:
-            print(
-                f"[MARKET WORKER ERROR] "
-                f"{type(error).__name__}: {error}"
-            )
+            print(f"[MARKET WORKER ERROR] {type(error).__name__}: {error}")
 
         _market_worker_stop.wait(MARKET_WORKER_INTERVAL)
 
@@ -750,10 +908,7 @@ def market_worker_loop():
 def start_market_worker():
     global _market_worker_thread
 
-    if (
-        _market_worker_thread
-        and _market_worker_thread.is_alive()
-    ):
+    if _market_worker_thread and _market_worker_thread.is_alive():
         return
 
     _market_worker_stop.clear()
@@ -763,7 +918,6 @@ def start_market_worker():
         daemon=True,
         name="market-activity-worker"
     )
-
     _market_worker_thread.start()
 
 
@@ -772,10 +926,11 @@ def stop_market_worker():
 
 
 # ---------------------------------------------------------
-# TELEGRAM AUTH
+# TELEGRAM AUTH И ПОДПИСКА
 # ---------------------------------------------------------
 
-def get_player_id(init_data: str | None):
+def get_player_id(init_data):
+    # Без BOT_TOKEN — режим локальной разработки.
     if not BOT_TOKEN:
         return 1
 
@@ -783,37 +938,25 @@ def get_player_id(init_data: str | None):
         raise HTTPException(401, "Открой игру через Telegram")
 
     try:
-        data = dict(parse_qsl(
-            init_data,
-            keep_blank_values=True
-        ))
-
+        data = dict(parse_qsl(init_data, keep_blank_values=True))
         received_hash = data.pop("hash", None)
 
         if not received_hash:
             raise ValueError("Нет hash")
 
         check_string = "\n".join(
-            f"{key}={value}"
-            for key, value in sorted(data.items())
+            f"{key}={value}" for key, value in sorted(data.items())
         )
 
         secret_key = hmac.new(
-            b"WebAppData",
-            BOT_TOKEN.encode(),
-            hashlib.sha256
+            b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256
         ).digest()
 
         calculated_hash = hmac.new(
-            secret_key,
-            check_string.encode(),
-            hashlib.sha256
+            secret_key, check_string.encode(), hashlib.sha256
         ).hexdigest()
 
-        if not hmac.compare_digest(
-            calculated_hash,
-            received_hash
-        ):
+        if not hmac.compare_digest(calculated_hash, received_hash):
             raise ValueError("Неверная подпись")
 
         auth_date = int(data.get("auth_date", "0"))
@@ -822,76 +965,47 @@ def get_player_id(init_data: str | None):
             raise ValueError("Срок авторизации истёк")
 
         user = json.loads(data["user"])
-
         return int(user["id"])
 
     except Exception:
         raise HTTPException(
             401,
-            "Не удалось проверить Telegram"
+            "Не удалось проверить Telegram. Перезапусти игру."
         )
 
 
 def is_channel_subscribed(user_id):
-    if not BOT_TOKEN:
-        raise RuntimeError("BOT_TOKEN не задан в Render")
-
     query = urllib.parse.urlencode({
         "chat_id": CHANNEL_USERNAME,
         "user_id": user_id
     })
 
-    url = (
-        f"https://api.telegram.org/bot{BOT_TOKEN}/"
-        f"getChatMember?{query}"
-    )
-
     request = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/json",
-            "User-Agent": "PerekupGame/1.0"
-        },
+        f"https://api.telegram.org/bot{BOT_TOKEN}/getChatMember?{query}",
+        headers={"Accept": "application/json", "User-Agent": "PerekupGame/1.0"},
         method="GET"
     )
 
     try:
         with urllib.request.urlopen(
-            request,
-            timeout=15,
-            context=ssl.create_default_context()
+            request, timeout=15, context=ssl.create_default_context()
         ) as response:
-            result = json.loads(
-                response.read().decode("utf-8")
-            )
+            result = json.loads(response.read().decode("utf-8"))
 
     except urllib.error.HTTPError as error:
-        print(
-            f"[SUBSCRIPTION HTTP ERROR] status={error.code}"
-        )
-
-        raise RuntimeError(
-            "Telegram не смог проверить подписку"
-        )
+        print(f"[SUBSCRIPTION HTTP ERROR] status={error.code}")
+        raise RuntimeError("Telegram не смог проверить подписку")
 
     except urllib.error.URLError as error:
-        print(
-            f"[SUBSCRIPTION CONNECTION ERROR] {type(error).__name__}"
-        )
-
-        raise RuntimeError(
-            "Не удалось связаться с Telegram"
-        )
+        print(f"[SUBSCRIPTION CONNECTION ERROR] {type(error).__name__}")
+        raise RuntimeError("Не удалось связаться с Telegram")
 
     if not result.get("ok"):
         print(
             "[SUBSCRIPTION TELEGRAM ERROR] "
             f"{str(result.get('description', ''))[:300]}"
         )
-
-        raise RuntimeError(
-            "Telegram вернул ошибку проверки подписки"
-        )
+        raise RuntimeError("Telegram вернул ошибку проверки подписки")
 
     member = result.get("result") or {}
     status = member.get("status")
@@ -899,369 +1013,254 @@ def is_channel_subscribed(user_id):
     if status in ("creator", "administrator", "member"):
         return True
 
-    if (
-        status == "restricted"
-        and member.get("is_member") is True
-    ):
-        return True
-
-    return False
+    return status == "restricted" and member.get("is_member") is True
 
 
-def player_id_from_header(
-    x_telegram_init_data: str | None
-):
-    player_id = get_player_id(
-        x_telegram_init_data
-    )
+_subscription_cache = {}
+_subscription_lock = threading.Lock()
+
+
+def check_subscription(user_id, force=False):
+    current = time.time()
+
+    with _subscription_lock:
+        cached = _subscription_cache.get(user_id)
+
+    if cached and not force and cached["expires"] > current:
+        return cached["subscribed"]
 
     try:
-        subscribed = is_channel_subscribed(
-            player_id
-        )
+        subscribed = is_channel_subscribed(user_id)
 
-    except Exception as error:
-        print(
-            f"[SUBSCRIPTION CHECK ERROR] "
-            f"{type(error).__name__}: {error}"
-        )
+    except Exception:
+        # Если Telegram недоступен, но игрок недавно был подписан — пускаем.
+        if cached and cached["subscribed"]:
+            return True
+        raise
 
-        raise HTTPException(
-            503,
-            "Не удалось проверить подписку. Попробуй ещё раз."
-        )
+    ttl = SUBSCRIPTION_TTL_OK if subscribed else SUBSCRIPTION_TTL_FAIL
 
-    if not subscribed:
-        raise HTTPException(
-            403,
-            "Для входа в игру подпишись на канал @perekupappgame"
-        )
+    with _subscription_lock:
+        _subscription_cache[user_id] = {
+            "subscribed": subscribed,
+            "expires": current + ttl,
+        }
+
+    return subscribed
+
+
+_known_players = set()
+_known_players_lock = threading.Lock()
+
+
+def ensure_player(player_id):
+    with _known_players_lock:
+        if player_id in _known_players:
+            return
 
     with db() as conn:
-        conn.execute("""
-            INSERT INTO players (id)
-            VALUES (%s)
-            ON CONFLICT (id) DO NOTHING
-        """, (player_id,))
+        conn.execute(
+            "INSERT INTO players (id) VALUES (%s) ON CONFLICT (id) DO NOTHING",
+            (player_id,)
+        )
 
+    with _known_players_lock:
+        _known_players.add(player_id)
+
+
+def player_id_from_header(init_data):
+    player_id = get_player_id(init_data)
+
+    if BOT_TOKEN:
+        try:
+            subscribed = check_subscription(player_id)
+
+        except Exception as error:
+            print(f"[SUBSCRIPTION CHECK ERROR] {type(error).__name__}: {error}")
+            raise HTTPException(
+                503,
+                "Не удалось проверить подписку. Попробуй ещё раз."
+            )
+
+        if not subscribed:
+            raise HTTPException(
+                403,
+                "Для входа в игру подпишись на канал @perekupappgame"
+            )
+
+    ensure_player(player_id)
     return player_id
 
 
-@app.get("/api/subscription")
-def api_subscription(
-    x_telegram_init_data: str | None = Header(default=None)
-):
-    player_id = get_player_id(
-        x_telegram_init_data
-    )
-
-    try:
-        subscribed = is_channel_subscribed(
-            player_id
-        )
-
-    except Exception as error:
-        print(
-            f"[SUBSCRIPTION API ERROR] "
-            f"{type(error).__name__}: {error}"
-        )
-
-        raise HTTPException(
-            503,
-            "Не удалось проверить подписку. Попробуй ещё раз."
-        )
-
-    return {
-        "subscribed": subscribed,
-        "channel_url": CHANNEL_URL
-    }
-
-
 # ---------------------------------------------------------
-# HEARTBEAT
-# ---------------------------------------------------------
-
-@app.post("/api/heartbeat")
-def api_heartbeat(
-    x_telegram_init_data: str | None = Header(default=None)
-):
-    # Проверяем подпись Telegram, но не обращаемся к Telegram
-    # за проверкой подписки при каждом heartbeat.
-    pid = get_player_id(
-        x_telegram_init_data
-    )
-
-    current_time = datetime.now(timezone.utc)
-    online_until = current_time + timedelta(
-        seconds=ONLINE_TTL_SECONDS
-    )
-
-    with db() as conn:
-        conn.execute("""
-            INSERT INTO players (id)
-            VALUES (%s)
-            ON CONFLICT (id) DO NOTHING
-        """, (pid,))
-
-        conn.execute("""
-            INSERT INTO player_activity
-                (player_id, processed_at, online_until)
-            VALUES (%s, %s, %s)
-            ON CONFLICT (player_id)
-            DO UPDATE SET online_until=EXCLUDED.online_until
-        """, (
-            pid,
-            current_time,
-            online_until
-        ))
-
-    return {
-        "ok": True,
-        "online": True,
-        "online_until": online_until.isoformat()
-    }
-
-
-# ---------------------------------------------------------
-# PRICE AND NEGOTIATION HELPERS
+# PRICE PARSING AND NEGOTIATION
 # ---------------------------------------------------------
 
 def parse_price(text):
+    """
+    Достаёт цену из сообщения.
+    Пробег («150 тыс км») и годы («2014 года») ценой не считаются.
+    """
     if not text:
         return None
 
     value = (
-        str(text)
-        .lower()
-        .replace("\u00a0", " ")
+        str(text).lower()
+        .replace(" ", " ")
         .replace("ё", "е")
     )
 
-    million_matches = re.findall(
-        r"(\d+(?:[.,]\d+)?)\s*(?:млн|миллион(?:а|ов)?)\b",
+    # Убираем пробег и годы.
+    value = re.sub(
+        r"\d+(?:[.,]\d+)?\s*(?:тыс\w*\.?\s*|т\.?\s*)?км\b",
+        " ",
+        value
+    )
+    value = re.sub(
+        r"\b(?:19|20)\d{2}\s*(?:г\.|г\b|год\w*)",
+        " ",
         value
     )
 
-    if million_matches:
+    def to_number(raw, multiplier):
         try:
-            result = int(
-                float(
-                    million_matches[-1].replace(",", ".")
-                ) * 1_000_000
-            )
-
-            if result > 0:
-                return result
-
+            result = int(float(raw.replace(",", ".")) * multiplier)
+            return result if result > 0 else None
         except ValueError:
-            pass
+            return None
 
-    thousand_matches = re.findall(
-        r"(\d+(?:[.,]\d+)?)\s*(?:тыс(?:яч)?\.?|тысячи|тысяч)\b",
-        value
-    )
-
-    if thousand_matches:
-        try:
-            result = int(
-                float(
-                    thousand_matches[-1].replace(",", ".")
-                ) * 1000
-            )
-
-            if result > 0:
-                return result
-
-        except ValueError:
-            pass
-
-    k_matches = re.findall(
-        r"(\d+(?:[.,]\d+)?)\s*к\b",
-        value
-    )
-
-    if k_matches:
-        try:
-            result = int(
-                float(
-                    k_matches[-1].replace(",", ".")
-                ) * 1000
-            )
-
-            if result > 0:
-                return result
-
-        except ValueError:
-            pass
-
-    plain_matches = re.findall(
-        r"(?<!\d)(\d{1,3}(?:[ \u00a0]\d{3})+|\d{4,9})(?!\d)",
-        value
-    )
-
-    if plain_matches:
-        digits = re.sub(
-            r"\D",
-            "",
-            plain_matches[-1]
-        )
-
-        try:
-            result = int(digits)
-
-            if result > 0:
-                return result
-
-        except ValueError:
-            pass
-
-    return None
-
-
-def buyer_accepts_offer(reply):
-    text = (
-        str(reply or "")
-        .lower()
-        .replace("ё", "е")
-    )
-
-    negative_phrases = [
-        "не согласен",
-        "не согласна",
-        "не могу согласиться",
-        "не устраивает",
-        "не подходит",
-        "не готов",
-        "не готова",
-        "не договорились",
-        "не получится",
-        "выше моего бюджета",
-        "слишком дорого",
-        "это дорого",
-        "не потяну",
-        "не могу столько",
-        "не могу такую сумму",
+    patterns = [
+        (r"(\d+(?:[.,]\d+)?)\s*(?:млн|миллион)\w*", 1_000_000),
+        (r"(\d+(?:[.,]\d+)?)\s*тыс\w*", 1000),
+        (r"(\d+(?:[.,]\d+)?)\s*к(?![а-яa-z])", 1000),
     ]
 
-    if any(
-        phrase in text
-        for phrase in negative_phrases
-    ):
-        return False
+    for pattern, multiplier in patterns:
+        matches = re.findall(pattern, value)
 
-    positive_phrases = [
-        "согласен",
-        "согласна",
-        "договорились",
-        "по рукам",
-        "устраивает",
-        "меня устраивает",
-        "беру за",
-        "готов купить за",
-        "готов взять за",
-        "ладно, за",
-        "хорошо, за",
-        "да, за",
-        "окей, за",
-        "согласен на",
-        "согласна на",
-        "принимаю ваше предложение",
-        "принимаю предложение",
-    ]
+        if matches:
+            result = to_number(matches[-1], multiplier)
 
-    return any(
-        phrase in text
-        for phrase in positive_phrases
+            if result:
+                return result
+
+    plain = re.findall(
+        r"(?<!\d)(\d{1,3}(?: \d{3})+|\d{4,9})(?!\d)",
+        value
     )
 
-
-def buyer_counter_offer(
-    reply,
-    current_offer,
-    budget
-):
-    text = (
-        str(reply or "")
-        .lower()
-        .replace("ё", "е")
-    )
-
-    phrases = [
-        "могу предложить",
-        "предлагаю",
-        "подниму до",
-        "повышу до",
-        "готов дать",
-        "готов предложить",
-        "моя цена",
-        "мое предложение",
-        "мое последнее предложение",
-        "могу дать",
-        "дам за",
-        "предлагаю за",
+    numbers = [
+        int(re.sub(r"\D", "", item))
+        for item in plain
     ]
 
-    if not any(
-        phrase in text
-        for phrase in phrases
-    ):
-        return None
+    # Машины не стоят меньше 10 000 ₽ — меньшие числа это не цена.
+    numbers = [number for number in numbers if number >= 10_000]
 
-    amount = parse_price(text)
-
-    if (
-        amount is None
-        or amount <= current_offer
-        or amount > budget
-    ):
-        return None
-
-    return amount
+    return numbers[-1] if numbers else None
 
 
-def negotiate_price(
-    message,
-    current_price,
-    minimum_price
-):
+BARGAIN_WORDS = [
+    "скинь", "скинете", "уступи", "уступите", "дешевле", "торг",
+    "дорого", "меньше", "снизь", "снизите", "заберу за",
+]
+
+
+def negotiate_price(message, current_price, minimum_price, rounds, patience):
+    """
+    Решение продавца. Возвращает (новая_цена, результат, раунды).
+    Продавец уступает постепенно, а его терпение ограничено.
+    """
     text = message.lower()
     proposed = parse_price(message)
+    bargaining = proposed is not None or any(
+        word in text for word in BARGAIN_WORDS
+    )
+
+    if not bargaining:
+        return current_price, "none", rounds
+
+    if proposed is not None and proposed >= current_price:
+        return current_price, "high", rounds
+
+    if rounds >= patience:
+        return current_price, "final", rounds
 
     if proposed is not None:
-        if proposed < minimum_price:
-            return current_price, "low"
+        if proposed < minimum_price * 0.9:
+            # Слишком низкое предложение расходует терпение в двойном размере.
+            return current_price, "insult", rounds + 2
 
-        if proposed < current_price:
-            return proposed, "accepted"
+        gap = current_price - proposed
 
-        return current_price, "high"
+        if gap <= current_price * 0.02 and proposed >= minimum_price:
+            return proposed, "accepted", rounds + 1
 
-    bargain_words = [
-        "скинь",
-        "уступи",
-        "дешевле",
-        "торг",
-        "дорого",
-        "меньше",
-        "снизь",
-        "заберу за"
-    ]
-
-    if any(
-        word in text
-        for word in bargain_words
-    ):
-        reduction = max(
-            1000,
-            int(current_price * 0.02)
+        counter = max(
+            minimum_price,
+            round_price(proposed + gap * random.uniform(0.6, 0.75))
         )
 
-        return (
-            max(minimum_price, current_price - reduction),
-            "counter"
-        )
+        if counter >= current_price:
+            return current_price, "final", rounds + 1
 
-    return current_price, "none"
+        return counter, "counter", rounds + 1
+
+    if current_price <= minimum_price:
+        return current_price, "final", rounds
+
+    reduction = max(
+        1000,
+        round_price(current_price * random.uniform(0.015, 0.03))
+    )
+
+    return max(minimum_price, current_price - reduction), "counter", rounds + 1
+
+
+PLAYER_AGREE_WORDS = [
+    "согласен", "согласна", "договорились", "по рукам", "забирайте",
+    "продаю", "идет", "давайте так",
+]
+
+
+def buyer_decision(message, offer, budget, rounds, patience):
+    """
+    Решение покупателя. Возвращает (решение, новое_предложение, раунды).
+    Решения: talk, accepted, counter, over_budget, final, leave.
+    """
+    text = message.lower().replace("ё", "е")
+    proposed = parse_price(message)
+
+    if proposed is None:
+        negative = any(word in text for word in ("не согласен", "не продам", "мало"))
+
+        if not negative and any(word in text for word in PLAYER_AGREE_WORDS):
+            return "accepted", offer, rounds
+
+        return "talk", offer, rounds
+
+    if proposed <= offer:
+        return "accepted", proposed, rounds
+
+    rounds += 1
+
+    if rounds > patience + 1:
+        return "leave", offer, rounds
+
+    if rounds > patience:
+        return "final", offer, rounds
+
+    if proposed > budget:
+        counter = min(budget, round_price(offer + (budget - offer) * 0.5))
+        return "over_budget", max(offer, counter), rounds
+
+    closeness = (proposed - offer) / max(1, budget - offer)
+
+    if closeness <= 0.35:
+        return "accepted", proposed, rounds
+
+    counter = round_price(offer + (proposed - offer) * random.uniform(0.3, 0.5))
+    return "counter", min(budget, max(offer, counter)), rounds
 
 
 # ---------------------------------------------------------
@@ -1273,9 +1272,7 @@ def get_gigachat_access_token():
     global _gigachat_token_expires_at
 
     if not GIGACHAT_AUTH_KEY:
-        raise RuntimeError(
-            "GIGACHAT_AUTH_KEY не задан в Render"
-        )
+        raise RuntimeError("GIGACHAT_AUTH_KEY не задан в Render")
 
     with _gigachat_token_lock:
         if (
@@ -1284,9 +1281,7 @@ def get_gigachat_access_token():
         ):
             return _gigachat_access_token
 
-        body = urllib.parse.urlencode({
-            "scope": "GIGACHAT_API_PERS"
-        }).encode("utf-8")
+        body = urllib.parse.urlencode({"scope": "GIGACHAT_API_PERS"}).encode("utf-8")
 
         request = urllib.request.Request(
             GIGACHAT_TOKEN_URL,
@@ -1303,104 +1298,68 @@ def get_gigachat_access_token():
 
         try:
             with urllib.request.urlopen(
-                request,
-                timeout=30,
-                context=ssl.create_default_context()
+                request, timeout=30, context=ssl.create_default_context()
             ) as response:
-                result = json.loads(
-                    response.read().decode("utf-8")
-                )
+                result = json.loads(response.read().decode("utf-8"))
 
             token = result.get("access_token")
 
             if not token:
-                raise RuntimeError(
-                    f"GigaChat не вернул access_token: {result}"
-                )
+                raise RuntimeError("GigaChat не вернул access_token")
 
             _gigachat_access_token = token
 
-            _gigachat_token_expires_at = (
-                float(result["expires_at"])
-                if result.get("expires_at")
-                else time.time() + 1700
-            )
+            expires_at = result.get("expires_at")
 
-            print(
-                "[GIGACHAT AUTH OK] Access token получен"
-            )
+            if expires_at:
+                expires_at = float(expires_at)
+                # GigaChat отдаёт время в миллисекундах.
+                if expires_at > 10_000_000_000:
+                    expires_at /= 1000
+                _gigachat_token_expires_at = expires_at
+            else:
+                _gigachat_token_expires_at = time.time() + 1700
 
+            print("[GIGACHAT AUTH OK] Access token получен")
             return token
 
         except urllib.error.HTTPError as error:
-            body_text = error.read().decode(
-                "utf-8",
-                errors="replace"
-            )
-
-            print(
-                f"[GIGACHAT AUTH HTTP ERROR] "
-                f"status={error.code}; body={body_text[:1500]}"
-            )
-
+            body_text = error.read().decode("utf-8", errors="replace")
+            print(f"[GIGACHAT AUTH HTTP ERROR] status={error.code}; body={body_text[:1500]}")
             raise
 
         except urllib.error.URLError as error:
-            print(
-                f"[GIGACHAT AUTH CONNECTION ERROR] {error}"
-            )
-
+            print(f"[GIGACHAT AUTH CONNECTION ERROR] {error}")
             raise
 
 
-def get_ai_reply(
-    system_prompt,
-    history,
-    user_message,
-    ai_sender="seller",
-    fallback=None
-):
+def get_ai_reply(system_prompt, history, user_message, ai_sender="seller", fallback=None):
     if fallback is None:
         fallback = (
-            "Понял вас. Машина меня заинтересовала. Расскажите подробнее."
+            "Понял вас. Расскажите подробнее."
             if ai_sender == "buyer"
             else "Здравствуйте! Машина ещё продаётся. Что вас интересует?"
         )
 
     if not GIGACHAT_AUTH_KEY:
-        print(
-            "[AI ERROR] GIGACHAT_AUTH_KEY не задан в Render"
-        )
-
+        print("[AI ERROR] GIGACHAT_AUTH_KEY не задан в Render")
         return fallback
 
-    messages = [
-        {
-            "role": "system",
-            "content": system_prompt
-        }
-    ]
+    messages = [{"role": "system", "content": system_prompt}]
 
     for item in history[-14:]:
-        sender = item["sender"]
+        if item["sender"] == "system":
+            continue
+
         content = str(item["message"]).strip()
 
         if content:
-            role = (
-                "assistant"
-                if sender == ai_sender
-                else "user"
-            )
-
             messages.append({
-                "role": role,
+                "role": "assistant" if item["sender"] == ai_sender else "user",
                 "content": content
             })
 
-    messages.append({
-        "role": "user",
-        "content": user_message
-    })
+    messages.append({"role": "user", "content": user_message})
 
     try:
         access_token = get_gigachat_access_token()
@@ -1416,10 +1375,7 @@ def get_ai_reply(
 
         request = urllib.request.Request(
             GIGACHAT_CHAT_URL,
-            data=json.dumps(
-                payload,
-                ensure_ascii=False
-            ).encode("utf-8"),
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             headers={
                 "Authorization": f"Bearer {access_token}",
                 "Content-Type": "application/json",
@@ -1430,13 +1386,9 @@ def get_ai_reply(
         )
 
         with urllib.request.urlopen(
-            request,
-            timeout=60,
-            context=ssl.create_default_context()
+            request, timeout=45, context=ssl.create_default_context()
         ) as response:
-            result = json.loads(
-                response.read().decode("utf-8")
-            )
+            result = json.loads(response.read().decode("utf-8"))
 
         reply = (
             result.get("choices", [{}])[0]
@@ -1446,47 +1398,55 @@ def get_ai_reply(
 
         if isinstance(reply, list):
             reply = "".join(
-                part.get("text", "")
-                for part in reply
-                if isinstance(part, dict)
+                part.get("text", "") for part in reply if isinstance(part, dict)
             )
 
         reply = str(reply).strip()
-
-        if not reply:
-            return fallback
-
-        print(
-            f"[AI OK] provider=GigaChat, "
-            f"model={GIGACHAT_MODEL}, role={ai_sender}"
-        )
-
-        return reply[:2000]
+        return reply[:2000] if reply else fallback
 
     except urllib.error.HTTPError as error:
-        body_text = error.read().decode(
-            "utf-8",
-            errors="replace"
-        )
-
-        print(
-            f"[GIGACHAT HTTP ERROR] "
-            f"status={error.code}; body={body_text[:2000]}"
-        )
-
+        body_text = error.read().decode("utf-8", errors="replace")
+        print(f"[GIGACHAT HTTP ERROR] status={error.code}; body={body_text[:2000]}")
         return fallback
 
     except Exception as error:
-        print(
-            f"[GIGACHAT ERROR] {type(error).__name__}: {error}"
-        )
-
+        print(f"[GIGACHAT ERROR] {type(error).__name__}: {error}")
         return fallback
 
 
 # ---------------------------------------------------------
-# REQUEST MODELS
+# APP
 # ---------------------------------------------------------
+
+@asynccontextmanager
+async def lifespan(_app):
+    open_pool()
+    init_db()
+    start_market_worker()
+
+    print("[DATABASE OK] Neon PostgreSQL подключена")
+    print("[GAME OK] ПЕРЕКУП запущен")
+
+    try:
+        await telegram_admin.start_bot()
+    except Exception as error:
+        # Бот не должен ронять игру.
+        print(f"[TELEGRAM BOT ERROR] {type(error).__name__}: {error}")
+
+    yield
+
+    try:
+        await telegram_admin.stop_bot()
+    except Exception as error:
+        print(f"[TELEGRAM BOT STOP ERROR] {type(error).__name__}: {error}")
+
+    stop_market_worker()
+    close_pool()
+    print("[GAME STOPPED]")
+
+
+app = FastAPI(title="ПЕРЕКУП", lifespan=lifespan)
+
 
 class MessageInput(BaseModel):
     message: str
@@ -1506,23 +1466,77 @@ class DealInput(BaseModel):
 
 
 # ---------------------------------------------------------
+# TELEGRAM WEBHOOK
+# ---------------------------------------------------------
+
+@app.post("/tg/webhook/{secret}")
+async def tg_webhook(secret: str, request: Request):
+    ok = await telegram_admin.process_webhook(
+        secret,
+        request.headers.get("X-Telegram-Bot-Api-Secret-Token"),
+        await request.json()
+    )
+
+    if not ok:
+        raise HTTPException(403, "Forbidden")
+
+    return {"ok": True}
+
+
+# ---------------------------------------------------------
 # STATIC PAGES
 # ---------------------------------------------------------
 
 @app.get("/")
 def index():
-    return FileResponse(
-        os.path.join(BASE_DIR, "static", "index.html")
-    )
+    return FileResponse(os.path.join(BASE_DIR, "static", "index.html"))
 
 
 app.mount(
     "/static",
-    StaticFiles(
-        directory=os.path.join(BASE_DIR, "static")
-    ),
+    StaticFiles(directory=os.path.join(BASE_DIR, "static")),
     name="static"
 )
+
+
+# ---------------------------------------------------------
+# SUBSCRIPTION AND HEARTBEAT
+# ---------------------------------------------------------
+
+@app.get("/api/subscription")
+def api_subscription(x_telegram_init_data: str | None = Header(default=None)):
+    player_id = get_player_id(x_telegram_init_data)
+
+    if not BOT_TOKEN:
+        return {"subscribed": True, "channel_url": CHANNEL_URL}
+
+    try:
+        subscribed = check_subscription(player_id, force=True)
+
+    except Exception as error:
+        print(f"[SUBSCRIPTION API ERROR] {type(error).__name__}: {error}")
+        raise HTTPException(503, "Не удалось проверить подписку. Попробуй ещё раз.")
+
+    return {"subscribed": subscribed, "channel_url": CHANNEL_URL}
+
+
+@app.post("/api/heartbeat")
+def api_heartbeat(x_telegram_init_data: str | None = Header(default=None)):
+    pid = get_player_id(x_telegram_init_data)
+    ensure_player(pid)
+
+    current_time = datetime.now(timezone.utc)
+    online_until = current_time + timedelta(seconds=ONLINE_TTL_SECONDS)
+
+    with db() as conn:
+        conn.execute("""
+            INSERT INTO player_activity (player_id, processed_at, online_until)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (player_id)
+            DO UPDATE SET online_until=EXCLUDED.online_until
+        """, (pid, current_time, online_until))
+
+    return {"ok": True, "online": True, "online_until": online_until.isoformat()}
 
 
 # ---------------------------------------------------------
@@ -1530,40 +1544,40 @@ app.mount(
 # ---------------------------------------------------------
 
 @app.get("/api/state")
-def api_state(
-    x_telegram_init_data: str | None = Header(default=None)
-):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+def api_state(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
-        # Никакие офлайн-события здесь больше не рассчитываются.
         player = conn.execute(
-            "SELECT * FROM players WHERE id=%s",
-            (pid,)
+            "SELECT * FROM players WHERE id=%s", (pid,)
         ).fetchone()
 
         garage = conn.execute("""
-            SELECT c.*,
-                   CASE WHEN sl.id IS NULL THEN 0 ELSE 1 END AS is_listed
+            SELECT c.id, c.name, c.year, c.mileage, c.condition,
+                   c.description, c.status, c.purchase_price,
+                   c.hidden_defects,
+                   CASE WHEN sl.id IS NULL THEN 0 ELSE 1 END AS is_listed,
+                   sl.price AS listing_price
             FROM cars c
-            LEFT JOIN sale_listings sl
-              ON sl.car_id=c.id AND sl.active=1
-            WHERE c.owner_id=%s
-              AND c.status IN ('owned', 'listed')
+            LEFT JOIN sale_listings sl ON sl.car_id=c.id AND sl.active=1
+            WHERE c.owner_id=%s AND c.status IN ('owned', 'listed')
             ORDER BY c.id DESC
         """, (pid,)).fetchall()
+
+        cars = []
+
+        for car in garage:
+            item = dict(car)
+            # Игрок осматривал машину перед покупкой, поэтому знает дефекты.
+            item["defects"] = parse_defects(item.pop("hidden_defects"))
+            cars.append(item)
 
         return {
             "balance": player["balance"],
             "level": player["level"],
             "xp": player["xp"],
             "next_level_xp": player["level"] * 500,
-            "garage": [
-                dict(car)
-                for car in garage
-            ]
+            "garage": cars
         }
 
 
@@ -1571,42 +1585,35 @@ def api_state(
 # MARKET
 # ---------------------------------------------------------
 
+PUBLIC_CAR_FIELDS = """
+    id, id AS car_id, name, year, mileage, condition,
+    price, description, seller_name, status
+"""
+
+
 @app.get("/api/listings")
 def api_listings(
     type: str = Query(default="selling"),
     x_telegram_init_data: str | None = Header(default=None)
 ):
-    player_id_from_header(
-        x_telegram_init_data
-    )
+    player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
         if type == "buying":
             requests = conn.execute("""
-                SELECT id, buyer_name, car_name AS name,
-                       budget, description
-                FROM purchase_requests
-                ORDER BY id DESC
+                SELECT id, buyer_name, car_name AS name, budget, description
+                FROM purchase_requests ORDER BY id DESC
             """).fetchall()
+            return [dict(item) for item in requests]
 
-            return [
-                dict(item)
-                for item in requests
-            ]
-
-        cars = conn.execute("""
-            SELECT id, id AS car_id, name, year, mileage,
-                   condition, price, description, seller_name
+        cars = conn.execute(f"""
+            SELECT {PUBLIC_CAR_FIELDS}
             FROM cars
-            WHERE status='market'
-              AND owner_id IS NULL
+            WHERE status='market' AND owner_id IS NULL
             ORDER BY id DESC
         """).fetchall()
 
-        return [
-            dict(car)
-            for car in cars
-        ]
+        return [dict(car) for car in cars]
 
 
 # ---------------------------------------------------------
@@ -1614,26 +1621,28 @@ def api_listings(
 # ---------------------------------------------------------
 
 @app.get("/api/favorites")
-def api_favorites(
-    x_telegram_init_data: str | None = Header(default=None)
-):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+def api_favorites(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
         cars = conn.execute("""
-            SELECT c.*, f.created_at AS favorite_at
+            SELECT c.id, c.name, c.year, c.mileage, c.condition,
+                   c.price, c.description, c.seller_name, c.status,
+                   c.owner_id, f.created_at AS favorite_at
             FROM favorites f
             JOIN cars c ON c.id=f.car_id
             WHERE f.player_id=%s
             ORDER BY f.id DESC
         """, (pid,)).fetchall()
 
-        return [
-            dict(car)
-            for car in cars
-        ]
+        result = []
+
+        for car in cars:
+            item = dict(car)
+            item["available"] = item["status"] == "market" and item.pop("owner_id") is None
+            result.append(item)
+
+        return result
 
 
 @app.post("/api/favorites/toggle")
@@ -1641,77 +1650,27 @@ def api_favorite_toggle(
     data: FavoriteInput,
     x_telegram_init_data: str | None = Header(default=None)
 ):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
-        car = get_car(
-            conn,
-            data.car_id
-        )
+        if not get_car(conn, data.car_id):
+            raise HTTPException(404, "Машина не найдена")
 
-        if not car:
-            raise HTTPException(
-                404,
-                "Машина не найдена"
-            )
+        deleted = conn.execute("""
+            DELETE FROM favorites WHERE player_id=%s AND car_id=%s
+            RETURNING id
+        """, (pid, data.car_id)).fetchone()
 
-        existing = conn.execute("""
-            SELECT id
-            FROM favorites
-            WHERE player_id=%s
-              AND car_id=%s
-        """, (
-            pid,
-            data.car_id
-        )).fetchone()
+        if deleted:
+            return {"ok": True, "added": False}
 
-        if existing:
-            conn.execute(
-                "DELETE FROM favorites WHERE player_id=%s AND car_id=%s",
-                (pid, data.car_id)
-            )
+        conn.execute("""
+            INSERT INTO favorites (player_id, car_id, created_at)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (player_id, car_id) DO NOTHING
+        """, (pid, data.car_id, now()))
 
-            added = False
-
-        else:
-            conn.execute("""
-                INSERT INTO favorites (player_id, car_id, created_at)
-                VALUES (%s, %s, %s)
-                ON CONFLICT (player_id, car_id) DO NOTHING
-            """, (
-                pid,
-                data.car_id,
-                now()
-            ))
-
-            added = True
-
-        listing = conn.execute("""
-            SELECT id
-            FROM sale_listings
-            WHERE car_id=%s
-              AND active=1
-        """, (data.car_id,)).fetchone()
-
-        if listing:
-            count = conn.execute("""
-                SELECT COUNT(*) AS n
-                FROM favorites f
-                JOIN sale_listings sl ON sl.car_id=f.car_id
-                WHERE sl.id=%s
-            """, (listing["id"],)).fetchone()["n"]
-
-            conn.execute(
-                "UPDATE sale_listings SET favorites=%s WHERE id=%s",
-                (count, listing["id"])
-            )
-
-        return {
-            "ok": True,
-            "added": added
-        }
+        return {"ok": True, "added": True}
 
 
 # ---------------------------------------------------------
@@ -1719,31 +1678,24 @@ def api_favorite_toggle(
 # ---------------------------------------------------------
 
 @app.get("/api/my-listings")
-def api_my_listings(
-    x_telegram_init_data: str | None = Header(default=None)
-):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+def api_my_listings(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
         listings = conn.execute("""
             SELECT sl.id, sl.id AS listing_id, sl.car_id,
                    sl.price, sl.created_at, sl.views, sl.favorites,
                    c.name, c.year, c.mileage, c.condition, c.description,
+                   c.purchase_price,
                    (SELECT COUNT(*) FROM buyer_chats bc
                     WHERE bc.listing_id=sl.id) AS contacts
             FROM sale_listings sl
             JOIN cars c ON c.id=sl.car_id
-            WHERE sl.player_id=%s
-              AND sl.active=1
+            WHERE sl.player_id=%s AND sl.active=1
             ORDER BY sl.id DESC
         """, (pid,)).fetchall()
 
-        return [
-            dict(item)
-            for item in listings
-        ]
+        return [dict(item) for item in listings]
 
 
 @app.post("/api/listings/create")
@@ -1751,51 +1703,30 @@ def api_listing_create(
     data: ListingInput,
     x_telegram_init_data: str | None = Header(default=None)
 ):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+    pid = player_id_from_header(x_telegram_init_data)
 
-    if data.price <= 0:
-        raise HTTPException(
-            400,
-            "Укажи корректную цену"
-        )
+    if data.price <= 0 or data.price > 1_000_000_000:
+        raise HTTPException(400, "Укажи корректную цену")
 
     with db() as conn:
-        car = get_car(
-            conn,
-            data.car_id
-        )
+        car = get_car(conn, data.car_id, lock=True)
 
         if not car or car["owner_id"] != pid:
-            raise HTTPException(
-                403,
-                "Это не твой автомобиль"
-            )
+            raise HTTPException(403, "Это не твой автомобиль")
 
         if car["status"] not in ("owned", "listed"):
-            raise HTTPException(
-                400,
-                "Этот автомобиль нельзя выставить"
-            )
+            raise HTTPException(400, "Этот автомобиль нельзя выставить")
 
         existing = conn.execute("""
-            SELECT id
-            FROM sale_listings
-            WHERE car_id=%s
-              AND player_id=%s
-              AND active=1
-        """, (
-            data.car_id,
-            pid
-        )).fetchone()
+            SELECT id FROM sale_listings
+            WHERE car_id=%s AND player_id=%s AND active=1
+        """, (data.car_id, pid)).fetchone()
 
         if existing:
             conn.execute(
                 "UPDATE sale_listings SET price=%s WHERE id=%s",
                 (data.price, existing["id"])
             )
-
             listing_id = existing["id"]
 
         else:
@@ -1804,22 +1735,11 @@ def api_listing_create(
                 (player_id, car_id, price, created_at, views, favorites, active)
                 VALUES (%s, %s, %s, %s, 0, 0, 1)
                 RETURNING id
-            """, (
-                pid,
-                data.car_id,
-                data.price,
-                now()
-            )).fetchone()["id"]
+            """, (pid, data.car_id, data.price, now())).fetchone()["id"]
 
-        conn.execute(
-            "UPDATE cars SET status='listed' WHERE id=%s",
-            (data.car_id,)
-        )
+        conn.execute("UPDATE cars SET status='listed' WHERE id=%s", (data.car_id,))
 
-        return {
-            "ok": True,
-            "listing_id": listing_id
-        }
+        return {"ok": True, "listing_id": listing_id}
 
 
 @app.post("/api/listings/remove")
@@ -1827,150 +1747,76 @@ def api_listing_remove(
     data: FavoriteInput,
     x_telegram_init_data: str | None = Header(default=None)
 ):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
         listing = conn.execute("""
-            SELECT *
-            FROM sale_listings
-            WHERE car_id=%s
-              AND player_id=%s
-              AND active=1
-        """, (
-            data.car_id,
-            pid
-        )).fetchone()
+            SELECT * FROM sale_listings
+            WHERE car_id=%s AND player_id=%s AND active=1
+        """, (data.car_id, pid)).fetchone()
 
         if not listing:
-            raise HTTPException(
-                404,
-                "Объявление не найдено"
-            )
+            raise HTTPException(404, "Объявление не найдено")
 
-        conn.execute(
-            "UPDATE sale_listings SET active=0 WHERE id=%s",
-            (listing["id"],)
-        )
+        conn.execute("UPDATE sale_listings SET active=0 WHERE id=%s", (listing["id"],))
+
+        # Покупатели по снятому объявлению больше не пишут.
+        conn.execute("""
+            UPDATE buyer_chats SET status='closed', pending_offer=NULL
+            WHERE listing_id=%s AND status='active'
+        """, (listing["id"],))
 
         conn.execute(
             "UPDATE cars SET status='owned' WHERE id=%s AND owner_id=%s",
             (data.car_id, pid)
         )
 
-        return {
-            "ok": True
-        }
-
-
-@app.post("/api/listings/view/{listing_id}")
-def api_listing_view(
-    listing_id: int,
-    x_telegram_init_data: str | None = Header(default=None)
-):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
-
-    with db() as conn:
-        listing = get_listing(
-            conn,
-            listing_id
-        )
-
-        if not listing:
-            raise HTTPException(
-                404,
-                "Объявление не найдено"
-            )
-
-        if listing["player_id"] != pid:
-            conn.execute(
-                "UPDATE sale_listings SET views=views+1 WHERE id=%s",
-                (listing_id,)
-            )
-
-        return {
-            "ok": True
-        }
+        return {"ok": True}
 
 
 # ---------------------------------------------------------
-# BUYER CHATS AND MESSAGES
+# BUYER CHATS
 # ---------------------------------------------------------
-
-def generate_buyer_chats(conn, pid, listing):
-    # Покупатели появляются в live worker,
-    # пока владелец объявления находится онлайн.
-    return
-
 
 @app.post("/api/buyer-chat/open")
 def api_buyer_chat_open(
     data: FavoriteInput,
     x_telegram_init_data: str | None = Header(default=None)
 ):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+    # data.car_id здесь — это id объявления.
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
-        listing = get_listing(
-            conn,
-            data.car_id,
-            pid
-        )
+        listing = get_listing(conn, data.car_id, pid)
 
         if not listing:
-            raise HTTPException(
-                404,
-                "Твоё объявление не найдено"
-            )
+            raise HTTPException(404, "Твоё объявление не найдено")
 
         chats = conn.execute("""
-            SELECT *
+            SELECT id, buyer_name, budget, offer, inspected,
+                   status, buyer_accepted
             FROM buyer_chats
-            WHERE listing_id=%s
-              AND player_id=%s
+            WHERE listing_id=%s AND player_id=%s
             ORDER BY id DESC
-        """, (
-            listing["id"],
-            pid
-        )).fetchall()
+        """, (listing["id"], pid)).fetchall()
 
         return {
             "listing": dict(listing),
-            "chats": [
-                dict(chat)
-                for chat in chats
-            ]
+            "chats": [dict(chat) for chat in chats]
         }
 
 
 @app.get("/api/messages")
-def api_messages(
-    x_telegram_init_data: str | None = Header(default=None)
-):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+def api_messages(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
         chats = conn.execute("""
             SELECT
-                bc.id AS chat_id,
-                bc.id,
-                bc.listing_id,
-                bc.buyer_name,
-                bc.budget,
-                bc.offer,
-                bc.inspected,
-                bc.status,
-                bc.buyer_accepted,
-                bc.inspection_result,
-                sl.car_id,
-                c.name AS car_name,
+                bc.id AS chat_id, bc.id, bc.listing_id, bc.buyer_name,
+                bc.budget, bc.offer, bc.inspected, bc.status,
+                bc.buyer_accepted, bc.inspection_result,
+                sl.car_id, c.name AS car_name,
                 lm.message AS last_message,
                 lm.sender AS last_sender,
                 lm.created_at AS last_message_at,
@@ -1982,24 +1828,19 @@ def api_messages(
                 SELECT message, sender, created_at, id
                 FROM buyer_chat_messages
                 WHERE chat_id=bc.id
-                ORDER BY id DESC
-                LIMIT 1
+                ORDER BY id DESC LIMIT 1
             ) lm ON TRUE
             LEFT JOIN LATERAL (
                 SELECT COUNT(*) AS unread_count
                 FROM buyer_chat_messages
-                WHERE chat_id=bc.id
-                  AND sender='buyer'
+                WHERE chat_id=bc.id AND sender='buyer'
                   AND id>bc.last_read_message_id
             ) unread ON TRUE
             WHERE bc.player_id=%s
             ORDER BY COALESCE(lm.id, bc.id) DESC
         """, (pid,)).fetchall()
 
-        return [
-            dict(chat)
-            for chat in chats
-        ]
+        return [dict(chat) for chat in chats]
 
 
 @app.get("/api/buyer-chat/{chat_id}")
@@ -2007,59 +1848,49 @@ def api_buyer_chat_history(
     chat_id: int,
     x_telegram_init_data: str | None = Header(default=None)
 ):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
         chat = conn.execute("""
-            SELECT *
-            FROM buyer_chats
-            WHERE id=%s
-              AND player_id=%s
-        """, (
-            chat_id,
-            pid
-        )).fetchone()
+            SELECT bc.id, bc.listing_id, bc.buyer_name, bc.budget, bc.offer,
+                   bc.inspected, bc.status, bc.buyer_accepted,
+                   bc.inspection_result, c.name AS car_name
+            FROM buyer_chats bc
+            JOIN sale_listings sl ON sl.id=bc.listing_id
+            JOIN cars c ON c.id=sl.car_id
+            WHERE bc.id=%s AND bc.player_id=%s
+        """, (chat_id, pid)).fetchone()
 
         if not chat:
-            raise HTTPException(
-                404,
-                "Диалог не найден"
-            )
+            raise HTTPException(404, "Диалог не найден")
 
         messages = conn.execute("""
-            SELECT *
+            SELECT id, sender, message, created_at
             FROM buyer_chat_messages
-            WHERE chat_id=%s
-            ORDER BY id
+            WHERE chat_id=%s ORDER BY id
         """, (chat_id,)).fetchall()
 
-        last_buyer_message = conn.execute("""
-            SELECT COALESCE(MAX(id), 0) AS message_id
-            FROM buyer_chat_messages
-            WHERE chat_id=%s
-              AND sender='buyer'
-        """, (chat_id,)).fetchone()["message_id"]
+        last_id = max([m["id"] for m in messages if m["sender"] == "buyer"] or [0])
 
         conn.execute("""
-            UPDATE buyer_chats
-            SET last_read_message_id=%s
-            WHERE id=%s
-              AND player_id=%s
-        """, (
-            last_buyer_message,
-            chat_id,
-            pid
-        ))
+            UPDATE buyer_chats SET last_read_message_id=%s
+            WHERE id=%s AND player_id=%s
+        """, (last_id, chat_id, pid))
 
         return {
             "chat": dict(chat),
-            "messages": [
-                dict(message)
-                for message in messages
-            ]
+            "messages": [dict(message) for message in messages]
         }
+
+
+BUYER_INSTRUCTIONS = {
+    "talk": "Продавец не назвал цену. Просто поддержи разговор, цену не меняй, своё предложение не повышай.",
+    "accepted": "Ты СОГЛАСЕН купить за {offer} рублей. Прямо скажи, что согласен на {offer} ₽, и предложи встретиться для осмотра или оформления.",
+    "counter": "Цена продавца для тебя высоковата. Предложи ровно {offer} рублей.",
+    "over_budget": "Цена продавца выше твоего бюджета. Скажи, что столько у тебя нет, и предложи ровно {offer} рублей.",
+    "final": "Ты больше не повышаешь цену. Скажи, что {offer} рублей — твоё последнее предложение.",
+    "leave": "Тебе надоело торговаться. Вежливо попрощайся и скажи, что купишь другую машину.",
+}
 
 
 @app.post("/api/buyer-chat/{chat_id}")
@@ -2068,189 +1899,123 @@ def api_buyer_chat_send(
     data: MessageInput,
     x_telegram_init_data: str | None = Header(default=None)
 ):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
-
-    message = data.message.strip()
+    pid = player_id_from_header(x_telegram_init_data)
+    message = data.message.strip()[:1000]
 
     if not message:
-        raise HTTPException(
-            400,
-            "Напиши сообщение"
-        )
+        raise HTTPException(400, "Напиши сообщение")
 
-    with db() as conn:
-        chat = conn.execute("""
-            SELECT bc.*, sl.price, sl.car_id, sl.id AS listing_id,
-                   c.name AS car_name, c.min_price,
-                   c.year, c.mileage, c.condition, c.description
-            FROM buyer_chats bc
-            JOIN sale_listings sl ON sl.id=bc.listing_id
-            JOIN cars c ON c.id=sl.car_id
-            WHERE bc.id=%s
-              AND bc.player_id=%s
-              AND bc.status='active'
-              AND sl.active=1
-        """, (
-            chat_id,
-            pid
-        )).fetchone()
+    with busy(("buyer", chat_id)):
+        # ---------- ШАГ 1: решение сервера (быстрая транзакция) ----------
+        with db() as conn:
+            chat = conn.execute("""
+                SELECT bc.*, sl.price, c.name AS car_name,
+                       c.year, c.mileage, c.condition, c.description,
+                       c.hidden_defects
+                FROM buyer_chats bc
+                JOIN sale_listings sl ON sl.id=bc.listing_id
+                JOIN cars c ON c.id=sl.car_id
+                WHERE bc.id=%s AND bc.player_id=%s
+                  AND bc.status='active' AND sl.active=1
+                FOR UPDATE OF bc
+            """, (chat_id, pid)).fetchone()
 
-        if not chat:
-            raise HTTPException(
-                404,
-                "Диалог не найден или покупатель отказался"
+            if not chat:
+                raise HTTPException(404, "Диалог закрыт: покупатель ушёл или машина продана")
+
+            conn.execute("""
+                INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
+                VALUES (%s, 'player', %s, %s)
+            """, (chat_id, message, now()))
+
+            decision, new_offer, rounds = buyer_decision(
+                message,
+                int(chat["offer"]),
+                int(chat["budget"]),
+                int(chat["rounds"]),
+                int(chat["patience"])
             )
 
-        conn.execute("""
-            INSERT INTO buyer_chat_messages
-            (chat_id, sender, message, created_at)
-            VALUES (%s, 'player', %s, %s)
-        """, (
-            chat_id,
-            message,
-            now()
-        ))
+            status = "refused" if decision == "leave" else "active"
 
-        current_offer = int(chat["offer"])
-        budget = int(chat["budget"])
-        proposed = parse_price(message)
+            if decision == "accepted":
+                accepted_value = 1
+            elif decision == "talk":
+                accepted_value = int(chat["buyer_accepted"])
+            else:
+                # Игрок не согласился с ценой — договорённость сбрасывается.
+                accepted_value = 0
 
-        pending_offer = (
-            proposed
-            if proposed and proposed <= budget
-            else None
-        )
+            conn.execute("""
+                UPDATE buyer_chats
+                SET offer=%s, rounds=%s, status=%s,
+                    buyer_accepted=%s, pending_offer=NULL
+                WHERE id=%s
+            """, (new_offer, rounds, status, accepted_value, chat_id))
 
-        conn.execute(
-            "UPDATE buyer_chats SET pending_offer=%s WHERE id=%s",
-            (pending_offer, chat_id)
-        )
+            history = conn.execute("""
+                SELECT sender, message FROM buyer_chat_messages
+                WHERE chat_id=%s ORDER BY id
+            """, (chat_id,)).fetchall()
 
-        history = conn.execute("""
-            SELECT sender, message
-            FROM buyer_chat_messages
-            WHERE chat_id=%s
-            ORDER BY id
-        """, (chat_id,)).fetchall()
-
-        if pending_offer is not None:
-            instruction = (
-                f"Владелец предложил цену {pending_offer} рублей. "
-                "Реши, согласен ли ты. При согласии прямо напиши "
-                "«Согласен на эту сумму» или «Договорились». "
-                "При отказе объясни причину и можешь предложить свою сумму "
-                "в пределах бюджета."
-            )
-
-        elif proposed is not None and proposed > budget:
-            instruction = (
-                f"Владелец назвал {proposed} рублей, но твой бюджет "
-                f"только {budget} рублей. Не соглашайся выше бюджета."
-            )
-
-        else:
-            instruction = (
-                "Продолжай обычный разговор. Если повышаешь предложение, "
-                "назови сумму не выше своего бюджета."
-            )
+        defects = parse_defects(chat["hidden_defects"]) if chat["inspected"] else []
 
         prompt = (
             f"Ты — {chat['buyer_name']}, покупатель автомобиля в игре «ПЕРЕКУП». "
-            f"Машина: {chat['car_name']}, {chat['year']} год. "
-            f"Пробег: {chat['mileage']} км. Состояние: {chat['condition']}. "
-            f"Описание: {chat['description'] or 'Нет дополнительных сведений'}. "
-            f"Цена объявления: {chat['price']} рублей. "
-            f"Твой бюджет: {budget} рублей. Текущее предложение: {current_offer}. "
-            + instruction +
-            " Веди себя как живой человек. Отвечай по смыслу последнего сообщения. "
-            "Не выдумывай факты о машине. Не говори, что сделка завершена. "
-            "Пиши по-русски, обычно 1–3 коротких предложения."
+            f"Машина: {chat['car_name']}, {chat['year']} год, пробег {chat['mileage']} км, "
+            f"состояние: {chat['condition']}. "
+            f"Описание продавца: {chat['description'] or 'нет'}. "
+            + (f"На осмотре ты нашёл: {', '.join(defects)}. " if defects else "")
+            + f"Цена в объявлении: {chat['price']} рублей. "
+            + BUYER_INSTRUCTIONS[decision].format(offer=new_offer)
+            + " Не называй других сумм. Веди себя как живой человек, "
+            "не выдумывай факты о машине. Пиши по-русски, 1–3 коротких предложения."
         )
 
-        fallback = (
-            f"Я пока рассматриваю вашу {chat['car_name']}. "
-            f"Моё предложение — {current_offer:,} рублей. "
-            "Что можете сказать о состоянии автомобиля?"
-        ).replace(",", " ")
+        fallbacks = {
+            "talk": f"Я пока думаю. Моё предложение — {money_text(new_offer)} ₽.",
+            "accepted": f"Договорились, беру за {money_text(new_offer)} ₽.",
+            "counter": f"Давайте за {money_text(new_offer)} ₽?",
+            "over_budget": f"Столько у меня нет. Могу {money_text(new_offer)} ₽.",
+            "final": f"{money_text(new_offer)} ₽ — моё последнее слово.",
+            "leave": "Извините, я, пожалуй, посмотрю другие варианты.",
+        }
 
+        # ---------- ШАГ 2: ответ ИИ (без открытой транзакции) ----------
         reply = get_ai_reply(
-            prompt,
-            history[:-1],
-            message,
-            ai_sender="buyer",
-            fallback=fallback
+            prompt, history[:-1], message,
+            ai_sender="buyer", fallback=fallbacks[decision]
         )
 
-        new_offer = current_offer
-        accepted = False
+        # ---------- ШАГ 3: сохраняем ответ ----------
+        with db() as conn:
+            reply_id = conn.execute("""
+                INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
+                VALUES (%s, 'buyer', %s, %s)
+                RETURNING id
+            """, (chat_id, reply, now())).fetchone()["id"]
 
-        if (
-            pending_offer is not None
-            and buyer_accepts_offer(reply)
-        ):
-            new_offer = pending_offer
-            accepted = True
-
-        else:
-            counter = buyer_counter_offer(
-                reply,
-                current_offer,
-                budget
+            # Игрок сейчас в чате — ответ сразу считается прочитанным.
+            conn.execute(
+                "UPDATE buyer_chats SET last_read_message_id=%s WHERE id=%s",
+                (reply_id, chat_id)
             )
 
-            if counter is not None:
-                new_offer = counter
+            chat_state = conn.execute(
+                "SELECT inspected, buyer_accepted, status FROM buyer_chats WHERE id=%s",
+                (chat_id,)
+            ).fetchone()
 
-        conn.execute("""
-            UPDATE buyer_chats
-            SET offer=%s,
-                pending_offer=NULL,
-                buyer_accepted=%s,
-                inspection_result=CASE
-                    WHEN inspected=1 AND %s=1 THEN 'accepted'
-                    WHEN %s > offer THEN 'renegotiate'
-                    ELSE inspection_result
-                END
-            WHERE id=%s
-        """, (
-            new_offer,
-            1 if accepted else 0,
-            1 if accepted else 0,
-            new_offer,
-            chat_id
-        ))
-
-        if accepted and not re.search(r"\d", reply):
-            reply += (
-                f" Договорились на {new_offer:,} рублей."
-            ).replace(",", " ")
-
-        conn.execute("""
-            INSERT INTO buyer_chat_messages
-            (chat_id, sender, message, created_at)
-            VALUES (%s, 'buyer', %s, %s)
-        """, (
-            chat_id,
-            reply,
-            now()
-        ))
-
-        add_notification(
-            conn,
-            pid,
-            f"{chat['buyer_name']} ответил в переписке по автомобилю {chat['car_name']}",
-            chat_id=chat_id
-        )
-
-        return {
-            "reply": reply,
-            "offer": new_offer,
-            "budget": budget,
-            "accepted": accepted,
-            "buyer_accepted": accepted
-        }
+    return {
+        "reply": reply,
+        "offer": new_offer,
+        "budget": int(chat["budget"]),
+        "decision": decision,
+        "accepted": bool(chat_state["buyer_accepted"]),
+        "buyer_accepted": bool(chat_state["buyer_accepted"]),
+        "inspected": bool(chat_state["inspected"]),
+        "status": chat_state["status"],
+    }
 
 
 # ---------------------------------------------------------
@@ -2262,33 +2027,24 @@ def api_buyer_inspect(
     data: DealInput,
     x_telegram_init_data: str | None = Header(default=None)
 ):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
         chat = conn.execute("""
-            SELECT bc.*, sl.price AS listing_price,
-                   c.name AS car_name, c.condition,
-                   c.mileage, c.description
+            SELECT bc.*, c.name AS car_name, c.price AS car_price,
+                   c.hidden_defects
             FROM buyer_chats bc
             JOIN sale_listings sl ON sl.id=bc.listing_id
             JOIN cars c ON c.id=sl.car_id
-            WHERE bc.id=%s
-              AND bc.player_id=%s
-              AND bc.status='active'
-              AND sl.active=1
+            WHERE bc.id=%s AND bc.player_id=%s
+              AND bc.status='active' AND sl.active=1
             FOR UPDATE OF bc
-        """, (
-            data.chat_id,
-            pid
-        )).fetchone()
+        """, (data.chat_id, pid)).fetchone()
 
         if not chat:
-            raise HTTPException(
-                404,
-                "Покупатель не найден"
-            )
+            raise HTTPException(404, "Покупатель не найден")
+
+        defects = parse_defects(chat["hidden_defects"])
 
         if chat["inspected"]:
             return {
@@ -2296,96 +2052,69 @@ def api_buyer_inspect(
                 "result": chat["inspection_result"],
                 "accepted": bool(chat["buyer_accepted"]),
                 "message": "Осмотр уже проведён.",
-                "condition": chat["condition"],
-                "mileage": chat["mileage"],
-                "description": chat["description"]
+                "defects": defects,
+                "offer": chat["offer"],
             }
 
+        value = car_value({"price": chat["car_price"], "hidden_defects": chat["hidden_defects"]})
         offer = int(chat["offer"])
-        listing_price = int(chat["listing_price"])
+        budget = int(chat["budget"])
+        accepted = bool(chat["buyer_accepted"])
+        result = "ok"
 
-        ratio = offer / max(
-            1,
-            listing_price
-        )
-
-        condition = str(
-            chat["condition"] or ""
-        ).lower()
-
-        poor_condition = any(
-            word in condition
-            for word in (
-                "плох",
-                "уставш",
-                "неудовлетвор"
-            )
-        )
-
-        result = "renegotiate"
-
-        if poor_condition and ratio < 0.82:
+        if len(defects) >= 3 and random.random() < 0.35:
             result = "refused"
 
-        elif ratio < 0.78:
-            result = "refused"
-
-        else:
+        elif offer > value * 1.1:
+            # Нашёл проблемы — снижает цену.
+            offer = round_price(value * random.uniform(0.95, 1.02))
+            budget = min(budget, round_price(value * 1.08))
+            accepted = False
             result = "renegotiate"
 
-        # ВАЖНО: осмотр сам по себе никогда не означает согласие.
-        # Покупатель должен отдельно принять финальную цену в чате.
+        found = ", ".join(defects) if defects else "серьёзных проблем не найдено"
+
+        if result == "refused":
+            message = (
+                f"Посмотрел машину. Нашёл: {found}. "
+                "Слишком много проблем, я откажусь. Извините."
+            )
+        elif result == "renegotiate":
+            message = (
+                f"Посмотрел машину. Нашёл: {found}. "
+                f"С такими проблемами готов дать только {money_text(offer)} ₽."
+            )
+        else:
+            message = (
+                f"Посмотрел машину. {found[0].upper() + found[1:]}. "
+                + (f"Готов брать за {money_text(offer)} ₽, как договаривались."
+                   if accepted else
+                   f"Моё предложение в силе — {money_text(offer)} ₽.")
+            )
+
         conn.execute("""
             UPDATE buyer_chats
-            SET inspected=1,
-                buyer_accepted=0,
-                inspection_result=%s,
-                status=%s
+            SET inspected=1, offer=%s, budget=%s,
+                buyer_accepted=%s, inspection_result=%s, status=%s
             WHERE id=%s
         """, (
-            result,
+            offer, budget, 1 if accepted else 0, result,
             "refused" if result == "refused" else "active",
             data.chat_id
         ))
 
-        if result == "renegotiate":
-            message = (
-                f"Осмотр завершён. {chat['buyer_name']} осмотрел автомобиль. "
-                "Теперь нужно обсудить окончательную цену в чате. "
-                "Покупатель ещё не согласился на сделку."
-            )
-
-        else:
-            message = (
-                f"Осмотр завершён. {chat['buyer_name']} обнаружил слишком "
-                "много недостатков и отказался от покупки."
-            )
-
         conn.execute("""
-            INSERT INTO buyer_chat_messages
-            (chat_id, sender, message, created_at)
+            INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
             VALUES (%s, 'buyer', %s, %s)
-        """, (
-            data.chat_id,
-            message,
-            now()
-        ))
-
-        add_notification(
-            conn,
-            pid,
-            f"{chat['buyer_name']} завершил осмотр автомобиля {chat['car_name']}",
-            chat_id=data.chat_id
-        )
+        """, (data.chat_id, message, now()))
 
         return {
             "ok": True,
             "result": result,
-            "accepted": False,
+            "accepted": accepted,
             "message": message,
-            "condition": chat["condition"],
-            "mileage": chat["mileage"],
-            "description": chat["description"]
+            "defects": defects,
+            "offer": offer,
         }
 
 
@@ -2394,114 +2123,75 @@ def api_buyer_deal(
     data: DealInput,
     x_telegram_init_data: str | None = Header(default=None)
 ):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
         chat = conn.execute("""
             SELECT bc.*, sl.car_id, sl.id AS listing_id,
-                   c.name AS car_name
+                   c.name AS car_name, c.purchase_price
             FROM buyer_chats bc
             JOIN sale_listings sl ON sl.id=bc.listing_id
             JOIN cars c ON c.id=sl.car_id
-            WHERE bc.id=%s
-              AND bc.player_id=%s
-              AND bc.status='active'
-              AND sl.active=1
+            WHERE bc.id=%s AND bc.player_id=%s
+              AND bc.status='active' AND sl.active=1
             FOR UPDATE OF bc, sl
-        """, (
-            data.chat_id,
-            pid
-        )).fetchone()
+        """, (data.chat_id, pid)).fetchone()
 
         if not chat:
-            raise HTTPException(
-                404,
-                "Сделка недоступна"
-            )
+            raise HTTPException(404, "Сделка недоступна")
 
         if not chat["inspected"]:
-            raise HTTPException(
-                400,
-                "Сначала покупатель должен осмотреть автомобиль"
-            )
+            raise HTTPException(400, "Сначала покупатель должен осмотреть автомобиль")
 
         if not chat["buyer_accepted"]:
-            raise HTTPException(
-                400,
-                "Покупатель ещё не согласился на сделку. Продолжи переговоры."
-            )
+            raise HTTPException(400, "Покупатель ещё не согласился на цену. Продолжи переговоры.")
 
-        final_price = int(
-            chat["offer"]
-        )
+        final_price = int(chat["offer"])
 
-        if (
-            final_price <= 0
-            or final_price > int(chat["budget"])
-        ):
-            raise HTTPException(
-                400,
-                "Некорректная цена сделки"
-            )
+        if final_price <= 0 or final_price > int(chat["budget"]):
+            raise HTTPException(400, "Некорректная цена сделки")
+
+        updated = conn.execute("""
+            UPDATE cars SET owner_id=NULL, status='sold'
+            WHERE id=%s AND owner_id=%s
+            RETURNING id
+        """, (chat["car_id"], pid)).fetchone()
+
+        if not updated:
+            raise HTTPException(409, "Автомобиль уже продан или недоступен")
 
         conn.execute(
             "UPDATE players SET balance=balance+%s WHERE id=%s",
             (final_price, pid)
         )
 
-        updated = conn.execute("""
-            UPDATE cars
-            SET owner_id=NULL,
-                status='sold'
-            WHERE id=%s
-              AND owner_id=%s
-            RETURNING id
-        """, (
-            chat["car_id"],
-            pid
-        )).fetchone()
-
-        if not updated:
-            raise HTTPException(
-                409,
-                "Автомобиль уже продан или недоступен"
-            )
-
-        conn.execute(
-            "UPDATE sale_listings SET active=0 WHERE id=%s",
-            (chat["listing_id"],)
-        )
+        conn.execute("UPDATE sale_listings SET active=0 WHERE id=%s", (chat["listing_id"],))
 
         conn.execute("""
-            UPDATE buyer_chats
-            SET status='closed',
-                pending_offer=NULL
+            UPDATE buyer_chats SET status='closed', pending_offer=NULL
             WHERE listing_id=%s
         """, (chat["listing_id"],))
 
+        profit = None
+        profit_text = ""
+
+        if chat["purchase_price"]:
+            profit = final_price - int(chat["purchase_price"])
+            sign = "+" if profit >= 0 else "−"
+            profit_text = f" Прибыль: {sign}{money_text(abs(profit))} ₽."
+
         add_notification(
-            conn,
-            pid,
-            (
-                f"Автомобиль {chat['car_name']} продан "
-                f"за {final_price:,} ₽"
-            ).replace(",", " ")
+            conn, pid,
+            f"Автомобиль {chat['car_name']} продан за {money_text(final_price)} ₽.{profit_text}"
         )
 
-        xp_reward(
-            conn,
-            pid,
-            50
-        )
+        xp_reward(conn, pid, 50 + max(0, (profit or 0) // 10_000))
 
         return {
             "ok": True,
             "price": final_price,
-            "message": (
-                f"Сделка завершена! Получено {final_price:,} ₽"
-            ).replace(",", " ")
+            "profit": profit,
+            "message": f"Сделка завершена! Получено {money_text(final_price)} ₽.{profit_text}"
         }
 
 
@@ -2509,85 +2199,70 @@ def api_buyer_deal(
 # AI SELLER CHAT
 # ---------------------------------------------------------
 
+def ensure_negotiation(conn, pid, car):
+    conn.execute("""
+        INSERT INTO car_negotiations
+        (player_id, car_id, current_price, original_price,
+         inspected, updated_at, rounds, patience)
+        VALUES (%s, %s, %s, %s, 0, %s, 0, %s)
+        ON CONFLICT (player_id, car_id) DO NOTHING
+    """, (pid, car["id"], car["price"], car["price"], now(), random.randint(3, 6)))
+
+    return conn.execute("""
+        SELECT * FROM car_negotiations
+        WHERE player_id=%s AND car_id=%s
+    """, (pid, car["id"])).fetchone()
+
+
+def check_market_car(car):
+    if not car or car["status"] != "market" or car["owner_id"] is not None:
+        raise HTTPException(404, "Машина больше не продаётся")
+
+
+def public_car(car):
+    return {
+        key: car[key]
+        for key in ("id", "name", "year", "mileage", "condition",
+                    "price", "description", "seller_name", "status")
+    }
+
+
 @app.post("/api/chat/open")
 def api_chat_open(
     data: FavoriteInput,
     x_telegram_init_data: str | None = Header(default=None)
 ):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
-        car = get_car(
-            conn,
-            data.car_id
-        )
+        car = get_car(conn, data.car_id)
+        check_market_car(car)
 
-        if (
-            not car
-            or car["status"] != "market"
-            or car["owner_id"] is not None
-        ):
-            raise HTTPException(
-                404,
-                "Машина больше не продаётся"
-            )
-
-        negotiation = conn.execute("""
-            SELECT *
-            FROM car_negotiations
-            WHERE player_id=%s
-              AND car_id=%s
-        """, (
-            pid,
-            data.car_id
-        )).fetchone()
-
-        if not negotiation:
-            conn.execute("""
-                INSERT INTO car_negotiations
-                (player_id, car_id, current_price, original_price, inspected, updated_at)
-                VALUES (%s, %s, %s, %s, 0, %s)
-                ON CONFLICT (player_id, car_id) DO NOTHING
-            """, (
-                pid,
-                data.car_id,
-                car["price"],
-                car["price"],
-                now()
-            ))
+        negotiation = ensure_negotiation(conn, pid, car)
 
         messages = conn.execute("""
-            SELECT *
-            FROM chat_messages
-            WHERE player_id=%s
-              AND car_id=%s
-            ORDER BY id
-        """, (
-            pid,
-            data.car_id
-        )).fetchall()
-
-        negotiation = conn.execute("""
-            SELECT *
-            FROM car_negotiations
-            WHERE player_id=%s
-              AND car_id=%s
-        """, (
-            pid,
-            data.car_id
-        )).fetchone()
+            SELECT id, sender, message, created_at FROM chat_messages
+            WHERE player_id=%s AND car_id=%s ORDER BY id
+        """, (pid, data.car_id)).fetchall()
 
         return {
-            "car": dict(car),
+            "car": public_car(car),
             "price": negotiation["current_price"],
             "current_price": negotiation["current_price"],
-            "messages": [
-                dict(item)
-                for item in messages
-            ]
+            "inspected": bool(negotiation["inspected"]),
+            "defects": parse_defects(car["hidden_defects"]) if negotiation["inspected"] else [],
+            "messages": [dict(item) for item in messages]
         }
+
+
+SELLER_INSTRUCTIONS = {
+    "none": "Покупатель не торгуется. Ответь на его вопрос, цена {price} рублей.",
+    "high": "Покупатель готов заплатить не меньше цены. Подтверди цену {price} рублей.",
+    "insult": "Покупатель предложил смешную сумму. Вежливо, но твёрдо откажи. Цена остаётся {price} рублей.",
+    "accepted": "Ты согласился на цену покупателя: {price} рублей. Подтверди её.",
+    "counter": "Ты немного уступаешь. Назови новую цену: {price} рублей.",
+    "final": "Ты больше не уступаешь. Скажи, что {price} рублей — окончательная цена.",
+}
 
 
 @app.post("/api/chat/{car_id}")
@@ -2596,156 +2271,89 @@ def api_chat_send(
     data: MessageInput,
     x_telegram_init_data: str | None = Header(default=None)
 ):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
-
-    message = data.message.strip()
+    pid = player_id_from_header(x_telegram_init_data)
+    message = data.message.strip()[:1000]
 
     if not message:
-        raise HTTPException(
-            400,
-            "Напиши сообщение"
-        )
+        raise HTTPException(400, "Напиши сообщение")
 
-    with db() as conn:
-        car = get_car(
-            conn,
-            car_id
-        )
+    with busy(("seller", pid, car_id)):
+        # ---------- ШАГ 1: решение сервера ----------
+        with db() as conn:
+            car = get_car(conn, car_id)
+            check_market_car(car)
 
-        if (
-            not car
-            or car["status"] != "market"
-            or car["owner_id"] is not None
-        ):
-            raise HTTPException(
-                404,
-                "Машина больше не продаётся"
+            negotiation = ensure_negotiation(conn, pid, car)
+            minimum = int(negotiation["min_price"] or car["min_price"])
+
+            new_price, result, rounds = negotiate_price(
+                message,
+                int(negotiation["current_price"]),
+                minimum,
+                int(negotiation["rounds"]),
+                int(negotiation["patience"])
             )
 
-        negotiation = conn.execute("""
-            SELECT *
-            FROM car_negotiations
-            WHERE player_id=%s
-              AND car_id=%s
-        """, (
-            pid,
-            car_id
-        )).fetchone()
-
-        if not negotiation:
             conn.execute("""
-                INSERT INTO car_negotiations
-                (player_id, car_id, current_price, original_price, inspected, updated_at)
-                VALUES (%s, %s, %s, %s, 0, %s)
-                ON CONFLICT (player_id, car_id) DO NOTHING
-            """, (
-                pid,
-                car_id,
-                car["price"],
-                car["price"],
-                now()
-            ))
+                UPDATE car_negotiations
+                SET current_price=%s, rounds=%s, updated_at=%s
+                WHERE player_id=%s AND car_id=%s
+            """, (new_price, rounds, now(), pid, car_id))
 
-            negotiation = conn.execute("""
-                SELECT *
-                FROM car_negotiations
-                WHERE player_id=%s
-                  AND car_id=%s
-            """, (
-                pid,
-                car_id
-            )).fetchone()
+            conn.execute("""
+                INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
+                VALUES (%s, %s, 'player', %s, %s)
+            """, (pid, car_id, message, now()))
 
-        new_price, result = negotiate_price(
-            message,
-            negotiation["current_price"],
-            car["min_price"]
-        )
+            history = conn.execute("""
+                SELECT sender, message FROM chat_messages
+                WHERE player_id=%s AND car_id=%s ORDER BY id
+            """, (pid, car_id)).fetchall()
 
-        conn.execute("""
-            UPDATE car_negotiations
-            SET current_price=%s,
-                updated_at=%s
-            WHERE player_id=%s
-              AND car_id=%s
-        """, (
-            new_price,
-            now(),
-            pid,
-            car_id
-        ))
+        defects = parse_defects(car["hidden_defects"])
 
-        conn.execute("""
-            INSERT INTO chat_messages
-            (player_id, car_id, sender, message, created_at)
-            VALUES (%s, %s, 'player', %s, %s)
-        """, (
-            pid,
-            car_id,
-            message,
-            now()
-        ))
-
-        history = conn.execute("""
-            SELECT sender, message
-            FROM chat_messages
-            WHERE player_id=%s
-              AND car_id=%s
-            ORDER BY id
-        """, (
-            pid,
-            car_id
-        )).fetchall()
+        if negotiation["inspected"] and defects:
+            defects_text = (
+                f"Покупатель уже осмотрел машину и знает о проблемах: "
+                f"{', '.join(defects)}. Не отрицай их. "
+            )
+        elif defects:
+            defects_text = (
+                "У машины есть скрытые проблемы, но ты о них сам не рассказываешь. "
+                "Если спросят прямо — уходи от ответа и предлагай осмотр. "
+            )
+        else:
+            defects_text = "Машина без скрытых проблем. "
 
         prompt = (
             f"Ты — {car['seller_name']}, частный продавец автомобиля "
             f"{car['name']} {car['year']} года. Пробег: {car['mileage']} км. "
             f"Состояние: {car['condition']}. "
-            f"Описание: {car['description'] or 'Нет дополнительных сведений'}. "
-            f"Изначальная цена: {negotiation['original_price']} рублей. "
-            f"Текущая цена сервера: {new_price} рублей. "
-            f"Нижняя граница: {car['min_price']} рублей. "
-            f"Результат предложения игрока: {result}. "
-            "Общайся как настоящий продавец. Отвечай на вопросы конкретно. "
-            "Не выдумывай характеристики автомобиля и не меняй цену сам. "
-            "Если предложение принято сервером, подтверди текущую цену. "
-            "Не утверждай, что автомобиль уже куплен. "
-            "Пиши по-русски, обычно 1–3 коротких предложения."
+            f"Описание: {car['description'] or 'нет'}. "
+            + defects_text
+            + SELLER_INSTRUCTIONS[result].format(price=new_price)
+            + " Не называй других сумм и не говори, что машина уже продана. "
+            "Общайся как живой человек. Пиши по-русски, 1–3 коротких предложения."
         )
 
-        fallback = (
-            f"Здравствуйте! Я продаю {car['name']}. "
-            f"Сейчас цена составляет {new_price:,} рублей. "
-            "Что хотите узнать об автомобиле?"
-        ).replace(",", " ")
+        fallback = f"Цена — {money_text(new_price)} ₽. Что ещё хотите узнать?"
 
-        reply = get_ai_reply(
-            prompt,
-            history[:-1],
-            message,
-            ai_sender="seller",
-            fallback=fallback
-        )
+        # ---------- ШАГ 2: ответ ИИ ----------
+        reply = get_ai_reply(prompt, history[:-1], message, ai_sender="seller", fallback=fallback)
 
-        conn.execute("""
-            INSERT INTO chat_messages
-            (player_id, car_id, sender, message, created_at)
-            VALUES (%s, %s, 'seller', %s, %s)
-        """, (
-            pid,
-            car_id,
-            reply,
-            now()
-        ))
+        # ---------- ШАГ 3: сохраняем ----------
+        with db() as conn:
+            conn.execute("""
+                INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
+                VALUES (%s, %s, 'seller', %s, %s)
+            """, (pid, car_id, reply, now()))
 
-        return {
-            "reply": reply,
-            "price": new_price,
-            "current_price": new_price,
-            "negotiation_result": result
-        }
+    return {
+        "reply": reply,
+        "price": new_price,
+        "current_price": new_price,
+        "negotiation_result": result
+    }
 
 
 @app.post("/api/inspect")
@@ -2753,43 +2361,49 @@ def api_inspect(
     data: FavoriteInput,
     x_telegram_init_data: str | None = Header(default=None)
 ):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
-        car = get_car(
-            conn,
-            data.car_id
-        )
+        car = get_car(conn, data.car_id)
+        check_market_car(car)
 
-        if (
-            not car
-            or car["status"] != "market"
-            or car["owner_id"] is not None
-        ):
-            raise HTTPException(
-                404,
-                "Машина не найдена"
+        negotiation = ensure_negotiation(conn, pid, car)
+        defects = parse_defects(car["hidden_defects"])
+        price = int(negotiation["current_price"])
+
+        if not negotiation["inspected"]:
+            minimum = int(car["min_price"])
+
+            if defects:
+                # Найденные проблемы — повод для торга.
+                minimum = round_price(minimum * (1 - 0.04 * len(defects)))
+                price = max(minimum, round_price(price * (1 - 0.03 * len(defects))))
+
+            conn.execute("""
+                UPDATE car_negotiations
+                SET inspected=1, min_price=%s, current_price=%s, updated_at=%s
+                WHERE player_id=%s AND car_id=%s
+            """, (minimum, price, now(), pid, data.car_id))
+
+            note = (
+                "🔍 Осмотр: " + "; ".join(defects) + ". Продавец снизил цену до "
+                + money_text(price) + " ₽."
+                if defects else
+                "🔍 Осмотр: серьёзных проблем не найдено."
             )
 
-        conn.execute("""
-            UPDATE car_negotiations
-            SET inspected=1,
-                updated_at=%s
-            WHERE player_id=%s
-              AND car_id=%s
-        """, (
-            now(),
-            pid,
-            data.car_id
-        ))
+            conn.execute("""
+                INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
+                VALUES (%s, %s, 'system', %s, %s)
+            """, (pid, data.car_id, note, now()))
 
         return {
             "ok": True,
             "condition": car["condition"],
             "mileage": car["mileage"],
-            "description": car["description"]
+            "description": car["description"],
+            "defects": defects,
+            "price": price,
         }
 
 
@@ -2798,103 +2412,52 @@ def api_buy(
     data: FavoriteInput,
     x_telegram_init_data: str | None = Header(default=None)
 ):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
-        car = get_car(
-            conn,
-            data.car_id
-        )
+        # Блокируем машину: два игрока не купят её одновременно.
+        car = get_car(conn, data.car_id, lock=True)
 
-        if (
-            not car
-            or car["status"] != "market"
-            or car["owner_id"] is not None
-        ):
-            raise HTTPException(
-                404,
-                "Автомобиль уже недоступен"
-            )
+        if not car or car["status"] != "market" or car["owner_id"] is not None:
+            raise HTTPException(404, "Автомобиль уже недоступен")
 
         negotiation = conn.execute("""
-            SELECT *
-            FROM car_negotiations
-            WHERE player_id=%s
-              AND car_id=%s
-        """, (
-            pid,
-            data.car_id
-        )).fetchone()
+            SELECT * FROM car_negotiations
+            WHERE player_id=%s AND car_id=%s
+        """, (pid, data.car_id)).fetchone()
 
-        if (
-            not negotiation
-            or not negotiation["inspected"]
-        ):
-            raise HTTPException(
-                400,
-                "Сначала осмотри автомобиль"
-            )
+        if not negotiation or not negotiation["inspected"]:
+            raise HTTPException(400, "Сначала осмотри автомобиль")
 
-        final_price = negotiation["current_price"]
+        final_price = int(negotiation["current_price"])
 
-        player = conn.execute(
-            "SELECT balance FROM players WHERE id=%s",
-            (pid,)
-        ).fetchone()
+        # Списание с проверкой баланса одной командой — двойная покупка невозможна.
+        paid = conn.execute("""
+            UPDATE players SET balance=balance-%s
+            WHERE id=%s AND balance>=%s
+            RETURNING balance
+        """, (final_price, pid, final_price)).fetchone()
 
-        if player["balance"] < final_price:
-            raise HTTPException(
-                400,
-                "Недостаточно денег"
-            )
+        if not paid:
+            raise HTTPException(400, "Недостаточно денег")
 
-        updated = conn.execute("""
+        conn.execute("""
             UPDATE cars
-            SET owner_id=%s,
-                status='owned'
+            SET owner_id=%s, status='owned', purchase_price=%s
             WHERE id=%s
-              AND owner_id IS NULL
-              AND status='market'
-            RETURNING id
-        """, (
-            pid,
-            data.car_id
-        )).fetchone()
+        """, (pid, final_price, data.car_id))
 
-        if not updated:
-            raise HTTPException(
-                409,
-                "Автомобиль уже куплен другим игроком"
-            )
+        xp_reward(conn, pid, 25)
 
-        conn.execute(
-            "UPDATE players SET balance=balance-%s WHERE id=%s",
-            (final_price, pid)
-        )
+        add_notification(conn, pid, f"Ты купил {car['name']} за {money_text(final_price)} ₽")
 
-        xp_reward(
-            conn,
-            pid,
-            25
-        )
-
-        add_notification(
-            conn,
-            pid,
-            (
-                f"Ты купил {car['name']} "
-                f"за {final_price:,} ₽"
-            ).replace(",", " ")
-        )
+        # На место купленной машины приходит новая.
+        ensure_market(conn)
 
         return {
             "ok": True,
             "price": final_price,
-            "message": (
-                f"Автомобиль куплен за {final_price:,} ₽"
-            ).replace(",", " ")
+            "message": f"Автомобиль куплен за {money_text(final_price)} ₽"
         }
 
 
@@ -2903,53 +2466,34 @@ def api_buy(
 # ---------------------------------------------------------
 
 @app.get("/api/notifications/unread-count")
-def api_notifications_unread_count(
-    x_telegram_init_data: str | None = Header(default=None)
-):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+def api_notifications_unread_count(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
         count = conn.execute("""
-            SELECT COUNT(*) AS n
-            FROM notifications
-            WHERE player_id=%s
-              AND is_read=0
+            SELECT COUNT(*) AS n FROM notifications
+            WHERE player_id=%s AND is_read=0
         """, (pid,)).fetchone()["n"]
 
-        return {
-            "count": count,
-            "unread": count
-        }
+        return {"count": count, "unread": count}
 
 
 @app.get("/api/notifications")
-def api_notifications(
-    x_telegram_init_data: str | None = Header(default=None)
-):
-    pid = player_id_from_header(
-        x_telegram_init_data
-    )
+def api_notifications(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
         items = conn.execute("""
-            SELECT *
-            FROM notifications
-            WHERE player_id=%s
-            ORDER BY id DESC
-            LIMIT 50
+            SELECT * FROM notifications
+            WHERE player_id=%s ORDER BY id DESC LIMIT 50
         """, (pid,)).fetchall()
 
         conn.execute(
-            "UPDATE notifications SET is_read=1 WHERE player_id=%s",
+            "UPDATE notifications SET is_read=1 WHERE player_id=%s AND is_read=0",
             (pid,)
         )
 
-        return [
-            dict(item)
-            for item in items
-        ]
+        return [dict(item) for item in items]
 
 
 # ---------------------------------------------------------
@@ -2963,14 +2507,10 @@ def health():
     try:
         with db() as conn:
             conn.execute("SELECT 1")
-
         database_ok = True
 
     except Exception as error:
-        print(
-            f"[DATABASE HEALTH ERROR] "
-            f"{type(error).__name__}: {error}"
-        )
+        print(f"[DATABASE HEALTH ERROR] {type(error).__name__}: {error}")
 
     return {
         "ok": database_ok,
@@ -2978,51 +2518,6 @@ def health():
         "ai": "GigaChat",
         "model": GIGACHAT_MODEL,
         "configured": bool(GIGACHAT_AUTH_KEY),
-        "database": (
-            "Neon PostgreSQL"
-            if database_ok
-            else "не подключена"
-        )
+        "bot": telegram_admin.bot_status(),
+        "database": "Neon PostgreSQL" if database_ok else "не подключена"
     }
-
-
-# ---------------------------------------------------------
-# STARTUP AND SHUTDOWN
-# ---------------------------------------------------------
-
-@app.on_event("startup")
-def startup():
-    init_db()
-
-    start_market_worker()
-
-    print(
-        "[DATABASE OK] Neon PostgreSQL подключена"
-    )
-
-    print(
-        "[GAME OK] ПЕРЕКУП запущен"
-    )
-
-    print(
-        "[SUBSCRIPTION OK] Проверка канала @perekupappgame включена"
-    )
-
-    print(
-        "[LIVE ACTIVITY OK] "
-        "События объявлений обрабатываются только для онлайн-игроков"
-    )
-
-    print(
-        "[HEARTBEAT OK] "
-        "Ожидание heartbeat от App.js каждые 5 секунд"
-    )
-
-
-@app.on_event("shutdown")
-def shutdown():
-    stop_market_worker()
-
-    print(
-        "[LIVE MARKET WORKER] Остановка фоновой обработки"
-    )
