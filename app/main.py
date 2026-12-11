@@ -2220,11 +2220,21 @@ def player_tools(conn, pid):
     }
 
 
+# Без сканера видно только горящую лампу, а что именно сломалось — нет.
+ENGINE_DEFECTS = {"Горит Check Engine", "Проблемы с коробкой передач"}
+UNKNOWN_CHECK = "Горит Check Engine — причина неизвестна"
+
+
 def visible_defects(defects, tools):
-    return [
+    visible = [
         item for item in defects
         if DEFECT_TOOL.get(item) is None or DEFECT_TOOL[item] in tools
     ]
+
+    if "scanner" not in tools and any(item in ENGINE_DEFECTS for item in visible):
+        visible = [item for item in visible if item not in ENGINE_DEFECTS] + [UNKNOWN_CHECK]
+
+    return visible
 
 
 def paint_report(car):
@@ -2353,6 +2363,7 @@ INSPECTION_STAGES = [
 ]
 
 DEFECT_STAGE = {
+    "Горит Check Engine — причина неизвестна": "electric",
     "Скручен пробег": "electric",
     "Крашеное крыло после ДТП": "body",
     "Подтекает масло из двигателя": "engine",
@@ -2802,12 +2813,18 @@ def do_seller_inspection(conn, pid, car):
         )
 
         # Вернулся с новым инструментом — нашёл то, что раньше не было видно.
-        newly = [item for item in visible_defects(all_defects, tools) if item not in defects]
+        current = visible_defects(all_defects, tools)
+        newly = [item for item in current if item not in defects]
+        gone = [item for item in defects if item not in current]  # «причина неизвестна» → точный диагноз
+        extra = len(newly) - len(gone)
 
         if newly:
-            defects = defects + newly
-            minimum = round_price(int(negotiation["min_price"] or car["min_price"]) * (1 - 0.04 * len(newly)))
-            price = max(minimum, round_price(price * (1 - 0.03 * len(newly))))
+            defects = current
+            minimum = int(negotiation["min_price"] or car["min_price"])
+
+            if extra > 0:
+                minimum = round_price(minimum * (1 - 0.04 * extra))
+                price = max(minimum, round_price(price * (1 - 0.03 * extra)))
 
             conn.execute("""
                 UPDATE car_negotiations
@@ -2815,11 +2832,15 @@ def do_seller_inspection(conn, pid, car):
                 WHERE player_id=%s AND car_id=%s
             """, (minimum, price, now(), json.dumps(defects, ensure_ascii=False), pid, car["id"]))
 
+            note = "🔍 Повторная проверка: " + "; ".join(newly) + "."
+
+            if price < old_price:
+                note += " Продавец снизил цену до " + money_text(price) + " ₽."
+
             conn.execute("""
                 INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
                 VALUES (%s, %s, 'system', %s, %s)
-            """, (pid, car["id"], "🔍 Повторная проверка: " + "; ".join(newly)
-                  + ". Продавец снизил цену до " + money_text(price) + " ₽.", now()))
+            """, (pid, car["id"], note, now()))
 
     if defects and price < old_price:
         message = (

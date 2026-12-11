@@ -2341,7 +2341,7 @@ function renderInspectionTools(item, result) {
         html += `
             <div class="tool-block locked">
                 <div class="tool-title">🔌 Диагностика</div>
-                <p class="muted small">Без сканера не прочитать ошибки двигателя и реальный пробег. Купи его в приложении «Магазин».</p>
+                <p class="muted small">Без сканера видно только горящий Check Engine — что именно сломано в двигателе или коробке, не узнать. Реальный пробег тоже не проверить. Купи сканер в приложении «Магазин».</p>
             </div>
         `;
     }
