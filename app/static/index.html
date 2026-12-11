@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="theme-color" content="#0d0f14">
     <title>ПЕРЕКУП</title>
-    <link rel="stylesheet" href="/static/style.css?v=9">
+    <link rel="stylesheet" href="/static/style.css?v=10">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body class="locked on-home">
@@ -73,6 +73,14 @@
                 </div>
                 <div class="xp-track"><div id="xp-bar" class="xp-fill"></div></div>
                 <div id="xp-text" class="wallet-xp">0 / 500 XP</div>
+            </div>
+
+            <div id="sleep-widget" class="sleep-widget hidden">
+                <div>
+                    <div class="sleep-title">🌙 Ночь</div>
+                    <div id="sleep-hint" class="sleep-hint">Проснёшься в 8:00 утра</div>
+                </div>
+                <button class="primary-button small-button" onclick="goToSleep()">😴 Лечь спать</button>
             </div>
 
             <div id="home-appointments" class="home-appointments hidden"></div>
@@ -385,6 +393,14 @@
 </div>
 
 
+<!-- СОН -->
+<div id="sleep-overlay" class="sleep-overlay hidden">
+    <div class="sleep-moon">🌙</div>
+    <div id="sleep-clock" class="sleep-clock">--:--</div>
+    <div id="sleep-text" class="sleep-text">Спим...</div>
+</div>
+
+
 <!-- ВЫБОР ВРЕМЕНИ ОСМОТРА -->
 <div id="sheet" class="sheet hidden" onclick="if (event.target === this) closeSheet()">
     <div class="sheet-panel">
@@ -447,6 +463,6 @@
     </div>
 </div>
 
-<script src="/static/app.js?v=9"></script>
+<script src="/static/app.js?v=10"></script>
 </body>
 </html>

@@ -1683,7 +1683,9 @@ function syncClock(info) {
         localAtSync: Date.now(),
         speed: Number(info.speed || 60),
         realEpoch: new Date(info.real_epoch).getTime(),
-        gameEpoch: new Date(info.game_epoch).getTime()
+        gameEpoch: new Date(info.game_epoch).getTime(),
+        // [реальное время, смещение] — когда игрок спал
+        history: (info.offset_history || []).map(([real, offset]) => [new Date(real).getTime(), Number(offset)])
     };
 
     renderClock();
@@ -1700,7 +1702,13 @@ function toGameDate(value) {
 
     if (!gameClock || Number.isNaN(date.getTime())) return date;
 
-    return new Date(gameClock.gameEpoch + (date.getTime() - gameClock.realEpoch) * gameClock.speed);
+    let offset = 0;
+
+    for (const [real, value] of gameClock.history) {
+        if (real <= date.getTime()) offset = value;
+    }
+
+    return new Date(gameClock.gameEpoch + (date.getTime() - gameClock.realEpoch) * gameClock.speed + offset * 1000);
 }
 
 function fmtGame(date, options) {
@@ -1723,6 +1731,7 @@ function renderClock() {
     if (homeDate) homeDate.textContent = date;
 
     updateAppointmentCountdowns();
+    updateSleepWidget(now);
 }
 
 setInterval(renderClock, 1000);
@@ -2347,4 +2356,88 @@ function renderInspectionTools(item, result) {
     }
 
     container.innerHTML = html;
+}
+
+
+// --------------------------------------------------
+// СОН: ПРОПУСТИТЬ НОЧЬ
+// --------------------------------------------------
+
+function isNight(date = gameNowDate()) {
+    const hour = Number(fmtGame(date, { hour: "numeric", hour12: false }));
+    return hour >= 21 || hour < 7;
+}
+
+function updateSleepWidget(now) {
+    const widget = document.getElementById("sleep-widget");
+
+    if (!widget || !gameClock) return;
+
+    const night = isNight(now);
+    widget.classList.toggle("hidden", !night);
+
+    if (night) {
+        const next = appointments.find(item => item.status === "scheduled");
+        document.getElementById("sleep-hint").textContent = next
+            ? `Осмотр ${next.label} — проснёшься прямо к нему`
+            : "Проснёшься в 8:00 утра";
+    }
+}
+
+let sleeping = false;
+
+async function goToSleep() {
+    if (sleeping) return;
+
+    if (!isNight()) {
+        toast("Спать можно только ночью — с 21:00 до 7:00", "error");
+        return;
+    }
+
+    sleeping = true;
+
+    const overlay = document.getElementById("sleep-overlay");
+    const clock = document.getElementById("sleep-clock");
+    const text = document.getElementById("sleep-text");
+    const from = gameNowDate().getTime();
+
+    text.textContent = "Спим... 😴";
+    overlay.classList.remove("hidden", "waking");
+
+    try {
+        const result = await api("/api/sleep", { method: "POST" });
+        const to = new Date(result.game_now).getTime();
+        const started = Date.now();
+        const duration = 2200;
+
+        await new Promise(resolve => {
+            const tick = () => {
+                const k = Math.min(1, (Date.now() - started) / duration);
+                const eased = 1 - Math.pow(1 - k, 3);
+                clock.textContent = fmtGame(new Date(from + (to - from) * eased), { hour: "2-digit", minute: "2-digit" });
+
+                if (k < 1) requestAnimationFrame(tick);
+                else resolve();
+            };
+            tick();
+        });
+
+        syncClock(result);
+        text.textContent = result.reason === "appointment" ? "Подъём! Пора на осмотр 🚗" : "Доброе утро! ☀️";
+        haptic("success");
+
+        await new Promise(resolve => setTimeout(resolve, 1100));
+        overlay.classList.add("waking");
+        await new Promise(resolve => setTimeout(resolve, 450));
+        overlay.classList.add("hidden");
+
+        promptedArrivals.clear();
+        await sendHeartbeat();
+        loadState().catch(() => {});
+    } catch (error) {
+        overlay.classList.add("hidden");
+        toast(error.message, "error");
+    } finally {
+        sleeping = false;
+    }
 }

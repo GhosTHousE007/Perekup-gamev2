@@ -2192,3 +2192,69 @@ body.with-tabbar .app {
     background: #3a1c1e;
     color: #ff9c9c;
 }
+
+/* =========================================================
+   СОН
+   ========================================================= */
+
+.sleep-widget {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 14px;
+    padding: 14px 16px;
+    border: 1px solid #3a3f6b;
+    border-radius: 22px;
+    background: linear-gradient(135deg, #1d2047, #151729);
+}
+
+.sleep-title {
+    font-weight: 800;
+}
+
+.sleep-hint {
+    margin-top: 3px;
+    color: #aab0d6;
+    font-size: 12px;
+}
+
+.sleep-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 990;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    background: radial-gradient(ellipse at 50% 30%, #23285a, #07080f 70%);
+    animation: fade-in 0.4s ease;
+    transition: opacity 0.45s ease;
+}
+
+.sleep-overlay.waking {
+    opacity: 0;
+}
+
+.sleep-moon {
+    font-size: 64px;
+    animation: float 2.4s ease-in-out infinite;
+}
+
+.sleep-clock {
+    font-size: 72px;
+    font-weight: 300;
+    font-variant-numeric: tabular-nums;
+}
+
+.sleep-text {
+    color: #c5c9ec;
+    font-size: 17px;
+    font-weight: 600;
+}
+
+@keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-8px); }
+}

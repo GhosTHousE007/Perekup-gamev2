@@ -6,6 +6,7 @@ import time
 import uuid
 import hashlib
 import threading
+import contextvars
 import random
 import urllib.request
 import urllib.error
@@ -168,9 +169,25 @@ GAME_EPOCH = datetime(2026, 12, 11, 6, 0, tzinfo=timezone.utc)  # 09:00 по М�
 MONTHS = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]
 
 
+# У каждого игрока своё смещение времени: сон перематывает его вперёд.
+_time_offset = contextvars.ContextVar("time_offset", default=(0, []))
+
+
 def game_now(real=None):
     real = real or datetime.now(timezone.utc)
-    return GAME_EPOCH + (real - REAL_EPOCH) * GAME_SPEED
+    offset, _ = _time_offset.get()
+    return GAME_EPOCH + (real - REAL_EPOCH) * GAME_SPEED + timedelta(seconds=offset)
+
+
+def load_time_offset(pid):
+    with db() as conn:
+        row = conn.execute(
+            "SELECT time_offset, time_history FROM players WHERE id=%s", (pid,)
+        ).fetchone()
+
+    offset = int(row["time_offset"] or 0) if row else 0
+    history = json.loads(row["time_history"]) if row and row["time_history"] else []
+    _time_offset.set((offset, history))
 
 
 def game_label(moment):
@@ -195,6 +212,9 @@ def game_clock_info():
         "real_epoch": REAL_EPOCH.isoformat(),
         "game_epoch": GAME_EPOCH.isoformat(),
         "server_now": datetime.now(timezone.utc).isoformat(),
+        # Когда игрок спал: [реальное время, смещение в секундах] — чтобы
+        # время старых сообщений показывалось правильно.
+        "offset_history": _time_offset.get()[1],
     }
 
 
@@ -588,6 +608,8 @@ def init_db():
 
         add_column(conn, "players", "level", "INTEGER NOT NULL DEFAULT 1")
         add_column(conn, "players", "xp", "INTEGER NOT NULL DEFAULT 0")
+        add_column(conn, "players", "time_offset", "BIGINT NOT NULL DEFAULT 0")
+        add_column(conn, "players", "time_history", "TEXT")
 
         for name, definition in [
             ("year", "INTEGER DEFAULT 2015"),
@@ -1156,6 +1178,7 @@ def player_id_from_header(init_data):
             )
 
     ensure_player(player_id)
+    load_time_offset(player_id)
     return player_id
 
 
@@ -1648,6 +1671,7 @@ def api_subscription(x_telegram_init_data: str | None = Header(default=None)):
 def api_heartbeat(x_telegram_init_data: str | None = Header(default=None)):
     pid = get_player_id(x_telegram_init_data)
     ensure_player(pid)
+    load_time_offset(pid)
 
     current_time = datetime.now(timezone.utc)
     online_until = current_time + timedelta(seconds=ONLINE_TTL_SECONDS)
@@ -3124,6 +3148,62 @@ def api_time():
 def api_slots(x_telegram_init_data: str | None = Header(default=None)):
     player_id_from_header(x_telegram_init_data)
     return {"slots": available_slots(), **game_clock_info()}
+
+
+NIGHT_START = 21
+NIGHT_END = 7
+WAKE_HOUR = 8
+
+
+@app.post("/api/sleep")
+def api_sleep(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    current = game_now()
+    local = current.astimezone(GAME_TZ)
+
+    if NIGHT_END <= local.hour < NIGHT_START:
+        raise HTTPException(400, f"Спать можно только ночью — с {NIGHT_START}:00 до {NIGHT_END}:00")
+
+    wake = local.replace(hour=WAKE_HOUR, minute=0, second=0, microsecond=0)
+
+    if local.hour >= NIGHT_START:
+        wake += timedelta(days=1)
+
+    with db() as conn:
+        # Если утром назначен осмотр — просыпаемся прямо к нему.
+        first = conn.execute("""
+            SELECT scheduled_at FROM appointments
+            WHERE player_id=%s AND status='scheduled' AND scheduled_at > %s
+            ORDER BY scheduled_at LIMIT 1
+        """, (pid, current)).fetchone()
+
+        reason = "morning"
+
+        if first:
+            at = parse_datetime(first["scheduled_at"]).astimezone(GAME_TZ)
+
+            if at <= wake.replace(hour=12):
+                wake = at
+                reason = "appointment"
+
+        skipped = int((wake - local).total_seconds())
+        offset, history = _time_offset.get()
+        offset += skipped
+        history = history + [[datetime.now(timezone.utc).isoformat(), offset]]
+
+        conn.execute("""
+            UPDATE players SET time_offset=%s, time_history=%s WHERE id=%s
+        """, (offset, json.dumps(history[-50:]), pid))
+
+    _time_offset.set((offset, history[-50:]))
+
+    return {
+        "ok": True,
+        "slept_hours": round(skipped / 3600, 1),
+        "wake_label": game_label(wake),
+        "reason": reason,
+        **game_clock_info(),
+    }
 
 
 @app.get("/api/appointments")
