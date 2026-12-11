@@ -2900,3 +2900,20 @@ body.on-home #sb-time { visibility: hidden; }
 .menu-profit b { font-size: 15px; }
 .menu-title { margin-top: 14px; }
 .bank-sub { color: rgba(255, 255, 255, .75); font-size: 13px; font-weight: 700; }
+
+/* ---------- ник и профиль ---------- */
+.nick-modal { position: fixed; inset: 0; z-index: 1300; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(4, 5, 8, .72); backdrop-filter: blur(8px); animation: fade-in .25s ease; }
+.nick-modal.hidden { display: none; }
+.nick-card { width: 100%; max-width: 380px; padding: 24px 20px 18px; border-radius: 26px; background: #171a22; border: 1px solid #262b36; text-align: center; }
+.nick-emoji { font-size: 44px; }
+.nick-card h2 { margin: 6px 0 4px; font-size: 22px; }
+.nick-card > p { margin: 0 0 16px; color: #8d97a8; font-size: 14px; }
+.nick-input { width: 100%; height: 52px; margin-bottom: 10px; padding: 0 16px; border: 1px solid #2f3542; border-radius: 16px; background: #0f1117; color: #fff; font: 700 17px inherit; font-family: inherit; text-align: center; outline: none; }
+.nick-input:focus { border-color: #ff8a1f; }
+.nick-tg, .nick-close { width: 100%; margin-top: 8px; padding: 12px; border: 0; border-radius: 14px; background: #232835; color: #9fc0ff; font: 700 14px inherit; font-family: inherit; cursor: pointer; }
+.nick-close { color: #c7cdd8; }
+.nick-tg.hidden, .nick-close.hidden, .nick-stats.hidden { display: none; }
+.nick-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+.nick-stats div { padding: 10px 6px; border-radius: 14px; background: #0f1117; }
+.nick-stats span { display: block; color: #8d97a8; font-size: 11px; font-weight: 700; }
+.nick-stats b { font-size: 14px; }

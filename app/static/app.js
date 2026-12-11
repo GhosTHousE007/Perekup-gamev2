@@ -608,6 +608,11 @@ async function enterGame() {
 
     // Даём анимации входа доиграть, потом проверяем осмотры и сообщения.
     await wait(700);
+
+    // Новичок сначала выбирает ник.
+    const state = await loadState().catch(() => null);
+    if (state && !state.nickname) openNickname(true);
+
     startHeartbeat();
     startLiveUpdates();
 
@@ -885,6 +890,74 @@ function goMenu() {
 }
 
 // --------------------------------------------------
+// ПРОФИЛЬ И НИК
+// --------------------------------------------------
+
+function telegramNick() {
+    const user = window.Telegram?.WebApp?.initDataUnsafe?.user;
+    if (!user) return "";
+    const name = (user.username || [user.first_name, user.last_name].filter(Boolean).join(" ") || "").trim();
+    return name.replace(/[^\p{L}\p{N} ._-]/gu, "").slice(0, 20).trim();
+}
+
+function openNickname(first) {
+    const modal = document.getElementById("nick-modal");
+    const tg = telegramNick();
+
+    document.getElementById("nick-title").textContent = first ? "Как тебя зовут?" : "Профиль";
+    document.getElementById("nick-sub").textContent = first
+        ? "Под этим ником тебя будут знать продавцы и покупатели."
+        : "Ник можно поменять в любой момент.";
+    document.getElementById("nick-input").value = gameState?.nickname || "";
+    document.getElementById("nick-tg").classList.toggle("hidden", !tg);
+    document.getElementById("nick-tg").textContent = `Использовать ник из Telegram: ${tg}`;
+    document.getElementById("nick-close").classList.toggle("hidden", !!first);
+
+    const stats = document.getElementById("nick-stats");
+    stats.classList.toggle("hidden", !!first);
+    if (!first && gameState) {
+        const profit = Number(gameState.total_profit || 0);
+        stats.innerHTML = `
+            <div><span>Уровень</span><b>${gameState.level}</b></div>
+            <div><span>Сделок</span><b>${gameState.deals || 0}</b></div>
+            <div><span>Прибыль</span><b class="${profit > 0 ? "plus" : profit < 0 ? "minus" : ""}">${profit ? (profit > 0 ? "+" : "−") + money(Math.abs(profit)) : money(0)}</b></div>`;
+    }
+
+    modal.classList.remove("hidden");
+}
+
+function openProfile() {
+    openNickname(false);
+}
+
+function closeProfile() {
+    document.getElementById("nick-modal").classList.add("hidden");
+}
+
+function useTelegramNick() {
+    document.getElementById("nick-input").value = telegramNick();
+    saveNickname();
+}
+
+async function saveNickname() {
+    const nickname = document.getElementById("nick-input").value.trim();
+
+    if (nickname.length < 2) {
+        toast("Ник должен быть хотя бы из 2 символов", "error");
+        return;
+    }
+
+    try {
+        await api("/api/profile", { method: "POST", body: JSON.stringify({ nickname }) });
+        closeProfile();
+        await loadState();
+        toast(`Приятно познакомиться, ${nickname}! 🤝`, "success");
+    } catch (error) {
+        toast(error.message || "Не удалось сохранить ник", "error");
+    }
+}
+
+// --------------------------------------------------
 // БАНК
 // --------------------------------------------------
 
@@ -997,8 +1070,9 @@ async function loadState() {
         profitEl.textContent = profit ? `${profit > 0 ? "+" : "−"}${money(Math.abs(profit))}` : money(0);
         profitEl.className = profit > 0 ? "plus" : profit < 0 ? "minus" : "";
 
-        const tgName = window.Telegram?.WebApp?.initDataUnsafe?.user?.first_name;
-        if (tgName) document.getElementById("menu-avatar").textContent = tgName.trim().charAt(0).toUpperCase();
+        const nick = gameState.nickname || telegramNick() || "Игрок";
+        document.getElementById("menu-nick").textContent = nick;
+        document.getElementById("menu-avatar").textContent = nick.trim().charAt(0).toUpperCase();
 
         return gameState;
     } catch (error) {

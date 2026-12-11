@@ -262,6 +262,20 @@ def log_transaction(conn, player_id, kind, title, amount, car_id=None, profit=No
     """, (player_id, kind, title, amount, car_id, profit, row["balance"] if row else None, now()))
 
 
+def nickname_hint(player_id):
+    """Подсказка для ИИ: как зовут игрока, чтобы иногда обращаться по имени."""
+    try:
+        with db() as conn:
+            row = conn.execute("SELECT nickname FROM players WHERE id=%s", (player_id,)).fetchone()
+    except Exception:
+        return ""
+    nick = (row or {}).get("nickname")
+    if not nick:
+        return ""
+    return (f" Собеседника зовут {nick}. Иногда, но не в каждом сообщении, "
+            f"обращайся к нему по имени — естественно, как в живой переписке.")
+
+
 def xp_reward(conn, player_id, amount):
     player = conn.execute("""
         UPDATE players SET xp=xp+%s WHERE id=%s
@@ -630,6 +644,7 @@ def init_db():
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS transactions_player ON transactions (player_id, id DESC)")
 
+        add_column(conn, "players", "nickname", "TEXT")
         add_column(conn, "players", "level", "INTEGER NOT NULL DEFAULT 1")
         add_column(conn, "players", "xp", "INTEGER NOT NULL DEFAULT 0")
         add_column(conn, "players", "time_offset", "BIGINT NOT NULL DEFAULT 0")
@@ -1765,6 +1780,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             "level": player["level"],
             "xp": player["xp"],
             "next_level_xp": player["level"] * 500,
+            "nickname": player.get("nickname"),
             "total_profit": int(profit["total"]),
             "deals": int(profit["deals"]),
             **game_clock_info(),
@@ -2164,7 +2180,7 @@ def api_buyer_chat_send(
             "если речь об осмотре — попроси продавца назначить время осмотра в приложении. "
             "Веди себя как живой человек, "
             "не выдумывай факты о машине. Пиши по-русски, 1–3 коротких предложения."
-        )
+        ) + nickname_hint(pid)
 
         fallbacks = {
             "talk": f"Я пока думаю. Моё предложение — {money_text(new_offer)} ₽.",
@@ -2427,6 +2443,26 @@ def api_shop(x_telegram_init_data: str | None = Header(default=None)):
                 for key, item in SHOP_ITEMS.items()
             ],
         }
+
+
+class ProfileInput(BaseModel):
+    nickname: str
+
+
+@app.post("/api/profile")
+def api_profile(data: ProfileInput, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    nick = re.sub(r"\s+", " ", data.nickname or "").strip()
+
+    if not 2 <= len(nick) <= 20:
+        raise HTTPException(400, "Ник должен быть от 2 до 20 символов")
+    if not re.fullmatch(r"[\w .\-]+", nick):
+        raise HTTPException(400, "В нике можно буквы, цифры, пробел, точку, дефис и _")
+
+    with db() as conn:
+        conn.execute("UPDATE players SET nickname=%s WHERE id=%s", (nick, pid))
+
+    return {"ok": True, "nickname": nick}
 
 
 class ShopInput(BaseModel):
@@ -2872,7 +2908,7 @@ def api_chat_send(
             "Время встречи сам не назначай: если покупатель хочет посмотреть машину, "
             "предложи ему выбрать время осмотра в приложении. "
             "Общайся как живой человек. Пиши по-русски, 1–3 коротких предложения."
-        )
+        ) + nickname_hint(pid)
 
         fallback = f"Цена — {money_text(new_price)} ₽. Что ещё хотите узнать?"
 
