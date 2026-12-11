@@ -621,14 +621,67 @@ async function enterGame() {
 const MARKET_TABS = ["market", "favorites", "myListings", "messages"];
 const MARKET_SCREENS = [...MARKET_TABS, "chat", "buyerChats", "buyerChat", "createListing"];
 
-function activateScreen(name) {
-    document.querySelectorAll(".screen").forEach(screen => {
-        screen.classList.toggle("active", screen.id === `screen-${name}`);
-    });
+// --------------------------------------------------
+// АНИМАЦИИ ПЕРЕХОДОВ КАК НА IPHONE
+// --------------------------------------------------
 
-    currentScreen = name;
-    window.scrollTo(0, 0);
+// Какому приложению на рабочем столе принадлежит экран.
+const SCREEN_APP = {
+    market: "market", favorites: "market", myListings: "market", messages: "market",
+    chat: "market", buyerChats: "market", buyerChat: "market",
+    garage: "garage", createListing: "garage",
+    calendar: "calendar", notifications: "notifications",
+    shop: "shop", workshop: "workshop", settings: "settings"
+};
 
+// Глубина экрана: глубже — въезжает справа, мельче — уезжает вправо.
+const SCREEN_DEPTH = {
+    home: 0,
+    market: 1, favorites: 1, myListings: 1, messages: 1, garage: 1, calendar: 1,
+    notifications: 1, shop: 1, workshop: 1, settings: 1,
+    chat: 2, buyerChats: 2, createListing: 2,
+    buyerChat: 3
+};
+
+const IOS_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
+const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+let runningTransition = null;
+let lastIconRect = null;
+
+document.addEventListener("click", event => {
+    const icon = event.target.closest?.(".app-icon");
+    if (icon) lastIconRect = icon.querySelector(".app-icon-tile").getBoundingClientRect();
+}, true);
+
+function iconRectFor(screen) {
+    const app = SCREEN_APP[screen];
+    const tile = document.querySelector(`.app-icon[data-app="${app}"] .app-icon-tile`);
+    return tile ? tile.getBoundingClientRect() : null;
+}
+
+function finishTransition() {
+    if (!runningTransition) return;
+    runningTransition.animations.forEach(animation => animation.cancel());
+    runningTransition.cleanup();
+    runningTransition = null;
+}
+
+function transitionType(from, to) {
+    if (!from || from === to) return null;
+    if (from === "home") return "open";
+    if (to === "home") return "close";
+
+    const a = SCREEN_DEPTH[from] ?? 1;
+    const b = SCREEN_DEPTH[to] ?? 1;
+
+    if (SCREEN_APP[from] !== SCREEN_APP[to] && a === 1 && b === 1) return "fade";
+    if (b > a) return "push";
+    if (b < a) return "pop";
+    return "fade";
+}
+
+function setChrome(name) {
     const inMarket = MARKET_TABS.includes(name);
 
     document.getElementById("market-tabbar")?.classList.toggle("hidden", !inMarket);
@@ -639,6 +692,122 @@ function activateScreen(name) {
     document.querySelectorAll(".tab-item").forEach(item => {
         item.classList.toggle("active", item.dataset.tab === name);
     });
+}
+
+function activateScreen(name) {
+    finishTransition();
+
+    const from = currentScreen;
+    const oldEl = document.getElementById(`screen-${from}`);
+    const newEl = document.getElementById(`screen-${name}`);
+    const type = gameUnlocked && !reduceMotion && oldEl && newEl ? transitionType(from, name) : null;
+    const scrollY = window.scrollY;
+
+    document.querySelectorAll(".screen").forEach(screen => {
+        screen.classList.toggle("active", screen === newEl);
+    });
+
+    currentScreen = name;
+    setChrome(name);
+
+    if (!type) {
+        window.scrollTo(0, 0);
+        return;
+    }
+
+    // Старый экран остаётся на месте поверх, пока идёт анимация.
+    const main = document.querySelector("main");
+    const pad = parseFloat(getComputedStyle(main).paddingTop) || 0;
+
+    oldEl.classList.add("screen-ghost");
+    oldEl.style.top = `${pad - scrollY}px`;
+    window.scrollTo(0, 0);
+
+    const animations = [];
+    const run = (element, frames, options) => {
+        const animation = element.animate(frames, { fill: "both", ...options });
+        animations.push(animation);
+        return animation;
+    };
+
+    if (type === "open" || type === "close") {
+        const opening = type === "open";
+        const appEl = opening ? newEl : oldEl;
+        const homeEl = opening ? oldEl : newEl;
+        const icon = (opening && lastIconRect) || iconRectFor(opening ? name : from);
+        const rect = appEl.getBoundingClientRect();
+
+        appEl.classList.add("app-card");
+        appEl.style.zIndex = "3";
+
+        if (icon) {
+            const ox = icon.left + icon.width / 2 - rect.left;
+            const oy = icon.top + icon.height / 2 - rect.top;
+            appEl.style.transformOrigin = `${ox}px ${oy}px`;
+        }
+
+        const small = icon ? Math.max(0.12, icon.width / rect.width) : 0.4;
+        const appFrames = [
+            { transform: `scale(${small})`, opacity: 0, borderRadius: "48px" },
+            { opacity: 1, offset: 0.35 },
+            { transform: "scale(1)", opacity: 1, borderRadius: "0px" }
+        ];
+        const homeFrames = [
+            { transform: "scale(1)", opacity: 1, filter: "blur(0px)" },
+            { transform: "scale(0.9)", opacity: 0, filter: "blur(6px)" }
+        ];
+
+        run(appEl, opening ? appFrames : [...appFrames].reverse(), {
+            duration: opening ? 480 : 400, easing: IOS_EASE
+        });
+        run(homeEl, opening ? homeFrames : [...homeFrames].reverse(), {
+            duration: opening ? 420 : 460, easing: IOS_EASE
+        });
+    } else if (type === "push" || type === "pop") {
+        const pushing = type === "push";
+        const top = pushing ? newEl : oldEl;
+        const under = pushing ? oldEl : newEl;
+
+        top.classList.add("app-card");
+        top.style.zIndex = "3";
+        under.style.zIndex = "1";
+
+        const topFrames = [
+            { transform: "translateX(100%)", boxShadow: "0 0 0 rgba(0,0,0,0)" },
+            { transform: "translateX(0)", boxShadow: "-12px 0 30px rgba(0,0,0,0.45)" }
+        ];
+        const underFrames = [
+            { transform: "translateX(0)", filter: "brightness(1)" },
+            { transform: "translateX(-28%)", filter: "brightness(0.6)" }
+        ];
+
+        run(top, pushing ? topFrames : [...topFrames].reverse(), { duration: 420, easing: IOS_EASE });
+        run(under, pushing ? underFrames : [...underFrames].reverse(), { duration: 420, easing: IOS_EASE });
+    } else {
+        newEl.style.zIndex = "2";
+        run(newEl, [{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
+        run(oldEl, [{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: "ease-out" });
+    }
+
+    const cleanup = () => {
+        oldEl.classList.remove("screen-ghost", "app-card");
+        newEl.classList.remove("app-card");
+        [oldEl, newEl].forEach(element => {
+            element.style.top = "";
+            element.style.zIndex = "";
+            element.style.transformOrigin = "";
+        });
+    };
+
+    const transition = { animations, cleanup };
+    runningTransition = transition;
+
+    Promise.all(animations.map(animation => animation.finished)).then(() => {
+        if (runningTransition !== transition) return;
+        animations.forEach(animation => animation.cancel());
+        cleanup();
+        runningTransition = null;
+    }).catch(() => {});
 }
 
 function showScreen(name) {

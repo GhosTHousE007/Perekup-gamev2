@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="theme-color" content="#0d0f14">
     <title>ПЕРЕКУП</title>
-    <link rel="stylesheet" href="/static/style.css?v=11">
+    <link rel="stylesheet" href="/static/style.css?v=12">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body class="locked on-home">
@@ -89,37 +89,37 @@
             <div id="home-appointments" class="home-appointments hidden"></div>
 
             <div class="app-grid">
-                <button class="app-icon" onclick="openMarket()">
+                <button class="app-icon" data-app="market" onclick="openMarket()">
                     <span class="app-icon-tile" style="background:linear-gradient(135deg,#ffb04a,#f07a12)">🚘<span id="badge-market" class="badge hidden"></span></span>
                     <span class="app-icon-label">Авторынок</span>
                 </button>
 
-                <button class="app-icon" onclick="showScreen('garage')">
+                <button class="app-icon" data-app="garage" onclick="showScreen('garage')">
                     <span class="app-icon-tile" style="background:linear-gradient(135deg,#5a8dee,#2e5bbf)">🚗</span>
                     <span class="app-icon-label">Гараж</span>
                 </button>
 
-                <button class="app-icon" onclick="showScreen('calendar')">
+                <button class="app-icon" data-app="calendar" onclick="showScreen('calendar')">
                     <span class="app-icon-tile" style="background:linear-gradient(135deg,#ff6b6b,#d63a3a)">📅<span id="badge-calendar" class="badge hidden"></span></span>
                     <span class="app-icon-label">Календарь</span>
                 </button>
 
-                <button class="app-icon" onclick="showScreen('notifications')">
+                <button class="app-icon" data-app="notifications" onclick="showScreen('notifications')">
                     <span class="app-icon-tile" style="background:linear-gradient(135deg,#9b7bff,#6a46d6)">🔔<span id="notification-badge" class="badge hidden"></span></span>
                     <span class="app-icon-label">Уведомления</span>
                 </button>
 
-                <button class="app-icon" onclick="showScreen('shop')">
+                <button class="app-icon" data-app="shop" onclick="showScreen('shop')">
                     <span class="app-icon-tile" style="background:linear-gradient(135deg,#34c38f,#1e8c62)">🛒</span>
                     <span class="app-icon-label">Магазин</span>
                 </button>
 
-                <button class="app-icon" onclick="showScreen('workshop')">
+                <button class="app-icon" data-app="workshop" onclick="showScreen('workshop')">
                     <span class="app-icon-tile" style="background:linear-gradient(135deg,#6b7280,#3f4552)">🔧</span>
                     <span class="app-icon-label">Мастерская</span>
                 </button>
 
-                <button class="app-icon" onclick="showScreen('settings')">
+                <button class="app-icon" data-app="settings" onclick="showScreen('settings')">
                     <span class="app-icon-tile" style="background:linear-gradient(135deg,#8b93a3,#5b6272)">⚙️</span>
                     <span class="app-icon-label">Настройки</span>
                 </button>
@@ -466,6 +466,6 @@
     </div>
 </div>
 
-<script src="/static/app.js?v=11"></script>
+<script src="/static/app.js?v=12"></script>
 </body>
 </html>

@@ -129,12 +129,42 @@ button:disabled {
 }
 
 main {
-    padding: 18px;
+    --main-pad: 18px;
+    position: relative;
+    padding: var(--main-pad);
+}
+
+html,
+body {
+    overflow-x: hidden;
 }
 
 .screen {
+    position: relative;
     display: none;
-    animation: appear 0.18s ease;
+}
+
+/* Экран, который уходит во время анимации */
+.screen.screen-ghost {
+    position: absolute;
+    left: var(--main-pad, 18px);
+    right: var(--main-pad, 18px);
+    display: block;
+    pointer-events: none;
+}
+
+/* Экран-карточка при открытии приложения и при въезде */
+.screen.app-card {
+    margin: calc(-1 * var(--main-pad)) calc(-1 * var(--main-pad)) 0;
+    padding: var(--main-pad) var(--main-pad) 0;
+    min-height: 100vh;
+    overflow: hidden;
+    background:
+        radial-gradient(ellipse at 20% -10%, rgba(255, 159, 50, 0.16), transparent 55%),
+        radial-gradient(ellipse at 100% 30%, rgba(90, 141, 238, 0.12), transparent 50%),
+        var(--bg);
+    background-attachment: fixed;
+    will-change: transform;
 }
 
 .screen.active {
@@ -1270,7 +1300,7 @@ input:disabled {
 /* МАЛЕНЬКИЕ ЭКРАНЫ */
 
 @media (max-width: 380px) {
-    main { padding: 14px; }
+    main { --main-pad: 14px; padding: 14px; }
     h1 { font-size: 23px; }
     .market-toolbar { align-items: flex-start; }
     .favorite-button { padding: 9px; }
@@ -2556,4 +2586,27 @@ body.entering .app-icon:nth-child(8) { animation-delay: 0.85s; }
 
 .splash.subscribe .splash-center {
     transform: translateY(-22vh) scale(0.85);
+}
+
+/* Нижние вкладки и полоска «домой» плавно появляются вместе с приложением */
+.tabbar:not(.hidden) {
+    animation: chrome-in 0.38s cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+.home-bar:not(.hidden) span {
+    animation: chrome-in 0.45s 0.1s ease both;
+}
+
+@keyframes chrome-in {
+    from { opacity: 0; transform: translate(-50%, 24px); }
+    to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.home-bar:not(.hidden) span {
+    animation-name: bar-in;
+}
+
+@keyframes bar-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
 }
