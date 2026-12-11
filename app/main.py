@@ -577,6 +577,15 @@ def init_db():
             )
         """)
 
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS player_tools (
+                player_id BIGINT NOT NULL,
+                tool TEXT NOT NULL,
+                bought_at TEXT,
+                PRIMARY KEY (player_id, tool)
+            )
+        """)
+
         add_column(conn, "players", "level", "INTEGER NOT NULL DEFAULT 1")
         add_column(conn, "players", "xp", "INTEGER NOT NULL DEFAULT 0")
 
@@ -590,6 +599,7 @@ def init_db():
             ("description", "TEXT DEFAULT ''"),
             ("hidden_defects", "TEXT DEFAULT '[]'"),
             ("purchase_price", "BIGINT"),
+            ("known_defects", "TEXT"),
         ]:
             add_column(conn, "cars", name, definition)
 
@@ -624,6 +634,7 @@ def init_db():
             ("rounds", "INTEGER NOT NULL DEFAULT 0"),
             ("patience", "INTEGER NOT NULL DEFAULT 5"),
             ("min_price", "BIGINT"),
+            ("found_defects", "TEXT"),
         ]:
             add_column(conn, "car_negotiations", name, definition)
 
@@ -1677,7 +1688,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
         garage = conn.execute("""
             SELECT c.id, c.name, c.year, c.mileage, c.condition,
                    c.description, c.status, c.purchase_price,
-                   c.hidden_defects,
+                   c.hidden_defects, c.known_defects,
                    CASE WHEN sl.id IS NULL THEN 0 ELSE 1 END AS is_listed,
                    sl.price AS listing_price
             FROM cars c
@@ -1691,7 +1702,9 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
         for car in garage:
             item = dict(car)
             # Игрок осматривал машину перед покупкой, поэтому знает дефекты.
-            item["defects"] = parse_defects(item.pop("hidden_defects"))
+            hidden = item.pop("hidden_defects")
+            known = item.pop("known_defects")
+            item["defects"] = parse_defects(known if known is not None else hidden)
             cars.append(item)
 
         return {
@@ -2149,6 +2162,183 @@ def api_buyer_chat_send(
 
 
 # ---------------------------------------------------------
+# МАГАЗИН И ИНСТРУМЕНТЫ
+# ---------------------------------------------------------
+
+SHOP_ITEMS = {
+    "thickness": {
+        "title": "Толщиномер",
+        "icon": "🧲",
+        "price": 30_000,
+        "description": "Показывает толщину краски на каждой детали кузова. "
+                       "Сразу видно, где машину перекрашивали после ДТП.",
+    },
+    "scanner": {
+        "title": "Диагностический сканер",
+        "icon": "🔌",
+        "price": 45_000,
+        "description": "Подключается к машине и считывает ошибки двигателя и коробки, "
+                       "а ещё реальный пробег из блока управления.",
+    },
+}
+
+# Какие проблемы без инструмента на осмотре не увидеть.
+DEFECT_TOOL = {
+    "Крашеное крыло после ДТП": "thickness",
+    "Скручен пробег": "scanner",
+}
+
+PANELS = [
+    ("fl_fender", "Переднее левое крыло"), ("hood", "Капот"), ("fr_fender", "Переднее правое крыло"),
+    ("fl_door", "Передняя левая дверь"), ("roof", "Крыша"), ("fr_door", "Передняя правая дверь"),
+    ("rl_door", "Задняя левая дверь"), ("trunk", "Багажник"), ("rr_door", "Задняя правая дверь"),
+    ("rl_fender", "Заднее левое крыло"), ("rr_fender", "Заднее правое крыло"),
+]
+
+ERROR_CODES = {
+    "Горит Check Engine": [
+        ("P0171", "Бедная топливная смесь"),
+        ("P0300", "Пропуски зажигания"),
+        ("P0420", "Низкая эффективность катализатора"),
+        ("P0128", "Двигатель не прогревается до рабочей температуры"),
+    ],
+    "Проблемы с коробкой передач": [
+        ("P0700", "Неисправность системы управления коробкой"),
+        ("P0730", "Неверное передаточное отношение"),
+    ],
+    "Подтекает масло из двигателя": [
+        ("P0520", "Датчик давления масла: сигнал вне диапазона"),
+    ],
+}
+
+
+def player_tools(conn, pid):
+    return {
+        row["tool"] for row in conn.execute(
+            "SELECT tool FROM player_tools WHERE player_id=%s", (pid,)
+        ).fetchall()
+    }
+
+
+def visible_defects(defects, tools):
+    return [
+        item for item in defects
+        if DEFECT_TOOL.get(item) is None or DEFECT_TOOL[item] in tools
+    ]
+
+
+def paint_report(car):
+    """Толщина краски по деталям. Одинаковая при каждом замере."""
+    rng = random.Random(f"paint:{car['id']}")
+    defects = parse_defects(car["hidden_defects"])
+    values = {key: rng.randint(95, 145) for key, _ in PANELS}
+
+    if "Крашеное крыло после ДТП" in defects:
+        fender = rng.choice(["fl_fender", "fr_fender", "rl_fender", "rr_fender"])
+        values[fender] = rng.randint(260, 420)
+
+        # Часто красят и соседнюю дверь, а иногда там шпаклёвка.
+        door = {"fl_fender": "fl_door", "fr_fender": "fr_door",
+                "rl_fender": "rl_door", "rr_fender": "rr_door"}[fender]
+        if rng.random() < 0.6:
+            values[door] = rng.choice([rng.randint(190, 320), rng.randint(900, 1400)])
+
+    if "Битая фара" in defects and rng.random() < 0.5:
+        values["hood"] = rng.randint(180, 280)
+
+    def verdict(value):
+        if value < 180:
+            return "factory"
+        if value < 500:
+            return "repaint"
+        return "putty"
+
+    return [
+        {"key": key, "title": title, "value": values[key], "state": verdict(values[key])}
+        for key, title in PANELS
+    ]
+
+
+def scan_report(car):
+    rng = random.Random(f"scan:{car['id']}")
+    defects = parse_defects(car["hidden_defects"])
+    errors = []
+
+    for defect, codes in ERROR_CODES.items():
+        if defect in defects:
+            errors.extend(rng.sample(codes, min(len(codes), rng.randint(1, 2))))
+
+    odometer = int(car["mileage"])
+    ecu = odometer
+
+    if "Скручен пробег" in defects:
+        ecu = round_price(odometer * rng.uniform(1.35, 1.8), 1000)
+
+    return {
+        "errors": [{"code": code, "text": text} for code, text in errors],
+        "odometer": odometer,
+        "ecu_mileage": ecu,
+        "mileage_rolled": ecu > odometer,
+    }
+
+
+@app.get("/api/shop")
+def api_shop(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        owned = player_tools(conn, pid)
+        balance = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
+
+        return {
+            "balance": balance,
+            "items": [
+                {"id": key, **item, "owned": key in owned}
+                for key, item in SHOP_ITEMS.items()
+            ],
+        }
+
+
+class ShopInput(BaseModel):
+    item: str
+
+
+@app.post("/api/shop/buy")
+def api_shop_buy(
+    data: ShopInput,
+    x_telegram_init_data: str | None = Header(default=None)
+):
+    pid = player_id_from_header(x_telegram_init_data)
+    item = SHOP_ITEMS.get(data.item)
+
+    if not item:
+        raise HTTPException(404, "Такого товара нет")
+
+    with db() as conn:
+        if data.item in player_tools(conn, pid):
+            raise HTTPException(400, "Уже куплено")
+
+        paid = conn.execute("""
+            UPDATE players SET balance=balance-%s
+            WHERE id=%s AND balance>=%s
+            RETURNING balance
+        """, (item["price"], pid, item["price"])).fetchone()
+
+        if not paid:
+            raise HTTPException(400, "Недостаточно денег")
+
+        conn.execute("""
+            INSERT INTO player_tools (player_id, tool, bought_at)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (player_id, tool) DO NOTHING
+        """, (pid, data.item, now()))
+
+        add_notification(conn, pid, f"Куплено: {item['title']} за {money_text(item['price'])} ₽")
+
+        return {"ok": True, "balance": paid["balance"], "message": f"{item['title']} куплен!"}
+
+
+# ---------------------------------------------------------
 # ОСМОТР: УЗЛЫ МАШИНЫ
 # ---------------------------------------------------------
 
@@ -2445,7 +2635,11 @@ def api_chat_open(
             "price": negotiation["current_price"],
             "current_price": negotiation["current_price"],
             "inspected": bool(negotiation["inspected"]),
-            "defects": parse_defects(car["hidden_defects"]) if negotiation["inspected"] else [],
+            "defects": (
+                parse_defects(negotiation["found_defects"])
+                if negotiation["found_defects"] is not None
+                else parse_defects(car["hidden_defects"])
+            ) if negotiation["inspected"] else [],
             "messages": [dict(item) for item in messages],
             "appointment": active_appointment(conn, pid, "buy", data.car_id),
         }
@@ -2507,18 +2701,27 @@ def api_chat_send(
             """, (pid, car_id)).fetchall()
 
         defects = parse_defects(car["hidden_defects"])
+        found = (
+            parse_defects(negotiation["found_defects"])
+            if negotiation["found_defects"] is not None else defects
+        ) if negotiation["inspected"] else []
+        still_hidden = [item for item in defects if item not in found]
 
-        if negotiation["inspected"] and defects:
-            defects_text = (
+        defects_text = ""
+
+        if found:
+            defects_text += (
                 f"Покупатель уже осмотрел машину и знает о проблемах: "
-                f"{', '.join(defects)}. Не отрицай их. "
+                f"{', '.join(found)}. Не отрицай их. "
             )
-        elif defects:
-            defects_text = (
-                "У машины есть скрытые проблемы, но ты о них сам не рассказываешь. "
-                "Если спросят прямо — уходи от ответа и предлагай осмотр. "
+
+        if still_hidden:
+            defects_text += (
+                "У машины есть и другие скрытые проблемы, но ты о них сам не рассказываешь. "
+                "Если спросят прямо — уходи от ответа. "
             )
-        else:
+
+        if not defects:
             defects_text = "Машина без скрытых проблем. "
 
         prompt = (
@@ -2559,11 +2762,14 @@ def api_chat_send(
 
 def do_seller_inspection(conn, pid, car):
     negotiation = ensure_negotiation(conn, pid, car)
-    defects = parse_defects(car["hidden_defects"])
+    tools = player_tools(conn, pid)
+    all_defects = parse_defects(car["hidden_defects"])
     old_price = int(negotiation["current_price"])
     price = old_price
 
     if not negotiation["inspected"]:
+        # Без инструментов часть проблем не заметить.
+        defects = visible_defects(all_defects, tools)
         minimum = int(car["min_price"])
 
         if defects:
@@ -2573,9 +2779,9 @@ def do_seller_inspection(conn, pid, car):
 
         conn.execute("""
             UPDATE car_negotiations
-            SET inspected=1, min_price=%s, current_price=%s, updated_at=%s
+            SET inspected=1, min_price=%s, current_price=%s, updated_at=%s, found_defects=%s
             WHERE player_id=%s AND car_id=%s
-        """, (minimum, price, now(), pid, car["id"]))
+        """, (minimum, price, now(), json.dumps(defects, ensure_ascii=False), pid, car["id"]))
 
         note = (
             "🔍 Осмотр: " + "; ".join(defects) + ". Продавец снизил цену до "
@@ -2588,6 +2794,32 @@ def do_seller_inspection(conn, pid, car):
             INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
             VALUES (%s, %s, 'system', %s, %s)
         """, (pid, car["id"], note, now()))
+    else:
+        defects = (
+            parse_defects(negotiation["found_defects"])
+            if negotiation["found_defects"] is not None
+            else all_defects
+        )
+
+        # Вернулся с новым инструментом — нашёл то, что раньше не было видно.
+        newly = [item for item in visible_defects(all_defects, tools) if item not in defects]
+
+        if newly:
+            defects = defects + newly
+            minimum = round_price(int(negotiation["min_price"] or car["min_price"]) * (1 - 0.04 * len(newly)))
+            price = max(minimum, round_price(price * (1 - 0.03 * len(newly))))
+
+            conn.execute("""
+                UPDATE car_negotiations
+                SET min_price=%s, current_price=%s, updated_at=%s, found_defects=%s
+                WHERE player_id=%s AND car_id=%s
+            """, (minimum, price, now(), json.dumps(defects, ensure_ascii=False), pid, car["id"]))
+
+            conn.execute("""
+                INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
+                VALUES (%s, %s, 'system', %s, %s)
+            """, (pid, car["id"], "🔍 Повторная проверка: " + "; ".join(newly)
+                  + ". Продавец снизил цену до " + money_text(price) + " ₽.", now()))
 
     if defects and price < old_price:
         message = (
@@ -2608,6 +2840,9 @@ def do_seller_inspection(conn, pid, car):
         "condition": car["condition"],
         "mileage": car["mileage"],
         "description": car["description"],
+        "tools": sorted(tools),
+        "paint": paint_report(car) if "thickness" in tools else None,
+        "scan": scan_report(car) if "scanner" in tools else None,
     }
 
 
@@ -2640,9 +2875,9 @@ def do_buy(conn, pid, car_id):
 
     conn.execute("""
         UPDATE cars
-        SET owner_id=%s, status='owned', purchase_price=%s
+        SET owner_id=%s, status='owned', purchase_price=%s, known_defects=%s
         WHERE id=%s
-    """, (pid, final_price, car_id))
+    """, (pid, final_price, negotiation["found_defects"], car_id))
 
     conn.execute("""
         UPDATE appointments SET status='cancelled'

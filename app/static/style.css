@@ -1984,3 +1984,211 @@ body.with-tabbar .app {
     line-height: 1.5;
     text-align: center;
 }
+
+/* =========================================================
+   МАГАЗИН И ИНСТРУМЕНТЫ
+   ========================================================= */
+
+.shop-balance {
+    margin: -6px 0 14px;
+    color: var(--muted);
+    font-size: 14px;
+}
+
+.shop-balance strong {
+    color: var(--accent);
+}
+
+.shop-card {
+    display: flex;
+    gap: 14px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background: var(--panel);
+}
+
+.shop-card.owned {
+    border-color: #2b5a43;
+}
+
+.shop-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 64px;
+    height: 64px;
+    flex-shrink: 0;
+    border-radius: 16px;
+    background: var(--panel-light);
+    font-size: 32px;
+}
+
+.shop-body {
+    flex: 1;
+    min-width: 0;
+}
+
+.shop-body h3 {
+    margin: 2px 0 4px;
+}
+
+.shop-body p {
+    margin: 0 0 10px;
+}
+
+.shop-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.shop-price {
+    color: var(--accent);
+    font-size: 18px;
+}
+
+.tool-block {
+    margin-top: 12px;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--panel);
+}
+
+.tool-block.locked {
+    opacity: 0.75;
+    border-style: dashed;
+}
+
+.tool-title {
+    margin-bottom: 10px;
+    font-size: 15px;
+    font-weight: 800;
+}
+
+.paint-car {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr 1fr;
+    grid-template-areas:
+        "fl_fender hood fr_fender"
+        "fl_door roof fr_door"
+        "rl_door roof rr_door"
+        "rl_fender trunk rr_fender";
+    gap: 6px;
+    padding: 10px;
+    border-radius: 40px 40px 26px 26px;
+    background: #1d2028;
+    border: 2px solid #343946;
+}
+
+.paint-cell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: 52px;
+    padding: 6px 4px;
+    border-radius: 10px;
+    text-align: center;
+}
+
+.paint-cell span {
+    font-size: 10px;
+    opacity: 0.85;
+}
+
+.paint-cell strong {
+    font-size: 13px;
+}
+
+.paint-ok {
+    background: #1b2f26;
+    color: #9fe6c1;
+}
+
+.paint-warn {
+    background: #3a2c14;
+    color: #ffcf7a;
+}
+
+.paint-bad {
+    background: #3a1c1e;
+    color: #ff9c9c;
+}
+
+.paint-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+    font-size: 10px;
+}
+
+.paint-legend span {
+    padding: 3px 7px;
+    border-radius: 8px;
+}
+
+.tool-summary {
+    margin: 10px 0 0;
+    padding: 9px 11px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.tool-summary.good {
+    background: #1b2f26;
+    color: #b9f0d4;
+}
+
+.tool-summary.bad {
+    background: #321f1f;
+    color: #ffb9b9;
+}
+
+.scan-error {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    border-radius: 10px;
+    background: #2a1c1e;
+    color: #ffc4c4;
+    font-size: 13px;
+}
+
+.scan-error strong {
+    font-family: ui-monospace, Menlo, monospace;
+    color: #ff8a8a;
+}
+
+.scan-mileage {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.scan-mileage div {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 10px;
+    border-radius: 10px;
+    background: var(--panel-light);
+}
+
+.scan-mileage span {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.scan-mileage.bad div:last-child {
+    background: #3a1c1e;
+    color: #ff9c9c;
+}

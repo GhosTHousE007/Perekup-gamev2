@@ -608,6 +608,7 @@ function showScreen(name) {
     if (name === "notifications") loadNotifications();
     if (name === "messages") loadMessages();
     if (name === "settings") loadPhotoCredits();
+    if (name === "shop") loadShop();
     if (name === "calendar") {
         renderCalendar();
         loadAppointments();
@@ -2002,6 +2003,7 @@ function openInspection(item) {
         : `<p>Ты приехал к продавцу <strong>${safe(item.person)}</strong>. Проверь машину по всем узлам перед покупкой.</p>`;
 
     document.getElementById("insp-stages").innerHTML = "";
+    document.getElementById("insp-tools").innerHTML = "";
     document.getElementById("insp-progress-fill").style.width = "0%";
     document.getElementById("insp-progress-text").textContent = "0%";
     document.getElementById("insp-dialog").innerHTML = "";
@@ -2082,6 +2084,8 @@ async function startInspection(skipAnimation = false) {
             fill.style.width = "100%";
             text.textContent = "100%";
         }
+
+        renderInspectionTools(item, result);
 
         const problems = stages.filter(stage => !stage.ok && stage.key !== "drive").length;
         document.getElementById("insp-verdict").innerHTML = problems
@@ -2190,4 +2194,157 @@ async function inspectionDecline() {
     } catch (error) {
         toast(error.message, "error");
     }
+}
+
+
+// --------------------------------------------------
+// МАГАЗИН
+// --------------------------------------------------
+
+async function loadShop() {
+    const container = document.getElementById("shop-list");
+
+    if (!container) return;
+
+    container.innerHTML = "<p class='muted'>Загружаем товары...</p>";
+
+    try {
+        const result = await api("/api/shop");
+
+        document.getElementById("shop-balance").textContent = money(result.balance);
+
+        container.innerHTML = result.items.map(item => `
+            <article class="shop-card ${item.owned ? "owned" : ""}">
+                <div class="shop-icon">${item.icon}</div>
+                <div class="shop-body">
+                    <h3>${safe(item.title)}</h3>
+                    <p class="muted small">${safe(item.description)}</p>
+                    <div class="shop-bottom">
+                        <strong class="shop-price">${money(item.price)}</strong>
+                        ${item.owned
+                            ? `<span class="chip chip-green">✓ Куплено</span>`
+                            : `<button class="primary-button small-button" onclick="buyTool('${safe(item.id)}', '${safe(item.title)}', ${Number(item.price)})">Купить</button>`
+                        }
+                    </div>
+                </div>
+            </article>
+        `).join("");
+    } catch (error) {
+        container.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
+    }
+}
+
+async function buyTool(id, title, price) {
+    if (!(await askConfirm(`Купить «${title}» за ${money(price)}?`))) return;
+
+    try {
+        const result = await api("/api/shop/buy", {
+            method: "POST",
+            body: JSON.stringify({ item: id })
+        });
+
+        toast(result.message, "success");
+        haptic("success");
+        loadShop();
+        loadState().catch(() => {});
+    } catch (error) {
+        toast(error.message, "error");
+    }
+}
+
+// ---------- Инструменты на осмотре ----------
+
+const PAINT_STATE = {
+    factory: { label: "Родная краска", cls: "paint-ok" },
+    repaint: { label: "Перекрас", cls: "paint-warn" },
+    putty: { label: "Шпаклёвка", cls: "paint-bad" }
+};
+
+const PAINT_SHORT = {
+    fl_fender: "ПЛ крыло", hood: "Капот", fr_fender: "ПП крыло",
+    fl_door: "ПЛ дверь", roof: "Крыша", fr_door: "ПП дверь",
+    rl_door: "ЗЛ дверь", trunk: "Багажник", rr_door: "ЗП дверь",
+    rl_fender: "ЗЛ крыло", rr_fender: "ЗП крыло"
+};
+
+function paintCellHTML(panel) {
+    if (!panel) return `<div class="paint-cell empty"></div>`;
+
+    const state = PAINT_STATE[panel.state] || PAINT_STATE.factory;
+
+    return `
+        <div class="paint-cell ${state.cls}" style="grid-area:${panel.key}">
+            <span>${safe(PAINT_SHORT[panel.key] || panel.title)}</span>
+            <strong>${Number(panel.value)} мкм</strong>
+        </div>
+    `;
+}
+
+function renderInspectionTools(item, result) {
+    const container = document.getElementById("insp-tools");
+
+    if (!container || item.kind !== "buy") return;
+
+    const tools = result.tools || [];
+    let html = "";
+
+    if (result.paint) {
+        const bad = result.paint.filter(panel => panel.state !== "factory");
+
+        html += `
+            <div class="tool-block">
+                <div class="tool-title">🧲 Толщиномер</div>
+                <div class="paint-car">
+                    ${result.paint.map(paintCellHTML).join("")}
+                </div>
+                <div class="paint-legend">
+                    <span class="paint-ok">до 180 — родная</span>
+                    <span class="paint-warn">180–500 — перекрас</span>
+                    <span class="paint-bad">500+ — шпаклёвка</span>
+                </div>
+                <p class="tool-summary ${bad.length ? "bad" : "good"}">
+                    ${bad.length
+                        ? `Крашено деталей: ${bad.length} — машина была в ДТП`
+                        : "Вся краска родная, кузов не красили"}
+                </p>
+            </div>
+        `;
+    } else if (!tools.includes("thickness")) {
+        html += `
+            <div class="tool-block locked">
+                <div class="tool-title">🧲 Толщиномер</div>
+                <p class="muted small">Без толщиномера не узнать, красили ли кузов. Купи его в приложении «Магазин».</p>
+            </div>
+        `;
+    }
+
+    if (result.scan) {
+        const scan = result.scan;
+
+        html += `
+            <div class="tool-block">
+                <div class="tool-title">🔌 Диагностика</div>
+                ${scan.errors.length
+                    ? scan.errors.map(error => `
+                        <div class="scan-error"><strong>${safe(error.code)}</strong><span>${safe(error.text)}</span></div>
+                    `).join("")
+                    : `<p class="tool-summary good">Ошибок нет</p>`
+                }
+                <div class="scan-mileage ${scan.mileage_rolled ? "bad" : ""}">
+                    <div><span>На одометре</span><strong>${km(scan.odometer)}</strong></div>
+                    <div><span>В блоке управления</span><strong>${km(scan.ecu_mileage)}</strong></div>
+                </div>
+                ${scan.mileage_rolled ? `<p class="tool-summary bad">Пробег скручен!</p>` : ""}
+            </div>
+        `;
+    } else if (!tools.includes("scanner")) {
+        html += `
+            <div class="tool-block locked">
+                <div class="tool-title">🔌 Диагностика</div>
+                <p class="muted small">Без сканера не прочитать ошибки двигателя и реальный пробег. Купи его в приложении «Магазин».</p>
+            </div>
+        `;
+    }
+
+    container.innerHTML = html;
 }
