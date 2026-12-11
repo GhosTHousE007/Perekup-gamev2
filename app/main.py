@@ -1755,11 +1755,18 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             item["defects"] = parse_defects(known if known is not None else hidden)
             cars.append(item)
 
+        profit = conn.execute("""
+            SELECT COALESCE(SUM(profit), 0) AS total, COUNT(*) FILTER (WHERE kind='sell') AS deals
+            FROM transactions WHERE player_id=%s
+        """, (pid,)).fetchone()
+
         return {
             "balance": player["balance"],
             "level": player["level"],
             "xp": player["xp"],
             "next_level_xp": player["level"] * 500,
+            "total_profit": int(profit["total"]),
+            "deals": int(profit["deals"]),
             **game_clock_info(),
             "garage": cars
         }

@@ -2879,3 +2879,24 @@ body.on-home #sb-time { visibility: hidden; }
     animation: wip-move 1s linear infinite;
 }
 @keyframes wip-move { to { background-position: 22px 0; } }
+
+/* профиль в главном меню */
+.menu-profile {
+    display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 8px; padding: 10px 12px;
+    border: 1px solid #262b36; border-radius: 18px; background: rgba(23, 26, 34, .75); color: inherit; text-align: left; cursor: pointer;
+}
+.menu-profile:active { transform: scale(.98); }
+.menu-avatar {
+    flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
+    background: linear-gradient(135deg, #ffb04a, #f07a12); color: #1d0f03; font-weight: 900; font-size: 17px;
+}
+.menu-profile-info { flex: 1; min-width: 0; }
+.menu-profile-info b { display: block; font-size: 14px; }
+.menu-xp { display: block; height: 5px; margin: 4px 0 3px; border-radius: 3px; background: #2a2f3b; overflow: hidden; }
+.menu-xp i { display: block; height: 100%; width: 0; border-radius: 3px; background: linear-gradient(90deg, #ffb04a, #f07a12); transition: width .4s; }
+.menu-profile-info small { color: #8d97a8; font-size: 11px; font-weight: 700; }
+.menu-profit { flex: none; text-align: right; }
+.menu-profit small { display: block; color: #8d97a8; font-size: 11px; font-weight: 700; }
+.menu-profit b { font-size: 15px; }
+.menu-title { margin-top: 14px; }
+.bank-sub { color: rgba(255, 255, 255, .75); font-size: 13px; font-weight: 700; }

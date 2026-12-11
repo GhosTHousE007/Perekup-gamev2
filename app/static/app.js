@@ -860,7 +860,10 @@ function showScreen(name) {
     if (name === "settings") loadPhotoCredits();
     if (name === "shop") loadShop();
     if (name === "bank") loadBank();
-    if (name === "menu") loadAppointments();
+    if (name === "menu") {
+        loadAppointments();
+        loadState().catch(() => {});
+    }
     if (name === "calendar") {
         renderCalendar();
         loadAppointments();
@@ -900,6 +903,8 @@ async function loadBank() {
         const profit = document.getElementById("bank-profit");
         profit.textContent = data.profit ? `${data.profit > 0 ? "+" : "−"}${money(Math.abs(data.profit))}` : money(0);
         profit.className = data.profit >= 0 ? "plus" : "minus";
+
+        document.getElementById("bank-deals").textContent = `Сделок: ${data.deals}`;
 
         if (!data.transactions.length) {
             list.innerHTML = `<div class="empty-state">Пока нет операций. Купи первую машину на авторынке!</div>`;
@@ -986,6 +991,14 @@ async function loadState() {
         document.getElementById("level").textContent = gameState.level;
         document.getElementById("xp-text").textContent = `${xp} / ${next} XP`;
         document.getElementById("xp-bar").style.width = `${percent}%`;
+
+        const profit = Number(gameState.total_profit || 0);
+        const profitEl = document.getElementById("menu-profit");
+        profitEl.textContent = profit ? `${profit > 0 ? "+" : "−"}${money(Math.abs(profit))}` : money(0);
+        profitEl.className = profit > 0 ? "plus" : profit < 0 ? "minus" : "";
+
+        const tgName = window.Telegram?.WebApp?.initDataUnsafe?.user?.first_name;
+        if (tgName) document.getElementById("menu-avatar").textContent = tgName.trim().charAt(0).toUpperCase();
 
         return gameState;
     } catch (error) {

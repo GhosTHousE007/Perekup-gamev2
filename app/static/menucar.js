@@ -309,7 +309,7 @@ function buildCar(T, stage, cv) {
       vec3 V = normalize(uCam - vPos);
       float sh = clamp(0.2 + 0.8 * max(dot(n, uLight), 0.0), 0.0, 1.0);
       vec3 col = mix(c0, c1, sh);
-      col += pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 3.0) * vec3(0.55, 0.3, 0.12);
+      col += pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 3.0) * vec3(0.16, 0.18, 0.22);
       col += pow(max(dot(reflect(-V, n), uLight), 0.0), 40.0) * 0.6 * step(b, 19.5);
       if (b == 20.0) col += 0.07 * smoothstep(0.2, 0.9, n.y);
       vec4 t = vec4(0.0);
@@ -319,7 +319,7 @@ function buildCar(T, stage, cv) {
       if (c.y < 100.0 && !inside) {
         float fw = max(length(fwidth(vPos)) * 0.75, 1e-6);
         float a = 1.0 - smoothstep(uPx * 0.5 - 0.6, uPx * 0.5 + 0.6, c.y / fw);
-        col = mix(col, vec3(1.0, 0.72, 0.45), a * 0.7);
+        col = mix(col, vec3(0.62, 0.66, 0.74), a * 0.45);
       }
       gl_FragColor = vec4(col, 1.0);
     }`;
@@ -399,7 +399,7 @@ function buildCar(T, stage, cv) {
           e += d;
         }
         float a = clamp(e / 3.0, 0.0, 1.0) * 0.95;
-        a *= 0.75; gl_FragColor = vec4(vec3(1.0, 0.66, 0.36) * a, a);
+        a *= 0.38; gl_FragColor = vec4(vec3(0.8, 0.84, 0.9) * a, a);
       }`,
     depthTest: false, depthWrite: false, transparent: true,
     blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneMinusSrcAlphaFactor
