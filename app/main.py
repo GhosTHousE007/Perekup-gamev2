@@ -2217,6 +2217,7 @@ PANELS = [
     ("fl_door", "Передняя левая дверь"), ("roof", "Крыша"), ("fr_door", "Передняя правая дверь"),
     ("rl_door", "Задняя левая дверь"), ("trunk", "Багажник"), ("rr_door", "Задняя правая дверь"),
     ("rl_fender", "Заднее левое крыло"), ("rr_fender", "Заднее правое крыло"),
+    ("fbumper", "Передний бампер"), ("rbumper", "Задний бампер"),
 ]
 
 ERROR_CODES = {
@@ -2279,6 +2280,10 @@ def paint_report(car):
 
     if "Битая фара" in defects and rng.random() < 0.5:
         values["hood"] = rng.randint(180, 280)
+
+    # После мелких ДТП бамперы часто перекрашены.
+    if "Битая фара" in defects and rng.random() < 0.6:
+        values["fbumper"] = rng.randint(200, 340)
 
     def verdict(value):
         if value < 180:

@@ -466,6 +466,39 @@
     </div>
 </div>
 
-<script src="/static/app.js?v=12"></script>
+<!-- 3D-ОСМОТР ТОЛЩИНОМЕРОМ -->
+<div id="p3" class="p3 hidden">
+    <div class="p3-grid"></div>
+    <div class="p3-top">
+        <button class="p3-close" onclick="Inspect3D.close()" aria-label="Закрыть">✕</button>
+        <div class="p3-head"><b id="p3-title">Осмотр кузова</b><span>Крути машину пальцем, нажми на деталь — приложишь толщиномер</span></div>
+        <div class="p3-count" id="p3-count">0/13</div>
+    </div>
+    <div class="p3-stage" id="p3-stage">
+        <canvas id="p3-cv"></canvas>
+        <div class="p3-labels" id="p3-labels"></div>
+        <div class="p3-hint" id="p3-hint">↔ Крути · нажми на деталь · щипок — ближе</div>
+        <div class="p3-views">
+            <button data-yaw="0.85" data-pitch="0.2">Перед</button>
+            <button data-yaw="0" data-pitch="0.12">Право</button>
+            <button data-yaw="-2.29" data-pitch="0.2">Зад</button>
+            <button data-yaw="3.1416" data-pitch="0.12">Лево</button>
+        </div>
+    </div>
+    <div class="p3-dev">
+        <div class="p3-dev-row">
+            <div class="p3-lcd" id="p3-lcd"><small id="p3-part">ВЫБЕРИ ДЕТАЛЬ</small><div class="p3-val" id="p3-val">--- <i>мкм</i></div></div>
+            <div class="p3-side">
+                <div class="p3-probe"><span class="p3-led" id="p3-led"></span>ТОЛЩИНОМЕР</div>
+                <div class="p3-verdict" id="p3-verdict">Нет замера</div>
+            </div>
+        </div>
+        <div class="p3-legend"><span class="l1">до 180 родная</span><span class="l2">180–500 перекрас</span><span class="l3">500+ шпаклёвка</span></div>
+        <button class="primary-button full big p3-done" onclick="Inspect3D.close()">Готово</button>
+    </div>
+</div>
+
+<script src="/static/inspect3d.js?v=1"></script>
+<script src="/static/app.js?v=13"></script>
 </body>
 </html>

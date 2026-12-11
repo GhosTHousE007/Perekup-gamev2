@@ -2202,7 +2202,9 @@ const inspection = {
     open: false,
     item: null,
     price: 0,
-    running: false
+    running: false,
+    paint: null,
+    paintMeasured: {}
 };
 
 function setInspectionPrice(price) {
@@ -2500,6 +2502,51 @@ async function buyTool(id, title, price) {
     }
 }
 
+
+// ---------- 3D-осмотр кузова толщиномером ----------
+
+function paintToolHTML(item) {
+    const measured = inspection.paintMeasured[item.id] || {};
+    const keys = Object.keys(measured);
+    const total = (inspection.paint || []).length;
+    const bad = keys.filter(key => measured[key] >= 180);
+    const chips = keys.map(key => {
+        const value = measured[key];
+        const cls = value >= 500 ? "bad" : value >= 180 ? "warn" : "";
+        return `<span class="${cls}">${safe(PAINT_SHORT[key] || key)} · ${value}</span>`;
+    }).join("");
+
+    return `
+        <div class="tool-title">🧲 Толщиномер</div>
+        <p class="muted small">${keys.length
+            ? `Проверено деталей: ${keys.length} из ${total}`
+            : "Приложи толщиномер к каждой детали и узнай, что красили."}</p>
+        ${chips ? `<div class="paint-measured">${chips}</div>` : ""}
+        ${keys.length ? `<p class="tool-summary ${bad.length ? "bad" : "good"}">${bad.length
+            ? `Крашено деталей: ${bad.length}`
+            : "Пока вся краска родная"}</p>` : ""}
+        <button class="primary-button full" onclick="openPaint3D()">${keys.length ? "Продолжить замеры" : "🔍 Замерить кузов"}</button>
+    `;
+}
+
+function openPaint3D() {
+    const item = inspection.item;
+    if (!item || !inspection.paint || !window.Inspect3D) return;
+
+    const values = {};
+    inspection.paint.forEach(panel => { values[panel.key] = Number(panel.value); });
+
+    Inspect3D.open({
+        title: item.car?.name || "Осмотр кузова",
+        values,
+        measured: inspection.paintMeasured[item.id] || (inspection.paintMeasured[item.id] = {}),
+        onClose: () => {
+            const block = document.getElementById("paint-tool-block");
+            if (block) block.innerHTML = paintToolHTML(item);
+        }
+    });
+}
+
 // ---------- Инструменты на осмотре ----------
 
 const PAINT_STATE = {
@@ -2512,7 +2559,8 @@ const PAINT_SHORT = {
     fl_fender: "ПЛ крыло", hood: "Капот", fr_fender: "ПП крыло",
     fl_door: "ПЛ дверь", roof: "Крыша", fr_door: "ПП дверь",
     rl_door: "ЗЛ дверь", trunk: "Багажник", rr_door: "ЗП дверь",
-    rl_fender: "ЗЛ крыло", rr_fender: "ЗП крыло"
+    rl_fender: "ЗЛ крыло", rr_fender: "ЗП крыло",
+    fbumper: "Пер. бампер", rbumper: "Зад. бампер"
 };
 
 function paintCellHTML(panel) {
@@ -2537,26 +2585,9 @@ function renderInspectionTools(item, result) {
     let html = "";
 
     if (result.paint) {
-        const bad = result.paint.filter(panel => panel.state !== "factory");
-
-        html += `
-            <div class="tool-block">
-                <div class="tool-title">🧲 Толщиномер</div>
-                <div class="paint-car">
-                    ${result.paint.map(paintCellHTML).join("")}
-                </div>
-                <div class="paint-legend">
-                    <span class="paint-ok">до 180 — родная</span>
-                    <span class="paint-warn">180–500 — перекрас</span>
-                    <span class="paint-bad">500+ — шпаклёвка</span>
-                </div>
-                <p class="tool-summary ${bad.length ? "bad" : "good"}">
-                    ${bad.length
-                        ? `Крашено деталей: ${bad.length} — машина была в ДТП`
-                        : "Вся краска родная, кузов не красили"}
-                </p>
-            </div>
-        `;
+        inspection.paint = result.paint;
+        if (!inspection.paintMeasured[item.id]) inspection.paintMeasured[item.id] = {};
+        html += `<div class="tool-block" id="paint-tool-block">${paintToolHTML(item)}</div>`;
     } else if (!tools.includes("thickness")) {
         html += `
             <div class="tool-block locked">
