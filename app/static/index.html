@@ -5,34 +5,37 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="theme-color" content="#0d0f14">
     <title>ПЕРЕКУП</title>
-    <link rel="stylesheet" href="/static/style.css?v=10">
+    <link rel="stylesheet" href="/static/style.css?v=11">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body class="locked on-home">
 
-<!-- ЭКРАН ПОДПИСКИ -->
-<div id="subscription-gate">
-    <div class="subscription-card">
-        <div class="subscription-logo">🚨🚘</div>
-        <h1 class="subscription-title">ПЕРЕКУП</h1>
+<!-- ЗАГРУЗКА И ПОДПИСКА -->
+<div id="subscription-gate" class="splash">
+    <div class="splash-glow splash-glow-1"></div>
+    <div class="splash-glow splash-glow-2"></div>
+    <div class="splash-road"><span></span><span></span><span></span><span></span><span></span><span></span></div>
 
-        <p class="subscription-description">
-            Чтобы играть, подпишись на наш Telegram-канал.
-            После проверки подписки откроется игра.
-        </p>
+    <div class="splash-center">
+        <div class="splash-logo">🚘</div>
+        <h1 id="splash-title" class="splash-title">ПЕРЕКУП</h1>
+        <div class="splash-tagline">Покупай · Торгуйся · Перепродавай</div>
+    </div>
 
+    <div id="splash-subscribe" class="splash-panel">
+        <p class="splash-text">Чтобы играть, подпишись на наш Telegram-канал. После проверки подписки откроется игра.</p>
         <a id="subscription-channel-button" class="subscription-button subscription-button-primary" href="https://t.me/perekupappgame">Подписаться на канал</a>
         <button id="subscription-check-button" class="subscription-button subscription-button-secondary" type="button">Проверить подписку</button>
-
         <div id="subscription-status" class="subscription-status">После подписки нажми кнопку проверки.</div>
+    </div>
 
-        <div id="subscription-progress-wrap" class="subscription-progress-wrap hidden">
-            <div class="subscription-progress-title">Подготавливаем игру...</div>
-            <div class="subscription-progress-track">
-                <div id="subscription-progress-fill" class="subscription-progress-fill"></div>
-            </div>
-            <div id="subscription-progress-percent" class="subscription-progress-percent">0%</div>
-            <div class="subscription-loading-text">Загружаем твой игровой профиль</div>
+    <div id="subscription-progress-wrap" class="splash-panel">
+        <div class="splash-progress-head">
+            <span id="splash-tip">Подготавливаем игру...</span>
+            <span id="subscription-progress-percent" class="splash-percent">0%</span>
+        </div>
+        <div class="splash-track">
+            <div id="subscription-progress-fill" class="splash-fill"></div>
         </div>
     </div>
 </div>
@@ -463,6 +466,6 @@
     </div>
 </div>
 
-<script src="/static/app.js?v=10"></script>
+<script src="/static/app.js?v=11"></script>
 </body>
 </html>

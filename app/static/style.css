@@ -1096,17 +1096,7 @@ input:disabled {
 
 /* ЭКРАН ПОДПИСКИ */
 
-#subscription-gate {
-    position: fixed;
-    inset: 0;
-    z-index: 999999;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 24px;
-    background: #101114;
-    overflow-y: auto;
-}
+
 
 .subscription-card {
     width: 100%;
@@ -2257,4 +2247,313 @@ body.with-tabbar .app {
 @keyframes float {
     0%, 100% { transform: translateY(0); }
     50% { transform: translateY(-8px); }
+}
+
+/* =========================================================
+   ЗАСТАВКА И ЗАГРУЗКА
+   ========================================================= */
+
+.splash {
+    position: fixed;
+    inset: 0;
+    z-index: 999999;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    overflow: hidden;
+    background: #07080c;
+    transition: opacity 0.7s ease, transform 0.7s cubic-bezier(.5, 0, .2, 1);
+}
+
+.splash.leaving {
+    opacity: 0;
+    transform: scale(1.12);
+    pointer-events: none;
+}
+
+.splash-glow {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(60px);
+    opacity: 0;
+    animation: glow-in 2.2s ease forwards, glow-drift 9s ease-in-out infinite alternate;
+}
+
+.splash-glow-1 {
+    top: -12%;
+    left: -20%;
+    width: 75vw;
+    height: 75vw;
+    max-width: 520px;
+    max-height: 520px;
+    background: radial-gradient(circle, rgba(255, 140, 30, 0.55), transparent 70%);
+}
+
+.splash-glow-2 {
+    right: -25%;
+    bottom: -10%;
+    width: 80vw;
+    height: 80vw;
+    max-width: 560px;
+    max-height: 560px;
+    background: radial-gradient(circle, rgba(70, 110, 230, 0.4), transparent 70%);
+    animation-delay: 0.4s, 0s;
+}
+
+@keyframes glow-in {
+    to { opacity: 1; }
+}
+
+@keyframes glow-drift {
+    from { transform: translate(0, 0) scale(1); }
+    to { transform: translate(30px, 20px) scale(1.12); }
+}
+
+/* Разметка дороги, бегущая снизу */
+.splash-road {
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    width: 6px;
+    height: 46%;
+    transform: translateX(-50%) perspective(300px) rotateX(55deg);
+    transform-origin: bottom;
+    opacity: 0;
+    animation: glow-in 1.5s 0.8s ease forwards;
+    -webkit-mask-image: linear-gradient(to top, #000 30%, transparent);
+    mask-image: linear-gradient(to top, #000 30%, transparent);
+}
+
+.splash-road span {
+    position: absolute;
+    left: 0;
+    width: 6px;
+    height: 16%;
+    border-radius: 3px;
+    background: rgba(255, 200, 120, 0.5);
+    animation: road 1.6s linear infinite;
+}
+
+.splash-road span:nth-child(2) { animation-delay: -0.27s; }
+.splash-road span:nth-child(3) { animation-delay: -0.53s; }
+.splash-road span:nth-child(4) { animation-delay: -0.8s; }
+.splash-road span:nth-child(5) { animation-delay: -1.07s; }
+.splash-road span:nth-child(6) { animation-delay: -1.33s; }
+
+@keyframes road {
+    from { top: 100%; }
+    to { top: -16%; }
+}
+
+.splash-center {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    transform: translateY(-4vh);
+    transition: transform 0.7s cubic-bezier(.3, 0, .2, 1);
+}
+
+.splash.leaving .splash-center {
+    transform: translateY(-4vh) scale(1.25);
+}
+
+.splash-logo {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 92px;
+    height: 92px;
+    margin-bottom: 22px;
+    border-radius: 28px;
+    background: linear-gradient(135deg, #ffb04a, #e0700e);
+    box-shadow: 0 18px 50px rgba(255, 140, 30, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    font-size: 50px;
+    opacity: 0;
+    transform: scale(0.6) rotate(-8deg);
+    animation: logo-in 0.9s 0.1s cubic-bezier(.2, 1.4, .4, 1) forwards;
+}
+
+@keyframes logo-in {
+    to { opacity: 1; transform: scale(1) rotate(0); }
+}
+
+.splash-title {
+    margin: 0;
+    font-size: clamp(44px, 13vw, 64px);
+    font-weight: 900;
+    letter-spacing: 6px;
+    line-height: 1;
+}
+
+.splash-title span {
+    display: inline-block;
+    opacity: 0;
+    transform: translateY(18px);
+    filter: blur(8px);
+    background: linear-gradient(180deg, #ffffff 30%, #ffc27a);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: letter-in 0.7s cubic-bezier(.2, .8, .2, 1) forwards;
+}
+
+@keyframes letter-in {
+    to { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+
+.splash-tagline {
+    margin-top: 14px;
+    color: #9aa1b2;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    opacity: 0;
+    animation: fade-up 0.8s 1.3s ease forwards;
+}
+
+@keyframes fade-up {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+.splash-panel {
+    position: absolute;
+    left: 50%;
+    bottom: calc(9vh + env(safe-area-inset-bottom));
+    width: calc(100% - 48px);
+    max-width: 400px;
+    transform: translate(-50%, 16px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.6s ease, transform 0.6s cubic-bezier(.2, .8, .2, 1);
+}
+
+.splash-panel.visible {
+    opacity: 1;
+    transform: translate(-50%, 0);
+    pointer-events: auto;
+}
+
+.splash.leaving .splash-panel {
+    opacity: 0;
+    transform: translate(-50%, 20px);
+}
+
+#splash-subscribe {
+    padding: 22px 20px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 22px;
+    background: rgba(24, 26, 33, 0.82);
+    backdrop-filter: blur(14px);
+    text-align: center;
+}
+
+.splash-text {
+    margin: 0 0 8px;
+    color: #c3c7d2;
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+#subscription-progress-wrap {
+    padding: 16px 18px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 20px;
+    background: rgba(24, 26, 33, 0.7);
+    backdrop-filter: blur(14px);
+}
+
+.splash-progress-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 11px;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+#splash-tip {
+    color: #d5d8e0;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+#splash-tip.swap {
+    opacity: 0;
+    transform: translateY(-4px);
+}
+
+.splash-percent {
+    color: #ffc27a;
+    font-variant-numeric: tabular-nums;
+}
+
+.splash-track {
+    height: 8px;
+    overflow: hidden;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.splash-fill {
+    position: relative;
+    width: 0;
+    height: 100%;
+    border-radius: 8px;
+    background: linear-gradient(90deg, #ff8a1e, #ffd36a);
+    box-shadow: 0 0 14px rgba(255, 170, 60, 0.6);
+    transition: width 0.25s ease;
+}
+
+.splash-fill::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+    animation: shine 1.2s linear infinite;
+}
+
+@keyframes shine {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(100%); }
+}
+
+/* Вход в игру: рабочий стол проявляется, иконки выскакивают по очереди */
+body.entering .app {
+    animation: app-in 0.8s 0.15s cubic-bezier(.2, .8, .2, 1) both;
+}
+
+@keyframes app-in {
+    from { opacity: 0; transform: scale(0.94); filter: blur(6px); }
+    to { opacity: 1; transform: scale(1); filter: blur(0); }
+}
+
+body.entering .home-clock-widget,
+body.entering .wallet-widget,
+body.entering .app-icon {
+    animation: pop-in 0.55s cubic-bezier(.2, 1.3, .4, 1) both;
+}
+
+body.entering .home-clock-widget { animation-delay: 0.3s; }
+body.entering .wallet-widget { animation-delay: 0.4s; }
+body.entering .app-icon:nth-child(1) { animation-delay: 0.5s; }
+body.entering .app-icon:nth-child(2) { animation-delay: 0.55s; }
+body.entering .app-icon:nth-child(3) { animation-delay: 0.6s; }
+body.entering .app-icon:nth-child(4) { animation-delay: 0.65s; }
+body.entering .app-icon:nth-child(5) { animation-delay: 0.7s; }
+body.entering .app-icon:nth-child(6) { animation-delay: 0.75s; }
+body.entering .app-icon:nth-child(7) { animation-delay: 0.8s; }
+body.entering .app-icon:nth-child(8) { animation-delay: 0.85s; }
+
+@keyframes pop-in {
+    from { opacity: 0; transform: translateY(14px) scale(0.85); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.splash.subscribe .splash-center {
+    transform: translateY(-22vh) scale(0.85);
 }

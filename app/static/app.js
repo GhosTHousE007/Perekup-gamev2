@@ -467,19 +467,49 @@ function openChannel(event) {
     }
 }
 
-async function checkSubscription() {
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+const LOADING_TIPS = [
+    "Подготавливаем игру...",
+    "Заводим двигатель...",
+    "Протираем фары...",
+    "Проверяем пробег...",
+    "Обзваниваем продавцов...",
+    "Выходим на авторынок..."
+];
+
+// Название появляется по буквам.
+function prepareSplashTitle() {
+    const title = document.getElementById("splash-title");
+
+    if (!title || title.dataset.ready) return;
+
+    title.innerHTML = [...title.textContent].map((letter, index) =>
+        `<span style="animation-delay:${0.35 + index * 0.11}s">${letter}</span>`
+    ).join("");
+    title.dataset.ready = "1";
+}
+
+function showPanel(id) {
+    ["splash-subscribe", "subscription-progress-wrap"].forEach(panelId => {
+        document.getElementById(panelId)?.classList.toggle("visible", panelId === id);
+    });
+
+    document.getElementById("subscription-gate")?.classList.toggle("subscribe", id === "splash-subscribe");
+}
+
+async function checkSubscription(silent = false) {
     if (subscriptionChecking || gameUnlocked) return;
 
     subscriptionChecking = true;
 
     const button = document.getElementById("subscription-check-button");
 
-    if (button) {
+    if (!silent && button) {
         button.disabled = true;
         button.innerHTML = `<span class="spinner"></span> Проверяем...`;
+        setSubscriptionStatus("Проверяем подписку через Telegram...");
     }
-
-    setSubscriptionStatus("Проверяем подписку через Telegram...");
 
     try {
         if (!tg?.initData) {
@@ -489,16 +519,17 @@ async function checkSubscription() {
         const result = await api("/api/subscription");
 
         if (!result.subscribed) {
-            setSubscriptionStatus("Подписка не найдена. Подпишись на канал и попробуй ещё раз.");
+            if (!silent) setSubscriptionStatus("Подписка не найдена. Подпишись на канал и попробуй ещё раз.");
+            showPanel("splash-subscribe");
             resetCheckButton();
             return;
         }
 
-        setSubscriptionStatus("Подписка подтверждена!");
         await startGameLoading();
     } catch (error) {
         console.error("Ошибка проверки подписки:", error);
         setSubscriptionStatus(error.message || "Не удалось проверить подписку.");
+        showPanel("splash-subscribe");
         resetCheckButton();
     } finally {
         subscriptionChecking = false;
@@ -506,20 +537,14 @@ async function checkSubscription() {
 }
 
 async function startGameLoading() {
-    const ids = [
-        "subscription-channel-button",
-        "subscription-check-button",
-        "subscription-status"
-    ];
-
-    const progressWrap = document.getElementById("subscription-progress-wrap");
     const progressFill = document.getElementById("subscription-progress-fill");
     const progressPercent = document.getElementById("subscription-progress-percent");
+    const tip = document.getElementById("splash-tip");
 
-    ids.forEach(id => document.getElementById(id)?.classList.add("hidden"));
-    progressWrap?.classList.remove("hidden");
+    showPanel("subscription-progress-wrap");
 
     let progress = 0;
+    let tipIndex = 0;
 
     const setProgress = value => {
         if (progressFill) progressFill.style.width = `${value}%`;
@@ -528,39 +553,64 @@ async function startGameLoading() {
 
     const progressTimer = setInterval(() => {
         if (progress < 90) {
-            progress = Math.min(90, progress + Math.random() * 5 + 1);
+            progress = Math.min(90, progress + Math.random() * 3 + 0.8);
             setProgress(progress);
         }
-    }, 100);
+    }, 90);
+
+    const tipTimer = setInterval(() => {
+        tipIndex = (tipIndex + 1) % LOADING_TIPS.length;
+        tip.classList.add("swap");
+        setTimeout(() => {
+            tip.textContent = LOADING_TIPS[tipIndex];
+            tip.classList.remove("swap");
+        }, 180);
+    }, 900);
 
     try {
         // Открываем игру до первой загрузки, иначе loadState не покажет ошибки.
         gameUnlocked = true;
 
-        await loadState();
-        await refreshUnreadCounts();
+        // Загрузка идёт не меньше 1,6 секунды, чтобы анимация успела отыграть.
+        await Promise.all([loadState(), refreshUnreadCounts(), wait(1600)]);
 
+        clearInterval(progressTimer);
         setProgress(100);
-        await new Promise(resolve => setTimeout(resolve, 450));
+        tip.textContent = "Поехали! 🏁";
+        await wait(450);
 
-        document.getElementById("subscription-gate")?.remove();
-        document.body.classList.remove("locked");
-
-        startHeartbeat();
-        showScreen("home");
-        startLiveUpdates();
+        await enterGame();
     } catch (error) {
         gameUnlocked = false;
         console.error("Ошибка загрузки игры:", error);
 
-        ids.forEach(id => document.getElementById(id)?.classList.remove("hidden"));
-        progressWrap?.classList.add("hidden");
-
         setSubscriptionStatus("Не удалось загрузить игру. Попробуй ещё раз.");
+        showPanel("splash-subscribe");
         resetCheckButton();
     } finally {
         clearInterval(progressTimer);
+        clearInterval(tipTimer);
     }
+}
+
+// Заставка улетает, рабочий стол плавно проявляется.
+async function enterGame() {
+    const gate = document.getElementById("subscription-gate");
+
+    showScreen("home");
+    document.body.classList.remove("locked");
+    document.body.classList.add("entering");
+
+    gate?.classList.add("leaving");
+    await wait(750);
+    gate?.remove();
+
+    // Даём анимации входа доиграть, потом проверяем осмотры и сообщения.
+    await wait(700);
+    startHeartbeat();
+    startLiveUpdates();
+
+    setTimeout(() => document.body.classList.remove("entering"), 1400);
 }
 
 // --------------------------------------------------
@@ -1659,13 +1709,33 @@ document.querySelectorAll("input[placeholder]").forEach(input => {
 });
 
 document.getElementById("subscription-channel-button")?.addEventListener("click", openChannel);
-document.getElementById("subscription-check-button")?.addEventListener("click", checkSubscription);
+document.getElementById("subscription-check-button")?.addEventListener("click", () => checkSubscription());
 
-if (!tg?.initData) {
-    setSubscriptionStatus("Открой игру через Telegram, чтобы проверить подписку.");
-} else {
-    checkSubscription();
-}
+// Запуск: название появляется, параллельно тихо проверяется подписка.
+(async () => {
+    prepareSplashTitle();
+
+    if (!tg?.initData) {
+        await wait(1500);
+        setSubscriptionStatus("Открой игру через Telegram, чтобы проверить подписку.");
+        showPanel("splash-subscribe");
+        return;
+    }
+
+    let result = null;
+    let failed = null;
+
+    const check = api("/api/subscription").then(r => { result = r; }).catch(e => { failed = e; });
+
+    await Promise.all([check, wait(1500)]);
+
+    if (result?.subscribed) {
+        await startGameLoading();
+    } else {
+        if (failed) setSubscriptionStatus(failed.message || "Не удалось проверить подписку.");
+        showPanel("splash-subscribe");
+    }
+})();
 
 // --------------------------------------------------
 // ИГРОВОЕ ВРЕМЯ (1 реальная минута = 1 игровой час)
