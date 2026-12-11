@@ -2204,7 +2204,9 @@ const inspection = {
     price: 0,
     running: false,
     paint: null,
-    paintMeasured: {}
+    paintMeasured: {},
+    scan: null,
+    scanned: {}
 };
 
 function setInspectionPrice(price) {
@@ -2503,6 +2505,45 @@ async function buyTool(id, title, price) {
 }
 
 
+
+// ---------- Диагностический сканер ----------
+
+function scanToolHTML(item) {
+    const scan = inspection.scan;
+    const done = inspection.scanned[item.id];
+    let body = `<p class="muted small">Подключи сканер к разъёму под рулём и проверь блоки управления.</p>`;
+
+    if (done && scan) {
+        const errors = scan.errors || [];
+        body = errors.length
+            ? `<p class="tool-summary bad">Найдено ошибок: ${errors.length}</p>
+               <div class="scan-chips">${errors.map(error => `<span>${safe(error.code)}</span>`).join("")}</div>`
+            : `<div class="scan-chips"><span class="okc">Ошибок не найдено</span></div>`;
+        if (scan.mileage_rolled) body += `<p class="tool-summary bad">Пробег скручен: в блоке ${km(scan.ecu_mileage)}</p>`;
+    }
+
+    return `
+        <div class="tool-title">🔌 Диагностика</div>
+        ${body}
+        <button class="primary-button full" onclick="openScanner()">${done ? "Открыть сканер ещё раз" : "🔌 Проверить ошибки"}</button>
+    `;
+}
+
+function openScanner() {
+    const item = inspection.item;
+    if (!item || !inspection.scan || !window.Scanner) return;
+
+    Scanner.open({
+        carName: item.car?.name || "",
+        scan: inspection.scan,
+        onClose: finished => {
+            if (finished) inspection.scanned[item.id] = true;
+            const block = document.getElementById("scan-tool-block");
+            if (block) block.innerHTML = scanToolHTML(item);
+        }
+    });
+}
+
 // ---------- 3D-осмотр кузова толщиномером ----------
 
 function paintToolHTML(item) {
@@ -2598,24 +2639,8 @@ function renderInspectionTools(item, result) {
     }
 
     if (result.scan) {
-        const scan = result.scan;
-
-        html += `
-            <div class="tool-block">
-                <div class="tool-title">🔌 Диагностика</div>
-                ${scan.errors.length
-                    ? scan.errors.map(error => `
-                        <div class="scan-error"><strong>${safe(error.code)}</strong><span>${safe(error.text)}</span></div>
-                    `).join("")
-                    : `<p class="tool-summary good">Ошибок нет</p>`
-                }
-                <div class="scan-mileage ${scan.mileage_rolled ? "bad" : ""}">
-                    <div><span>На одометре</span><strong>${km(scan.odometer)}</strong></div>
-                    <div><span>В блоке управления</span><strong>${km(scan.ecu_mileage)}</strong></div>
-                </div>
-                ${scan.mileage_rolled ? `<p class="tool-summary bad">Пробег скручен!</p>` : ""}
-            </div>
-        `;
+        inspection.scan = result.scan;
+        html += `<div class="tool-block" id="scan-tool-block">${scanToolHTML(item)}</div>`;
     } else if (!tools.includes("scanner")) {
         html += `
             <div class="tool-block locked">

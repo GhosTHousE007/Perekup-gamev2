@@ -498,7 +498,51 @@
     </div>
 </div>
 
+<!-- ДИАГНОСТИЧЕСКИЙ СКАНЕР -->
+<div class="sc-scene" id="sc-scene">
+  <div class="sc-shade" id="sc-shade"></div>
+  <div class="sc-dash">
+    <svg viewBox="0 0 400 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <defs><linearGradient id="sc-dg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b1f27"/><stop offset="1" stop-color="#0f1217"/></linearGradient></defs>
+      <rect width="400" height="180" fill="url(#sc-dg)"/>
+      <path d="M-20 150 Q200 110 420 150 L420 190 L-20 190Z" fill="#14171d"/>
+      <path d="M-20 150 Q200 110 420 150" fill="none" stroke="#2a2f39" stroke-width="2"/>
+      <circle cx="200" cy="-40" r="120" fill="none" stroke="#232831" stroke-width="18"/>
+      <rect x="168" y="112" width="64" height="34" rx="7" fill="#0a0c10" stroke="#30353f" stroke-width="2"/>
+      <rect x="176" y="120" width="48" height="12" rx="2" fill="#15181e"/>
+      <g fill="#c9a04a"><rect x="179" y="123" width="2.5" height="6"/><rect x="184" y="123" width="2.5" height="6"/><rect x="189" y="123" width="2.5" height="6"/><rect x="194" y="123" width="2.5" height="6"/><rect x="203" y="123" width="2.5" height="6"/><rect x="208" y="123" width="2.5" height="6"/><rect x="213" y="123" width="2.5" height="6"/><rect x="218" y="123" width="2.5" height="6"/></g>
+    </svg>
+    <div class="sc-port">OBD-II · ПОД РУЛЁМ</div>
+  </div>
+  <svg class="sc-cable" aria-hidden="true"><path class="c1 draw" id="sc-c1"/><path class="c2 draw" id="sc-c2"/></svg>
+  <div class="sc-plug" id="sc-plug"></div>
+  <div class="sc-spark" id="sc-spark"></div>
+  <div class="sc-tab" id="sc-tab">
+    <div class="sc-body">
+      <span class="sc-corner tl"></span><span class="sc-corner tr"></span><span class="sc-corner bl"></span><span class="sc-corner br"></span>
+      <button class="sc-close" id="sc-close" aria-label="Закрыть">✕</button>
+      <div class="sc-brand"><span><i id="sc-led"></i>AUTOSCAN PRO</span><span>OBD-II</span></div>
+      <div class="sc-screen" id="sc-screen">
+        <div class="sc-page" id="sc-pBoot"><div class="sc-logo"><b>AUTOSCAN</b><span>подключение к машине…</span><div class="sc-bar"><i id="sc-bootBar"></i></div></div></div>
+        <div class="sc-page" id="sc-pScan">
+          <div class="sc-hd"><b>СКАНИРОВАНИЕ</b><span id="sc-carName"></span></div>
+          <div class="sc-big"><span id="sc-pct">0</span><small>%</small></div>
+          <div class="sc-prog"><i id="sc-progBar"></i></div>
+          <div class="sc-mods" id="sc-mods"></div>
+        </div>
+        <div class="sc-page" id="sc-pRes">
+          <div class="sc-hd"><b>РЕЗУЛЬТАТ</b><span id="sc-resHint">нажми на ошибку</span></div>
+          <div id="sc-resBody" style="display:flex;flex-direction:column;flex:1;min-height:0"></div>
+        </div>
+        <div class="sc-det" id="sc-det"></div>
+        <div class="sc-power"></div>
+      </div>
+      <div class="sc-btns"><span></span><span></span><span></span></div>
+    </div>
+  </div>
+</div>
+<script src="/static/scanner.js?v=1"></script>
 <script src="/static/inspect3d.js?v=1"></script>
-<script src="/static/app.js?v=13"></script>
+<script src="/static/app.js?v=14"></script>
 </body>
 </html>
