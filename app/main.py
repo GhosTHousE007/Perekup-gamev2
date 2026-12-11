@@ -253,6 +253,15 @@ def add_notification(conn, player_id, message, chat_id=None):
     """, (player_id, message, now(), chat_id))
 
 
+def log_transaction(conn, player_id, kind, title, amount, car_id=None, profit=None):
+    """Запись для приложения «Банк»: доход, расход и прибыль со сделки."""
+    row = conn.execute("SELECT balance FROM players WHERE id=%s", (player_id,)).fetchone()
+    conn.execute("""
+        INSERT INTO transactions (player_id, kind, title, amount, car_id, profit, balance_after, created_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+    """, (player_id, kind, title, amount, car_id, profit, row["balance"] if row else None, now()))
+
+
 def xp_reward(conn, player_id, amount):
     player = conn.execute("""
         UPDATE players SET xp=xp+%s WHERE id=%s
@@ -605,6 +614,21 @@ def init_db():
                 PRIMARY KEY (player_id, tool)
             )
         """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS transactions (
+                id BIGSERIAL PRIMARY KEY,
+                player_id BIGINT NOT NULL,
+                kind TEXT NOT NULL,
+                title TEXT NOT NULL,
+                amount BIGINT NOT NULL,
+                car_id BIGINT,
+                profit BIGINT,
+                balance_after BIGINT,
+                created_at TEXT
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS transactions_player ON transactions (player_id, id DESC)")
 
         add_column(conn, "players", "level", "INTEGER NOT NULL DEFAULT 1")
         add_column(conn, "players", "xp", "INTEGER NOT NULL DEFAULT 0")
@@ -2350,6 +2374,37 @@ def scan_report(car):
     }
 
 
+@app.get("/api/bank")
+def api_bank(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        player = conn.execute("SELECT balance, level, xp FROM players WHERE id=%s", (pid,)).fetchone()
+        totals = conn.execute("""
+            SELECT COALESCE(SUM(amount) FILTER (WHERE amount > 0), 0) AS income,
+                   COALESCE(-SUM(amount) FILTER (WHERE amount < 0), 0) AS expenses,
+                   COALESCE(SUM(profit), 0) AS profit,
+                   COUNT(*) FILTER (WHERE kind='sell') AS deals
+            FROM transactions WHERE player_id=%s
+        """, (pid,)).fetchone()
+        rows = conn.execute("""
+            SELECT id, kind, title, amount, car_id, profit, balance_after, created_at
+            FROM transactions WHERE player_id=%s
+            ORDER BY id DESC LIMIT 60
+        """, (pid,)).fetchall()
+
+        return {
+            "balance": player["balance"] if player else 0,
+            "level": player["level"] if player else 1,
+            "xp": player["xp"] if player else 0,
+            "income": int(totals["income"]),
+            "expenses": int(totals["expenses"]),
+            "profit": int(totals["profit"]),
+            "deals": int(totals["deals"]),
+            "transactions": [dict(row) for row in rows],
+        }
+
+
 @app.get("/api/shop")
 def api_shop(x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
@@ -2401,6 +2456,7 @@ def api_shop_buy(
             ON CONFLICT (player_id, tool) DO NOTHING
         """, (pid, data.item, now()))
 
+        log_transaction(conn, pid, "shop", item["title"], -item["price"])
         add_notification(conn, pid, f"Куплено: {item['title']} за {money_text(item['price'])} ₽")
 
         return {"ok": True, "balance": paid["balance"], "message": f"{item['title']} куплен!"}
@@ -2591,6 +2647,11 @@ def do_deal(conn, pid, chat_id):
         raise HTTPException(409, "Автомобиль уже продан или недоступен")
 
     conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (final_price, pid))
+    bought_for = chat["purchase_price"]
+    log_transaction(
+        conn, pid, "sell", f"Продажа: {chat['car_name']}", final_price, car_id=chat["car_id"],
+        profit=final_price - int(bought_for) if bought_for is not None else None,
+    )
     conn.execute("UPDATE sale_listings SET active=0 WHERE id=%s", (chat["listing_id"],))
     conn.execute("""
         UPDATE buyer_chats SET status='closed', pending_offer=NULL
@@ -2964,6 +3025,7 @@ def do_buy(conn, pid, car_id):
     """, (car_id,))
 
     xp_reward(conn, pid, 25)
+    log_transaction(conn, pid, "buy", f"Покупка: {car['name']}", -final_price, car_id=car_id)
     add_notification(conn, pid, f"Ты купил {car['name']} за {money_text(final_price)} ₽")
 
     # На место купленной машины приходит новая.

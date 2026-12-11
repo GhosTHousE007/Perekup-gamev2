@@ -325,6 +325,7 @@ function updateBadge(elementId, count) {
 }
 
 function updateUnreadBadges() {
+    updateBadge("badge-phone", unreadNotificationsCount + unreadMessagesCount);
     updateBadge("notification-badge", unreadNotificationsCount);
     updateBadge("messages-badge", unreadMessagesCount);
     updateBadge("badge-market", unreadMessagesCount);
@@ -597,7 +598,7 @@ async function startGameLoading() {
 async function enterGame() {
     const gate = document.getElementById("subscription-gate");
 
-    showScreen("home");
+    showScreen("menu");
     document.body.classList.remove("locked");
     document.body.classList.add("entering");
 
@@ -631,12 +632,16 @@ const SCREEN_APP = {
     chat: "market", buyerChats: "market", buyerChat: "market",
     garage: "garage", createListing: "garage",
     calendar: "calendar", notifications: "notifications",
-    shop: "shop", workshop: "workshop", settings: "settings"
+    shop: "shop", workshop: "workshop", settings: "settings",
+    bank: "bank", map: "map"
 };
+
+// Разделы, которые открываются из главного меню, а не из телефона.
+const MENU_SCREENS = ["calendar", "garage", "createListing", "workshop", "settings", "map"];
 
 // Глубина экрана: глубже — въезжает справа, мельче — уезжает вправо.
 const SCREEN_DEPTH = {
-    home: 0,
+    menu: -1, home: 0, bank: 1, map: 1,
     market: 1, favorites: 1, myListings: 1, messages: 1, garage: 1, calendar: 1,
     notifications: 1, shop: 1, workshop: 1, settings: 1,
     chat: 2, buyerChats: 2, createListing: 2,
@@ -669,6 +674,8 @@ function finishTransition() {
 
 function transitionType(from, to) {
     if (!from || from === to) return null;
+    if (from === "menu") return to === "home" ? "phone-up" : "push";
+    if (to === "menu") return from === "home" ? "phone-down" : "pop";
     if (from === "home") return "open";
     if (to === "home") return "close";
 
@@ -685,8 +692,12 @@ function setChrome(name) {
     const inMarket = MARKET_TABS.includes(name);
 
     document.getElementById("market-tabbar")?.classList.toggle("hidden", !inMarket);
-    document.getElementById("home-bar")?.classList.toggle("hidden", name === "home");
+    document.getElementById("home-bar")?.classList.toggle("hidden", name === "home" || name === "menu");
     document.body.classList.toggle("on-home", name === "home");
+    document.body.classList.toggle("on-menu", name === "menu");
+
+    if (name === "menu") window.MenuCar?.start();
+    else window.MenuCar?.stop();
     document.body.classList.toggle("with-tabbar", inMarket);
 
     document.querySelectorAll(".tab-item").forEach(item => {
@@ -730,7 +741,27 @@ function activateScreen(name) {
         return animation;
     };
 
-    if (type === "open" || type === "close") {
+    if (type === "phone-up" || type === "phone-down") {
+        // Телефон выезжает снизу на весь экран и уезжает обратно.
+        const up = type === "phone-up";
+        const phone = up ? newEl : oldEl;
+        const menu = up ? oldEl : newEl;
+
+        phone.classList.add("app-card");
+        phone.style.zIndex = "3";
+
+        const phoneFrames = [
+            { transform: "translateY(100%) scale(0.96)", borderRadius: "40px" },
+            { transform: "translateY(0) scale(1)", borderRadius: "0px" }
+        ];
+        const menuFrames = [
+            { transform: "scale(1)", filter: "brightness(1)" },
+            { transform: "scale(0.94)", filter: "brightness(0.45)" }
+        ];
+
+        run(phone, up ? phoneFrames : [...phoneFrames].reverse(), { duration: up ? 520 : 420, easing: IOS_EASE });
+        run(menu, up ? menuFrames : [...menuFrames].reverse(), { duration: up ? 520 : 420, easing: IOS_EASE });
+    } else if (type === "open" || type === "close") {
         const opening = type === "open";
         const appEl = opening ? newEl : oldEl;
         const homeEl = opening ? oldEl : newEl;
@@ -828,14 +859,76 @@ function showScreen(name) {
     if (name === "messages") loadMessages();
     if (name === "settings") loadPhotoCredits();
     if (name === "shop") loadShop();
+    if (name === "bank") loadBank();
+    if (name === "menu") loadAppointments();
     if (name === "calendar") {
         renderCalendar();
         loadAppointments();
     }
 }
 
+// Полоска внизу: из приложения телефона — на рабочий стол, из разделов меню и с рабочего стола — в меню.
 function goHome() {
+    if (currentScreen === "home" || MENU_SCREENS.includes(currentScreen)) {
+        showScreen(currentScreen === "createListing" ? "garage" : "menu");
+        return;
+    }
+
     showScreen("home");
+}
+
+function goMenu() {
+    showScreen("menu");
+}
+
+// --------------------------------------------------
+// БАНК
+// --------------------------------------------------
+
+const BANK_ICON = { buy: "🚗", sell: "💰", shop: "🛒" };
+
+async function loadBank() {
+    const list = document.getElementById("bank-list");
+
+    try {
+        const data = await api("/api/bank");
+
+        document.getElementById("balance").textContent = money(data.balance);
+        document.getElementById("bank-income").textContent = data.income ? `+${money(data.income)}` : money(0);
+        document.getElementById("bank-expenses").textContent = data.expenses ? `−${money(data.expenses)}` : money(0);
+
+        const profit = document.getElementById("bank-profit");
+        profit.textContent = data.profit ? `${data.profit > 0 ? "+" : "−"}${money(Math.abs(data.profit))}` : money(0);
+        profit.className = data.profit >= 0 ? "plus" : "minus";
+
+        if (!data.transactions.length) {
+            list.innerHTML = `<div class="empty-state">Пока нет операций. Купи первую машину на авторынке!</div>`;
+            return;
+        }
+
+        list.innerHTML = data.transactions.map(item => {
+            const amount = Number(item.amount);
+            const profitLine = item.profit === null || item.profit === undefined ? "" : `
+                <span class="bank-profit ${item.profit >= 0 ? "plus" : "minus"}">
+                    ${item.profit >= 0 ? "Прибыль" : "Убыток"} ${item.profit >= 0 ? "+" : "−"}${money(Math.abs(item.profit))}
+                </span>`;
+
+            return `
+                <div class="bank-item">
+                    <span class="bank-icon">${BANK_ICON[item.kind] || "💳"}</span>
+                    <div class="bank-info">
+                        <b>${safe(item.title)}</b>
+                        <small>${item.created_at ? fmtGame(toGameDate(item.created_at), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""}</small>
+                        ${profitLine}
+                    </div>
+                    <b class="bank-amount ${amount >= 0 ? "plus" : "minus"}">${amount >= 0 ? "+" : "−"}${money(Math.abs(amount))}</b>
+                </div>
+            `;
+        }).join("");
+    } catch (error) {
+        console.error(error);
+        list.innerHTML = `<div class="empty-state">Не удалось загрузить операции</div>`;
+    }
 }
 
 async function loadPhotoCredits() {
