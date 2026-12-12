@@ -2947,3 +2947,20 @@ body.on-home #sb-time { visibility: hidden; }
 .ws-legend .warn::before{background:#f29a00}.ws-legend .bad::before{background:#e0333f}.ws-legend .soon{margin-left:auto}.ws-legend .soon::before{display:none}
 .ws-car{display:flex;align-items:center;gap:12px}
 .ws-car .ws-sw{width:34px;height:34px;border-radius:10px;border:1px solid rgba(255,255,255,.2);flex:none}
+
+/* ===== Магазин: вкладки ===== */
+.shop-tabs{display:flex;gap:6px;margin:4px 0 12px;padding:4px;border-radius:14px;background:rgba(255,255,255,.06)}
+.shop-tab{flex:1;height:38px;border:0;border-radius:10px;background:transparent;color:inherit;font-weight:700;font-size:14px;opacity:.65}
+.shop-tab.active{background:rgba(255,255,255,.12);opacity:1}
+.shop-note{margin:0 2px 10px}
+.part-fixes{margin:2px 0 4px;font-size:12px;font-weight:700;color:#ffb028}
+/* ===== Мастерская: ремонт ===== */
+.ws-value{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border-radius:12px;background:#f3f5f8;margin-bottom:4px}
+.ws-value>div{display:flex;flex-direction:column}.ws-value small{font-size:11px;color:#7a818c}.ws-value b{font-size:15px}.ws-value b.up{color:#18a673}
+.ws-arrow{color:#b0b6bf;font-size:18px}
+.ws-row{display:flex;align-items:center;gap:10px;width:100%;padding:8px 2px;border-bottom:1px solid #eef0f3}
+.ws-row-icon{width:34px;height:34px;border-radius:10px;background:#f3f5f8;display:grid;place-items:center;font-size:17px;flex:none}
+.ws-row-body{flex:1;min-width:0;display:flex;flex-direction:column}.ws-row-body b{font-size:13px}.ws-row-body span{font-size:11px;color:#7a818c}.ws-row-body em{font-style:normal;color:#18a673;font-weight:700}
+.ws-fix,.ws-buy{flex:none;height:32px;padding:0 12px;border:0;border-radius:10px;font-weight:800;font-size:12px}
+.ws-fix{background:#18a673;color:#fff}.ws-buy{background:#ffb028;color:#1a1200}
+.ws-na{font-size:11px;color:#b0b6bf;flex:none}

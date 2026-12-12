@@ -581,6 +581,7 @@ function build3D(T) {
     flash(key) { shared.uFlashId.value = PID[key]; flashT = 1; },
     mark(key) { poke(); const c = STATE_RGB[state(measured[key])]; shared.uTint.value[PID[key]].set(c[0] / 255, c[1] / 255, c[2] / 255, state(measured[key]) === "ok" ? 0 : .5); },
     body(rgb) { shared.uBody.value.set(rgb[0], rgb[1], rgb[2]); poke(); },
+    remark() { shared.uTint.value.forEach(v => v.set(0, 0, 0, 0)); for (const key of Object.keys(measured)) this.mark(key); poke(5); },
     debug: {set(y, p) { auto = false; yaw = y; pitch = p; targetYaw = targetPitch = null; vYaw = 0; poke(); }, readId}
   };
 }
@@ -604,9 +605,7 @@ function bindEls() {
 
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 
-async function open(opts) {
-  if (!el) bindEls();
-  onClose = opts.onClose || null;
+function setData(opts) {
   values = {}; measured = {};
   (opts.paint || []).forEach(p => { values[p.key] = Number(p.value); if (p.state !== "factory") measured[p.key] = Number(p.value); });
   el.title.textContent = opts.title || "Мастерская";
@@ -616,7 +615,18 @@ async function open(opts) {
     ...bad.map(p => `<span class="ws-chip ${p.state === "putty" ? "bad" : "warn"}">🎨 ${esc(NAMES[p.key] || p.title)} · ${p.state === "putty" ? "шпаклёвка" : "перекрас"}</span>`),
     ...(opts.defects || []).map(d => `<span class="ws-chip bad">⚠️ ${esc(d)}</span>`)
   ];
-  el.list.innerHTML = items.length ? items.join("") : `<span class="ws-chip ok">✅ Косяков не найдено</span>`;
+  el.list.innerHTML = opts.listHTML != null ? opts.listHTML : (items.length ? items.join("") : `<span class="ws-chip ok">✅ Косяков не найдено</span>`);
+}
+
+function update(opts) {
+  setData(opts);
+  if (api) api.remark();
+}
+
+async function open(opts) {
+  if (!el) bindEls();
+  onClose = opts.onClose || null;
+  setData(opts);
   el.root.classList.remove("hidden");
   try {
     await loadThree();
@@ -634,5 +644,5 @@ function close() {
   el.root.classList.add("hidden");
   const cb = onClose; onClose = null; cb && cb();
 }
-return {open, close};
+return {open, close, update};
 })();

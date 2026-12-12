@@ -2634,37 +2634,71 @@ async function inspectionDecline() {
 // МАГАЗИН
 // --------------------------------------------------
 
+let shopTab = "tools";
+let shopData = null;
+
+function setShopTab(tab) {
+    shopTab = tab;
+    document.querySelectorAll(".shop-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+    renderShop();
+}
+
 async function loadShop() {
     const container = document.getElementById("shop-list");
 
     if (!container) return;
 
-    container.innerHTML = "<p class='muted'>Загружаем товары...</p>";
+    if (!shopData) container.innerHTML = "<p class='muted'>Загружаем товары...</p>";
 
     try {
-        const result = await api("/api/shop");
+        shopData = await api("/api/shop");
+        document.getElementById("shop-balance").textContent = money(shopData.balance);
+        renderShop();
+    } catch (error) {
+        container.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
+    }
+}
 
-        document.getElementById("shop-balance").textContent = money(result.balance);
+function renderShop() {
+    const container = document.getElementById("shop-list");
+    if (!container || !shopData) return;
 
-        container.innerHTML = result.items.map(item => `
-            <article class="shop-card ${item.owned ? "owned" : ""}">
+    if (shopTab === "parts") {
+        container.innerHTML = `<p class="muted small shop-note">Купленные запчасти лежат на складе. Поставить их можно в 🔧 Мастерской — починенная машина продаётся дороже.</p>` +
+            (shopData.parts || []).map(item => `
+            <article class="shop-card">
                 <div class="shop-icon">${item.icon}</div>
                 <div class="shop-body">
                     <h3>${safe(item.title)}</h3>
+                    <p class="part-fixes">Чинит: ${safe(item.fixes)}</p>
                     <p class="muted small">${safe(item.description)}</p>
                     <div class="shop-bottom">
                         <strong class="shop-price">${money(item.price)}</strong>
-                        ${item.owned
-                            ? `<span class="chip chip-green">✓ Куплено</span>`
-                            : `<button class="primary-button small-button" onclick="buyTool('${safe(item.id)}', '${safe(item.title)}', ${Number(item.price)})">Купить</button>`
-                        }
+                        ${item.qty ? `<span class="chip chip-green">На складе: ${Number(item.qty)}</span>` : ""}
+                        <button class="primary-button small-button" onclick="buyTool('${safe(item.id)}', '${safe(item.title)}', ${Number(item.price)})">Купить</button>
                     </div>
                 </div>
             </article>
         `).join("");
-    } catch (error) {
-        container.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
+        return;
     }
+
+    container.innerHTML = shopData.items.map(item => `
+        <article class="shop-card ${item.owned ? "owned" : ""}">
+            <div class="shop-icon">${item.icon}</div>
+            <div class="shop-body">
+                <h3>${safe(item.title)}</h3>
+                <p class="muted small">${safe(item.description)}</p>
+                <div class="shop-bottom">
+                    <strong class="shop-price">${money(item.price)}</strong>
+                    ${item.owned
+                        ? `<span class="chip chip-green">✓ Куплено</span>`
+                        : `<button class="primary-button small-button" onclick="buyTool('${safe(item.id)}', '${safe(item.title)}', ${Number(item.price)})">Купить</button>`
+                    }
+                </div>
+            </div>
+        </article>
+    `).join("");
 }
 
 async function buyTool(id, title, price) {
@@ -2960,16 +2994,70 @@ async function loadWorkshop() {
     }
 }
 
+let workshopCarId = null;
+
+function workshopOpts(car) {
+    const rows = (car.repairs || []).map(r => {
+        let action;
+        if (!r.part) action = `<span class="ws-na">Не чинится</span>`;
+        else if (r.qty > 0) action = `<button class="ws-fix" onclick="installPart(${Number(car.id)}, '${safe(r.part)}')">Установить</button>`;
+        else action = `<button class="ws-buy" onclick="goPartsShop()">Купить · ${money(r.price)}</button>`;
+        return `
+            <div class="ws-row">
+                <div class="ws-row-icon">${r.icon || "⚠️"}</div>
+                <div class="ws-row-body">
+                    <b>${safe(r.defect)}</b>
+                    <span>${r.part ? `${safe(r.title)}${r.qty ? ` · на складе ${Number(r.qty)}` : ""} · <em>+${money(r.gain)}</em>` : "Пробег уже не вернуть"}</span>
+                </div>
+                ${action}
+            </div>`;
+    }).join("");
+
+    const value = `
+        <div class="ws-value">
+            <div><small>Стоит сейчас</small><b>${money(car.value)}</b></div>
+            <div class="ws-arrow">→</div>
+            <div><small>После ремонта</small><b class="up">${money(car.value_repaired)}</b></div>
+        </div>`;
+
+    return {
+        title: `${car.name} · ${car.color_name.toLowerCase()}`,
+        color: car.color,
+        paint: car.paint,
+        defects: car.defects,
+        listHTML: value + (rows || `<div class="ws-chip ok">✅ Машина полностью исправна</div>`)
+    };
+}
+
 async function openWorkshopCar(carId) {
     try {
         const car = await api(`/api/workshop/${carId}`);
-        Workshop3D.open({
-            title: `${car.name} · ${car.color_name.toLowerCase()}`,
-            color: car.color,
-            paint: car.paint,
-            defects: car.defects
-        });
+        workshopCarId = carId;
+        Workshop3D.open(workshopOpts(car));
     } catch (error) {
         toast(error.message, "error");
     }
+}
+
+async function installPart(carId, part) {
+    try {
+        const result = await api("/api/workshop/repair", {
+            method: "POST",
+            body: JSON.stringify({ car_id: carId, part })
+        });
+        toast(result.message, "success");
+        haptic("success");
+        const car = await api(`/api/workshop/${carId}`);
+        Workshop3D.update(workshopOpts(car));
+        loadGarage();
+    } catch (error) {
+        toast(error.message, "error");
+    }
+}
+
+function goPartsShop() {
+    Workshop3D.close();
+    shopTab = "parts";
+    document.querySelectorAll(".shop-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === "parts"));
+    showScreen("shop");
 }
