@@ -2397,6 +2397,44 @@ def scan_report(car):
     }
 
 
+CAR_COLORS = [
+    ("Серебристый", [0.72, 0.73, 0.75]), ("Чёрный", [0.07, 0.07, 0.08]), ("Белый", [0.92, 0.92, 0.9]),
+    ("Тёмно-синий", [0.09, 0.15, 0.34]), ("Красный", [0.62, 0.07, 0.08]), ("Тёмно-зелёный", [0.09, 0.24, 0.15]),
+    ("Графитовый", [0.27, 0.28, 0.3]), ("Бежевый", [0.7, 0.62, 0.5]),
+]
+
+
+def car_color(car_id):
+    return CAR_COLORS[random.Random(f"color:{car_id}").randrange(len(CAR_COLORS))]
+
+
+@app.get("/api/workshop/{car_id}")
+def api_workshop_car(car_id: int, x_telegram_init_data: str | None = Header(default=None)):
+    """Бета-мастерская: вся правда о машине игрока — краска по деталям и скрытые неисправности."""
+    pid = player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        car = conn.execute("""
+            SELECT id, name, year, mileage, condition, hidden_defects
+            FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned', 'listed')
+        """, (car_id, pid)).fetchone()
+
+        if not car:
+            raise HTTPException(404, "Машина не найдена в гараже")
+
+        color_name, rgb = car_color(car["id"])
+        return {
+            "id": car["id"],
+            "name": car["name"],
+            "year": car["year"],
+            "mileage": car["mileage"],
+            "color": rgb,
+            "color_name": color_name,
+            "paint": paint_report(car),
+            "defects": parse_defects(car["hidden_defects"]),
+        }
+
+
 @app.get("/api/bank")
 def api_bank(x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)

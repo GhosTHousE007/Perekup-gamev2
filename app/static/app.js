@@ -859,6 +859,7 @@ function showScreen(name) {
     if (name === "market") loadMarketCars();
     if (name === "myListings") loadMyListings();
     if (name === "garage") loadGarage();
+    if (name === "workshop") loadWorkshop();
     if (name === "favorites") loadFavorites();
     if (name === "notifications") loadNotifications();
     if (name === "messages") loadMessages();
@@ -2914,5 +2915,61 @@ async function goToSleep() {
         toast(error.message, "error");
     } finally {
         sleeping = false;
+    }
+}
+
+
+// --------------------------------------------------
+// МАСТЕРСКАЯ (БЕТА)
+// --------------------------------------------------
+
+async function loadWorkshop() {
+    const container = document.getElementById("workshop-list");
+    if (!container) return;
+    container.innerHTML = "<p class='muted'>Открываем ворота...</p>";
+
+    try {
+        const state = await api("/api/state");
+        const cars = state.garage || [];
+
+        if (!cars.length) {
+            container.innerHTML = `
+                <div class="empty-state">
+                    <div class="empty-icon">🔧</div>
+                    <h3>Загнать нечего</h3>
+                    <p>Купи машину — и в мастерской увидишь все её косяки.</p>
+                    <button class="primary-button" onclick="openMarket()">На авторынок</button>
+                </div>`;
+            return;
+        }
+
+        container.innerHTML = cars.map(car => `
+            <article class="car-card">
+                ${carImageHTML(car, "small")}
+                <div class="car-card-top">
+                    <div>
+                        <h3>${safe(car.name)}</h3>
+                        <p>${safe(car.year)} год · ${km(car.mileage)}</p>
+                    </div>
+                </div>
+                <button class="primary-button full" onclick="openWorkshopCar(${Number(car.id)})">🔧 Загнать в мастерскую</button>
+            </article>
+        `).join("");
+    } catch (error) {
+        container.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
+    }
+}
+
+async function openWorkshopCar(carId) {
+    try {
+        const car = await api(`/api/workshop/${carId}`);
+        Workshop3D.open({
+            title: `${car.name} · ${car.color_name.toLowerCase()}`,
+            color: car.color,
+            paint: car.paint,
+            defects: car.defects
+        });
+    } catch (error) {
+        toast(error.message, "error");
     }
 }
