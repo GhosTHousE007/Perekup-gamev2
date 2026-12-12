@@ -448,7 +448,7 @@ def generate_market_car(conn):
         base * CONDITION_FACTOR[condition] * random.uniform(0.95, 1.08),
         5000
     )
-    min_price = round_price(price * random.uniform(0.83, 0.9), 5000)
+    min_price = round_price(price * random.uniform(0.80, 0.88), 5000)
 
     conn.execute("""
         INSERT INTO cars
@@ -792,7 +792,7 @@ def create_live_buyer(conn, listing, profile, event_time, value):
     price = int(listing["price"])
 
     budget = round_price(
-        value * profile["factor"] * random.uniform(0.97, 1.05)
+        value * profile["factor"] * random.uniform(1.02, 1.10)
     )
 
     if profile.get("budget_cap"):
@@ -801,8 +801,8 @@ def create_live_buyer(conn, listing, profile, event_time, value):
     budget = max(1000, budget)
 
     offer = round_price(min(
-        budget * random.uniform(0.88, 0.95),
-        price * random.uniform(0.88, 0.95)
+        budget * random.uniform(0.90, 0.96),
+        price * random.uniform(0.90, 0.96)
     ))
 
     chat_id = conn.execute("""
@@ -1366,7 +1366,7 @@ def negotiate_price(message, current_price, minimum_price, rounds, patience):
 
         counter = max(
             minimum_price,
-            round_price(proposed + gap * random.uniform(0.6, 0.75))
+            round_price(proposed + gap * random.uniform(0.55, 0.7))
         )
 
         if counter >= current_price:
@@ -1424,10 +1424,10 @@ def buyer_decision(message, offer, budget, rounds, patience):
 
     closeness = (proposed - offer) / max(1, budget - offer)
 
-    if closeness <= 0.35:
+    if closeness <= 0.4:
         return "accepted", proposed, rounds
 
-    counter = round_price(offer + (proposed - offer) * random.uniform(0.3, 0.5))
+    counter = round_price(offer + (proposed - offer) * random.uniform(0.4, 0.6))
     return "counter", min(budget, max(offer, counter)), rounds
 
 
