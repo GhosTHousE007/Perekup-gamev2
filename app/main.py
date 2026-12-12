@@ -26,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import telegram_admin
+from . import car_catalog
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -42,7 +43,7 @@ GIGACHAT_TOKEN_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 GIGACHAT_CHAT_URL = "https://api.giga.chat/v1/chat/completions"
 
 # Сколько машин ИИ-продавцов всегда должно быть на рынке.
-MARKET_SIZE = int(os.getenv("MARKET_SIZE", "12"))
+MARKET_SIZE = int(os.getenv("MARKET_TARGET", "300"))
 DB_POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "10"))
 
 # Кеш подписки: подписанных проверяем раз в 10 минут,
@@ -510,24 +511,7 @@ def car_value(car, assume_repaired=False):
 # ГЕНЕРАЦИЯ РЫНКА
 # ---------------------------------------------------------
 
-# (модель, год от, год до, цена старой, цена новой)
-MARKET_TEMPLATES = [
-    ("ВАЗ 2114", 2006, 2013, 110_000, 220_000),
-    ("Lada Granta", 2014, 2022, 380_000, 750_000),
-    ("Lada Vesta", 2016, 2023, 750_000, 1_250_000),
-    ("Kia Rio", 2012, 2020, 550_000, 1_150_000),
-    ("Hyundai Solaris", 2012, 2020, 520_000, 1_100_000),
-    ("Volkswagen Polo", 2011, 2020, 500_000, 1_050_000),
-    ("Skoda Octavia", 2010, 2019, 650_000, 1_500_000),
-    ("Toyota Camry", 2010, 2019, 1_000_000, 2_300_000),
-    ("Volkswagen Passat", 2010, 2018, 700_000, 1_500_000),
-    ("Ford Focus", 2010, 2018, 450_000, 950_000),
-    ("Renault Logan", 2012, 2021, 380_000, 800_000),
-    ("Mazda 6", 2011, 2019, 850_000, 1_800_000),
-    ("BMW 3 серии", 2009, 2017, 750_000, 1_900_000),
-    ("Mercedes-Benz E-Class", 2009, 2016, 950_000, 2_200_000),
-    ("Nissan Qashqai", 2011, 2019, 750_000, 1_600_000),
-]
+# Каталог моделей лежит в app/data/cars.txt (500 моделей), см. car_catalog.py
 
 CONDITION_FACTOR = {
     "Отличное": 1.08,
@@ -540,71 +524,141 @@ DESCRIPTIONS = {
     "Отличное": [
         "Ухоженный автомобиль, один владелец.",
         "Гаражное хранение, вложений не требует.",
+        "Один владелец, обслуживание у дилера, все чеки на руках.",
+        "Не бита, не крашена. Торг только у капота.",
+        "Состояние нового, ездили только летом.",
     ],
     "Хорошее": [
         "Обслуживался вовремя, есть мелкие сколы.",
         "Семейный автомобиль, всё работает.",
+        "Продаю в связи с покупкой новой машины. Небольшой торг.",
+        "Сел и поехал. Масло менял вовремя, расходники свежие.",
+        "Пара мелких царапин, по технике вопросов нет.",
     ],
     "Среднее": [
         "Есть недочёты по кузову, на ходу.",
         "Требует небольших вложений, торг уместен.",
+        "Пара элементов в окрасе, ходовую надо пройти. Цена с учётом этого.",
+        "Есть рыжики на порогах, мотор и коробка в порядке.",
     ],
     "Уставшее": [
         "Машина на каждый день, нужен ремонт.",
         "Продаю как есть, торг у капота.",
+        "Срочно! Нужны деньги. Много чего делать, но едет.",
+        "Стояла во дворе два года. Заводится с толкача, остальное смотрите сами.",
     ],
 }
 
 SELLER_NAMES = [
     "Сергей", "Андрей", "Виктор", "Дмитрий", "Игорь",
     "Максим", "Олег", "Николай", "Артём", "Евгений",
+    "Галина", "Ашот", "Руслан", "Тимур", "Наталья",
+    "Ильдар", "Павел", "Константин", "Марина", "Вадим",
+    "Гоша", "Рустам", "Светлана", "Кирилл", "Арсен",
 ]
 
+MARKET_CONDITIONS = ["Отличное", "Хорошее", "Среднее", "Уставшее"]
+MARKET_CONDITION_WEIGHTS = [15, 45, 28, 12]
 
-def generate_market_car(conn):
-    name, year_from, year_to, price_old, price_new = random.choice(
-        MARKET_TEMPLATES
+# Сколько объявление висит на рынке, пока его не купит «кто-то другой» (часы).
+LISTING_LIFETIME_HOURS = (6, 48)
+
+
+def generate_market_car(conn, listed_at=None):
+    car = car_catalog.make_listing(
+        CONDITION_FACTOR, MARKET_CONDITIONS, MARKET_CONDITION_WEIGHTS
     )
-
-    year = random.randint(year_from, year_to)
-    share = (year - year_from) / max(1, year_to - year_from)
-    base = price_old + (price_new - price_old) * share
-
-    age = max(1, datetime.now().year - year)
-    mileage = max(15_000, round_price(age * random.randint(12_000, 25_000)))
-
-    condition = random.choices(
-        ["Отличное", "Хорошее", "Среднее", "Уставшее"],
-        weights=[15, 45, 28, 12]
-    )[0]
-
-    price = round_price(
-        base * CONDITION_FACTOR[condition] * random.uniform(0.95, 1.08),
-        5000
-    )
-    min_price = round_price(price * random.uniform(0.80, 0.88), 5000)
+    listed_at = listed_at or datetime.now(timezone.utc)
+    expires_at = listed_at + timedelta(hours=random.uniform(*LISTING_LIFETIME_HOURS))
+    condition = car["condition"]
 
     conn.execute("""
         INSERT INTO cars
         (owner_id, name, year, mileage, condition, price, min_price,
-         status, seller_name, description, hidden_defects)
-        VALUES (NULL, %s, %s, %s, %s, %s, %s, 'market', %s, %s, %s)
+         status, seller_name, description, hidden_defects,
+         brand, model, body, gearbox, color, color_hex, city, owners, photos,
+         tag, market_price, views, listed_at, expires_at)
+        VALUES (NULL, %s, %s, %s, %s, %s, %s, 'market', %s, %s, %s,
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     """, (
-        name, year, mileage, condition, price, min_price,
+        car["name"], car["year"], car["mileage"], condition,
+        car["price"], car["min_price"],
         random.choice(SELLER_NAMES),
         random.choice(DESCRIPTIONS[condition]),
         json.dumps(generate_defects(condition), ensure_ascii=False),
+        car["brand"], car["model"], car["body"], car["gearbox"],
+        car["color"], car["color_hex"], car["city"], car["owners"], car["photos"],
+        car["tag"], car["market_price"],
+        int(random.uniform(0, 40) * max(0.0, (datetime.now(timezone.utc) - listed_at).total_seconds() / 3600 + 0.2)),
+        listed_at, expires_at,
     ))
 
 
-def ensure_market(conn):
-    count = conn.execute("""
+def market_count(conn):
+    return conn.execute("""
         SELECT COUNT(*) AS n FROM cars
         WHERE status='market' AND owner_id IS NULL
     """).fetchone()["n"]
 
-    for _ in range(max(0, MARKET_SIZE - count)):
+
+def ensure_market(conn):
+    """Первичное заполнение: если рынок почти пуст, выкладываем машины
+    «задним числом» за последние сутки, чтобы лента выглядела живой."""
+    count = market_count(conn)
+    if count >= MARKET_SIZE * 0.6:
+        return
+
+    now_dt = datetime.now(timezone.utc)
+    for _ in range(MARKET_SIZE - count):
+        ago = timedelta(minutes=24 * 60 * random.random() ** 1.6)
+        generate_market_car(conn, listed_at=now_dt - ago)
+
+
+def market_tick(conn):
+    """Живой рынок: старые объявления уходят (их купил кто-то другой),
+    новые выкладываются в случайные моменты."""
+    # Старые машины без новых полей — проставляем время, чтобы они тоже уходили.
+    conn.execute("""
+        UPDATE cars SET listed_at=NOW() - (random() * INTERVAL '12 hours'),
+                        expires_at=NOW() + (random() * INTERVAL '24 hours')
+        WHERE status='market' AND owner_id IS NULL AND expires_at IS NULL
+    """)
+
+    # Машину, по которой игрок недавно торговался или записан на осмотр, не трогаем.
+    recent = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+    conn.execute("""
+        UPDATE cars c SET status='gone'
+        WHERE c.status='market' AND c.owner_id IS NULL
+          AND c.expires_at < NOW()
+          AND NOT EXISTS (
+              SELECT 1 FROM car_negotiations n
+              WHERE n.car_id=c.id AND n.updated_at > %s
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM appointments a
+              WHERE a.car_id=c.id AND a.status IN ('scheduled', 'arrived', 'inspecting')
+          )
+    """, (recent,))
+
+    # Просмотры у чужих объявлений тоже растут.
+    conn.execute("""
+        UPDATE cars SET views = views + 1
+        WHERE status='market' AND owner_id IS NULL AND random() < 0.15
+    """)
+
+    count = market_count(conn)
+    if count < MARKET_SIZE * 0.6:
+        ensure_market(conn)
+        return
+
+    # В среднем ~1 новая машина в минуту, быстрее если рынок поредел.
+    deficit = max(0, MARKET_SIZE - count)
+    chance = min(1.0, (MARKET_REFILL_INTERVAL / 60) * (0.6 + deficit / 40))
+    new = 0
+    while random.random() < chance and new < 3:
         generate_market_car(conn)
+        new += 1
+        chance *= 0.5
 
 
 # ---------------------------------------------------------
@@ -815,8 +869,24 @@ def init_db():
             ("purchase_price", "BIGINT"),
             ("known_defects", "TEXT"),
             ("repairs_done", "TEXT DEFAULT '[]'"),
+            ("brand", "TEXT"),
+            ("model", "TEXT"),
+            ("body", "TEXT"),
+            ("gearbox", "TEXT"),
+            ("color", "TEXT"),
+            ("color_hex", "TEXT"),
+            ("city", "TEXT"),
+            ("owners", "INTEGER"),
+            ("photos", "INTEGER"),
+            ("tag", "TEXT"),
+            ("market_price", "BIGINT"),
+            ("views", "INTEGER NOT NULL DEFAULT 0"),
+            ("listed_at", "TIMESTAMPTZ"),
+            ("expires_at", "TIMESTAMPTZ"),
         ]:
             add_column(conn, "cars", name, definition)
+
+        conn.execute("CREATE INDEX IF NOT EXISTS cars_market_idx ON cars (status, owner_id)")
 
         for name, definition in [
             ("views", "INTEGER NOT NULL DEFAULT 0"),
@@ -901,7 +971,7 @@ BUYER_PROFILES = [
 ]
 
 MARKET_WORKER_INTERVAL = 5
-MARKET_REFILL_INTERVAL = 60
+MARKET_REFILL_INTERVAL = 20
 ONLINE_TTL_SECONDS = 20
 
 _market_worker_stop = threading.Event()
@@ -1144,7 +1214,7 @@ def market_worker_loop():
         try:
             if time.time() - last_refill > MARKET_REFILL_INTERVAL:
                 with db() as conn:
-                    ensure_market(conn)
+                    market_tick(conn)
                 last_refill = time.time()
 
             with db() as conn:
@@ -1950,16 +2020,95 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
 
 PUBLIC_CAR_FIELDS = """
     id, id AS car_id, name, year, mileage, condition,
-    price, description, seller_name, status
+    price, description, seller_name, status,
+    brand, model, body, gearbox, color, color_hex, city, owners, photos,
+    tag, views, listed_at
 """
+
+MARKET_SORTS = {
+    "date": "listed_at DESC NULLS LAST, id DESC",
+    "cheap": "price ASC, id DESC",
+    "expensive": "price DESC, id DESC",
+    "mileage": "mileage ASC, id DESC",
+    "year": "year DESC, id DESC",
+}
+
+
+def market_car_json(row):
+    item = dict(row)
+    if not item.get("brand"):
+        parts = str(item.get("name") or "").split(" ", 1)
+        item["brand"] = parts[0]
+        item["model"] = parts[1] if len(parts) > 1 else ""
+    if item.get("listed_at") is not None and hasattr(item["listed_at"], "isoformat"):
+        item["listed_at"] = item["listed_at"].isoformat()
+    return item
+
+
+def _csv(value):
+    return [v for v in (value or "").split(",") if v.strip()]
+
+
+def market_where(params, skip_price=False):
+    where = ["status='market'", "owner_id IS NULL"]
+    args = []
+
+    brands = _csv(params.get("brand"))
+    if brands:
+        where.append("COALESCE(brand, split_part(name, ' ', 1)) = ANY(%s)")
+        args.append(brands)
+
+    models = [m for m in (params.get("model") or "").split(";;") if "|" in m]
+    if models:
+        where.append("(COALESCE(brand,'') || '|' || COALESCE(model,'')) = ANY(%s)")
+        args.append(models)
+
+    if not skip_price:
+        seg = car_catalog.SEGMENTS.get(params.get("seg") or "")
+        if seg:
+            where.append("price >= %s AND price < %s")
+            args += list(seg)
+        for key, op in (("pmin", ">="), ("pmax", "<=")):
+            v = params.get(key)
+            if v and str(v).isdigit():
+                where.append(f"price {op} %s")
+                args.append(int(v))
+
+    for key, col, op in (("ymin", "year", ">="), ("ymax", "year", "<="), ("kmax", "mileage", "<=")):
+        v = params.get(key)
+        if v and str(v).isdigit():
+            where.append(f"{col} {op} %s")
+            args.append(int(v))
+
+    conds = _csv(params.get("cond"))
+    if conds:
+        where.append("condition = ANY(%s)")
+        args.append(conds)
+
+    if params.get("box") in ("Автомат", "Механика"):
+        where.append("gearbox = %s")
+        args.append(params["box"])
+
+    if params.get("deal") in ("1", "true"):
+        where.append("tag = 'deal'")
+
+    words = [w for w in re.split(r"\s+", (params.get("q") or "").strip().lower()) if w][:6]
+    for w in words:
+        where.append("LOWER(name || ' ' || year::text) LIKE %s")
+        args.append(f"%{w}%")
+
+    return " AND ".join(where), args
 
 
 @app.get("/api/listings")
 def api_listings(
+    request: Request,
     type: str = Query(default="selling"),
+    v: int = Query(default=1),
     x_telegram_init_data: str | None = Header(default=None)
 ):
     player_id_from_header(x_telegram_init_data)
+    params = dict(request.query_params)
 
     with db() as conn:
         if type == "buying":
@@ -1969,14 +2118,103 @@ def api_listings(
             """).fetchall()
             return [dict(item) for item in requests]
 
+        if v < 2:
+            cars = conn.execute(f"""
+                SELECT {PUBLIC_CAR_FIELDS}
+                FROM cars
+                WHERE status='market' AND owner_id IS NULL
+                ORDER BY listed_at DESC NULLS LAST, id DESC
+                LIMIT 100
+            """).fetchall()
+            return [market_car_json(car) for car in cars]
+
+        where, args = market_where(params)
+        order = MARKET_SORTS.get(params.get("sort") or "date", MARKET_SORTS["date"])
+        try:
+            offset = max(0, int(params.get("offset") or 0))
+            limit = min(60, max(1, int(params.get("limit") or 20)))
+        except ValueError:
+            offset, limit = 0, 20
+
+        total = conn.execute(f"SELECT COUNT(*) AS n FROM cars WHERE {where}", args).fetchone()["n"]
         cars = conn.execute(f"""
-            SELECT {PUBLIC_CAR_FIELDS}
-            FROM cars
-            WHERE status='market' AND owner_id IS NULL
-            ORDER BY id DESC
+            SELECT {PUBLIC_CAR_FIELDS} FROM cars WHERE {where}
+            ORDER BY {order} LIMIT %s OFFSET %s
+        """, args + [limit, offset]).fetchall()
+
+        result = {"total": total, "items": [market_car_json(car) for car in cars]}
+
+        if params.get("counts") == "1":
+            w2, a2 = market_where(params, skip_price=True)
+            rows = conn.execute(f"""
+                SELECT
+                  COUNT(*) FILTER (WHERE price < 300000) AS s1,
+                  COUNT(*) FILTER (WHERE price >= 300000 AND price < 1000000) AS s2,
+                  COUNT(*) FILTER (WHERE price >= 1000000 AND price < 3000000) AS s3,
+                  COUNT(*) FILTER (WHERE price >= 3000000 AND price < 10000000) AS s4,
+                  COUNT(*) FILTER (WHERE price >= 10000000 AND price < 30000000) AS s5,
+                  COUNT(*) FILTER (WHERE price >= 30000000) AS s6
+                FROM cars WHERE {w2}
+            """, a2).fetchone()
+            result["seg_counts"] = dict(rows)
+
+        return result
+
+
+@app.get("/api/market/meta")
+def api_market_meta(x_telegram_init_data: str | None = Header(default=None)):
+    player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        rows = conn.execute("""
+            SELECT COALESCE(brand, split_part(name, ' ', 1)) AS brand,
+                   COALESCE(model, '') AS model, COUNT(*) AS n
+            FROM cars WHERE status='market' AND owner_id IS NULL
+            GROUP BY 1, 2
         """).fetchall()
 
-        return [dict(car) for car in cars]
+    counts = {}
+    for r in rows:
+        counts[(r["brand"], r["model"])] = r["n"]
+
+    brands = []
+    for brand in car_catalog.brands():
+        models = [
+            {"model": t["model"], "y1": t["y1"], "y2": t["y2"], "p1": t["p1"], "p2": t["p2"],
+             "n": counts.get((brand, t["model"]), 0)}
+            for t in car_catalog.CATALOG if t["brand"] == brand
+        ]
+        brands.append({"brand": brand, "n": sum(m["n"] for m in models), "models": models})
+
+    return {"brands": brands, "total": sum(counts.values())}
+
+
+@app.get("/api/market/car/{car_id}")
+def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(default=None)):
+    player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        car = conn.execute(f"""
+            UPDATE cars SET views = views + 1
+            WHERE id=%s AND owner_id IS NULL
+            RETURNING {PUBLIC_CAR_FIELDS}
+        """, (car_id,)).fetchone()
+
+        if not car:
+            raise HTTPException(404, "Объявление снято с публикации")
+
+        item = market_car_json(car)
+        seg = next((k for k, (lo, hi) in car_catalog.SEGMENTS.items() if lo <= item["price"] < hi), None)
+        lo, hi = car_catalog.SEGMENTS.get(seg, (0, 10**12))
+        similar = conn.execute(f"""
+            SELECT {PUBLIC_CAR_FIELDS} FROM cars
+            WHERE status='market' AND owner_id IS NULL AND id<>%s
+              AND price >= %s AND price < %s
+              AND (brand=%s OR body=%s)
+            ORDER BY random() LIMIT 4
+        """, (car_id, lo, hi, item.get("brand"), item.get("body"))).fetchall()
+        item["similar"] = [market_car_json(c) for c in similar]
+        return item
 
 
 # ---------------------------------------------------------
@@ -1991,6 +2229,8 @@ def api_favorites(x_telegram_init_data: str | None = Header(default=None)):
         cars = conn.execute("""
             SELECT c.id, c.name, c.year, c.mileage, c.condition,
                    c.price, c.description, c.seller_name, c.status,
+                   c.brand, c.model, c.body, c.gearbox, c.color, c.color_hex,
+                   c.city, c.photos, c.tag, c.listed_at, c.views,
                    c.owner_id, f.created_at AS favorite_at
             FROM favorites f
             JOIN cars c ON c.id=f.car_id
@@ -2001,7 +2241,7 @@ def api_favorites(x_telegram_init_data: str | None = Header(default=None)):
         result = []
 
         for car in cars:
-            item = dict(car)
+            item = market_car_json(car)
             item["available"] = item["status"] == "market" and item.pop("owner_id") is None
             result.append(item)
 
@@ -3175,9 +3415,10 @@ def check_market_car(car):
 
 def public_car(car):
     return {
-        key: car[key]
+        key: car.get(key)
         for key in ("id", "name", "year", "mileage", "condition",
-                    "price", "description", "seller_name", "status")
+                    "price", "description", "seller_name", "status",
+                    "brand", "model", "body", "color", "color_hex", "city", "gearbox")
     }
 
 

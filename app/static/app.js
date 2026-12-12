@@ -155,6 +155,10 @@ function carIllustration(car) {
 }
 
 function carImageHTML(car, size = "") {
+    if (car && (car.body || car.color_hex) && window.marketCarPhoto) {
+        return `<div class="car-photo-wrap mk-wrap ${size}">${window.marketCarPhoto(car)}</div>`;
+    }
+
     const model = carModel(car);
     const photo = model.slug
         ? `<img class="car-photo" src="/static/cars/${model.slug}.jpg" alt="${safe(car?.name || "")}" loading="lazy" onerror="this.remove()">`
@@ -1091,63 +1095,7 @@ async function loadState() {
 // --------------------------------------------------
 
 async function loadMarketCars() {
-    const container = document.getElementById("market-list");
-
-    if (!container) return;
-
-    container.innerHTML = "<p class='muted'>Загружаем автомобили...</p>";
-
-    try {
-        const [cars, favorites] = await Promise.all([
-            api("/api/listings?type=selling"),
-            api("/api/favorites")
-        ]);
-
-        const favoriteIds = new Set(favorites.map(car => Number(car.id)));
-
-        if (!cars.length) {
-            container.innerHTML = "<p class='muted'>Пока нет автомобилей. Загляни чуть позже.</p>";
-            return;
-        }
-
-        container.innerHTML = cars.map(car => {
-            const isFavorite = favoriteIds.has(Number(car.id));
-
-            return `
-                <article class="car-card">
-                    ${carImageHTML(car)}
-
-                    <div class="car-card-top">
-                        <div>
-                            <h3>${safe(car.name)}</h3>
-                            <p>${safe(car.year)} год · ${km(car.mileage)}</p>
-                        </div>
-
-                        <button
-                            class="favorite-toggle ${isFavorite ? "selected" : ""}"
-                            onclick="toggleFavorite(${Number(car.id)})"
-                            aria-label="Избранное"
-                        >${isFavorite ? "♥" : "♡"}</button>
-                    </div>
-
-                    <div class="car-condition">${safe(car.condition || "Состояние не указано")}</div>
-                    <p class="muted small">${safe(car.description || "")}</p>
-
-                    <div class="car-card-bottom">
-                        <strong>${money(car.price)}</strong>
-
-                        <button class="primary-button" onclick="openSellerChat(${Number(car.id)})">
-                            Связаться с продавцом
-                        </button>
-                    </div>
-
-                    <p class="muted small">Продавец: ${safe(car.seller_name || "ИИ-продавец")}</p>
-                </article>
-            `;
-        }).join("");
-    } catch (error) {
-        container.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
-    }
+    if (window.Market) Market.open();
 }
 
 // --------------------------------------------------
