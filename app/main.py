@@ -365,58 +365,129 @@ def parse_defects(value):
         return []
 
 
-# Запчасти: какая деталь чинит какую неисправность.
-# (ключ, название, иконка, цена, неисправность, насколько неисправность роняет цену)
+# Запчасти продаются только в магазине, по отдельности. Ставятся в мастерской.
+# (ключ, название, иконка, цена, раздел)
 PARTS_LIST = [
-    ("gearbox_kit", "Ремкомплект АКПП", "⚙️", 95_000, "Проблемы с коробкой передач", 0.15,
-     "Фрикционы, сальники и масло. Коробка снова переключается мягко."),
-    ("ignition", "Свечи и катушки зажигания", "⚡", 16_000, "Горит Check Engine", 0.06,
-     "Мотор перестаёт троить, лампа Check Engine гаснет."),
-    ("oil_seals", "Прокладки и сальники двигателя", "🛢️", 12_000, "Подтекает масло из двигателя", 0.06,
-     "Прокладка клапанной крышки, поддона и сальники. Мотор сухой."),
-    ("suspension", "Комплект рычагов и стоек", "🔩", 28_000, "Стучит передняя подвеска", 0.05,
-     "Новые рычаги, сайлентблоки и стойки. Стук пропадает."),
-    ("brakes", "Тормозные диски и колодки", "🛞", 14_000, "Изношены тормозные диски", 0.03,
-     "Передние диски и колодки. Машина тормозит без биения."),
-    ("tires", "Комплект резины", "⭕", 32_000, "Изношена резина", 0.04,
-     "Четыре новые шины. Покупатель не будет торговаться из-за лысой резины."),
-    ("ac_compressor", "Компрессор кондиционера", "❄️", 35_000, "Не работает кондиционер", 0.04,
-     "Новый компрессор и заправка фреоном."),
-    ("windshield", "Лобовое стекло", "🪟", 20_000, "Трещина на лобовом стекле", 0.03,
-     "Новое стекло с установкой."),
-    ("headlight", "Фара в сборе", "💡", 15_000, "Битая фара", 0.03,
-     "Новая фара вместо разбитой."),
-    ("sills", "Ремонтные пороги", "🧱", 22_000, "Ржавчина на порогах", 0.06,
-     "Вварить новые пороги и закрыть антикором."),
-    ("paint", "Краска и покраска детали", "🎨", 18_000, "Крашеное крыло после ДТП", 0.05,
-     "Перекрасить деталь как с завода — толщиномер больше не придерётся."),
+    # Кузов
+    ("hood", "Капот", "🚗", 24_000, "Кузов"),
+    ("trunk", "Крышка багажника", "🚗", 18_000, "Кузов"),
+    ("roof", "Крыша", "🚗", 45_000, "Кузов"),
+    ("fbumper", "Передний бампер", "🚗", 14_000, "Кузов"),
+    ("rbumper", "Задний бампер", "🚗", 13_000, "Кузов"),
+    ("fl_fender", "Крыло переднее левое", "🚗", 12_000, "Кузов"),
+    ("fr_fender", "Крыло переднее правое", "🚗", 12_000, "Кузов"),
+    ("rl_fender", "Крыло заднее левое", "🚗", 26_000, "Кузов"),
+    ("rr_fender", "Крыло заднее правое", "🚗", 26_000, "Кузов"),
+    ("fl_door", "Дверь передняя левая", "🚪", 22_000, "Кузов"),
+    ("fr_door", "Дверь передняя правая", "🚪", 22_000, "Кузов"),
+    ("rl_door", "Дверь задняя левая", "🚪", 20_000, "Кузов"),
+    ("rr_door", "Дверь задняя правая", "🚪", 20_000, "Кузов"),
+    ("sill_l", "Порог левый", "🧱", 9_000, "Кузов"),
+    ("sill_r", "Порог правый", "🧱", 9_000, "Кузов"),
+    # Оптика и стёкла
+    ("headlight_l", "Фара левая", "💡", 15_000, "Оптика и стёкла"),
+    ("headlight_r", "Фара правая", "💡", 15_000, "Оптика и стёкла"),
+    ("windshield", "Лобовое стекло", "🪟", 20_000, "Оптика и стёкла"),
+    # Двигатель и коробка
+    ("spark_plugs", "Свечи зажигания, комплект", "⚡", 4_000, "Двигатель и коробка"),
+    ("ignition_coil", "Катушка зажигания", "⚡", 3_500, "Двигатель и коробка"),
+    ("valve_gasket", "Прокладка клапанной крышки", "🛢️", 3_000, "Двигатель и коробка"),
+    ("oil_pan_gasket", "Прокладка поддона", "🛢️", 2_000, "Двигатель и коробка"),
+    ("crank_seal", "Сальник коленвала", "🛢️", 2_500, "Двигатель и коробка"),
+    ("gearbox_kit", "Ремкомплект АКПП", "⚙️", 85_000, "Двигатель и коробка"),
+    ("gearbox_oil", "Масло АКПП", "⚙️", 8_000, "Двигатель и коробка"),
+    ("ac_compressor", "Компрессор кондиционера", "❄️", 35_000, "Двигатель и коробка"),
+    # Ходовая
+    ("arm_l", "Рычаг передний левый", "🔩", 9_000, "Ходовая"),
+    ("arm_r", "Рычаг передний правый", "🔩", 9_000, "Ходовая"),
+    ("strut_l", "Амортизатор передний левый", "🔩", 7_000, "Ходовая"),
+    ("strut_r", "Амортизатор передний правый", "🔩", 7_000, "Ходовая"),
+    ("brake_disc", "Тормозной диск передний", "🛞", 5_000, "Ходовая"),
+    ("brake_pads", "Колодки передние, комплект", "🛞", 3_000, "Ходовая"),
+    ("tire", "Шина", "⭕", 8_000, "Ходовая"),
 ]
 
-PARTS = {
-    key: {"title": title, "icon": icon, "price": price, "fixes": fixes, "penalty": penalty, "description": desc}
-    for key, title, icon, price, fixes, penalty, desc in PARTS_LIST
+PARTS = {key: {"title": title, "icon": icon, "price": price, "category": cat}
+         for key, title, icon, price, cat in PARTS_LIST}
+PART_CATEGORIES = ["Кузов", "Оптика и стёкла", "Двигатель и коробка", "Ходовая"]
+
+# Какие запчасти нужны, чтобы убрать неисправность. Кузов и фара считаются отдельно — по машине.
+DEFECT_PARTS = {
+    "Проблемы с коробкой передач": ["gearbox_kit", "gearbox_oil"],
+    "Горит Check Engine": ["spark_plugs", "ignition_coil"],
+    "Подтекает масло из двигателя": ["valve_gasket", "oil_pan_gasket", "crank_seal"],
+    "Стучит передняя подвеска": ["arm_l", "arm_r", "strut_l", "strut_r"],
+    "Изношены тормозные диски": ["brake_disc", "brake_disc", "brake_pads"],
+    "Изношена резина": ["tire", "tire", "tire", "tire"],
+    "Не работает кондиционер": ["ac_compressor"],
+    "Трещина на лобовом стекле": ["windshield"],
+    "Ржавчина на порогах": ["sill_l", "sill_r"],
 }
-PART_FOR_DEFECT = {item["fixes"]: key for key, item in PARTS.items()}
+
+DEFECT_PENALTY = {
+    "Проблемы с коробкой передач": 0.15, "Горит Check Engine": 0.06, "Подтекает масло из двигателя": 0.06,
+    "Стучит передняя подвеска": 0.05, "Изношены тормозные диски": 0.03, "Изношена резина": 0.04,
+    "Не работает кондиционер": 0.04, "Трещина на лобовом стекле": 0.03, "Ржавчина на порогах": 0.06,
+    "Битая фара": 0.04, "Крашеное крыло после ДТП": 0.06, "Скручен пробег": 0.10,
+}
 
 # Пробег не вернуть — запчасти от этого нет.
-DEFECT_PENALTY = {item["fixes"]: item["penalty"] for item in PARTS.values()}
-DEFECT_PENALTY["Скручен пробег"] = 0.10
+UNFIXABLE = {"Скручен пробег"}
 
 
-def defect_loss(base, defect):
-    """Насколько неисправность роняет цену. Ремонт всегда окупается: потеря не меньше 1.5 цены детали."""
+def repairs_done(car):
+    return set(parse_defects(car.get("repairs_done")))
+
+
+def repair_jobs(car):
+    """Список работ по машине: что именно сломано и какая запчасть нужна. id работы стабилен."""
+    defects = parse_defects(car.get("hidden_defects"))
+    done = repairs_done(car)
+    jobs = []
+
+    def add(defect, job_id, part):
+        jobs.append({"id": job_id, "defect": defect, "part": part, "done": job_id in done})
+
+    _, cause = body_damage(car["id"], defects)
+
+    for defect in defects:
+        if defect in DEFECT_PARTS:
+            for i, part in enumerate(DEFECT_PARTS[defect]):
+                add(defect, f"{part}:{i}", part)
+        elif defect == "Битая фара":
+            side = random.Random(f"lamp:{car['id']}").choice(["l", "r"])
+            add(defect, f"headlight_{side}:0", f"headlight_{side}")
+        for panel, who in cause.items():
+            if who == defect:
+                add(defect, f"panel:{panel}", panel)
+
+    return jobs
+
+
+def defect_loss(base, defect, jobs=()):
+    """Насколько неисправность роняет цену. Ремонт всегда окупается: потеря не меньше 1.5 цены запчастей."""
     loss = base * DEFECT_PENALTY.get(defect, 0.06)
-    part = PART_FOR_DEFECT.get(defect)
-    if part:
-        loss = max(loss, PARTS[part]["price"] * 1.5)
-    return loss
+    parts_price = sum(PARTS[j["part"]]["price"] for j in jobs if j["defect"] == defect)
+    return max(loss, parts_price * 1.5)
 
 
-def car_value(car):
-    """Реальная рыночная стоимость с учётом скрытых неисправностей. Починенная машина дороже."""
+def car_value(car, assume_repaired=False):
+    """Реальная рыночная стоимость. Каждая поставленная запчасть возвращает часть цены."""
     base = int(car["price"] or 0)
     defects = parse_defects(car.get("hidden_defects"))
-    loss = sum(defect_loss(base, d) for d in defects)
+    jobs = repair_jobs(car) if car.get("id") is not None else []
+    loss = 0
+    for d in defects:
+        mine = [j for j in jobs if j["defect"] == d]
+        full = defect_loss(base, d, mine)
+        if not mine:
+            loss += 0 if (assume_repaired and d not in UNFIXABLE and car.get("id") is not None) else full
+            continue
+        if assume_repaired:
+            continue
+        total = sum(PARTS[j["part"]]["price"] for j in mine)
+        left = sum(PARTS[j["part"]]["price"] for j in mine if not j["done"])
+        loss += full * left / max(1, total)
     return int(max(base * 0.5, base - loss))
 
 
@@ -686,6 +757,16 @@ def init_db():
             )
         """)
 
+        # Старые «наборы» запчастей заменили отдельными деталями — возвращаем за них деньги.
+        old_prices = {"gearbox_kit": None, "oil_seals": 12_000, "suspension": 28_000, "brakes": 14_000,
+                      "tires": 32_000, "ignition": 16_000, "headlight": 15_000, "sills": 22_000, "paint": 18_000}
+        for old, price in old_prices.items():
+            if price is None:
+                continue
+            for row in conn.execute("SELECT player_id, qty FROM player_parts WHERE part=%s AND qty>0", (old,)).fetchall():
+                conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (price * row["qty"], row["player_id"]))
+            conn.execute("DELETE FROM player_parts WHERE part=%s", (old,))
+
         conn.execute("""
             CREATE TABLE IF NOT EXISTS transactions (
                 id BIGSERIAL PRIMARY KEY,
@@ -718,6 +799,7 @@ def init_db():
             ("hidden_defects", "TEXT DEFAULT '[]'"),
             ("purchase_price", "BIGINT"),
             ("known_defects", "TEXT"),
+            ("repairs_done", "TEXT DEFAULT '[]'"),
         ]:
             add_column(conn, "cars", name, definition)
 
@@ -941,7 +1023,7 @@ def process_live_activity(conn, player_id):
 
     listings = conn.execute("""
         SELECT sl.*, c.name, c.year, c.mileage, c.condition,
-               c.price AS car_price, c.hidden_defects
+               c.price AS car_price, c.hidden_defects, c.repairs_done
         FROM sale_listings sl
         JOIN cars c ON c.id=sl.car_id
         WHERE sl.player_id=%s AND sl.active=1
@@ -955,8 +1037,10 @@ def process_live_activity(conn, player_id):
 
         # Реальная стоимость машины против цены в объявлении.
         value = max(1, car_value({
+            "id": listing["car_id"],
             "price": listing["car_price"],
             "hidden_defects": listing["hidden_defects"],
+            "repairs_done": listing["repairs_done"],
         }))
         ratio = int(listing["price"]) / value
 
@@ -2385,11 +2469,11 @@ def visible_defects(defects, tools):
     return visible
 
 
-def paint_report(car):
-    """Толщина краски по деталям. Одинаковая при каждом замере."""
-    rng = random.Random(f"paint:{car['id']}")
-    defects = parse_defects(car["hidden_defects"])
+def body_damage(car_id, defects):
+    """Толщина краски по деталям и какая неисправность её испортила."""
+    rng = random.Random(f"paint:{car_id}")
     values = {key: rng.randint(95, 145) for key, _ in PANELS}
+    cause = {}
 
     # Все случайные числа тянем всегда в одном порядке — тогда после ремонта
     # одной детали остальные замеры не «перескакивают».
@@ -2400,20 +2484,36 @@ def paint_report(car):
     hood_roll, hood_value = rng.random(), rng.randint(180, 280)
     bumper_roll, bumper_value = rng.random(), rng.randint(200, 340)
 
+    def hit(panel, value, defect):
+        values[panel] = value
+        cause[panel] = defect
+
     if "Крашеное крыло после ДТП" in defects:
-        values[fender] = fender_value
+        hit(fender, fender_value, "Крашеное крыло после ДТП")
         # Часто красят и соседнюю дверь, а иногда там шпаклёвка.
         door = {"fl_fender": "fl_door", "fr_fender": "fr_door",
                 "rl_fender": "rl_door", "rr_fender": "rr_door"}[fender]
         if door_roll < 0.6:
-            values[door] = door_value
+            hit(door, door_value, "Крашеное крыло после ДТП")
 
     if "Битая фара" in defects and hood_roll < 0.5:
-        values["hood"] = hood_value
+        hit("hood", hood_value, "Битая фара")
 
     # После мелких ДТП бамперы часто перекрашены.
     if "Битая фара" in defects and bumper_roll < 0.6:
-        values["fbumper"] = bumper_value
+        hit("fbumper", bumper_value, "Битая фара")
+
+    return values, cause
+
+
+def paint_report(car):
+    """Толщина краски по деталям. Одинаковая при каждом замере. Заменённые детали — родные."""
+    rng = random.Random(f"paint:{car['id']}")
+    base = {key: rng.randint(95, 145) for key, _ in PANELS}
+    values, _ = body_damage(car["id"], parse_defects(car["hidden_defects"]))
+    for job in repairs_done(car):
+        if job.startswith("panel:") and job[6:] in values:
+            values[job[6:]] = base[job[6:]]
 
     def verdict(value):
         if value < 180:
@@ -2479,39 +2579,54 @@ def api_workshop_car(car_id: int, x_telegram_init_data: str | None = Header(defa
 
     with db() as conn:
         car = conn.execute("""
-            SELECT id, name, year, mileage, condition, price, hidden_defects
+            SELECT id, name, year, mileage, condition, price, hidden_defects, repairs_done
             FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned', 'listed')
         """, (car_id, pid)).fetchone()
 
         if not car:
             raise HTTPException(404, "Машина не найдена в гараже")
 
-        color_name, rgb = car_color(car["id"])
-        stock = player_parts(conn, pid)
-        defects = parse_defects(car["hidden_defects"])
-        base = int(car["price"] or 0)
-        unfixable = [d for d in defects if d not in PART_FOR_DEFECT]
-        repairs = []
-        for d in defects:
-            key = PART_FOR_DEFECT.get(d)
-            item = {"defect": d, "part": key, "gain": int(defect_loss(base, d))}
-            if key:
-                item.update(title=PARTS[key]["title"], icon=PARTS[key]["icon"],
-                            price=PARTS[key]["price"], qty=stock.get(key, 0))
-            repairs.append(item)
-        return {
-            "id": car["id"],
-            "name": car["name"],
-            "year": car["year"],
-            "mileage": car["mileage"],
-            "color": rgb,
-            "color_name": color_name,
-            "paint": paint_report(car),
-            "defects": parse_defects(car["hidden_defects"]),
-            "repairs": repairs,
-            "value": car_value(car),
-            "value_repaired": car_value({"price": car["price"], "hidden_defects": json.dumps(unfixable)}),
-        }
+        return workshop_view(conn, pid, car)
+
+
+def workshop_view(conn, pid, car):
+    color_name, rgb = car_color(car["id"])
+    stock = player_parts(conn, pid)
+    defects = parse_defects(car["hidden_defects"])
+    base = int(car["price"] or 0)
+    jobs = repair_jobs(car)
+    groups = []
+
+    for d in defects:
+        mine = [j for j in jobs if j["defect"] == d]
+        if not mine:
+            groups.append({"defect": d, "fixable": False, "jobs": []})
+            continue
+        total = sum(PARTS[j["part"]]["price"] for j in mine)
+        loss = defect_loss(base, d, mine)
+        groups.append({
+            "defect": d, "fixable": True,
+            "jobs": [{
+                "id": j["id"], "part": j["part"], "title": PARTS[j["part"]]["title"],
+                "icon": PARTS[j["part"]]["icon"], "done": j["done"], "price": PARTS[j["part"]]["price"],
+                "qty": stock.get(j["part"], 0),
+                "gain": int(loss * PARTS[j["part"]]["price"] / max(1, total)),
+            } for j in mine],
+        })
+
+    return {
+        "id": car["id"],
+        "name": car["name"],
+        "year": car["year"],
+        "mileage": car["mileage"],
+        "color": rgb,
+        "color_name": color_name,
+        "paint": paint_report(car),
+        "defects": defects,
+        "groups": groups,
+        "value": car_value(car),
+        "value_repaired": car_value(car, assume_repaired=True),
+    }
 
 
 @app.get("/api/bank")
@@ -2561,9 +2676,10 @@ def api_shop(x_telegram_init_data: str | None = Header(default=None)):
                 {"id": key, **item, "owned": key in owned}
                 for key, item in SHOP_ITEMS.items()
             ],
+            "categories": PART_CATEGORIES,
             "parts": [
                 {"id": key, "title": p["title"], "icon": p["icon"], "price": p["price"],
-                 "fixes": p["fixes"], "description": p["description"], "qty": stock.get(key, 0)}
+                 "category": p["category"], "qty": stock.get(key, 0)}
                 for key, p in PARTS.items()
             ],
         }
@@ -2666,60 +2782,79 @@ def buy_part(pid, key):
 
 class RepairInput(BaseModel):
     car_id: int
-    part: str
+    job: str
 
 
 @app.post("/api/workshop/repair")
 def api_workshop_repair(data: RepairInput, x_telegram_init_data: str | None = Header(default=None)):
-    """Поставить запчасть со склада на машину — неисправность пропадает, машина дорожает."""
+    """Поставить запчасть со склада. Запчасти здесь не продаются — только в магазине."""
     pid = player_id_from_header(x_telegram_init_data)
-    part = PARTS.get(data.part)
-
-    if not part:
-        raise HTTPException(404, "Такой запчасти нет")
 
     with db() as conn:
         car = conn.execute("""
-            SELECT id, name, price, hidden_defects, known_defects FROM cars
-            WHERE id=%s AND owner_id=%s AND status IN ('owned', 'listed')
+            SELECT id, name, year, mileage, condition, price, hidden_defects, known_defects, repairs_done
+            FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned', 'listed')
             FOR UPDATE
         """, (data.car_id, pid)).fetchone()
 
         if not car:
             raise HTTPException(404, "Машина не найдена в гараже")
 
-        hidden = parse_defects(car["hidden_defects"])
-        if part["fixes"] not in hidden:
-            raise HTTPException(400, "Эта запчасть этой машине не нужна")
+        car = dict(car)
+        jobs = repair_jobs(car)
+        job = next((j for j in jobs if j["id"] == data.job), None)
 
+        if not job:
+            raise HTTPException(400, "Эта работа машине не нужна")
+        if job["done"]:
+            raise HTTPException(400, "Уже поставлено")
+
+        part = PARTS[job["part"]]
         used = conn.execute("""
             UPDATE player_parts SET qty=qty-1
             WHERE player_id=%s AND part=%s AND qty>0
             RETURNING qty
-        """, (pid, data.part)).fetchone()
+        """, (pid, job["part"])).fetchone()
 
         if not used:
-            raise HTTPException(400, "Сначала купи запчасть в магазине")
+            raise HTTPException(400, f"Нет на складе: {part['title']}. Купи в магазине")
 
         before = car_value(car)
-        hidden.remove(part["fixes"])
+        done = repairs_done(car) | {job["id"]}
+        defect = job["defect"]
+        fixed = all(j["done"] or j["id"] == job["id"] for j in jobs if j["defect"] == defect)
+
+        hidden = parse_defects(car["hidden_defects"])
         known = parse_defects(car["known_defects"]) if car["known_defects"] is not None else None
-        if known is not None:
-            known = [d for d in known if d != part["fixes"] and not (
-                part["fixes"] in ENGINE_DEFECTS and d == UNKNOWN_CHECK
-                and not any(x in ENGINE_DEFECTS for x in hidden))]
+
+        if fixed:
+            # Неисправность ушла целиком — убираем её и все её работы.
+            hidden = [d for d in hidden if d != defect]
+            done = {j for j in done if not any(x["id"] == j and x["defect"] == defect for x in jobs)}
+            if known is not None:
+                known = [d for d in known if d != defect and not (
+                    defect in ENGINE_DEFECTS and d == UNKNOWN_CHECK
+                    and not any(x in ENGINE_DEFECTS for x in hidden))]
 
         conn.execute(
-            "UPDATE cars SET hidden_defects=%s, known_defects=%s WHERE id=%s",
+            "UPDATE cars SET hidden_defects=%s, known_defects=%s, repairs_done=%s WHERE id=%s",
             (json.dumps(hidden, ensure_ascii=False),
-             json.dumps(known, ensure_ascii=False) if known is not None else None, car["id"])
+             json.dumps(known, ensure_ascii=False) if known is not None else None,
+             json.dumps(sorted(done)), car["id"])
         )
 
-        after = car_value({"price": car["price"], "hidden_defects": json.dumps(hidden)})
-        add_notification(conn, pid, f"🔧 {car['name']}: поставили «{part['title']}». Машина подорожала на {money_text(after - before)} ₽")
+        car.update(hidden_defects=json.dumps(hidden, ensure_ascii=False), repairs_done=json.dumps(sorted(done)))
+        after = car_value(car)
+        gain = after - before
 
-        return {"ok": True, "value": after, "gain": after - before,
-                "message": f"Починили! +{money_text(after - before)} ₽ к цене"}
+        if fixed:
+            add_notification(conn, pid, f"🔧 {car['name']}: «{lower_first(defect)}» — исправлено! Машина подорожала на {money_text(gain)} ₽")
+            message = f"Исправлено: {lower_first(defect)}! +{money_text(gain)} ₽"
+        else:
+            message = f"Поставили: {part['title']}. +{money_text(gain)} ₽"
+
+        return {"ok": True, "gain": gain, "fixed": fixed, "message": message,
+                "car": workshop_view(conn, pid, car)}
 
 
 # ---------------------------------------------------------
@@ -2789,7 +2924,7 @@ def build_stages(defects):
 def get_active_buyer_chat(conn, pid, chat_id, lock=False):
     return conn.execute(f"""
         SELECT bc.*, sl.car_id, sl.id AS listing_id, sl.price AS listing_price,
-               c.name AS car_name, c.price AS car_price, c.hidden_defects,
+               c.name AS car_name, c.price AS car_price, c.hidden_defects, c.repairs_done,
                c.purchase_price, c.year, c.mileage
         FROM buyer_chats bc
         JOIN sale_listings sl ON sl.id=bc.listing_id
@@ -2820,7 +2955,8 @@ def do_buyer_inspection(conn, pid, chat_id):
             "status": chat["status"],
         }
 
-    value = car_value({"price": chat["car_price"], "hidden_defects": chat["hidden_defects"]})
+    value = car_value({"id": chat["car_id"], "price": chat["car_price"],
+                       "hidden_defects": chat["hidden_defects"], "repairs_done": chat["repairs_done"]})
     offer = int(chat["offer"])
     budget = int(chat["budget"])
     accepted = bool(chat["buyer_accepted"])

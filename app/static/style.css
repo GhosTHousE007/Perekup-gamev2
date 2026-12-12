@@ -2964,3 +2964,59 @@ body.on-home #sb-time { visibility: hidden; }
 .ws-fix,.ws-buy{flex:none;height:32px;padding:0 12px;border:0;border-radius:10px;font-weight:800;font-size:12px}
 .ws-fix{background:#18a673;color:#fff}.ws-buy{background:#ffb028;color:#1a1200}
 .ws-na{font-size:11px;color:#b0b6bf;flex:none}
+
+/* ===== Мастерская: диагностика и список запчастей ===== */
+.ws-list{display:block}
+.ws-diag{display:flex;align-items:center;gap:12px;margin-top:10px;padding:14px;border-radius:16px;background:linear-gradient(135deg,#15181d,#2a2f38);color:#fff}
+.ws-diag-icon{width:42px;height:42px;border-radius:12px;background:rgba(255,255,255,.1);display:grid;place-items:center;font-size:20px;flex:none}
+.ws-diag-text{flex:1;display:flex;flex-direction:column}.ws-diag-text b{font-size:15px}.ws-diag-text span{font-size:12px;opacity:.7}
+.ws-diag-btn{height:38px;padding:0 16px;border:0;border-radius:12px;background:#ffb028;color:#1a1200;font-weight:800}
+.ws-diag.running{flex-direction:column;align-items:stretch}
+.ws-scan-bar{height:8px;border-radius:6px;background:rgba(255,255,255,.12);overflow:hidden}
+.ws-scan-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ffb028,#ffd27a);border-radius:6px;box-shadow:0 0 12px rgba(255,176,40,.6)}
+.ws-scan-steps{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px}
+.ws-step{display:flex;align-items:center;gap:7px;font-size:12px;opacity:.45;transition:opacity .2s}
+.ws-step .dot{width:8px;height:8px;border-radius:50%;background:#7a818c}
+.ws-step.run{opacity:1}.ws-step.run .dot{background:#ffb028;animation:wsBlink .5s infinite alternate}
+.ws-step.ok{opacity:1}.ws-step.ok .dot{background:#38d39a}
+@keyframes wsBlink{to{opacity:.2}}
+.ws-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
+.ws-summary>div{padding:10px 8px;border-radius:12px;background:#f3f5f8;display:flex;align-items:center;gap:8px}
+.ws-summary b{font-size:22px;line-height:1}.ws-summary b.g{color:#18a673}.ws-summary b.r{color:#e0333f}
+.ws-summary small{font-size:10px;line-height:1.2;color:#7a818c}
+.ws-shop-all{width:100%;height:42px;margin-top:8px;border:0;border-radius:12px;background:#15181d;color:#fff;font-weight:800;font-size:14px}
+.ws-ok{margin-top:10px;padding:12px;border-radius:12px;background:#e2f7ee;color:#0f7a52;font-weight:700;text-align:center}
+.ws-group{margin-top:14px}
+.ws-group-head{display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:800}
+.ws-group-head em{font-style:normal;font-size:11px;color:#7a818c}.ws-group-head em.na{color:#e0333f}
+.ws-progress{height:4px;border-radius:3px;background:#eef0f3;margin:6px 0 4px;overflow:hidden}.ws-progress i{display:block;height:100%;background:#18a673;transition:width .4s}
+.ws-note{margin:4px 0 0;font-size:12px;color:#7a818c}
+.ws-part{display:flex;align-items:center;gap:10px;padding:8px;margin-top:6px;border-radius:12px;background:#f7f8fa;border:1px solid #eef0f3;transition:transform .1s}
+.ws-part.need{cursor:pointer;border-color:#ffd9dc;background:#fff6f7}.ws-part.need:active{transform:scale(.98)}
+.ws-part.ready{border-color:#c9efde;background:#f2fbf7}
+.ws-part.done{opacity:.55}
+.ws-part-icon{width:36px;height:36px;border-radius:10px;background:#fff;display:grid;place-items:center;font-size:18px;flex:none;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.ws-part-body{flex:1;min-width:0;display:flex;flex-direction:column}.ws-part-body b{font-size:13px}.ws-part-body span{font-size:11px;color:#7a818c}.ws-part-body em{font-style:normal;color:#18a673;font-weight:700}
+.ws-state{flex:none;font-size:12px;font-weight:800}.ws-state.done{color:#18a673}.ws-state.need{color:#e0333f}
+/* ===== Магазин: запчасти ===== */
+.part-cat{margin:16px 2px 8px;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;opacity:.6}
+.part-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.part-card{position:relative;display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:16px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08)}
+.part-card.needed{border-color:rgba(255,176,40,.55);background:rgba(255,176,40,.08)}
+.part-card.needed::after{content:"нужно";position:absolute;top:8px;right:8px;padding:1px 6px;border-radius:6px;background:#ffb028;color:#1a1200;font-size:9px;font-weight:800;text-transform:uppercase}
+.part-card.pulse{animation:partPulse 1.4s ease-out}
+@keyframes partPulse{0%{box-shadow:0 0 0 0 rgba(255,176,40,.9);transform:scale(1.04)}60%{box-shadow:0 0 0 12px rgba(255,176,40,0);transform:scale(1)}100%{box-shadow:none}}
+.part-icon{font-size:24px}
+.part-name{font-size:13px;font-weight:700;line-height:1.25;min-height:32px}
+.part-meta{display:flex;align-items:center;justify-content:space-between}.part-meta strong{color:#ffb028;font-size:14px}
+.part-qty{padding:1px 7px;border-radius:8px;background:rgba(56,211,154,.18);color:#38d39a;font-size:11px;font-weight:800}
+.part-buy{height:32px;border:0;border-radius:10px;background:#ffb028;color:#1a1200;font-weight:800;font-size:13px}
+.part-buy:active{transform:scale(.97)}
+.need-card{padding:12px;border-radius:18px;background:linear-gradient(135deg,rgba(255,176,40,.16),rgba(255,176,40,.04));border:1px solid rgba(255,176,40,.4);margin-bottom:6px}
+.need-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+.need-head small{display:block;font-size:11px;opacity:.7}.need-head b{font-size:15px}
+.need-back{height:32px;padding:0 12px;border:0;border-radius:10px;background:rgba(255,255,255,.12);color:inherit;font-weight:700;font-size:12px}
+.need-row{display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid rgba(255,255,255,.08)}
+.need-icon{font-size:18px;width:24px;text-align:center}
+.need-title{flex:1;display:flex;flex-direction:column;font-size:13px;font-weight:600}.need-title small{font-size:11px;opacity:.6;font-weight:500}
+.need-row.ok .need-title{opacity:.6}.need-ok{color:#38d39a;font-weight:800;font-size:16px;padding:0 8px}

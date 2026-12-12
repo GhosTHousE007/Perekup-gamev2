@@ -860,6 +860,7 @@ function showScreen(name) {
     if (name === "myListings") loadMyListings();
     if (name === "garage") loadGarage();
     if (name === "workshop") loadWorkshop();
+    if (name !== "shop") shopNeed = null;
     if (name === "favorites") loadFavorites();
     if (name === "notifications") loadNotifications();
     if (name === "messages") loadMessages();
@@ -2637,6 +2638,15 @@ async function inspectionDecline() {
 let shopTab = "tools";
 let shopData = null;
 
+function focusPart(id) {
+    const card = document.getElementById(`part-${id}`);
+    if (!card) return;
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    card.classList.remove("pulse");
+    void card.offsetWidth;
+    card.classList.add("pulse");
+}
+
 function setShopTab(tab) {
     shopTab = tab;
     document.querySelectorAll(".shop-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
@@ -2664,22 +2674,58 @@ function renderShop() {
     if (!container || !shopData) return;
 
     if (shopTab === "parts") {
-        container.innerHTML = `<p class="muted small shop-note">Купленные запчасти лежат на складе. Поставить их можно в 🔧 Мастерской — починенная машина продаётся дороже.</p>` +
-            (shopData.parts || []).map(item => `
-            <article class="shop-card">
-                <div class="shop-icon">${item.icon}</div>
-                <div class="shop-body">
-                    <h3>${safe(item.title)}</h3>
-                    <p class="part-fixes">Чинит: ${safe(item.fixes)}</p>
-                    <p class="muted small">${safe(item.description)}</p>
-                    <div class="shop-bottom">
-                        <strong class="shop-price">${money(item.price)}</strong>
-                        ${item.qty ? `<span class="chip chip-green">На складе: ${Number(item.qty)}</span>` : ""}
-                        <button class="primary-button small-button" onclick="buyTool('${safe(item.id)}', '${safe(item.title)}', ${Number(item.price)})">Купить</button>
+        const parts = shopData.parts || [];
+        const byId = Object.fromEntries(parts.map(p => [p.id, p]));
+        let need = "";
+
+        if (shopNeed) {
+            const rows = Object.entries(shopNeed.parts).map(([id, n]) => {
+                const p = byId[id];
+                if (!p) return "";
+                const have = Math.min(p.qty, n);
+                const ok = have >= n;
+                return `
+                    <div class="need-row ${ok ? "ok" : ""}" onclick="focusPart('${safe(id)}')">
+                        <span class="need-icon">${p.icon}</span>
+                        <span class="need-title">${safe(p.title)}<small>${have}/${n} на складе</small></span>
+                        ${ok ? `<span class="need-ok">✓</span>`
+                             : `<button class="primary-button small-button" onclick="event.stopPropagation(); buyTool('${safe(id)}', '${safe(p.title)}', ${Number(p.price)})">${money(p.price)}</button>`}
+                    </div>`;
+            }).join("");
+            const allOk = Object.entries(shopNeed.parts).every(([id, n]) => (byId[id]?.qty || 0) >= n);
+            need = `
+                <div class="need-card">
+                    <div class="need-head">
+                        <div><small>🔧 Список из мастерской</small><b>${safe(shopNeed.carName)}</b></div>
+                        <button class="need-back" onclick="backToWorkshop()">${allOk ? "Всё есть — ставить ›" : "‹ В мастерскую"}</button>
                     </div>
-                </div>
-            </article>
+                    ${rows}
+                </div>`;
+        }
+
+        const cats = shopData.categories || [];
+        container.innerHTML = need + cats.map(cat => `
+            <div class="part-cat">${safe(cat)}</div>
+            <div class="part-grid">
+                ${parts.filter(p => p.category === cat).map(p => `
+                    <article class="part-card ${shopNeed?.parts[p.id] ? "needed" : ""}" id="part-${safe(p.id)}">
+                        <div class="part-icon">${p.icon}</div>
+                        <div class="part-name">${safe(p.title)}</div>
+                        <div class="part-meta">
+                            <strong>${money(p.price)}</strong>
+                            ${p.qty ? `<span class="part-qty">×${Number(p.qty)}</span>` : ""}
+                        </div>
+                        <button class="part-buy" onclick="buyTool('${safe(p.id)}', '${safe(p.title)}', ${Number(p.price)})">Купить</button>
+                    </article>
+                `).join("")}
+            </div>
         `).join("");
+
+        if (shopNeed?.focus) {
+            const focus = shopNeed.focus;
+            shopNeed.focus = null;
+            setTimeout(() => focusPart(focus), 350);
+        }
         return;
     }
 
@@ -2702,7 +2748,8 @@ function renderShop() {
 }
 
 async function buyTool(id, title, price) {
-    if (!(await askConfirm(`Купить «${title}» за ${money(price)}?`))) return;
+    const isPart = (shopData?.parts || []).some(p => p.id === id);
+    if (!isPart && !(await askConfirm(`Купить «${title}» за ${money(price)}?`))) return;
 
     try {
         const result = await api("/api/shop/buy", {
@@ -2994,25 +3041,15 @@ async function loadWorkshop() {
     }
 }
 
-let workshopCarId = null;
+let workshopCar = null;
+const workshopDiagnosed = new Set(JSON.parse((() => { try { return localStorage.getItem("ws-diag") || "[]"; } catch (e) { return "[]"; } })()));
+const DIAG_STEPS = ["Кузов и ЛКП", "Двигатель", "Коробка передач", "Ходовая", "Оптика и стёкла"];
 
-function workshopOpts(car) {
-    const rows = (car.repairs || []).map(r => {
-        let action;
-        if (!r.part) action = `<span class="ws-na">Не чинится</span>`;
-        else if (r.qty > 0) action = `<button class="ws-fix" onclick="installPart(${Number(car.id)}, '${safe(r.part)}')">Установить</button>`;
-        else action = `<button class="ws-buy" onclick="goPartsShop()">Купить · ${money(r.price)}</button>`;
-        return `
-            <div class="ws-row">
-                <div class="ws-row-icon">${r.icon || "⚠️"}</div>
-                <div class="ws-row-body">
-                    <b>${safe(r.defect)}</b>
-                    <span>${r.part ? `${safe(r.title)}${r.qty ? ` · на складе ${Number(r.qty)}` : ""} · <em>+${money(r.gain)}</em>` : "Пробег уже не вернуть"}</span>
-                </div>
-                ${action}
-            </div>`;
-    }).join("");
+function workshopJobs(car) {
+    return (car.groups || []).flatMap(g => g.jobs);
+}
 
+function workshopListHTML(car) {
     const value = `
         <div class="ws-value">
             <div><small>Стоит сейчас</small><b>${money(car.value)}</b></div>
@@ -3020,44 +3057,149 @@ function workshopOpts(car) {
             <div><small>После ремонта</small><b class="up">${money(car.value_repaired)}</b></div>
         </div>`;
 
+    if (!workshopDiagnosed.has(car.id)) {
+        return value + `
+            <div class="ws-diag" id="ws-diag">
+                <div class="ws-diag-icon">🔍</div>
+                <div class="ws-diag-text"><b>Диагностика</b><span>Механики проверят машину и составят список запчастей</span></div>
+                <button class="ws-diag-btn" onclick="runWorkshopDiag()">Начать</button>
+            </div>`;
+    }
+
+    const jobs = workshopJobs(car);
+    const left = jobs.filter(j => !j.done);
+    const missing = left.filter(j => !j.qty);
+    const ready = left.filter(j => j.qty);
+    const sum = missing.reduce((s, j) => s + (j.price || 0), 0);
+
+    const summary = !left.length && !(car.groups || []).some(g => !g.fixable)
+        ? `<div class="ws-ok">✅ Машина полностью исправна</div>`
+        : `<div class="ws-summary">
+               <div><b>${left.length}</b><small>нужно<br>запчастей</small></div>
+               <div><b class="g">${ready.length}</b><small>есть<br>на складе</small></div>
+               <div><b class="r">${missing.length}</b><small>купить<br>в магазине</small></div>
+           </div>
+           ${missing.length ? `<button class="ws-shop-all" onclick="goPartsShop()">🛒 Купить недостающее · ${money(sum)}</button>` : ""}`;
+
+    const groups = (car.groups || []).map(g => {
+        if (!g.fixable) return `
+            <div class="ws-group">
+                <div class="ws-group-head"><span>⚠️ ${safe(g.defect)}</span><em class="na">не чинится</em></div>
+                <p class="ws-note">Пробег уже не вернуть — учитывай при продаже.</p>
+            </div>`;
+        const doneN = g.jobs.filter(j => j.done).length;
+        return `
+            <div class="ws-group">
+                <div class="ws-group-head"><span>${safe(g.defect)}</span><em>${doneN}/${g.jobs.length}</em></div>
+                <div class="ws-progress"><i style="width:${Math.round(doneN / g.jobs.length * 100)}%"></i></div>
+                ${g.jobs.map(j => {
+                    let state, cls;
+                    if (j.done) { cls = "done"; state = `<span class="ws-state done">✓ Стоит</span>`; }
+                    else if (j.qty) { cls = "ready"; state = `<button class="ws-fix" onclick="event.stopPropagation(); installPart('${safe(j.id)}')">Поставить</button>`; }
+                    else { cls = "need"; state = `<span class="ws-state need">В магазин ›</span>`; }
+                    const tap = !j.done && !j.qty ? `onclick="goPartsShop('${safe(j.part)}')"` : "";
+                    return `
+                        <div class="ws-part ${cls}" ${tap}>
+                            <div class="ws-part-icon">${j.icon}</div>
+                            <div class="ws-part-body">
+                                <b>${safe(j.title)}</b>
+                                <span>${j.done ? "установлено" : j.qty ? `на складе: ${Number(j.qty)}` : `нет на складе · ${money(j.price)}`} · <em>+${money(j.gain)}</em></span>
+                            </div>
+                            ${state}
+                        </div>`;
+                }).join("")}
+            </div>`;
+    }).join("");
+
+    return value + summary + groups;
+}
+
+function workshopOpts(car) {
     return {
         title: `${car.name} · ${car.color_name.toLowerCase()}`,
         color: car.color,
         paint: car.paint,
         defects: car.defects,
-        listHTML: value + (rows || `<div class="ws-chip ok">✅ Машина полностью исправна</div>`)
+        listHTML: workshopListHTML(car)
     };
 }
 
 async function openWorkshopCar(carId) {
     try {
-        const car = await api(`/api/workshop/${carId}`);
-        workshopCarId = carId;
-        Workshop3D.open(workshopOpts(car));
+        workshopCar = await api(`/api/workshop/${carId}`);
+        Workshop3D.open(workshopOpts(workshopCar));
     } catch (error) {
         toast(error.message, "error");
     }
 }
 
-async function installPart(carId, part) {
+function runWorkshopDiag() {
+    const box = document.getElementById("ws-diag");
+    if (!box || !workshopCar) return;
+    const car = workshopCar;
+
+    box.classList.add("running");
+    box.innerHTML = `
+        <div class="ws-scan-bar"><i id="ws-scan-fill"></i></div>
+        <div class="ws-scan-steps">${DIAG_STEPS.map((s, i) => `<div class="ws-step" id="ws-step-${i}"><span class="dot"></span>${s}</div>`).join("")}</div>`;
+
+    const total = 2600, t0 = performance.now();
+    const tick = () => {
+        const k = Math.min(1, (performance.now() - t0) / total);
+        const fill = document.getElementById("ws-scan-fill");
+        if (!fill) return;
+        fill.style.width = `${Math.round(k * 100)}%`;
+        DIAG_STEPS.forEach((_, i) => {
+            const st = document.getElementById(`ws-step-${i}`);
+            const a = i / DIAG_STEPS.length, b = (i + 1) / DIAG_STEPS.length;
+            st.className = `ws-step ${k >= b ? "ok" : k >= a ? "run" : ""}`;
+        });
+        if (k < 1) requestAnimationFrame(tick);
+        else setTimeout(() => {
+            workshopDiagnosed.add(car.id);
+            try { localStorage.setItem("ws-diag", JSON.stringify([...workshopDiagnosed])); } catch (e) {}
+            haptic("success");
+            Workshop3D.update(workshopOpts(car));
+        }, 350);
+    };
+    requestAnimationFrame(tick);
+}
+
+async function installPart(jobId) {
+    if (!workshopCar) return;
     try {
         const result = await api("/api/workshop/repair", {
             method: "POST",
-            body: JSON.stringify({ car_id: carId, part })
+            body: JSON.stringify({ car_id: workshopCar.id, job: jobId })
         });
         toast(result.message, "success");
         haptic("success");
-        const car = await api(`/api/workshop/${carId}`);
-        Workshop3D.update(workshopOpts(car));
-        loadGarage();
+        workshopCar = result.car;
+        Workshop3D.update(workshopOpts(workshopCar));
+        shopData = null;
     } catch (error) {
         toast(error.message, "error");
     }
 }
 
-function goPartsShop() {
+// Список из мастерской, который показываем сверху вкладки «Запчасти».
+let shopNeed = null;
+
+function goPartsShop(focusPart = null) {
+    if (workshopCar) {
+        const count = {};
+        workshopJobs(workshopCar).filter(j => !j.done).forEach(j => { count[j.part] = (count[j.part] || 0) + 1; });
+        shopNeed = { carId: workshopCar.id, carName: workshopCar.name, parts: count, focus: focusPart };
+    }
     Workshop3D.close();
     shopTab = "parts";
     document.querySelectorAll(".shop-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === "parts"));
     showScreen("shop");
+}
+
+function backToWorkshop() {
+    const id = shopNeed?.carId;
+    shopNeed = null;
+    showScreen("workshop");
+    if (id) setTimeout(() => openWorkshopCar(id), 450);
 }
