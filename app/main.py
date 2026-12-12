@@ -908,6 +908,7 @@ def init_db():
             ("last_read_message_id", "BIGINT NOT NULL DEFAULT 0"),
             ("rounds", "INTEGER NOT NULL DEFAULT 0"),
             ("patience", "INTEGER NOT NULL DEFAULT 4"),
+            ("hidden", "INTEGER NOT NULL DEFAULT 0"),
         ]:
             add_column(conn, "buyer_chats", name, definition)
 
@@ -920,8 +921,18 @@ def init_db():
             ("patience", "INTEGER NOT NULL DEFAULT 5"),
             ("min_price", "BIGINT"),
             ("found_defects", "TEXT"),
+            ("hidden", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_read_message_id", "BIGINT NOT NULL DEFAULT 0"),
         ]:
             add_column(conn, "car_negotiations", name, definition)
+
+        # Старые переписки с продавцами считаем прочитанными.
+        conn.execute("""
+            UPDATE car_negotiations n SET last_read_message_id=COALESCE((
+                SELECT MAX(id) FROM chat_messages m
+                WHERE m.player_id=n.player_id AND m.car_id=n.car_id), 0)
+            WHERE last_read_message_id=0
+        """)
 
         add_column(conn, "chat_messages", "created_at", "TEXT")
         add_column(conn, "buyer_chat_messages", "created_at", "TEXT")
@@ -2419,10 +2430,11 @@ def api_messages(x_telegram_init_data: str | None = Header(default=None)):
                 bc.id AS chat_id, bc.id, bc.listing_id, bc.buyer_name,
                 bc.budget, bc.offer, bc.inspected, bc.status,
                 bc.buyer_accepted, bc.inspection_result,
-                sl.car_id, c.name AS car_name,
+                sl.car_id, c.name AS car_name, c.body, c.color_hex, c.brand, c.model,
                 lm.message AS last_message,
                 lm.sender AS last_sender,
                 lm.created_at AS last_message_at,
+                lm.id AS last_id,
                 COALESCE(unread.unread_count, 0) AS unread_count
             FROM buyer_chats bc
             JOIN sale_listings sl ON sl.id=bc.listing_id
@@ -2439,11 +2451,110 @@ def api_messages(x_telegram_init_data: str | None = Header(default=None)):
                 WHERE chat_id=bc.id AND sender='buyer'
                   AND id>bc.last_read_message_id
             ) unread ON TRUE
-            WHERE bc.player_id=%s
-            ORDER BY COALESCE(lm.id, bc.id) DESC
+            WHERE bc.player_id=%s AND bc.hidden=0
         """, (pid,)).fetchall()
 
-        return [dict(chat) for chat in chats]
+        result = []
+        for chat in chats:
+            item = dict(chat)
+            item["kind"] = "sell"
+            result.append(item)
+
+        sellers = conn.execute("""
+            SELECT
+                n.car_id, n.current_price, n.inspected,
+                c.name AS car_name, c.seller_name, c.status AS car_status, c.owner_id,
+                c.body, c.color_hex, c.brand, c.model, c.price,
+                lm.message AS last_message, lm.sender AS last_sender,
+                lm.created_at AS last_message_at, lm.id AS last_id,
+                (SELECT COUNT(*) FROM chat_messages m
+                 WHERE m.player_id=n.player_id AND m.car_id=n.car_id
+                   AND m.sender<>'player' AND m.id>n.last_read_message_id) AS unread_count
+            FROM car_negotiations n
+            JOIN cars c ON c.id=n.car_id
+            JOIN LATERAL (
+                SELECT message, sender, created_at, id FROM chat_messages
+                WHERE player_id=n.player_id AND car_id=n.car_id
+                ORDER BY id DESC LIMIT 1
+            ) lm ON TRUE
+            WHERE n.player_id=%s AND n.hidden=0
+        """, (pid,)).fetchall()
+
+        for row in sellers:
+            item = dict(row)
+            if item["car_status"] == "market" and item["owner_id"] is None:
+                status = "active"
+            elif item["owner_id"] == pid:
+                status = "bought"
+            else:
+                status = "gone"
+            item.pop("owner_id", None)
+            item.update({
+                "kind": "buy", "id": item["car_id"], "chat_id": item["car_id"],
+                "status": status, "offer": item["current_price"],
+            })
+            result.append(item)
+
+        def sort_key(item):
+            value = parse_datetime(item.get("last_message_at"))
+            return value.timestamp() if value else 0
+
+        result.sort(key=sort_key, reverse=True)
+        return result
+
+
+class ChatDeleteInput(BaseModel):
+    items: list[dict]
+
+
+@app.post("/api/messages/delete")
+def api_messages_delete(
+    data: ChatDeleteInput,
+    x_telegram_init_data: str | None = Header(default=None)
+):
+    pid = player_id_from_header(x_telegram_init_data)
+    deleted = 0
+
+    with db() as conn:
+        for item in data.items[:200]:
+            kind = item.get("kind")
+            try:
+                item_id = int(item.get("id"))
+            except (TypeError, ValueError):
+                continue
+
+            if kind == "sell":
+                row = conn.execute("""
+                    UPDATE buyer_chats
+                    SET hidden=1,
+                        status=CASE WHEN status='active' THEN 'closed' ELSE status END
+                    WHERE id=%s AND player_id=%s RETURNING id
+                """, (item_id, pid)).fetchone()
+                if row:
+                    conn.execute("""
+                        UPDATE appointments SET status='cancelled'
+                        WHERE player_id=%s AND kind='sell' AND chat_id=%s
+                          AND status IN ('scheduled', 'arrived', 'inspecting')
+                    """, (pid, item_id))
+                    deleted += 1
+            elif kind == "buy":
+                row = conn.execute("""
+                    UPDATE car_negotiations SET hidden=1
+                    WHERE player_id=%s AND car_id=%s RETURNING id
+                """, (pid, item_id)).fetchone()
+                if row:
+                    conn.execute(
+                        "DELETE FROM chat_messages WHERE player_id=%s AND car_id=%s",
+                        (pid, item_id)
+                    )
+                    conn.execute("""
+                        UPDATE appointments SET status='cancelled'
+                        WHERE player_id=%s AND kind='buy' AND car_id=%s
+                          AND status IN ('scheduled', 'arrived', 'inspecting')
+                    """, (pid, item_id))
+                    deleted += 1
+
+    return {"ok": True, "deleted": deleted}
 
 
 @app.get("/api/buyer-chat/{chat_id}")
@@ -3431,16 +3542,38 @@ def api_chat_open(
 
     with db() as conn:
         car = get_car(conn, data.car_id)
-        check_market_car(car)
+        if not car:
+            raise HTTPException(404, "Машина не найдена")
 
-        negotiation = ensure_negotiation(conn, pid, car)
+        closed = car["status"] != "market" or car["owner_id"] is not None
+        if closed:
+            negotiation = conn.execute("""
+                SELECT * FROM car_negotiations WHERE player_id=%s AND car_id=%s
+            """, (pid, data.car_id)).fetchone()
+            if not negotiation:
+                check_market_car(car)
+        else:
+            negotiation = ensure_negotiation(conn, pid, car)
 
         messages = conn.execute("""
             SELECT id, sender, message, created_at FROM chat_messages
             WHERE player_id=%s AND car_id=%s ORDER BY id
         """, (pid, data.car_id)).fetchall()
 
+        last_id = max([m["id"] for m in messages] or [0])
+        conn.execute("""
+            UPDATE car_negotiations SET hidden=0, last_read_message_id=GREATEST(last_read_message_id, %s)
+            WHERE player_id=%s AND car_id=%s
+        """, (last_id, pid, data.car_id))
+
+        closed_text = ""
+        if closed:
+            closed_text = ("Ты купил эту машину." if car["owner_id"] == pid
+                           else "Объявление снято с публикации — машину уже купили.")
+
         return {
+            "closed": closed,
+            "closed_text": closed_text,
             "car": public_car(car),
             "price": negotiation["current_price"],
             "current_price": negotiation["current_price"],
@@ -3561,6 +3694,12 @@ def api_chat_send(
                 INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
                 VALUES (%s, %s, 'seller', %s, %s)
             """, (pid, car_id, reply, now()))
+            conn.execute("""
+                UPDATE car_negotiations SET hidden=0,
+                    last_read_message_id=(SELECT COALESCE(MAX(id), 0) FROM chat_messages
+                                           WHERE player_id=%s AND car_id=%s)
+                WHERE player_id=%s AND car_id=%s
+            """, (pid, car_id, pid, car_id))
 
     return {
         "reply": reply,

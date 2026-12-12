@@ -218,7 +218,7 @@
         const el = $("mk-sugg");
         const row = (a, b, js) => `<button class="mk-hi" onclick="${js}"><span class="mk-hic">⌕</span><div>${a}<small>${b}</small></div><em>›</em></button>`;
         if (!q) {
-            el.innerHTML = hist.length ? `<div class="mk-letter">Недавние поиски</div>` + hist.map((h, i) => `<button class="mk-hi" onclick="Market.histPick(${i})"><span class="mk-hic">↺</span><div>${esc(h)}<small>Автомобили</small></div><em>›</em></button>`).join("") : `<div class="mk-letter">Начни вводить марку или модель</div>`;
+            el.innerHTML = hist.length ? `<div class="mk-letter">Недавние поиски</div>` + hist.map((h, i) => `<button class="mk-hi" onclick="Market.histPick(${i})"><span class="mk-hic">↺</span><div>${esc(h.replace(/^@/, "").replace("|", " "))}<small>${h.startsWith("@") ? (h.includes("|") ? "Модель" : "Марка") : "Поиск"}</small></div><em>›</em></button>`).join("") : `<div class="mk-letter">Начни вводить марку или модель</div>`;
             return;
         }
         const out = [];
@@ -251,7 +251,7 @@
         Q = "";
         if (!F.brand.includes(s.brand)) F.brand.push(s.brand);
         if (s.model && !F.model.includes(s.model)) F.model.push(s.model);
-        const label = s.model ? s.model.replace("|", " ") : s.brand;
+        const label = "@" + (s.model || s.brand);
         hist = [label, ...hist.filter(h => h !== label)].slice(0, 8);
         closeSheet("mk-search");
         refresh();
@@ -450,7 +450,14 @@
         unchip: i => { chipActions[i] && chipActions[i](); refresh(); },
         resetAll: () => { F = blank(); Q = ""; refresh(); },
         sort: () => { const i = SORTS.findIndex(s => s[0] === sort); sort = SORTS[(i + 1) % SORTS.length][0]; refresh(); },
-        histPick: i => { $("mk-qin").value = hist[i]; applyQuery(); },
+        histPick: i => {
+            const h = hist[i];
+            if (h.startsWith("@")) {
+                const v = h.slice(1), b = v.split("|")[0];
+                sugg = [{ brand: b, model: v.includes("|") ? v : "" }];
+                suggPick(0);
+            } else { $("mk-qin").value = h; applyQuery(); }
+        },
         reset: () => { D = blank(); renderFilters(); },
         resetBrands: () => { D.brand = []; D.model = []; renderBrands(); },
         resetModels: () => { D.model = []; renderModels(); },

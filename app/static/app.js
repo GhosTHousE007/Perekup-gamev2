@@ -867,7 +867,7 @@ function showScreen(name) {
     if (name !== "shop") { shopNeed = null; toolNeed = null; }
     if (name === "favorites") loadFavorites();
     if (name === "notifications") loadNotifications();
-    if (name === "messages") loadMessages();
+    if (name === "messages") { if (msgEdit) toggleMsgEdit(false); loadMessages(); }
     if (name === "settings") loadPhotoCredits();
     if (name === "shop") loadShop();
     if (name === "bank") loadBank();
@@ -1459,9 +1459,12 @@ function renderSellerInspection(inspected, defects) {
         : `<div class="defects defects-unknown">🔍 Машина не осмотрена. Договорись с продавцом об осмотре — купить можно только после него.</div>`;
 }
 
-async function openSellerChat(carId) {
+let chatReturnScreen = "market";
+
+async function openSellerChat(carId, from) {
     try {
         currentCarId = carId;
+        chatReturnScreen = from || (currentScreen === "messages" ? "messages" : "market");
 
         const result = await api("/api/chat/open", {
             method: "POST",
@@ -1490,6 +1493,12 @@ async function openSellerChat(carId) {
 
         renderChatAppointment("buy", carId);
         document.getElementById("chat-buy").disabled = !result.inspected;
+
+        const closedBox = document.getElementById("chat-closed");
+        closedBox.textContent = result.closed_text || "";
+        closedBox.classList.toggle("hidden", !result.closed);
+        document.getElementById("chat-input-row").classList.toggle("hidden", !!result.closed);
+        document.getElementById("chat-actions").classList.toggle("hidden", !!result.closed);
 
         const messages = result.messages || [];
         const container = document.getElementById("chat-messages");
@@ -1671,9 +1680,153 @@ async function openBuyerChats(listingId) {
 // СПИСОК ДИАЛОГОВ
 // --------------------------------------------------
 
+let msgFilter = "all";
+let msgEdit = false;
+let msgSelected = new Set();
+let msgChats = [];
+
+const MSG_FILTERS = [["all", "Все"], ["buy", "Покупаю"], ["sell", "Продаю"], ["unread", "Непрочитанные"]];
+
+function msgKey(chat) { return `${chat.kind}:${chat.id}`; }
+
+function msgClosed(chat) {
+    return chat.kind === "buy" ? chat.status !== "active" : chat.status !== "active";
+}
+
+function renderMsgFilters() {
+    const counts = {
+        all: msgChats.length,
+        buy: msgChats.filter(c => c.kind === "buy").length,
+        sell: msgChats.filter(c => c.kind === "sell").length,
+        unread: msgChats.filter(c => Number(c.unread_count) > 0).length
+    };
+    document.getElementById("msg-filters").innerHTML = MSG_FILTERS.map(([k, t]) =>
+        `<button class="msg-fchip ${msgFilter === k ? "on" : ""}" onclick="setMsgFilter('${k}')">${t}${counts[k] ? `<small>${counts[k]}</small>` : ""}</button>`
+    ).join("");
+}
+
+function setMsgFilter(k) { msgFilter = k; renderMessages(); }
+
+function toggleMsgEdit(force) {
+    msgEdit = typeof force === "boolean" ? force : !msgEdit;
+    msgSelected.clear();
+    document.getElementById("msg-edit").textContent = msgEdit ? "Готово" : "Изменить";
+    document.getElementById("msg-editbar").classList.toggle("hidden", !msgEdit);
+    renderMessages();
+}
+
+function msgSelectAll() {
+    msgVisible().filter(msgClosed).forEach(c => msgSelected.add(msgKey(c)));
+    renderMessages();
+}
+
+function msgVisible() {
+    return msgChats.filter(c =>
+        msgFilter === "all" ? true :
+        msgFilter === "unread" ? Number(c.unread_count) > 0 :
+        c.kind === msgFilter
+    );
+}
+
+function msgTap(key) {
+    const chat = msgChats.find(c => msgKey(c) === key);
+    if (!chat) return;
+    if (msgEdit) {
+        msgSelected.has(key) ? msgSelected.delete(key) : msgSelected.add(key);
+        renderMessages();
+        return;
+    }
+    if (chat.kind === "sell") openBuyerChat(Number(chat.id), "messages");
+    else openSellerChat(Number(chat.car_id), "messages");
+}
+
+async function deleteChatNow(key) {
+    msgSelected = new Set([key]);
+    await deleteSelectedChats();
+}
+
+async function deleteSelectedChats() {
+    const items = msgChats.filter(c => msgSelected.has(msgKey(c)));
+    if (!items.length) return;
+    const active = items.filter(c => !msgClosed(c)).length;
+    const text = `Удалить ${items.length} ${items.length === 1 ? "чат" : items.length < 5 ? "чата" : "чатов"}?` +
+        (active ? " Активные переговоры будут завершены, записи на осмотр отменятся." : "") +
+        " Переписку не вернуть.";
+    if (!(await askConfirm(text))) return;
+    try {
+        const r = await api("/api/messages/delete", {
+            method: "POST",
+            body: JSON.stringify({ items: items.map(c => ({ kind: c.kind, id: c.id })) })
+        });
+        toast(`Удалено: ${r.deleted}`, "success");
+        msgSelected.clear();
+        if (msgEdit) toggleMsgEdit(false);
+        loadMessages(true);
+        if (typeof loadAppointments === "function") loadAppointments();
+    } catch (error) {
+        toast(error.message, "error");
+    }
+}
+
+function msgStatusChip(chat) {
+    if (chat.kind === "buy") {
+        if (chat.status === "bought") return `<span class="chip chip-green">Куплена</span>`;
+        if (chat.status === "gone") return `<span class="chip">Продана</span>`;
+        return chat.inspected ? `<span class="chip chip-green">Осмотрена</span>` : "";
+    }
+    if (chat.status === "refused") return `<span class="chip chip-red">Отказался</span>`;
+    if (chat.status === "closed") return `<span class="chip">Закрыт</span>`;
+    if (chat.buyer_accepted) return `<span class="chip chip-green">Согласен</span>`;
+    return "";
+}
+
+function renderMessages() {
+    const container = document.getElementById("messages-list");
+    renderMsgFilters();
+    const del = document.getElementById("msg-del");
+    del.disabled = !msgSelected.size;
+    del.textContent = msgSelected.size ? `Удалить (${msgSelected.size})` : "Удалить";
+
+    const list = msgVisible();
+    if (!list.length) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="empty-icon">💬</div>
+                <h3>${msgChats.length ? "Здесь пусто" : "Пока нет сообщений"}</h3>
+                <p>${msgFilter === "buy" || !msgChats.length ? "Напиши продавцу в любом объявлении на авторынке — чат появится здесь." : ""}
+                ${msgFilter === "sell" ? "Выставь машину из гаража — покупатели напишут сюда." : ""}</p>
+            </div>`;
+        return;
+    }
+
+    container.innerHTML = list.map(chat => {
+        const key = msgKey(chat);
+        const unread = Number(chat.unread_count || 0);
+        const name = chat.kind === "sell" ? (chat.buyer_name || "Покупатель") : (chat.seller_name || "Продавец");
+        const prefix = chat.last_sender === "player" ? "<span class='preview-me'>Вы:</span> " : "";
+        const photo = window.marketCarPhoto
+            ? window.marketCarPhoto({ id: chat.car_id, body: chat.body, color_hex: chat.color_hex })
+            : "";
+        const sel = msgSelected.has(key);
+        return `
+            <div class="msg-row ${unread ? "unread" : ""} ${msgClosed(chat) ? "inactive" : ""} ${msgEdit ? "editing" : ""}">
+                ${msgEdit ? `<span class="msg-check ${sel ? "on" : ""}" onclick="msgTap('${key}')">${sel ? "✓" : ""}</span>` : ""}
+                <button class="msg-main" onclick="msgTap('${key}')">
+                    <span class="msg-av">${photo}<span class="msg-ava">${avatarHTML(name)}</span></span>
+                    <span class="msg-c">
+                        <span class="msg-head"><b>${safe(name)}</b><em class="msg-kind ${chat.kind}">${chat.kind === "sell" ? "Продаю" : "Покупаю"}</em><span class="msg-time">${dateText(chat.last_message_at, true)}</span></span>
+                        <span class="msg-car">${safe(chat.car_name || "Автомобиль")} · ${money(chat.offer)}</span>
+                        <span class="msg-prev">${prefix}${safe(chat.last_message || "Начните общение")}</span>
+                        <span class="msg-meta">${msgStatusChip(chat)}${unread ? `<span class="msg-unread">${unread > 99 ? "99+" : unread}</span>` : ""}</span>
+                    </span>
+                </button>
+                ${msgEdit ? "" : `<button class="msg-del" onclick="deleteChatNow('${key}')" aria-label="Удалить чат">✕</button>`}
+            </div>`;
+    }).join("");
+}
+
 async function loadMessages(silent = false) {
     const container = document.getElementById("messages-list");
-
     if (!container) return;
 
     if (!silent) {
@@ -1681,64 +1834,14 @@ async function loadMessages(silent = false) {
     }
 
     try {
-        const chats = await api("/api/messages");
-
-        unreadMessagesCount = countUnread(chats);
+        msgChats = await api("/api/messages");
+        unreadMessagesCount = countUnread(msgChats);
         updateUnreadBadges();
-
-        if (!chats.length) {
-            container.innerHTML = `
-                <div class="empty-state">
-                    <div class="empty-icon">💬</div>
-                    <h3>Пока нет сообщений</h3>
-                    <p>Когда ИИ-покупатели заинтересуются твоими автомобилями, здесь появятся диалоги.</p>
-                </div>
-            `;
-            return;
-        }
-
-        container.innerHTML = chats.map(chat => {
-            const unread = Number(chat.unread_count || 0);
-            const name = chat.buyer_name || "Покупатель";
-            const prefix = chat.last_sender === "player" ? "<span class='preview-me'>Вы:</span> " : "";
-
-            let status = "";
-
-            if (chat.status === "refused") {
-                status = `<span class="chip chip-red">Отказался</span>`;
-            } else if (chat.status === "closed") {
-                status = `<span class="chip">Закрыт</span>`;
-            } else if (chat.buyer_accepted) {
-                status = `<span class="chip chip-green">Согласен</span>`;
-            }
-
-            return `
-                <article class="message-card ${unread > 0 ? "unread" : ""} ${chat.status !== "active" ? "inactive" : ""}" onclick="openBuyerChat(${Number(chat.id)}, 'messages')">
-                    <div class="message-card-avatar">
-                        ${avatarHTML(name)}
-                        ${unread > 0 ? `<span class="avatar-badge">${unread > 99 ? "99+" : unread}</span>` : ""}
-                    </div>
-
-                    <div class="message-card-content">
-                        <div class="message-card-head">
-                            <span class="message-card-title">${safe(name)}</span>
-                            <span class="message-card-time">${dateText(chat.last_message_at || chat.created_at, true)}</span>
-                        </div>
-
-                        <div class="message-card-preview">${prefix}${safe(chat.last_message || "Начните общение")}</div>
-
-                        <div class="message-card-meta">
-                            <span class="chip chip-car">🚗 ${safe(chat.car_name || "Автомобиль")}</span>
-                            <span class="chip chip-offer">${money(chat.offer)}</span>
-                            ${status}
-                        </div>
-                    </div>
-                </article>
-            `;
-        }).join("");
+        const keys = new Set(msgChats.map(msgKey));
+        msgSelected.forEach(k => { if (!keys.has(k)) msgSelected.delete(k); });
+        renderMessages();
     } catch (error) {
         console.error("Ошибка загрузки сообщений:", error);
-
         if (!silent) {
             container.innerHTML = `
                 <div class="empty-state">
