@@ -455,6 +455,11 @@ def repairs_done(car):
     return set(parse_defects(car.get("repairs_done")))
 
 
+def repairs_removed(car):
+    """Работы, где сломанную деталь сняли, а новую ещё не поставили."""
+    return set(parse_defects(car.get("repairs_removed")))
+
+
 def repair_jobs(car):
     """Список работ по машине: что именно сломано и какая запчасть нужна. id работы стабилен."""
     defects = parse_defects(car.get("hidden_defects"))
@@ -834,6 +839,19 @@ def init_db():
             )
         """)
 
+        # Склад б/у: детали, снятые с машин игрока, со своим износом.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS player_old_parts (
+                id BIGSERIAL PRIMARY KEY,
+                player_id BIGINT NOT NULL,
+                part TEXT NOT NULL,
+                wear INTEGER NOT NULL,
+                car_name TEXT,
+                created_at TEXT
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS old_parts_player ON player_old_parts (player_id, id DESC)")
+
         # Старые «наборы» запчастей заменили отдельными деталями — возвращаем за них деньги.
         old_prices = {"gearbox_kit": None, "oil_seals": 12_000, "suspension": 28_000, "brakes": 14_000,
                       "tires": 32_000, "ignition": 16_000, "headlight": 15_000, "sills": 22_000, "paint": 18_000}
@@ -877,6 +895,7 @@ def init_db():
             ("purchase_price", "BIGINT"),
             ("known_defects", "TEXT"),
             ("repairs_done", "TEXT DEFAULT '[]'"),
+            ("repairs_removed", "TEXT DEFAULT '[]'"),
             ("brand", "TEXT"),
             ("model", "TEXT"),
             ("body", "TEXT"),
@@ -2776,6 +2795,14 @@ SHOP_ITEMS = {
         "description": "Показывает толщину краски на каждой детали кузова. "
                        "Сразу видно, где машину перекрашивали после ДТП.",
     },
+    "us_bath": {
+        "group": "restore",
+        "title": "Ультразвуковая ванна",
+        "icon": "🫧",
+        "price": 24_000,
+        "description": "Отмывает нагар, масло и ржавчину со снятых деталей. "
+                       "Восстанавливает детали со склада б/у — их можно ставить снова.",
+    },
     "scanner": {
         "group": "diag",
         "title": "Диагностический сканер",
@@ -2971,7 +2998,7 @@ def api_workshop_car(car_id: int, x_telegram_init_data: str | None = Header(defa
 
     with db() as conn:
         car = conn.execute("""
-            SELECT id, name, year, mileage, condition, price, hidden_defects, repairs_done
+            SELECT id, name, year, mileage, condition, price, hidden_defects, repairs_done, repairs_removed
             FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned', 'listed')
         """, (car_id, pid)).fetchone()
 
@@ -2988,6 +3015,7 @@ def workshop_view(conn, pid, car):
     defects = parse_defects(car["hidden_defects"])
     base = int(car["price"] or 0)
     jobs = repair_jobs(car)
+    removed = repairs_removed(car)
     groups = []
 
     for d in defects:
@@ -3002,6 +3030,7 @@ def workshop_view(conn, pid, car):
             "jobs": [{
                 "id": j["id"], "part": j["part"], "title": PARTS[j["part"]]["title"],
                 "icon": PARTS[j["part"]]["icon"], "done": j["done"], "price": PARTS[j["part"]]["price"],
+                "removed": not j["done"] and j["id"] in removed,
                 "qty": stock.get(j["part"], 0),
                 "tools": PART_TOOLS.get(j["part"], []),
                 "missing": [t for t in PART_TOOLS.get(j["part"], []) if t not in owned],
@@ -3021,6 +3050,8 @@ def workshop_view(conn, pid, car):
         "groups": groups,
         "value": car_value(car),
         "value_repaired": car_value(car, assume_repaired=True),
+        "storage_count": conn.execute(
+            "SELECT COUNT(*) AS n FROM player_old_parts WHERE player_id=%s", (pid,)).fetchone()["n"],
         "tools": {k: {"title": SHOP_ITEMS[k]["title"], "size": SHOP_ITEMS[k].get("size"), "owned": k in owned}
                   for k in SHOP_ITEMS if SHOP_ITEMS[k].get("group") in ("hand", "socket", "lift")},
     }
@@ -3179,17 +3210,166 @@ def buy_part(pid, key):
 
 class RepairInput(BaseModel):
     car_id: int
-    job: str
+    job: str | None = None
+    jobs: list[str] | None = None   # несколько работ в одном месте — за один заход
+    mode: str = "replace"           # replace — поставить новую, remove — только снять сломанную
+
+
+# ---------------------------------------------------------
+# СКЛАД Б/У: снятые детали, восстановление и продажа
+# ---------------------------------------------------------
+
+# Расходники не восстанавливаются — их можно только сдать на лом.
+NOT_RESTORABLE = {"valve_gasket", "oil_pan_gasket", "crank_seal", "gearbox_oil", "brake_pads", "windshield"}
+BROKEN_WEAR = 70      # с такого износа деталь считается сломанной (красная на складе)
+RESTORED_WEAR = (8, 14)
+
+
+def old_part_wear(car_id, job_id, part):
+    """Износ снятой детали. Стабилен для машины и работы, чтобы перезаход ничего не менял."""
+    rng = random.Random(f"wear:{car_id}:{job_id}")
+    if part in NOT_RESTORABLE:
+        return rng.randint(82, 97)
+    if part == "tire":
+        return rng.randint(45, 95)
+    return rng.randint(25, 95)
+
+
+def old_sell_price(part, wear):
+    """Б/у продаётся дешевле при большом износе, совсем убитую берут только на лом."""
+    return round_price(PARTS[part]["price"] * max(.05, .42 * (1 - wear / 100)), 10)
+
+
+def old_restore_cost(part, wear):
+    """Восстановление дорожает квадратично: слегка уставшую — дёшево, убитую — дороже новой."""
+    return round_price(PARTS[part]["price"] * (.1 + 1.25 * (wear / 100) ** 2), 10)
+
+
+def old_can_restore(part, wear):
+    return part not in NOT_RESTORABLE and wear < 95
+
+
+def old_best_way(part, wear):
+    if old_can_restore(part, wear) and old_restore_cost(part, wear) < PARTS[part]["price"] - old_sell_price(part, wear):
+        return "restore"
+    return "sell"
+
+
+def store_old_part(conn, pid, car, job):
+    wear = old_part_wear(car["id"], job["id"], job["part"])
+    conn.execute("""
+        INSERT INTO player_old_parts (player_id, part, wear, car_name, created_at)
+        VALUES (%s, %s, %s, %s, %s)
+    """, (pid, job["part"], wear, car["name"], now()))
+    return wear
+
+
+def old_part_json(row):
+    part, wear = row["part"], int(row["wear"])
+    p = PARTS[part]
+    can = old_can_restore(part, wear)
+    return {
+        "id": row["id"], "part": part, "title": p["title"], "icon": p["icon"], "price": p["price"],
+        "wear": wear, "car_name": row["car_name"] or "", "broken": wear >= BROKEN_WEAR,
+        "consumable": part in NOT_RESTORABLE, "can_restore": can,
+        "sell": old_sell_price(part, wear), "restore": old_restore_cost(part, wear) if can else None,
+        "best": old_best_way(part, wear),
+    }
+
+
+def apply_job(conn, pid, car, job_id, mode, owned):
+    """Одна работа над машиной в открытой транзакции. car — словарь, обновляется на месте."""
+    jobs = repair_jobs(car)
+    job = next((j for j in jobs if j["id"] == job_id), None)
+
+    if not job:
+        raise HTTPException(400, "Эта работа машине не нужна")
+    if job["done"]:
+        raise HTTPException(400, "Уже поставлено")
+
+    part = PARTS[job["part"]]
+    lacking = [t for t in PART_TOOLS.get(job["part"], []) if t not in owned]
+    if lacking:
+        raise HTTPException(400, "Не хватает инструмента: " + ", ".join(SHOP_ITEMS[t]["title"] for t in lacking))
+
+    removed = repairs_removed(car)
+    was_removed = job["id"] in removed
+
+    if mode == "remove":
+        if was_removed:
+            raise HTTPException(400, "Уже снято")
+        store_old_part(conn, pid, car, job)
+        removed.add(job["id"])
+        car["repairs_removed"] = json.dumps(sorted(removed))
+        conn.execute("UPDATE cars SET repairs_removed=%s WHERE id=%s", (car["repairs_removed"], car["id"]))
+        return {"fixed": False, "stored": 1, "message": f"Снято: {part['title']}"}
+
+    used = conn.execute("""
+        UPDATE player_parts SET qty=qty-1
+        WHERE player_id=%s AND part=%s AND qty>0
+        RETURNING qty
+    """, (pid, job["part"])).fetchone()
+
+    if not used:
+        raise HTTPException(400, f"Нет на складе: {part['title']}. Купи в магазине")
+
+    # Старая деталь уезжает на склад б/у. Если её уже сняли раньше — снимать нечего.
+    stored = 0
+    if not was_removed:
+        store_old_part(conn, pid, car, job)
+        stored = 1
+    removed.discard(job["id"])
+
+    done = repairs_done(car) | {job["id"]}
+    defect = job["defect"]
+    fixed = all(j["done"] or j["id"] == job["id"] for j in jobs if j["defect"] == defect)
+
+    hidden = parse_defects(car["hidden_defects"])
+    known = parse_defects(car["known_defects"]) if car["known_defects"] is not None else None
+
+    if fixed:
+        # Неисправность ушла целиком — убираем её и все её работы.
+        mine = {x["id"] for x in jobs if x["defect"] == defect}
+        hidden = [d for d in hidden if d != defect]
+        done -= mine
+        removed -= mine
+        if known is not None:
+            known = [d for d in known if d != defect and not (
+                defect in ENGINE_DEFECTS and d == UNKNOWN_CHECK
+                and not any(x in ENGINE_DEFECTS for x in hidden))]
+
+    car.update(
+        hidden_defects=json.dumps(hidden, ensure_ascii=False),
+        known_defects=json.dumps(known, ensure_ascii=False) if known is not None else None,
+        repairs_done=json.dumps(sorted(done)),
+        repairs_removed=json.dumps(sorted(removed)),
+    )
+    conn.execute(
+        "UPDATE cars SET hidden_defects=%s, known_defects=%s, repairs_done=%s, repairs_removed=%s WHERE id=%s",
+        (car["hidden_defects"], car["known_defects"], car["repairs_done"], car["repairs_removed"], car["id"])
+    )
+
+    if fixed:
+        add_notification(conn, pid, f"🔧 {car['name']}: «{lower_first(defect)}» — исправлено!")
+        return {"fixed": True, "stored": stored, "message": f"Исправлено: {lower_first(defect)}!"}
+    return {"fixed": False, "stored": stored, "message": f"Поставили: {part['title']}"}
 
 
 @app.post("/api/workshop/repair")
 def api_workshop_repair(data: RepairInput, x_telegram_init_data: str | None = Header(default=None)):
-    """Поставить запчасть со склада. Запчасти здесь не продаются — только в магазине."""
+    """Поставить запчасть со склада или снять сломанную. Несколько работ — за один заход."""
     pid = player_id_from_header(x_telegram_init_data)
+    ids = list(dict.fromkeys(data.jobs or ([data.job] if data.job else [])))
+    mode = "remove" if data.mode == "remove" else "replace"
+
+    if not ids:
+        raise HTTPException(400, "Не выбрана работа")
+    if len(ids) > 8:
+        raise HTTPException(400, "Слишком много работ за раз")
 
     with db() as conn:
         car = conn.execute("""
-            SELECT id, name, year, mileage, condition, price, hidden_defects, known_defects, repairs_done
+            SELECT id, name, year, mileage, condition, price, hidden_defects, known_defects, repairs_done, repairs_removed
             FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned', 'listed')
             FOR UPDATE
         """, (data.car_id, pid)).fetchone()
@@ -3198,65 +3378,112 @@ def api_workshop_repair(data: RepairInput, x_telegram_init_data: str | None = He
             raise HTTPException(404, "Машина не найдена в гараже")
 
         car = dict(car)
-        jobs = repair_jobs(car)
-        job = next((j for j in jobs if j["id"] == data.job), None)
-
-        if not job:
-            raise HTTPException(400, "Эта работа машине не нужна")
-        if job["done"]:
-            raise HTTPException(400, "Уже поставлено")
-
-        part = PARTS[job["part"]]
         owned = player_tools(conn, pid)
-        lacking = [t for t in PART_TOOLS.get(job["part"], []) if t not in owned]
-        if lacking:
-            raise HTTPException(400, "Не хватает инструмента: " + ", ".join(SHOP_ITEMS[t]["title"] for t in lacking))
-
-        used = conn.execute("""
-            UPDATE player_parts SET qty=qty-1
-            WHERE player_id=%s AND part=%s AND qty>0
-            RETURNING qty
-        """, (pid, job["part"])).fetchone()
-
-        if not used:
-            raise HTTPException(400, f"Нет на складе: {part['title']}. Купи в магазине")
-
         before = car_value(car)
-        done = repairs_done(car) | {job["id"]}
-        defect = job["defect"]
-        fixed = all(j["done"] or j["id"] == job["id"] for j in jobs if j["defect"] == defect)
+        results = [apply_job(conn, pid, car, job_id, mode, owned) for job_id in ids]
+        gain = car_value(car) - before
+        stored = sum(r["stored"] for r in results)
+        fixed = [r for r in results if r["fixed"]]
 
-        hidden = parse_defects(car["hidden_defects"])
-        known = parse_defects(car["known_defects"]) if car["known_defects"] is not None else None
-
-        if fixed:
-            # Неисправность ушла целиком — убираем её и все её работы.
-            hidden = [d for d in hidden if d != defect]
-            done = {j for j in done if not any(x["id"] == j and x["defect"] == defect for x in jobs)}
-            if known is not None:
-                known = [d for d in known if d != defect and not (
-                    defect in ENGINE_DEFECTS and d == UNKNOWN_CHECK
-                    and not any(x in ENGINE_DEFECTS for x in hidden))]
-
-        conn.execute(
-            "UPDATE cars SET hidden_defects=%s, known_defects=%s, repairs_done=%s WHERE id=%s",
-            (json.dumps(hidden, ensure_ascii=False),
-             json.dumps(known, ensure_ascii=False) if known is not None else None,
-             json.dumps(sorted(done)), car["id"])
-        )
-
-        car.update(hidden_defects=json.dumps(hidden, ensure_ascii=False), repairs_done=json.dumps(sorted(done)))
-        after = car_value(car)
-        gain = after - before
-
-        if fixed:
-            add_notification(conn, pid, f"🔧 {car['name']}: «{lower_first(defect)}» — исправлено!")
-            message = f"Исправлено: {lower_first(defect)}!"
+        if len(results) == 1:
+            message = results[0]["message"]
         else:
-            message = f"Поставили: {part['title']}"
+            message = f"Готово за один заход: {len(results)} " + ("работы" if len(results) < 5 else "работ")
+            if fixed:
+                message += " · " + fixed[0]["message"].rstrip("!")
+        if stored:
+            message += " · старое — на склад б/у"
 
-        return {"ok": True, "gain": gain, "fixed": fixed, "message": message,
+        return {"ok": True, "gain": gain, "fixed": bool(fixed), "stored": stored, "message": message,
                 "car": workshop_view(conn, pid, car)}
+
+
+class OldPartInput(BaseModel):
+    id: int
+
+
+@app.get("/api/storage")
+def api_storage(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        rows = conn.execute("""
+            SELECT id, part, wear, car_name FROM player_old_parts
+            WHERE player_id=%s ORDER BY id DESC
+        """, (pid,)).fetchall()
+        balance = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
+        bath = SHOP_ITEMS["us_bath"]
+
+        return {
+            "balance": balance,
+            "bath": {"owned": "us_bath" in player_tools(conn, pid), "title": bath["title"],
+                     "price": bath["price"], "description": bath["description"]},
+            "broken_wear": BROKEN_WEAR,
+            "items": [old_part_json(r) for r in rows if r["part"] in PARTS],
+        }
+
+
+@app.post("/api/storage/sell")
+def api_storage_sell(data: OldPartInput, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        row = conn.execute("""
+            DELETE FROM player_old_parts WHERE id=%s AND player_id=%s
+            RETURNING part, wear
+        """, (data.id, pid)).fetchone()
+
+        if not row or row["part"] not in PARTS:
+            raise HTTPException(404, "Детали нет на складе")
+
+        price = old_sell_price(row["part"], row["wear"])
+        title = PARTS[row["part"]]["title"]
+        paid = conn.execute(
+            "UPDATE players SET balance=balance+%s WHERE id=%s RETURNING balance", (price, pid)
+        ).fetchone()
+        log_transaction(conn, pid, "storage", f"Продана б/у: {title}", price)
+
+        return {"ok": True, "balance": paid["balance"], "message": f"{title} — продано за {money_text(price)} ₽"}
+
+
+@app.post("/api/storage/restore")
+def api_storage_restore(data: OldPartInput, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        if "us_bath" not in player_tools(conn, pid):
+            raise HTTPException(400, "Нужна ультразвуковая ванна — купи в магазине")
+
+        row = conn.execute("""
+            SELECT id, part, wear FROM player_old_parts
+            WHERE id=%s AND player_id=%s FOR UPDATE
+        """, (data.id, pid)).fetchone()
+
+        if not row or row["part"] not in PARTS:
+            raise HTTPException(404, "Детали нет на складе")
+        if not old_can_restore(row["part"], row["wear"]):
+            raise HTTPException(400, "Эту деталь не восстановить — только продать")
+
+        cost = old_restore_cost(row["part"], row["wear"])
+        title = PARTS[row["part"]]["title"]
+        paid = conn.execute("""
+            UPDATE players SET balance=balance-%s
+            WHERE id=%s AND balance>=%s
+            RETURNING balance
+        """, (cost, pid, cost)).fetchone()
+
+        if not paid:
+            raise HTTPException(400, "Недостаточно денег")
+
+        conn.execute("DELETE FROM player_old_parts WHERE id=%s", (row["id"],))
+        conn.execute("""
+            INSERT INTO player_parts (player_id, part, qty) VALUES (%s, %s, 1)
+            ON CONFLICT (player_id, part) DO UPDATE SET qty=player_parts.qty+1
+        """, (pid, row["part"]))
+        log_transaction(conn, pid, "storage", f"Восстановлена: {title}", -cost)
+
+        return {"ok": True, "balance": paid["balance"], "wear_after": random.randint(*RESTORED_WEAR),
+                "message": f"{title} восстановлена — лежит в запчастях"}
 
 
 # ---------------------------------------------------------

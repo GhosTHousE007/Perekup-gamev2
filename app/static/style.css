@@ -3302,3 +3302,54 @@ body.rp-open{overflow:hidden}
 .msg-editbar .danger { background: #ff5a5a; color: #fff; }
 .msg-editbar .danger:disabled { opacity: .4; }
 .chat-closed { margin: 12px 0; padding: 14px; border-radius: 14px; background: #23272f; color: #c9ccd3; text-align: center; font-size: 14px; }
+
+/* ---------- Мастерская: снятие детали и работы за один заход ---------- */
+.ws-acts{display:flex;flex-direction:column;gap:5px;flex:none}
+.ws-fix.ghost{background:#eef1f5;color:#3d434c}
+.ws-part.removed{border:1.5px solid #e5484d;background:#fff5f5}
+.ws-combo{margin-top:12px;padding:12px;border-radius:16px;background:linear-gradient(135deg,#fff7ea,#fff);border:1.5px solid #ffc978}
+.ws-combo-head b{display:block;font-size:14px}.ws-combo-head small{display:block;font-size:11.5px;color:#7a818c;margin:2px 0 6px}
+.ws-combo-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-top:1px solid #f1e3cc;font-size:13px}
+.ws-combo-row em{font-style:normal;font-size:11.5px;font-weight:800;color:#e0333f;white-space:nowrap}
+.ws-combo-row.ok em{color:#18a673}
+.ws-combo .primary-button{margin-top:8px}
+.ws-storage-link{display:flex;flex-direction:column;align-items:flex-start;width:100%;margin-top:14px;padding:12px 14px;border:1.5px dashed #c3c8cf;border-radius:14px;background:#fff;color:#15181d;font-weight:800;font-size:14px;text-align:left}
+.ws-storage-link span{font-size:11.5px;font-weight:600;color:#7a818c;margin-top:2px}
+
+/* ---------- Склад б/у деталей ---------- */
+.st-balance{margin:0 2px 6px;font-size:13px;color:#9299a8}.st-balance strong{color:inherit}
+.st-bath{border-radius:22px;background:linear-gradient(160deg,#1d3532,#151c1c 65%);border:1px solid #2b4743;padding:12px 14px 14px;color:#f4f5f7;transition:box-shadow .3s,border-color .3s}
+.st-bath.focus{border-color:#ff9f32;box-shadow:0 0 0 3px rgba(255,159,50,.25)}
+.st-bath-art{height:92px;display:grid;place-items:center}.st-bath-art svg{height:100%;width:auto;max-width:100%}
+.st-bath-row{display:flex;align-items:center;gap:12px;margin-top:6px}.st-bath-row>div{flex:1;min-width:0}
+.st-bath-row b{display:block;font-size:16px}.st-bath-row span{display:block;font-size:12.5px;color:#9db3ae;margin-top:2px}
+.st-bath-bar{height:6px;border-radius:3px;background:rgba(255,255,255,.08);margin-top:10px;overflow:hidden}.st-bath-bar i{display:block;height:100%;width:0;background:#39c98a;border-radius:3px}
+.st-bub{opacity:0}
+.st-bath.run .st-bub{animation:stBub 1.1s ease-in infinite}
+.st-bath.run .st-liq{animation:stLiq .12s linear infinite alternate}
+.st-bath.run .st-led{fill:#39c98a}
+@keyframes stBub{0%{opacity:0;transform:translateY(6px)}30%{opacity:.9}100%{opacity:0;transform:translateY(-22px)}}
+@keyframes stLiq{to{transform:translateY(1px)}}
+.st-item{margin-bottom:10px;padding:12px;border-radius:18px;background:#1b1e26;border:2px solid #2a2f3a;color:#f4f5f7;transition:opacity .35s,transform .35s,border-color .3s}
+.st-item.mid{border-color:#b77a12}
+.st-item.bad{border-color:#e5484d;box-shadow:0 0 16px rgba(229,72,77,.22)}
+.st-item.fixed{border-color:#39c98a}
+.st-item.gone{opacity:0;transform:translateX(40px)}
+.st-head{display:flex;align-items:center;gap:12px}
+.st-icon{width:46px;height:46px;border-radius:14px;background:#242833;display:grid;place-items:center;font-size:22px;flex:none}
+.st-item.bad .st-icon{background:#3a1f24}
+.st-name{flex:1;min-width:0}.st-name b{display:block;font-size:14px}.st-name small{color:#9299a8;font-size:12px}
+.st-pill{font-size:11px;font-weight:800;padding:3px 8px;border-radius:8px;background:#ffe5e7;color:#b4232c;white-space:nowrap}
+.st-wear-row{display:flex;justify-content:space-between;margin-top:10px;font-size:12px;color:#9299a8}.st-wear-row b{font-size:13px}
+.st-wear{height:8px;border-radius:4px;background:#2a2f3a;margin-top:4px;overflow:hidden}.st-wear i{display:block;height:100%;border-radius:4px}
+.st-verdict{margin:9px 0 0;font-size:12.5px;color:#c9ced6;line-height:1.35}
+.st-verdict.restore::before{content:"✦ ";color:#39c98a}.st-verdict.sell::before{content:"✦ ";color:#ffb454}
+.st-btns{display:flex;gap:8px;margin-top:10px}
+.st-btns button{flex:1;height:48px;border:0;border-radius:13px;font-weight:800;font-size:13px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15}
+.st-btns small{font-size:11.5px;font-weight:700;opacity:.85}
+.st-rest{background:#17392e;color:#39c98a}.st-sell{background:#2b303c;color:#fff}
+.st-rest.best{background:linear-gradient(#5ad1a0,#2fb37f);color:#06251a}
+.st-sell.best{background:linear-gradient(#ffb454,#ff9f32);color:#1a1200}
+.st-btns button:disabled{opacity:.35}
+.st-busy{flex:1;height:48px;display:grid;place-items:center;color:#39c98a;font-weight:800;font-size:13px}
+.st-note{margin:12px 2px 0;font-size:12.5px;color:#8a92a1;line-height:1.4}

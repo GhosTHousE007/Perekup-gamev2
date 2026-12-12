@@ -665,19 +665,19 @@ const SCREEN_APP = {
     chat: "market", buyerChats: "market", buyerChat: "market",
     garage: "garage", createListing: "garage",
     calendar: "calendar", notifications: "notifications",
-    shop: "shop", workshop: "workshop", settings: "settings",
+    shop: "shop", workshop: "workshop", storage: "workshop", settings: "settings",
     bank: "bank", map: "map"
 };
 
 // Разделы, которые открываются из главного меню, а не из телефона.
-const MENU_SCREENS = ["calendar", "garage", "createListing", "workshop", "settings", "map"];
+const MENU_SCREENS = ["calendar", "garage", "createListing", "workshop", "storage", "settings", "map"];
 
 // Глубина экрана: глубже — въезжает справа, мельче — уезжает вправо.
 const SCREEN_DEPTH = {
     menu: -1, home: 0, bank: 1, map: 1,
     market: 1, favorites: 1, myListings: 1, messages: 1, garage: 1, calendar: 1,
     notifications: 1, shop: 1, workshop: 1, settings: 1,
-    chat: 2, buyerChats: 2, createListing: 2,
+    chat: 2, buyerChats: 2, createListing: 2, storage: 2,
     buyerChat: 3
 };
 
@@ -888,6 +888,7 @@ function showScreen(name) {
     if (name === "myListings") loadMyListings();
     if (name === "garage") loadGarage();
     if (name === "workshop") loadWorkshop();
+    if (name === "storage") loadStorage();
     if (name !== "shop") { shopNeed = null; toolNeed = null; }
     if (name === "favorites") loadFavorites();
     if (name === "notifications") loadNotifications();
@@ -2863,6 +2864,7 @@ function toolsShopHTML(items) {
         </div>` : "";
     const socks = items.filter(i => i.group === "socket");
     const diag = items.filter(i => i.group === "diag");
+    const restore = items.filter(i => i.group === "restore");
     return TOOL_ART.defs + need + `
         <div class="tl-sec">Ключи и головки</div>
         ${hero(by.ratchet, TOOL_ART.ratchet)}
@@ -2872,6 +2874,8 @@ function toolsShopHTML(items) {
             </div>`).join("")}</div>
         <div class="tl-sec">Подъём</div>
         ${hero(by.jack, TOOL_ART.jack)}
+        ${restore.length ? `<div class="tl-sec">Восстановление</div>
+        <div class="tl-diag">${restore.map(d => `<div id="tl-${safe(d.id)}"><b>${d.icon} ${safe(d.title)}</b><small>${safe(d.description)}</small>${btn(d)}</div>`).join("")}</div>` : ""}
         <div class="tl-sec">Диагностика</div>
         <div class="tl-diag">${diag.map(d => `<div id="tl-${safe(d.id)}"><b>${d.icon} ${safe(d.title)}</b><small>${safe(d.description)}</small>${btn(d)}</div>`).join("")}</div>`;
 }
@@ -3165,7 +3169,7 @@ async function loadWorkshop() {
                 </div>
                 <button class="primary-button full" onclick="openWorkshopCar(${Number(car.id)})">🔧 Загнать в мастерскую</button>
             </article>
-        `).join("");
+        `).join("") + `<button class="ws-storage-link" onclick="showScreen('storage')">📦 Склад б/у деталей<span>снятые детали · восстановить или продать</span></button>`;
     } catch (error) {
         container.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
     }
@@ -3220,10 +3224,14 @@ function workshopListHTML(car) {
                 ${g.jobs.map(j => {
                     let state, cls;
                     const lacking = j.missing || [];
+                    const rm = !j.done && !j.removed && !lacking.length
+                        ? `<button class="ws-fix ghost" onclick="event.stopPropagation(); removePart('${safe(j.id)}')">Снять</button>` : "";
                     if (j.done) { cls = "done"; state = `<span class="ws-state done">✓ Стоит</span>`; }
                     else if (!j.qty) { cls = "need"; state = `<span class="ws-state need">В магазин ›</span>`; }
                     else if (lacking.length) { cls = "need"; state = `<button class="ws-fix tool" onclick="event.stopPropagation(); openToolShop('${safe(lacking[0])}')">Инструмент ›</button>`; }
-                    else { cls = "ready"; state = `<button class="ws-fix" onclick="event.stopPropagation(); startRepair('${safe(j.id)}')">Заменить</button>`; }
+                    else { cls = "ready"; state = `<button class="ws-fix" onclick="event.stopPropagation(); startRepair('${safe(j.id)}')">${j.removed ? "Поставить" : "Заменить"}</button>`; }
+                    if (j.removed) cls += " removed";
+                    if (rm) state = `<div class="ws-acts">${state}${rm}</div>`;
                     const tap = !j.done && !j.qty ? `onclick="goPartsShop('${safe(j.part)}')"` : "";
                     const toolsRow = j.done || !(j.tools || []).length ? "" : `<div class="ws-tools">${j.tools.map(t => `<span class="ws-tool ${lacking.includes(t) ? "miss" : ""}">${safe(toolShort(car, t))}</span>`).join("")}</div>`;
                     return `
@@ -3231,7 +3239,7 @@ function workshopListHTML(car) {
                             <div class="ws-part-icon">${j.icon}</div>
                             <div class="ws-part-body">
                                 <b>${safe(j.title)}</b>
-                                <span>${j.done ? "установлено" : j.qty ? `на складе: ${Number(j.qty)}` : `нет на складе · ${money(j.price)}`}</span>
+                                <span>${j.done ? "установлено" : j.removed ? `снято — место пустое · ${j.qty ? `на складе: ${Number(j.qty)}` : `купить · ${money(j.price)}`}` : j.qty ? `на складе: ${Number(j.qty)}` : `нет на складе · ${money(j.price)}`}</span>
                                 ${toolsRow}
                             </div>
                             ${state}
@@ -3240,7 +3248,41 @@ function workshopListHTML(car) {
             </div>`;
     }).join("");
 
-    return value + summary + groups;
+    const storage = `<button class="ws-storage-link" onclick="openStorageFromWorkshop()">📦 Склад б/у деталей${car.storage_count ? ` · ${Number(car.storage_count)}` : ""}<span>снятые детали · восстановить или продать</span></button>`;
+    return value + summary + comboHTML(car) + groups + storage;
+}
+
+// ---------- Несколько работ в одном месте — за один заход ----------
+// Под капотом свечи, катушки и прокладку меняем, открыв капот один раз.
+const ENGINE_VARIANT = { ignition_coil: "coil", spark_plugs: "plugs", valve_gasket: "valve" };
+const jobReady = j => j.qty > 0 && !(j.missing || []).length;
+
+function hoodJobs(car) {
+    const seen = new Set();
+    return workshopJobs(car).filter(j => !j.done && ENGINE_VARIANT[j.part] && !seen.has(j.part) && seen.add(j.part));
+}
+
+function comboHTML(car) {
+    const jobs = hoodJobs(car);
+    if (jobs.length < 2) return "";
+    const ready = jobs.filter(jobReady);
+    const lackTool = jobs.flatMap(j => j.missing || [])[0];
+    const rows = jobs.map(j => `
+        <div class="ws-combo-row ${jobReady(j) ? "ok" : ""}">
+            <span>${j.icon} ${safe(j.title)}</span>
+            <em>${jobReady(j) ? "✓ готово" : !j.qty ? "нет детали" : "нет инструмента"}</em>
+        </div>`).join("");
+    const btn = ready.length >= 2
+        ? `<button class="primary-button full" onclick="startCombo()">🔧 Сделать за один заход · ${ready.length} ${ready.length < 5 ? "работы" : "работ"}</button>`
+        : jobs.some(j => !j.qty)
+            ? `<button class="ws-shop-all" onclick="goPartsShop()">🛒 Докупить детали для одного захода</button>`
+            : `<button class="ws-shop-all" onclick="openToolShop('${safe(lackTool)}')">🧰 Докупить инструмент</button>`;
+    return `
+        <div class="ws-combo">
+            <div class="ws-combo-head"><b>⚡ Под капотом — за один заход</b><small>Открываешь капот один раз и меняешь всё сразу</small></div>
+            ${rows}
+            ${btn}
+        </div>`;
 }
 
 // Какие запчасти к какому месту на машине относятся (куда нажать, чтобы увидеть).
@@ -3384,15 +3426,70 @@ async function startRepair(jobId) {
         Workshop3D.unfocus();
         if (!res || !res.ok) return;
 
-        const result = await api("/api/workshop/repair", {
+        applyRepairResult(await api("/api/workshop/repair", {
             method: "POST",
             body: JSON.stringify({ car_id: car.id, job: jobId })
-        });
-        toast(result.message, "success");
-        haptic("success");
-        workshopCar = result.car;
-        Workshop3D.update(workshopOpts(workshopCar));
-        shopData = null;
+        }));
+    } catch (error) {
+        toast(error.message, "error");
+    } finally {
+        repairBusy = false;
+    }
+}
+
+function applyRepairResult(result) {
+    toast(result.message, "success");
+    haptic("success");
+    workshopCar = result.car;
+    Workshop3D.update(workshopOpts(workshopCar));
+    shopData = null;
+}
+
+async function startCombo() {
+    const car = workshopCar;
+    if (!car || repairBusy || !window.Repair) return;
+    const jobs = hoodJobs(car).filter(jobReady);
+    if (jobs.length < 2) return;
+
+    repairBusy = true;
+    try {
+        Repair.unlock();
+        const f = REPAIR_FOCUS.hood;
+        Workshop3D.focus(f[0], f[1], f[2], f[3]);
+        await new Promise(r => setTimeout(r, 650));
+        Workshop3D.pause();
+        const combo = { combo: jobs.map(j => ENGINE_VARIANT[j.part]), title: `Под капотом · ${jobs.length} ${jobs.length < 5 ? "работы" : "работ"}` };
+        const res = await Repair.run(combo, car);
+        Workshop3D.resume();
+        Workshop3D.unfocus();
+        if (!res || !res.ok) return;
+
+        applyRepairResult(await api("/api/workshop/repair", {
+            method: "POST",
+            body: JSON.stringify({ car_id: car.id, jobs: jobs.map(j => j.id) })
+        }));
+    } catch (error) {
+        toast(error.message, "error");
+    } finally {
+        repairBusy = false;
+    }
+}
+
+// Снять сломанную деталь без замены: старая уезжает на склад б/у, место остаётся пустым.
+async function removePart(jobId) {
+    const car = workshopCar;
+    if (!car || repairBusy) return;
+    const job = workshopJobs(car).find(j => j.id === jobId);
+    if (!job || job.done || job.removed) return;
+    if ((job.missing || []).length) return openToolShop(job.missing[0]);
+    if (!(await askConfirm(`Снять «${job.title}» без замены? Старая деталь уедет на склад б/у, место останется пустым.`))) return;
+
+    repairBusy = true;
+    try {
+        applyRepairResult(await api("/api/workshop/repair", {
+            method: "POST",
+            body: JSON.stringify({ car_id: car.id, job: jobId, mode: "remove" })
+        }));
     } catch (error) {
         toast(error.message, "error");
     } finally {
@@ -3437,4 +3534,203 @@ function backToWorkshop() {
     shopNeed = null;
     showScreen("workshop");
     if (id) setTimeout(() => openWorkshopCar(id), 450);
+}
+
+
+// --------------------------------------------------
+// СКЛАД Б/У ДЕТАЛЕЙ: снятые детали, восстановление в ультразвуковой ванне, продажа
+// --------------------------------------------------
+
+let storageData = null;
+let storageBackCar = null;
+let storageBusy = false;
+
+const wearColor = w => w >= 70 ? "#e5484d" : w >= 40 ? "#f29a00" : "#18a673";
+
+const BATH_ART = `<svg viewBox="0 0 300 112"><ellipse cx="150" cy="104" rx="118" ry="6" fill="rgba(0,0,0,.18)"/>
+    <rect x="44" y="36" width="212" height="64" rx="12" fill="url(#s-chromeH)" stroke="#7d848c"/>
+    <rect x="58" y="20" width="132" height="26" rx="6" fill="#5c636b" stroke="#3f454c"/>
+    <rect class="st-liq" x="64" y="25" width="120" height="16" rx="4" fill="#3aa0c8"/>
+    <path d="M68,29 H180" stroke="rgba(255,255,255,.45)" stroke-width="2"/>
+    <g fill="#bfe9ff">${[78, 96, 114, 132, 150, 168].map((x, i) => `<circle class="st-bub" cx="${x}" cy="${30 + (i % 2) * 4}" r="${2.5 + (i % 3)}" style="animation-delay:${(i * .17).toFixed(2)}s"/>`).join("")}</g>
+    <rect x="204" y="50" width="42" height="42" rx="7" fill="#1e2024"/>
+    <rect x="210" y="56" width="30" height="13" rx="2" fill="#0f2a22"/><text x="225" y="66" text-anchor="middle" font-size="9" font-weight="900" fill="#39c98a">40k</text>
+    <circle class="st-led" cx="216" cy="81" r="4.5" fill="#5d646c"/><circle cx="234" cy="81" r="5.5" fill="url(#s-head)"/>
+    <text x="124" y="80" text-anchor="middle" font-size="10" font-weight="900" letter-spacing="3" fill="rgba(35,39,45,.5)">ULTRASONIC</text>
+    <rect x="62" y="98" width="16" height="6" rx="2" fill="#2f3237"/><rect x="222" y="98" width="16" height="6" rx="2" fill="#2f3237"/></svg>`;
+
+function openStorageFromWorkshop() {
+    storageBackCar = workshopCar?.id || null;
+    Workshop3D.close();
+    showScreen("storage");
+}
+
+function storageBack() {
+    const id = storageBackCar;
+    storageBackCar = null;
+    showScreen("workshop");
+    if (id) setTimeout(() => openWorkshopCar(id), 450);
+}
+
+async function loadStorage() {
+    const box = document.getElementById("storage-list");
+    if (!box) return;
+    if (!storageData) box.innerHTML = "<p class='muted'>Открываем склад...</p>";
+    try {
+        storageData = await api("/api/storage");
+        renderStorage();
+    } catch (error) {
+        box.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
+    }
+}
+
+function storageVerdict(it) {
+    const alt = it.price - it.sell;
+    if (it.consumable) return `Расходник — не восстанавливается. Только сдать на лом за ${money(it.sell)}`;
+    if (!it.can_restore) return `Убита в хлам — не восстановить. Продай и купи новую за ${money(it.price)}`;
+    return it.best === "restore"
+        ? `Выгоднее восстановить: ${money(it.restore)}. Продать и купить новую — ${money(alt)}`
+        : `Выгоднее продать и купить новую: ${money(alt)}, а восстановление — ${money(it.restore)}`;
+}
+
+function storageItemHTML(it) {
+    const col = wearColor(it.wear);
+    return `
+        <article class="st-item ${it.broken ? "bad" : it.wear >= 40 ? "mid" : ""}" id="st-${Number(it.id)}">
+            <div class="st-head">
+                <div class="st-icon">${it.icon}</div>
+                <div class="st-name"><b>${safe(it.title)}</b><small>${it.car_name ? `с ${safe(it.car_name)} · ` : ""}б/у</small></div>
+                ${it.broken ? `<span class="st-pill">Сломана</span>` : ""}
+            </div>
+            <div class="st-wear-row"><span>Износ</span><b style="color:${col}">${Number(it.wear)}%</b></div>
+            <div class="st-wear"><i style="width:${Number(it.wear)}%;background:${col}"></i></div>
+            <p class="st-verdict ${it.best}">${storageVerdict(it)}</p>
+            <div class="st-btns">
+                <button class="st-rest ${it.best === "restore" ? "best" : ""}" ${it.can_restore ? "" : "disabled"} onclick="restoreOldPart(${Number(it.id)})">Восстановить<small>${it.can_restore ? "−" + money(it.restore) : "нельзя"}</small></button>
+                <button class="st-sell ${it.best === "sell" ? "best" : ""}" onclick="sellOldPart(${Number(it.id)})">Продать<small>+${money(it.sell)}</small></button>
+            </div>
+        </article>`;
+}
+
+function renderStorage() {
+    const box = document.getElementById("storage-list");
+    const d = storageData;
+    if (!box || !d) return;
+    const bal = document.getElementById("storage-balance");
+    if (bal) bal.textContent = money(d.balance);
+
+    const bath = `
+        <div class="st-bath" id="st-bath">
+            <div class="st-bath-art">${BATH_ART}</div>
+            <div class="st-bath-row">
+                <div><b>${safe(d.bath.title)}</b><span id="st-bath-state">${d.bath.owned ? "Готова. Нажми «Восстановить» на детали" : "Без неё детали не восстановить"}</span></div>
+                ${d.bath.owned ? `<span class="tl-have">✓ Есть</span>` : `<button class="tl-buy" onclick="buyBath()">${money(d.bath.price)}</button>`}
+            </div>
+            <div class="st-bath-bar"><i id="st-bath-bar"></i></div>
+        </div>`;
+
+    const items = d.items.length
+        ? d.items.map(storageItemHTML).join("")
+        : `<div class="empty-state"><div class="empty-icon">📦</div><h3>Пусто</h3><p>Замени или сними сломанную деталь в мастерской — старая окажется здесь.</p></div>`;
+
+    box.innerHTML = TOOL_ART.defs + bath +
+        `<div class="tl-sec">Снятые детали · ${d.items.length}</div>` + items +
+        `<p class="st-note">Красный контур — деталь сломана (износ от ${Number(d.broken_wear)}%). Чем меньше износ, тем дешевле восстановление. Сильно убитую выгоднее продать и купить новую.</p>`;
+}
+
+async function buyBath() {
+    const b = storageData?.bath;
+    if (!b || !(await askConfirm(`Купить «${b.title}» за ${money(b.price)}?`))) return;
+    try {
+        const result = await api("/api/shop/buy", { method: "POST", body: JSON.stringify({ item: "us_bath" }) });
+        toast(result.message, "success");
+        haptic("success");
+        try { window.Repair?.sfx?.coins(); } catch (e) {}
+        shopData = null;
+        loadStorage();
+        loadState().catch(() => {});
+    } catch (error) {
+        toast(error.message, "error");
+    }
+}
+
+async function sellOldPart(id) {
+    if (storageBusy) return;
+    storageBusy = true;
+    try {
+        const result = await api("/api/storage/sell", { method: "POST", body: JSON.stringify({ id }) });
+        try { window.Repair?.sfx?.coins(); } catch (e) {}
+        haptic("success");
+        toast(result.message, "success");
+        const card = document.getElementById(`st-${id}`);
+        if (card) { card.classList.add("gone"); await new Promise(r => setTimeout(r, 350)); }
+        loadState().catch(() => {});
+        await loadStorage();
+    } catch (error) {
+        toast(error.message, "error");
+    } finally {
+        storageBusy = false;
+    }
+}
+
+async function restoreOldPart(id) {
+    if (storageBusy || !storageData) return;
+    const it = storageData.items.find(x => x.id === id);
+    if (!it) return;
+    if (!storageData.bath.owned) {
+        toast("Сначала купи ультразвуковую ванну", "error");
+        const bath = document.getElementById("st-bath");
+        bath?.classList.add("focus");
+        bath?.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+    }
+
+    storageBusy = true;
+    try {
+        const result = await api("/api/storage/restore", { method: "POST", body: JSON.stringify({ id }) });
+        const card = document.getElementById(`st-${id}`);
+        const bath = document.getElementById("st-bath");
+        const bar = document.getElementById("st-bath-bar");
+        const st = document.getElementById("st-bath-state");
+        const fill = card?.querySelector(".st-wear i"), num = card?.querySelector(".st-wear-row b");
+        bath?.classList.add("run");
+        if (st) st.textContent = `В ванне: ${it.title.toLowerCase()}`;
+        const btns = card?.querySelector(".st-btns");
+        if (btns) btns.innerHTML = `<div class="st-busy">🫧 Восстанавливаю…</div>`;
+
+        // Износ на карточке плавно падает, пока ванна работает.
+        const w0 = it.wear, w1 = result.wear_after, t0 = performance.now(), dur = 2200;
+        await new Promise(done => {
+            const step = now => {
+                const k = Math.min(1, (now - t0) / dur), e = k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+                const w = Math.round(w0 + (w1 - w0) * e);
+                if (fill) { fill.style.width = w + "%"; fill.style.background = wearColor(w); }
+                if (num) { num.textContent = w + "%"; num.style.color = wearColor(w); }
+                if (bar) bar.style.width = k * 100 + "%";
+                k < 1 ? requestAnimationFrame(step) : done();
+            };
+            requestAnimationFrame(step);
+        });
+
+        bath?.classList.remove("run");
+        if (card) {
+            card.classList.remove("bad", "mid");
+            card.classList.add("fixed");
+            card.querySelector(".st-pill")?.remove();
+            const v = card.querySelector(".st-verdict");
+            if (v) { v.className = "st-verdict restore"; v.textContent = `Износ ${w1}% — лежит в запчастях, можно ставить на машину`; }
+            if (btns) btns.innerHTML = "";
+        }
+        haptic("success");
+        toast(result.message, "success");
+        shopData = null;
+        loadState().catch(() => {});
+        await new Promise(r => setTimeout(r, 1300));
+        await loadStorage();
+    } catch (error) {
+        toast(error.message, "error");
+        loadStorage();
+    } finally {
+        storageBusy = false;
+    }
 }

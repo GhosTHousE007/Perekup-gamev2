@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="theme-color" content="#0d0f14">
     <title>ПЕРЕКУП</title>
-    <link rel="stylesheet" href="/static/style.css?v=23">
+    <link rel="stylesheet" href="/static/style.css?v=24">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body class="locked on-home">
@@ -374,6 +374,21 @@
         </section>
 
 
+        <!-- СКЛАД Б/У ДЕТАЛЕЙ -->
+        <section id="screen-storage" class="screen">
+            <div class="app-header">
+                <button class="back-button" onclick="storageBack()">‹</button>
+                <div class="app-header-title">
+                    <div class="app-brand">📦 Склад б/у</div>
+                    <p>Снятые детали: восстановить или продать</p>
+                </div>
+            </div>
+
+            <div class="shop-balance">Баланс: <strong id="storage-balance">—</strong></div>
+            <div id="storage-list" class="list"></div>
+        </section>
+
+
         <!-- НАСТРОЙКИ -->
         <section id="screen-settings" class="screen">
             <div class="app-header">
@@ -686,9 +701,9 @@
 <script src="/static/scanner.js?v=1"></script>
 <script src="/static/inspect3d.js?v=1"></script>
     <script src="/static/workshop3d.js?v=5"></script>
-    <script src="/static/repair.js?v=1"></script>
+    <script src="/static/repair.js?v=2"></script>
 <script src="/static/menucar.js?v=2"></script>
 <script src="/static/market.js?v=3"></script>
-<script src="/static/app.js?v=28"></script>
+<script src="/static/app.js?v=29"></script>
 </body>
 </html>

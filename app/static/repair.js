@@ -1260,11 +1260,12 @@ function bumperArt(rear, fresh, broken) {
 }
 function engineBase(o) {
   const rear = !!o.rear;
+  const has = k => (o.variant === "multi" ? o.list : [o.variant]).includes(k);
   const runners = CYL.map(y => `<path d="M118,${y + 3} C134,${y - 6} 146,${y - 4} 162,${y}" stroke="#2b2e33" stroke-width="16" stroke-linecap="round" fill="none"/><path d="M120,${y - 1} C134,${y - 10} 146,${y - 8} 160,${y - 5}" stroke="rgba(255,255,255,.1)" stroke-width="2.5" fill="none"/>`).join("");
   const lobes = [192, 228].map(x => CYL.map(y => `<ellipse cx="${x}" cy="${y - 8}" rx="9" ry="4.5" fill="url(#r-steelH)"/><ellipse cx="${x}" cy="${y + 8}" rx="9" ry="4.5" fill="url(#r-steelH)"/>`).join("")).join("");
   const caps = [192, 228].map(x => [150, 183, 217, 251, 285, 319].map(y => `<rect x="${x - 12}" y="${y - 5}" width="24" height="10" rx="2" fill="url(#r-alu)"/><circle cx="${x - 8}" cy="${y}" r="1.8" fill="#5d646c"/><circle cx="${x + 8}" cy="${y}" r="1.8" fill="#5d646c"/>`).join("")).join("");
   const blob = (x, y, rx, ry, r = 0) => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" transform="rotate(${r} ${x} ${y})" fill="url(#r-oil)" fill-opacity=".93"/><ellipse cx="${x - rx * .3}" cy="${y - ry * .35}" rx="${f1(rx * .35)}" ry="${f1(ry * .25)}" transform="rotate(${r} ${x} ${y})" fill="rgba(255,255,255,.22)"/>`;
-  const oil = o.variant !== "valve" ? "" : [
+  const oil = !has("valve") ? "" : [
     ...[150, 182, 214, 246, 280, 312, 344].map((y, i) => blob(f1(xl(y)), y, 8 + (i % 3) * 3, 5 + (i % 2) * 2, 85)),
     ...[160, 196, 232, 262, 296, 330].map((y, i) => blob(f1(xr(y)), y, 7 + (i % 3) * 3, 4 + (i % 2) * 2, 95)),
     ...[178, 206, 236].map(x => blob(x, 137, 9, 4)), ...[176, 210, 244].map(x => blob(x, 355, 10, 4.5)),
@@ -1303,8 +1304,8 @@ function engineBase(o) {
     ${lobes}${caps}
     <circle cx="192" cy="352" r="13" fill="#2a2c30" stroke="#16171a" stroke-width="3" stroke-dasharray="2 2"/><circle cx="228" cy="352" r="13" fill="#2a2c30" stroke="#16171a" stroke-width="3" stroke-dasharray="2 2"/>
     <path d="M179,352 A13,13 0 0 0 205,352 M215,352 A13,13 0 0 0 241,352 M192,365 H228" stroke="#0e0f11" stroke-width="4" fill="none" stroke-dasharray="3 2"/></g>
-  <g class="gasketOld"><path d="${GASKET}" fill="none" stroke="${v === "valve" ? "#3d1c12" : "#26292e"}" stroke-width="7" stroke-linejoin="round"/>
-    ${v === "valve" ? `<path d="${GASKET}" fill="none" stroke="#b8bdc2" stroke-width="8" stroke-dasharray="1.5 37 2.5 53 1.5 71"/>` : ""}</g>
+  <g class="gasketOld"><path d="${GASKET}" fill="none" stroke="${has("valve") ? "#3d1c12" : "#26292e"}" stroke-width="7" stroke-linejoin="round"/>
+    ${has("valve") ? `<path d="${GASKET}" fill="none" stroke="#b8bdc2" stroke-width="8" stroke-dasharray="1.5 37 2.5 53 1.5 71"/>` : ""}</g>
   <g class="oil" mask="url(#r-oilmask)">${oil}</g>
   <g class="cover"><path d="${COVER}" fill="rgba(0,0,0,.35)" transform="translate(3 6)"/>
     <path d="${COVER}" fill="url(#r-cover)" stroke="#6b727a" stroke-width="1.2"/>
@@ -1313,8 +1314,8 @@ function engineBase(o) {
     ${CYL.map(y => `<circle cx="210" cy="${y}" r="10" fill="#17181b" stroke="#c9ced3" stroke-width="2"/>`).join("")}
     <circle cx="246" cy="330" r="11" fill="#17181b"/><circle cx="246" cy="330" r="7" fill="none" stroke="#f5c518" stroke-width="2.5"/>
     <text x="210" y="151" text-anchor="middle" font-size="7" font-weight="900" letter-spacing="2" fill="rgba(0,0,0,.3)">PEREKUP 24V</text>
-    ${v === "valve" ? bad(COVER) : ""}${v === "plugs" ? `<rect class="r-bad wells" x="196" y="152" width="28" height="196" rx="12" fill="none" stroke="#ef3340" stroke-width="3"/>` : ""}</g>
-  <g class="coils">${coilsArt()}${v === "coil" ? `<rect class="r-bad" x="186" y="148" width="52" height="204" rx="10" fill="none" stroke="#ef3340" stroke-width="3.5"/>` : ""}</g>
+    ${has("valve") ? bad(COVER) : ""}${has("plugs") ? `<rect class="r-bad wells" x="196" y="152" width="28" height="196" rx="12" fill="none" stroke="#ef3340" stroke-width="3"/>` : ""}</g>
+  <g class="coils">${coilsArt()}${has("coil") ? `<rect class="r-bad" x="186" y="148" width="52" height="204" rx="10" fill="none" stroke="#ef3340" stroke-width="3.5"/>` : ""}</g>
   <g class="conn"><rect x="228" y="346" width="16" height="14" rx="3" fill="#5f656d"/><path d="M244,353 C270,356 290,372 318,382" stroke="#0e0f11" stroke-width="5" fill="none"/></g>
   <rect x="70" y="392" width="280" height="22" fill="#16171a"/>${Array.from({length: 40}, (_, i) => `<path d="M${74 + i * 7},395 v17" stroke="#2c2f35" stroke-width="2"/>`).join("")}
   <circle cx="210" cy="384" r="34" fill="#111214"/>
@@ -1358,9 +1359,11 @@ function drawHood(g, phi, o = {}) {
 }
 
 SCENES.engine = async (rig, o) => {
-  const v = o.variant;
+  // variant: valve | plugs | coil — одна работа; multi — несколько работ под капотом за один заход (o.list).
+  const list = o.variant === "multi" ? o.list : [o.variant];
+  const has = k => list.includes(k);
   rig.mount(engineBase(o), {defs: ENGINE_DEFS});
-  rig.plan({valve: 11, plugs: 6, coil: 8}[v]);
+  rig.plan(2 + (has("coil") ? 6 : 2) + (has("plugs") ? 2 : 0) + (has("valve") ? 7 : 0));
   const q = s => rig.q(s);
   const hood = q(".hood"), cover = q(".cover"), coils = q(".coils"), conn = q(".conn"), gOld = q(".gasketOld"), gNew = q(".gasketNew"), oil = q(".oil"), holes = q(".oilholes");
   let phi = 0;
@@ -1399,12 +1402,47 @@ SCENES.engine = async (rig, o) => {
     SFX.rubber(); hap("medium");
   };
 
-  if (v === "valve") {
-    await openHood();
-    rig.addBolts(cb);
+  const rb = [{x: 210, y: 146, size: 10, r: 7.5, hit: 15, ang: -90}, {x: 196, y: 354, size: 10, r: 7.5, hit: 15, ang: 180}];
+  let pl = [];
+
+  await openHood();
+  if (has("valve")) rig.addBolts(cb);
+  if (list.length > 1) {
+    rig.say("Всё под капотом — делаем за один заход", "ok");
+    await sleep(1200);
+  } else if (has("valve")) {
     rig.say("Красным — то, что течёт: прокладка под клапанной крышкой", "ok");
     await sleep(1400);
+  }
+
+  // катушки снимаем всегда: без этого не добраться ни до свечей, ни до крышки
+  if (has("coil")) {
+    rig.addBolts(rb);
+    await rig.step("Отключи разъём", "Нажми на разъём катушек");
+    await rig.tapAt(236, 353, 28);
+    SFX.connector(); hap("light");
+    await tween(300, k => T(conn, {x: 22 * k, y: 10 * k, r: 25 * k}), E.back);
+    await rig.step("Открути 2 болта рампы", "Головка 10 мм");
+    rig.tools(true); await rig.bolts(rb, "out"); rig.tools(false);
+    await takeCoils("Сними старые катушки");
+  } else {
     await takeCoils();
+  }
+
+  if (has("plugs")) {
+    pl = CYL.map(y => ({x: 210, y, size: 16, r: 7, hit: 16, plug: true, ang: y < 250 ? -20 : 20}));
+    rig.addBolts(pl);
+    await rig.step("Выкрути 6 свечей", "Нужна свечная головка 16 мм");
+    rig.tools(true); await rig.bolts(pl, "out"); rig.tools(false);
+    cover.querySelector(".wells") && cover.querySelector(".wells").remove();
+    const box = S("g", {}, rig.ovUi);
+    box.innerHTML = `<rect x="40" y="478" width="96" height="44" rx="6" fill="#ffd43b" stroke="#c99a00" stroke-width="2"/><text x="88" y="505" text-anchor="middle" font-size="13" font-weight="900" fill="#1b1b1b">СВЕЧИ</text>`;
+    await rig.step("Вкрути новые свечи", "Зажми колодец — новая свеча прилетит из коробки");
+    rig.tools(true); await rig.bolts(pl, "in", {from: [88, 498]}); rig.tools(false);
+    box.remove();
+  }
+
+  if (has("valve")) {
     await rig.step("Открути 6 болтов крышки", "Головка 10 мм · зажми болт и держи");
     rig.tools(true); await rig.bolts(cb, "out", {center: [210, 246]}); rig.tools(false);
     await rig.step("Сними клапанную крышку", "Потяни крышку вверх");
@@ -1413,7 +1451,7 @@ SCENES.engine = async (rig, o) => {
     { const t0 = {...cover._t}; await tween(560, k => T(cover, {x: lerp(t0.x, 330, k), y: lerp(t0.y, -320, k), r: 25 * k}), E.in); cover.style.display = "none"; }
     await rig.step("Сними старую прокладку", "Нажми на треснувшую прокладку");
     await rig.tapAt(156, 246, 34);
-    cover.querySelector(".r-bad").remove();
+    cover.querySelectorAll(".r-bad").forEach(x => x.remove());
     SFX.peel(); hap("light");
     await tween(240, k => T(gOld, {s: 1 + .03 * k, y: -6 * k}));
     await tween(520, k => T(gOld, {x: -340 * k, y: -6 + 90 * k, r: -30 * k, s: 1.03}), E.in);
@@ -1439,47 +1477,29 @@ SCENES.engine = async (rig, o) => {
     SFX.place(); hap("medium");
     await rig.step("Закрути 6 болтов", "Головка 10 мм");
     rig.tools(true); await rig.bolts(cb, "in", {center: [210, 246]}); rig.tools(false);
-    await putCoils();
-    await closeHood(cb);
-    return {title: "Течь устранена", sub: "Новая прокладка клапанной крышки — мотор сухой"};
   }
-  if (v === "plugs") {
-    await openHood();
-    await takeCoils();
-    const pl = CYL.map(y => ({x: 210, y, size: 16, r: 7, hit: 16, plug: true, ang: y < 250 ? -20 : 20}));
-    rig.addBolts(pl);
-    await rig.step("Выкрути 6 свечей", "Нужна свечная головка 16 мм");
-    rig.tools(true); await rig.bolts(pl, "out"); rig.tools(false);
-    cover.querySelector(".wells") && cover.querySelector(".wells").remove();
-    const box = S("g", {}, rig.ovUi);
-    box.innerHTML = `<rect x="40" y="478" width="96" height="44" rx="6" fill="#ffd43b" stroke="#c99a00" stroke-width="2"/><text x="88" y="505" text-anchor="middle" font-size="13" font-weight="900" fill="#1b1b1b">СВЕЧИ</text>`;
-    await rig.step("Вкрути новые свечи", "Зажми колодец — новая свеча прилетит из коробки");
-    rig.tools(true); await rig.bolts(pl, "in", {from: [88, 498]}); rig.tools(false);
-    box.remove();
+
+  if (has("coil")) {
+    await putCoils("Поставь новые катушки", true);
+    coils.querySelectorAll(".r-bad").forEach(x => x.remove());
+    await rig.step("Закрути 2 болта", "Головка 10 мм");
+    rig.tools(true); await rig.bolts(rb, "in"); rig.tools(false);
+    await rig.step("Подключи разъём", "Нажми на разъём — до щелчка");
+    await rig.tapAt(258, 363, 28);
+    await tween(260, k => T(conn, {x: 22 * (1 - k), y: 10 * (1 - k), r: 25 * (1 - k)}));
+    SFX.connector(); hap("light");
+  } else {
     await putCoils();
-    await closeHood(pl);
-    return {title: "Свечи заменены", sub: "Шесть новых свечей — мотор больше не троит"};
   }
-  // катушки зажигания
-  await openHood();
-  const rb = [{x: 210, y: 146, size: 10, r: 7.5, hit: 15, ang: -90}, {x: 196, y: 354, size: 10, r: 7.5, hit: 15, ang: 180}];
-  rig.addBolts(rb);
-  await rig.step("Отключи разъём", "Нажми на разъём катушек");
-  await rig.tapAt(236, 353, 28);
-  SFX.connector(); hap("light");
-  await tween(300, k => T(conn, {x: 22 * k, y: 10 * k, r: 25 * k}), E.back);
-  await rig.step("Открути 2 болта рампы", "Головка 10 мм");
-  rig.tools(true); await rig.bolts(rb, "out"); rig.tools(false);
-  await takeCoils("Сними старые катушки");
-  await putCoils("Поставь новые катушки", true);
-  coils.querySelectorAll(".r-bad").forEach(x => x.remove());
-  await rig.step("Закрути 2 болта", "Головка 10 мм");
-  rig.tools(true); await rig.bolts(rb, "in"); rig.tools(false);
-  await rig.step("Подключи разъём", "Нажми на разъём — до щелчка");
-  await rig.tapAt(258, 363, 28);
-  await tween(260, k => T(conn, {x: 22 * (1 - k), y: 10 * (1 - k), r: 25 * (1 - k)}));
-  SFX.connector(); hap("light");
-  await closeHood(rb);
+  await closeHood([...cb, ...pl, ...(has("coil") ? rb : [])]);
+
+  if (list.length > 1) {
+    const names = {valve: "прокладка клапанной крышки", plugs: "свечи зажигания", coil: "катушки зажигания"};
+    const done = list.map(k => names[k]).join(", ");
+    return {title: "Всё за один заход", sub: `Под капотом заменены: ${done}`};
+  }
+  if (has("valve")) return {title: "Течь устранена", sub: "Новая прокладка клапанной крышки — мотор сухой"};
+  if (has("plugs")) return {title: "Свечи заменены", sub: "Шесть новых свечей — мотор больше не троит"};
   return {title: "Катушки заменены", sub: "Новая рампа зажигания — Check Engine погаснет"};
 };
 
@@ -1698,6 +1718,7 @@ SCENES.uni = async (rig, o) => {
 // =====================================================================
 const WHEEL_NAMES = {fl: "переднее левое", fr: "переднее правое", rl: "заднее левое", rr: "заднее правое"};
 function sceneFor(job) {
+  if (job.combo) return ["engine", {variant: "multi", list: job.combo, title: job.title, zone: "hood"}];
   const p = job.part, i = +(String(job.id).split(":")[1] || 0) || 0;
   const t = job.title;
   if (p === "tire") { const pos = ["fl", "fr", "rl", "rr"][i % 4]; return ["wheel", {variant: "tire", pos, where: WHEEL_NAMES[pos] + " колесо", title: `Шина · ${WHEEL_NAMES[pos]}`, zone: "wheel_" + pos}]; }
