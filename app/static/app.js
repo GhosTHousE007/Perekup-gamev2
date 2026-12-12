@@ -1820,7 +1820,6 @@ function renderMessages() {
                         <span class="msg-meta">${msgStatusChip(chat)}${unread ? `<span class="msg-unread">${unread > 99 ? "99+" : unread}</span>` : ""}</span>
                     </span>
                 </button>
-                ${msgEdit ? "" : `<button class="msg-del" onclick="deleteChatNow('${key}')" aria-label="Удалить чат">✕</button>`}
             </div>`;
     }).join("");
 }
