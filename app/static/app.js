@@ -3098,7 +3098,7 @@ function workshopListHTML(car) {
                             <div class="ws-part-icon">${j.icon}</div>
                             <div class="ws-part-body">
                                 <b>${safe(j.title)}</b>
-                                <span>${j.done ? "установлено" : j.qty ? `на складе: ${Number(j.qty)}` : `нет на складе · ${money(j.price)}`} · <em>+${money(j.gain)}</em></span>
+                                <span>${j.done ? "установлено" : j.qty ? `на складе: ${Number(j.qty)}` : `нет на складе · ${money(j.price)}`}</span>
                             </div>
                             ${state}
                         </div>`;

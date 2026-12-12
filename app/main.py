@@ -2848,10 +2848,10 @@ def api_workshop_repair(data: RepairInput, x_telegram_init_data: str | None = He
         gain = after - before
 
         if fixed:
-            add_notification(conn, pid, f"🔧 {car['name']}: «{lower_first(defect)}» — исправлено! Машина подорожала на {money_text(gain)} ₽")
-            message = f"Исправлено: {lower_first(defect)}! +{money_text(gain)} ₽"
+            add_notification(conn, pid, f"🔧 {car['name']}: «{lower_first(defect)}» — исправлено!")
+            message = f"Исправлено: {lower_first(defect)}!"
         else:
-            message = f"Поставили: {part['title']}. +{money_text(gain)} ₽"
+            message = f"Поставили: {part['title']}"
 
         return {"ok": True, "gain": gain, "fixed": fixed, "message": message,
                 "car": workshop_view(conn, pid, car)}
