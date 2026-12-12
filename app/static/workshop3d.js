@@ -176,7 +176,7 @@ function build3D(T) {
   const FS = `
     uniform float uMode, uPart, uFlashId, uFlashT, uPx;
     uniform vec3 uLight, uCam, uWheel, uBody;
-    uniform vec4 uTint[14]; uniform vec4 uExtra[8];
+    uniform vec4 uTint[14]; uniform vec4 uExtra[12];
     varying vec3 vPos; varying vec3 vNrm; varying vec2 vPar;
     const float XA=${f(XA)}, XC=${f(XC)}, XRF=${f(XRF)}, XRR=${f(XRR)}, XF0=${f(XF0)}, XR0=${f(XR0)};
     const float FA=${f(FA)}, RA=${f(RA)}, WCY=${f(WCY)}, AR=${f(AR)}, XDF=${f(XDF)}, XB=${f(XB)}, XDR=${f(XDR)};
@@ -324,10 +324,10 @@ function build3D(T) {
       if (b == 20.0) col += 0.07 * smoothstep(0.2, 0.9, n.y);
       vec4 t = vec4(0.0);
       for (int i = 1; i < 14; i++) { if (abs(float(i) - b) < 0.5) t = uTint[i]; }
-      for (int i = 0; i < 8; i++) {
+      for (int i = 0; i < 12; i++) {
         vec4 e = uExtra[i];
         if (e.x > 0.5 && abs(e.x - b) < 0.5) {
-          bool hit = e.y == 0.0 || (e.y == -1.0 && vPos.z < 0.0) || (e.y == 1.0 && vPos.z > 0.0) || (e.y == 2.0 && n.x > 0.3);
+          bool hit = e.y == 0.0 || (e.y == -1.0 && vPos.z < 0.0) || (e.y == 1.0 && vPos.z > 0.0) || (e.y == 2.0 && n.x > 0.3) || (e.y == 3.0 && vPos.x > 0.0 && vPos.z < 0.0) || (e.y == 4.0 && vPos.x > 0.0 && vPos.z > 0.0) || (e.y == 5.0 && vPos.x < 0.0 && vPos.z < 0.0) || (e.y == 6.0 && vPos.x < 0.0 && vPos.z > 0.0);
           if (hit) t = e.z > 1.5 ? vec4(0.92, 0.24, 0.27, 0.55) : vec4(1.0, 0.69, 0.16, 0.5);
         }
       }
@@ -343,7 +343,7 @@ function build3D(T) {
 
   const shared = {
     uMode: {value: 0}, uLight: {value: new T.Vector3()}, uCam: {value: new T.Vector3()},
-    uTint: {value: Array.from({length: 14}, () => new T.Vector4(0, 0, 0, 0))}, uBody: {value: new T.Vector3(.7, .7, .72)}, uExtra: {value: Array.from({length: 8}, () => new T.Vector4(0, 0, 0, 0))}, uFlashId: {value: -1}, uFlashT: {value: 0}, uPx: {value: 1}
+    uTint: {value: Array.from({length: 14}, () => new T.Vector4(0, 0, 0, 0))}, uBody: {value: new T.Vector3(.7, .7, .72)}, uExtra: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uFlashId: {value: -1}, uFlashT: {value: 0}, uPx: {value: 1}
   };
   const mat = (part, wheel = [0, 0, 0]) => new T.ShaderMaterial({
     uniforms: {...shared, uPart: {value: part}, uWheel: {value: new T.Vector3(...wheel)}},
@@ -427,6 +427,7 @@ function build3D(T) {
   const camera = new T.PerspectiveCamera(24, 1, .5, 60), target = new T.Vector3(0, .64, 0), R = 12;
   let W = 0, H = 0, pr = 1;
   let yaw = 0.85, pitch = 0.22, vYaw = 0, auto = true, zoom = 1, fitZ = 0, targetYaw = null, targetPitch = null;
+  let zoomGoal = null, tgoal = null, lockFit = false, unlockAfter = false;
   function resize() {
     const r = stage.getBoundingClientRect();
     if (!r.width || !r.height) return;
@@ -452,8 +453,7 @@ function build3D(T) {
     camera.zoom = 1; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
     let mx = 0, my = 0;
     for (const c of corners) { tmp.copy(c).project(camera); mx = Math.max(mx, Math.abs(tmp.x)); my = Math.max(my, Math.abs(tmp.y)); }
-    const z = Math.min(.84 / mx, .8 / my);
-    fitZ = fitZ ? fitZ + (z - fitZ) * .15 : z;
+    if (!lockFit || !fitZ) { const z = Math.min(.84 / mx, .8 / my); fitZ = fitZ ? fitZ + (z - fitZ) * .15 : z; }
     camera.zoom = fitZ * zoom; camera.updateProjectionMatrix();
   }
 
@@ -601,6 +601,8 @@ function build3D(T) {
     else if (ptrs.size === 0 && Math.abs(vYaw) > .0005) { yaw += vYaw; vYaw *= .9; }
     if (targetPitch !== null) { pitch += (targetPitch - pitch) * .12; if (Math.abs(targetPitch - pitch) < .002) targetPitch = null; }
     if (flashT > 0) { flashT = Math.max(0, flashT - .04); shared.uFlashT.value = flashT; }
+    if (zoomGoal !== null) { zoom += (zoomGoal - zoom) * .12; if (Math.abs(zoomGoal - zoom) < .004) { zoom = zoomGoal; zoomGoal = null; } poke(); }
+    if (tgoal) { target.lerp(tgoal, .12); if (target.distanceTo(tgoal) < .01) { target.copy(tgoal); tgoal = null; if (unlockAfter) { lockFit = false; unlockAfter = false; } } poke(); }
     if (dirty > 0) { dirty--; render(); }
     if (active) requestAnimationFrame(loop); else running = false;
   }
@@ -609,6 +611,7 @@ function build3D(T) {
   return {
     start() {
       active = true; auto = true; yaw = 0.85; pitch = 0.22; zoom = 1; vYaw = 0; targetYaw = targetPitch = null; fitZ = 0;
+      target.set(0, .64, 0); zoomGoal = null; tgoal = null; lockFit = false; unlockAfter = false;
       shared.uTint.value.forEach(v => v.set(0, 0, 0, 0)); shared.uFlashT.value = 0;
       for (const key of Object.keys(measured)) this.mark(key);
       hint.style.opacity = 1; resize(); poke(80);
@@ -620,6 +623,14 @@ function build3D(T) {
     body(rgb) { shared.uBody.value.set(rgb[0], rgb[1], rgb[2]); poke(); },
     extra(list) { shared.uExtra.value.forEach((v, i) => { const e = list[i]; if (e) v.set(e[0], e[1], e[2], 0); else v.set(0, 0, 0, 0); }); poke(); },
     remark() { shared.uTint.value.forEach(v => v.set(0, 0, 0, 0)); for (const key of Object.keys(measured)) this.mark(key); poke(5); },
+    focus(y, p, z, t) {
+      auto = false; vYaw = 0;
+      targetYaw = yaw + (((y - yaw) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
+      targetPitch = p; zoomGoal = z; tgoal = new T.Vector3(t[0], t[1], t[2]); lockFit = true; unlockAfter = false; poke(60);
+    },
+    unfocus() { zoomGoal = 1; targetPitch = .22; tgoal = new T.Vector3(0, .64, 0); unlockAfter = true; poke(60); },
+    pause() { active = false; },
+    resume() { if (!active) { active = true; if (!running) { running = true; requestAnimationFrame(loop); } } poke(30); },
     debug: {set(y, p) { auto = false; yaw = y; pitch = p; targetYaw = targetPitch = null; vYaw = 0; poke(); }, readId}
   };
 }
@@ -659,7 +670,8 @@ function applyExtra() {
   else { if (has("sill_l")) list.push([27, -1, 2]); if (has("sill_r")) list.push([27, 1, 2]); }
   for (const [k, side] of [["headlight_l", -1], ["headlight_r", 1]]) if (has(k)) { list.push([21, side, 2]); list.push([22, side, 2]); }
   if (has("windshield")) list.push([20, 2, 2]);
-  if (["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"].every(k => (issues[k] || []).some(l => l.tire && l.state !== "done"))) list.push([29, 0, 1]);
+  const wheelCode = {wheel_fl: 3, wheel_fr: 4, wheel_rl: 5, wheel_rr: 6};
+  for (const k of Object.keys(wheelCode)) if ((issues[k] || []).some(l => l.tire && l.state !== "done")) list.push([29, wheelCode[k], 1]);
   api.extra(list);
 }
 
@@ -711,5 +723,6 @@ function close() {
   el.root.classList.add("hidden");
   const cb = onClose; onClose = null; cb && cb();
 }
-return {open, close, update};
+return {open, close, update, focus: (...a) => api && api.focus(...a), unfocus: () => api && api.unfocus(),
+  pause: () => api && api.pause(), resume: () => api && api.resume()};
 })();

@@ -860,7 +860,7 @@ function showScreen(name) {
     if (name === "myListings") loadMyListings();
     if (name === "garage") loadGarage();
     if (name === "workshop") loadWorkshop();
-    if (name !== "shop") shopNeed = null;
+    if (name !== "shop") { shopNeed = null; toolNeed = null; }
     if (name === "favorites") loadFavorites();
     if (name === "notifications") loadNotifications();
     if (name === "messages") loadMessages();
@@ -2729,27 +2729,82 @@ function renderShop() {
         return;
     }
 
-    container.innerHTML = shopData.items.map(item => `
-        <article class="shop-card ${item.owned ? "owned" : ""}">
-            <div class="shop-icon">${item.icon}</div>
-            <div class="shop-body">
-                <h3>${safe(item.title)}</h3>
-                <p class="muted small">${safe(item.description)}</p>
-                <div class="shop-bottom">
-                    <strong class="shop-price">${money(item.price)}</strong>
-                    ${item.owned
-                        ? `<span class="chip chip-green">✓ Куплено</span>`
-                        : `<button class="primary-button small-button" onclick="buyTool('${safe(item.id)}', '${safe(item.title)}', ${Number(item.price)})">Купить</button>`
-                    }
-                </div>
-            </div>
-        </article>
-    `).join("");
+    container.innerHTML = toolsShopHTML(shopData.items);
+    if (toolNeed?.tool && !toolNeed.scrolled) {
+        toolNeed.scrolled = true;
+        setTimeout(() => document.getElementById("tl-" + toolNeed?.tool)?.scrollIntoView({ behavior: "smooth", block: "center" }), 300);
+    }
+}
+
+const TOOL_ART = {
+    defs: `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+        <linearGradient id="s-chromeV" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#666e77"/><stop offset=".28" stop-color="#f4f6f8"/><stop offset=".55" stop-color="#b9c0c7"/><stop offset="1" stop-color="#5a6169"/></linearGradient>
+        <linearGradient id="s-chromeH" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset=".5" stop-color="#b8bec5"/><stop offset=".52" stop-color="#8f969e"/><stop offset="1" stop-color="#dfe3e7"/></linearGradient>
+        <radialGradient id="s-head" cx=".38" cy=".32" r=".75"><stop offset="0" stop-color="#fff"/><stop offset=".6" stop-color="#b6bcc3"/><stop offset="1" stop-color="#6b737c"/></radialGradient>
+        <linearGradient id="s-red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f0534d"/><stop offset="1" stop-color="#a11d1d"/></linearGradient></defs></svg>`,
+    ratchet: `<svg viewBox="0 0 300 92"><ellipse cx="160" cy="82" rx="130" ry="6" fill="rgba(0,0,0,.35)"/>
+        <rect x="58" y="37" width="130" height="16" rx="8" fill="url(#s-chromeH)" stroke="#7d848c"/>
+        <rect x="168" y="33" width="118" height="24" rx="12" fill="#1e2024"/><rect x="180" y="33" width="9" height="24" fill="#ff9f32"/>
+        <rect x="168" y="33" width="118" height="7" rx="3.5" fill="rgba(255,255,255,.1)"/>
+        <circle cx="44" cy="45" r="31" fill="url(#s-head)" stroke="#6b737c" stroke-width="1.5"/>
+        <circle cx="44" cy="45" r="19" fill="none" stroke="rgba(0,0,0,.18)" stroke-width="2"/>
+        <path d="M33,18 L55,18 L51,9 L37,9 Z" fill="#7b838b"/><rect x="38" y="39" width="12" height="12" fill="#5f666e"/></svg>`,
+    jack: `<svg viewBox="0 0 300 130"><ellipse cx="150" cy="120" rx="132" ry="7" fill="rgba(0,0,0,.35)"/>
+        <path d="M196,82 L100,40 L94,52 L190,94 Z" fill="url(#s-red)"/>
+        <rect x="80" y="30" width="34" height="10" rx="3" fill="#2f3237"/><rect x="92" y="40" width="10" height="12" fill="#2f3237"/>
+        <path d="M40,114 L252,114 L264,90 Q264,80 252,80 L62,80 Q42,82 38,98 Z" fill="url(#s-red)"/>
+        <rect x="40" y="106" width="224" height="8" fill="rgba(0,0,0,.25)"/>
+        <rect x="180" y="72" width="30" height="20" rx="6" fill="#a81b22"/>
+        <circle cx="62" cy="116" r="10" fill="#17181b"/><circle cx="62" cy="116" r="3.5" fill="#a3aab2"/>
+        <circle cx="238" cy="114" r="14" fill="#17181b"/><circle cx="238" cy="114" r="5" fill="#a3aab2"/>
+        <path d="M254,86 L294,14" stroke="url(#s-chromeH)" stroke-width="8" stroke-linecap="round"/><path d="M284,32 L296,10" stroke="#1e2024" stroke-width="12" stroke-linecap="round"/>
+        <text x="122" y="101" font-size="12" font-weight="900" fill="rgba(255,255,255,.85)">2T</text></svg>`,
+    socket(size) {
+        const deep = size === 16, w = 24 + size * 1.15, h = deep ? 70 : 50, x = 40 - w / 2, top = 84 - h, ry = w / 7, r1 = n => Math.round(n * 10) / 10;
+        return `<svg viewBox="0 0 80 96"><ellipse cx="40" cy="89" rx="${r1(w / 2 + 5)}" ry="5" fill="rgba(0,0,0,.4)"/>
+            <rect x="${r1(x)}" y="${top}" width="${r1(w)}" height="${h}" fill="url(#s-chromeV)"/>
+            <ellipse cx="40" cy="${top + h}" rx="${r1(w / 2)}" ry="${r1(ry)}" fill="url(#s-chromeV)"/>
+            <rect x="${r1(x)}" y="${top + h - 17}" width="${r1(w)}" height="9" fill="rgba(0,0,0,.14)"/>
+            <ellipse cx="40" cy="${top}" rx="${r1(w / 2)}" ry="${r1(ry)}" fill="#e4e7ea" stroke="#8d949c"/>
+            <ellipse cx="40" cy="${top}" rx="${r1(w / 2 * .7)}" ry="${r1(ry * .7)}" fill="#141619"/>
+            ${deep ? `<ellipse cx="40" cy="${top + 2}" rx="${r1(w / 2 * .48)}" ry="${r1(ry * .42)}" fill="#b42525"/>` : ""}
+            <text x="40" y="${top + h * .55}" text-anchor="middle" font-size="13" font-weight="900" fill="rgba(35,39,45,.6)">${size}</text></svg>`;
+    }
+};
+
+function toolsShopHTML(items) {
+    const by = Object.fromEntries(items.map(i => [i.id, i]));
+    const f = toolNeed?.tool;
+    const btn = it => it.owned ? `<span class="tl-have">✓ Есть</span>`
+        : `<button class="tl-buy" onclick="buyTool('${safe(it.id)}', '${safe(it.title)}', ${Number(it.price)})">${money(it.price)}</button>`;
+    const hero = (it, art) => it ? `
+        <div class="tl-hero ${f === it.id ? "tl-focus" : ""}" id="tl-${safe(it.id)}">
+            <div class="tl-art">${art}</div>
+            <div class="tl-row"><div class="tl-txt"><b>${safe(it.title)}</b><span>${safe(it.description)}</span></div>${btn(it)}</div>
+        </div>` : "";
+    const need = f && by[f] ? `
+        <div class="tl-need ${by[f].owned ? "ok" : ""}">
+            <div><small>${by[f].owned ? "Куплено — можно чинить" : "Для ремонта не хватает"}</small><b>${safe(by[f].title)}</b></div>
+            <button onclick="backToRepair()">${by[f].owned ? "К ремонту ›" : "‹ Назад"}</button>
+        </div>` : "";
+    const socks = items.filter(i => i.group === "socket");
+    const diag = items.filter(i => i.group === "diag");
+    return TOOL_ART.defs + need + `
+        <div class="tl-sec">Ключи и головки</div>
+        ${hero(by.ratchet, TOOL_ART.ratchet)}
+        <div class="tl-socks">${socks.map(s => `
+            <div class="tl-sock ${f === s.id ? "tl-focus" : ""}" id="tl-${safe(s.id)}">
+                ${TOOL_ART.socket(s.size)}<b>${s.size} мм</b><small>${safe(s.description)}</small>${btn(s)}
+            </div>`).join("")}</div>
+        <div class="tl-sec">Подъём</div>
+        ${hero(by.jack, TOOL_ART.jack)}
+        <div class="tl-sec">Диагностика</div>
+        <div class="tl-diag">${diag.map(d => `<div id="tl-${safe(d.id)}"><b>${d.icon} ${safe(d.title)}</b><small>${safe(d.description)}</small>${btn(d)}</div>`).join("")}</div>`;
 }
 
 async function buyTool(id, title, price) {
     const isPart = (shopData?.parts || []).some(p => p.id === id);
-    if (!isPart && !(await askConfirm(`Купить «${title}» за ${money(price)}?`))) return;
+    if (!isPart && price >= 10000 && !(await askConfirm(`Купить «${title}» за ${money(price)}?`))) return;
 
     try {
         const result = await api("/api/shop/buy", {
@@ -2759,6 +2814,7 @@ async function buyTool(id, title, price) {
 
         toast(result.message, "success");
         haptic("success");
+        try { window.Repair?.sfx?.coins(); } catch (e) {}
         loadShop();
         loadState().catch(() => {});
     } catch (error) {
@@ -3089,16 +3145,20 @@ function workshopListHTML(car) {
                 <div class="ws-progress"><i style="width:${Math.round(doneN / g.jobs.length * 100)}%"></i></div>
                 ${g.jobs.map(j => {
                     let state, cls;
+                    const lacking = j.missing || [];
                     if (j.done) { cls = "done"; state = `<span class="ws-state done">✓ Стоит</span>`; }
-                    else if (j.qty) { cls = "ready"; state = `<button class="ws-fix" onclick="event.stopPropagation(); installPart('${safe(j.id)}')">Поставить</button>`; }
-                    else { cls = "need"; state = `<span class="ws-state need">В магазин ›</span>`; }
+                    else if (!j.qty) { cls = "need"; state = `<span class="ws-state need">В магазин ›</span>`; }
+                    else if (lacking.length) { cls = "need"; state = `<button class="ws-fix tool" onclick="event.stopPropagation(); openToolShop('${safe(lacking[0])}')">Инструмент ›</button>`; }
+                    else { cls = "ready"; state = `<button class="ws-fix" onclick="event.stopPropagation(); startRepair('${safe(j.id)}')">Заменить</button>`; }
                     const tap = !j.done && !j.qty ? `onclick="goPartsShop('${safe(j.part)}')"` : "";
+                    const toolsRow = j.done || !(j.tools || []).length ? "" : `<div class="ws-tools">${j.tools.map(t => `<span class="ws-tool ${lacking.includes(t) ? "miss" : ""}">${safe(toolShort(car, t))}</span>`).join("")}</div>`;
                     return `
                         <div class="ws-part ${cls}" ${tap}>
                             <div class="ws-part-icon">${j.icon}</div>
                             <div class="ws-part-body">
                                 <b>${safe(j.title)}</b>
                                 <span>${j.done ? "установлено" : j.qty ? `на складе: ${Number(j.qty)}` : `нет на складе · ${money(j.price)}`}</span>
+                                ${toolsRow}
                             </div>
                             ${state}
                         </div>`;
@@ -3125,7 +3185,10 @@ function workshopIssues(car) {
     for (const g of car.groups || []) {
         if (!g.fixable) continue;
         for (const j of g.jobs) {
-            for (const zone of PART_ZONES[j.part] || [j.part]) {
+            const idx = +String(j.id).split(":")[1] || 0;
+            const zonesOf = j.part === "tire" ? ["wheel_" + ["fl", "fr", "rl", "rr"][idx % 4]]
+                : j.part === "brake_disc" ? ["wheel_" + (idx % 2 ? "fr" : "fl")] : (PART_ZONES[j.part] || [j.part]);
+            for (const zone of zonesOf) {
                 const z = (zones[zone] = zones[zone] || {});
                 const d = (z[g.defect] = z[g.defect] || { need: {}, done: [], tire: false, hood: (PART_ZONES[j.part] || [])[0] === "hood" });
                 const title = j.title.toLowerCase();
@@ -3202,12 +3265,54 @@ function runWorkshopDiag() {
     requestAnimationFrame(tick);
 }
 
-async function installPart(jobId) {
-    if (!workshopCar) return;
+function toolShort(car, id) {
+    const t = car?.tools?.[id];
+    if (id === "ratchet") return "трещотка";
+    if (id === "jack") return "домкрат";
+    return t?.size ? `${t.size} мм` : id;
+}
+
+// Куда наезжает камера перед ремонтом: поворот, наклон, приближение, точка на машине.
+const REPAIR_FOCUS = (() => {
+    const PI = Math.PI;
+    return {
+        hood: [PI / 2, .62, 1.75, [1.45, .85, 0]], front: [PI / 2, .12, 1.7, [2.0, .55, 0]], rear: [-PI / 2, .15, 1.7, [-2.0, .6, 0]],
+        roof: [.85, 1.0, 1.25, [0, 1.2, 0]], under: [PI / 2 + .35, .02, 1.45, [.9, .25, 0]],
+        wheel_fl: [PI - .4, .08, 2.1, [1.5, .34, -.86]], wheel_fr: [.4, .08, 2.1, [1.5, .34, .86]],
+        wheel_rl: [PI + .4, .08, 2.1, [-1.26, .34, -.86]], wheel_rr: [-.4, .08, 2.1, [-1.26, .34, .86]],
+        fl_door: [PI - .12, .1, 1.75, [.5, .7, -.88]], fr_door: [.12, .1, 1.75, [.5, .7, .88]],
+        rl_door: [PI + .12, .1, 1.75, [-.5, .7, -.88]], rr_door: [-.12, .1, 1.75, [-.5, .7, .88]],
+        fl_fender: [PI - .5, .15, 1.8, [1.55, .6, -.86]], fr_fender: [.5, .15, 1.8, [1.55, .6, .86]],
+        rl_fender: [PI + .5, .15, 1.8, [-1.55, .6, -.86]], rr_fender: [-.5, .15, 1.8, [-1.55, .6, .86]],
+        sill_l: [PI, .05, 1.6, [0, .3, -.88]], sill_r: [0, .05, 1.6, [0, .3, .88]]
+    };
+})();
+
+let repairBusy = false;
+async function startRepair(jobId) {
+    const car = workshopCar;
+    if (!car || repairBusy || !window.Repair) return;
+    const job = workshopJobs(car).find(j => j.id === jobId);
+    if (!job || job.done) return;
+    if (!job.qty) return goPartsShop(job.part);
+    if ((job.missing || []).length) return openToolShop(job.missing[0]);
+
+    repairBusy = true;
     try {
+        Repair.unlock();
+        const [, opts] = Repair.sceneFor(job);
+        const f = REPAIR_FOCUS[opts.zone] || REPAIR_FOCUS.hood;
+        Workshop3D.focus(f[0], f[1], f[2], f[3]);
+        await new Promise(r => setTimeout(r, 650));
+        Workshop3D.pause();
+        const res = await Repair.run(job, car);
+        Workshop3D.resume();
+        Workshop3D.unfocus();
+        if (!res || !res.ok) return;
+
         const result = await api("/api/workshop/repair", {
             method: "POST",
-            body: JSON.stringify({ car_id: workshopCar.id, job: jobId })
+            body: JSON.stringify({ car_id: car.id, job: jobId })
         });
         toast(result.message, "success");
         haptic("success");
@@ -3216,7 +3321,26 @@ async function installPart(jobId) {
         shopData = null;
     } catch (error) {
         toast(error.message, "error");
+    } finally {
+        repairBusy = false;
     }
+}
+
+// Магазин инструментов с подсветкой того, чего не хватает для ремонта.
+let toolNeed = null;
+function openToolShop(toolId) {
+    toolNeed = { tool: toolId, carId: workshopCar?.id, carName: workshopCar?.name };
+    Workshop3D.close();
+    shopTab = "tools";
+    document.querySelectorAll(".shop-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === "tools"));
+    showScreen("shop");
+}
+
+function backToRepair() {
+    const id = toolNeed?.carId;
+    toolNeed = null;
+    showScreen("workshop");
+    if (id) setTimeout(() => openWorkshopCar(id), 450);
 }
 
 // Список из мастерской, который показываем сверху вкладки «Запчасти».

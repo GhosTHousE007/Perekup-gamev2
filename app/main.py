@@ -434,6 +434,21 @@ DEFECT_PENALTY = {
 # Пробег не вернуть — запчасти от этого нет.
 UNFIXABLE = {"Скручен пробег"}
 
+# Инструмент для замены каждой детали. Головка — под размер болтов этой детали.
+_BODY10 = ["ratchet", "s10"]
+_WHEEL = ["jack", "ratchet", "s17"]
+PART_TOOLS = {
+    **{k: _BODY10 for k in ["hood", "trunk", "roof", "fbumper", "rbumper", "fl_fender", "fr_fender", "rl_fender", "rr_fender",
+                            "headlight_l", "headlight_r", "ignition_coil", "valve_gasket"]},
+    **{k: ["ratchet", "s13"] for k in ["fl_door", "fr_door", "rl_door", "rr_door", "windshield", "ac_compressor"]},
+    "sill_l": ["ratchet", "s8"], "sill_r": ["ratchet", "s8"],
+    "spark_plugs": ["ratchet", "s16"],
+    "oil_pan_gasket": ["jack", "ratchet", "s10"],
+    **{k: ["jack", "ratchet", "s13"] for k in ["crank_seal", "gearbox_kit", "gearbox_oil"]},
+    **{k: _WHEEL + ["s19"] for k in ["arm_l", "arm_r", "strut_l", "strut_r"]},
+    **{k: _WHEEL for k in ["brake_disc", "brake_pads", "tire"]},
+}
+
 
 def repairs_done(car):
     return set(parse_defects(car.get("repairs_done")))
@@ -2378,7 +2393,24 @@ def api_buyer_chat_send(
 # ---------------------------------------------------------
 
 SHOP_ITEMS = {
+    # Ручной инструмент: без трещотки и нужной головки деталь не поставить.
+    "ratchet": {"title": "Трещотка 1/2″", "icon": "🔧", "price": 3_500, "group": "hand",
+                "description": "Основа для всех головок. Без неё ни один болт не открутить."},
+    "s8": {"title": "Головка 8 мм", "icon": "🔩", "price": 500, "group": "socket", "size": 8, "description": "пороги"},
+    "s10": {"title": "Головка 10 мм", "icon": "🔩", "price": 500, "group": "socket", "size": 10,
+            "description": "крылья, бамперы, капот, фары, мотор"},
+    "s13": {"title": "Головка 13 мм", "icon": "🔩", "price": 600, "group": "socket", "size": 13,
+            "description": "петли дверей, коробка, дворники"},
+    "s16": {"title": "Свечная головка 16 мм", "icon": "🔩", "price": 1_200, "group": "socket", "size": 16,
+            "description": "свечи зажигания"},
+    "s17": {"title": "Головка 17 мм", "icon": "🔩", "price": 700, "group": "socket", "size": 17,
+            "description": "колёсные болты, суппорта"},
+    "s19": {"title": "Головка 19 мм", "icon": "🔩", "price": 800, "group": "socket", "size": 19,
+            "description": "рычаги, амортизаторы"},
+    "jack": {"title": "Домкрат подкатной 2 т", "icon": "🛠️", "price": 12_000, "group": "lift",
+             "description": "Поднять машину, чтобы снять колесо, тормоза, подвеску или залезть под днище."},
     "thickness": {
+        "group": "diag",
         "title": "Толщиномер",
         "icon": "🧲",
         "price": 30_000,
@@ -2386,6 +2418,7 @@ SHOP_ITEMS = {
                        "Сразу видно, где машину перекрашивали после ДТП.",
     },
     "scanner": {
+        "group": "diag",
         "title": "Диагностический сканер",
         "icon": "🔌",
         "price": 45_000,
@@ -2592,6 +2625,7 @@ def api_workshop_car(car_id: int, x_telegram_init_data: str | None = Header(defa
 def workshop_view(conn, pid, car):
     color_name, rgb = car_color(car["id"])
     stock = player_parts(conn, pid)
+    owned = player_tools(conn, pid)
     defects = parse_defects(car["hidden_defects"])
     base = int(car["price"] or 0)
     jobs = repair_jobs(car)
@@ -2610,6 +2644,8 @@ def workshop_view(conn, pid, car):
                 "id": j["id"], "part": j["part"], "title": PARTS[j["part"]]["title"],
                 "icon": PARTS[j["part"]]["icon"], "done": j["done"], "price": PARTS[j["part"]]["price"],
                 "qty": stock.get(j["part"], 0),
+                "tools": PART_TOOLS.get(j["part"], []),
+                "missing": [t for t in PART_TOOLS.get(j["part"], []) if t not in owned],
                 "gain": int(loss * PARTS[j["part"]]["price"] / max(1, total)),
             } for j in mine],
         })
@@ -2626,6 +2662,8 @@ def workshop_view(conn, pid, car):
         "groups": groups,
         "value": car_value(car),
         "value_repaired": car_value(car, assume_repaired=True),
+        "tools": {k: {"title": SHOP_ITEMS[k]["title"], "size": SHOP_ITEMS[k].get("size"), "owned": k in owned}
+                  for k in SHOP_ITEMS if SHOP_ITEMS[k].get("group") in ("hand", "socket", "lift")},
     }
 
 
@@ -2810,6 +2848,11 @@ def api_workshop_repair(data: RepairInput, x_telegram_init_data: str | None = He
             raise HTTPException(400, "Уже поставлено")
 
         part = PARTS[job["part"]]
+        owned = player_tools(conn, pid)
+        lacking = [t for t in PART_TOOLS.get(job["part"], []) if t not in owned]
+        if lacking:
+            raise HTTPException(400, "Не хватает инструмента: " + ", ".join(SHOP_ITEMS[t]["title"] for t in lacking))
+
         used = conn.execute("""
             UPDATE player_parts SET qty=qty-1
             WHERE player_id=%s AND part=%s AND qty>0
