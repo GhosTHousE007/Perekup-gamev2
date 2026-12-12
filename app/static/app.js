@@ -3,6 +3,30 @@ const tg = window.Telegram?.WebApp;
 if (tg) {
     tg.ready();
     tg.expand();
+
+    // Полный экран на телефоне (Telegram 8.0+): игра под кнопками Telegram,
+    // отступы берём из safeAreaInset + contentSafeAreaInset.
+    const applySafeArea = () => {
+        const root = document.documentElement.style;
+        const s = tg.safeAreaInset || {};
+        const c = tg.contentSafeAreaInset || {};
+        root.setProperty("--tg-safe-area-inset-top", `${Number(s.top || 0)}px`);
+        root.setProperty("--tg-safe-area-inset-bottom", `${Number(s.bottom || 0)}px`);
+        root.setProperty("--tg-content-safe-area-inset-top", `${Number(c.top || 0)}px`);
+        document.body?.classList.toggle("tg-fullscreen", !!tg.isFullscreen);
+    };
+
+    try {
+        tg.disableVerticalSwipes?.();
+        if (["ios", "android"].includes(tg.platform) && tg.isVersionAtLeast?.("8.0") && !tg.isFullscreen) {
+            tg.requestFullscreen?.();
+        }
+        ["safeAreaChanged", "contentSafeAreaChanged", "fullscreenChanged", "viewportChanged"].forEach(e => tg.onEvent?.(e, applySafeArea));
+        applySafeArea();
+        document.addEventListener("DOMContentLoaded", applySafeArea);
+    } catch (e) {
+        console.warn("Полный экран недоступен:", e);
+    }
 }
 
 const API = "";
