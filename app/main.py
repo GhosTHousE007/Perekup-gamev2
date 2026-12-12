@@ -560,8 +560,9 @@ SELLER_NAMES = [
 MARKET_CONDITIONS = ["Отличное", "Хорошее", "Среднее", "Уставшее"]
 MARKET_CONDITION_WEIGHTS = [15, 45, 28, 12]
 
-# Сколько объявление висит на рынке, пока его не купит «кто-то другой» (часы).
-LISTING_LIFETIME_HOURS = (6, 48)
+# Сколько объявление висит на рынке, пока его не купит «кто-то другой»
+# (реальные часы; 1 реальная минута = 1 игровой час, т.е. 2,5–30 игровых дней).
+LISTING_LIFETIME_HOURS = (1, 12)
 
 
 def generate_market_car(conn, listed_at=None):
@@ -603,14 +604,14 @@ def market_count(conn):
 
 def ensure_market(conn):
     """Первичное заполнение: если рынок почти пуст, выкладываем машины
-    «задним числом» за последние сутки, чтобы лента выглядела живой."""
+    «задним числом» (до 6 реальных часов = до 15 игровых дней)."""
     count = market_count(conn)
     if count >= MARKET_SIZE * 0.6:
         return
 
     now_dt = datetime.now(timezone.utc)
     for _ in range(MARKET_SIZE - count):
-        ago = timedelta(minutes=24 * 60 * random.random() ** 1.6)
+        ago = timedelta(minutes=6 * 60 * random.random() ** 1.6)
         generate_market_car(conn, listed_at=now_dt - ago)
 
 
@@ -622,6 +623,13 @@ def market_tick(conn):
         UPDATE cars SET listed_at=NOW() - (random() * INTERVAL '12 hours'),
                         expires_at=NOW() + (random() * INTERVAL '24 hours')
         WHERE status='market' AND owner_id IS NULL AND expires_at IS NULL
+    """)
+
+    # Объявления со старым (слишком долгим) сроком приводим к новому.
+    conn.execute("""
+        UPDATE cars SET expires_at = listed_at + (INTERVAL '1 hour' + random() * INTERVAL '11 hours')
+        WHERE status='market' AND owner_id IS NULL
+          AND expires_at > listed_at + INTERVAL '12 hours'
     """)
 
     # Машину, по которой игрок недавно торговался или записан на осмотр, не трогаем.

@@ -45,9 +45,12 @@
         return esc(b.split(/[\s-]/).map(w => w[0]).join("").toUpperCase());
     };
 
+    // Время в игре: 1 реальная минута = 1 игровой час.
     function ago(iso) {
         if (!iso) return "";
-        const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+        const now = typeof gameNowDate === "function" ? gameNowDate() : new Date();
+        const then = typeof toGameDate === "function" ? toGameDate(iso) : new Date(iso);
+        const s = Math.max(0, (now.getTime() - then.getTime()) / 1000);
         if (s < 60) return "только что";
         const m = Math.floor(s / 60);
         if (m < 60) return `${m} ${plural(m, "минуту", "минуты", "минут")} назад`;
@@ -55,7 +58,11 @@
         if (h < 24) return `${h} ${plural(h, "час", "часа", "часов")} назад`;
         const d = Math.floor(h / 24);
         if (d === 1) return "вчера";
-        return `${d} ${plural(d, "день", "дня", "дней")} назад`;
+        if (d < 7) return `${d} ${plural(d, "день", "дня", "дней")} назад`;
+        const w = Math.floor(d / 7);
+        if (d < 30) return `${w} ${plural(w, "неделю", "недели", "недель")} назад`;
+        const mo = Math.floor(d / 30);
+        return `${mo} ${plural(mo, "месяц", "месяца", "месяцев")} назад`;
     }
 
     // ---------- силуэт вместо фото ----------
