@@ -3050,12 +3050,7 @@ function workshopJobs(car) {
 }
 
 function workshopListHTML(car) {
-    const value = `
-        <div class="ws-value">
-            <div><small>Стоит сейчас</small><b>${money(car.value)}</b></div>
-            <div class="ws-arrow">→</div>
-            <div><small>После ремонта</small><b class="up">${money(car.value_repaired)}</b></div>
-        </div>`;
+    const value = "";
 
     if (!workshopDiagnosed.has(car.id)) {
         return value + `
@@ -3114,8 +3109,50 @@ function workshopListHTML(car) {
     return value + summary + groups;
 }
 
+// Какие запчасти к какому месту на машине относятся (куда нажать, чтобы увидеть).
+const PART_ZONES = {
+    spark_plugs: ["hood"], ignition_coil: ["hood"], valve_gasket: ["hood"], oil_pan_gasket: ["hood"],
+    crank_seal: ["hood"], gearbox_kit: ["hood"], gearbox_oil: ["hood"], ac_compressor: ["hood", "front"],
+    arm_l: ["wheel_fl"], strut_l: ["wheel_fl"], arm_r: ["wheel_fr"], strut_r: ["wheel_fr"],
+    brake_disc: ["wheel_fl", "wheel_fr"], brake_pads: ["wheel_fl", "wheel_fr"],
+    tire: ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]
+};
+
+function workshopIssues(car) {
+    const diagnosed = workshopDiagnosed.has(car.id);
+    const zones = {};   // zone → defect → {need: {title: n}, done: [titles], tire}
+
+    for (const g of car.groups || []) {
+        if (!g.fixable) continue;
+        for (const j of g.jobs) {
+            for (const zone of PART_ZONES[j.part] || [j.part]) {
+                const z = (zones[zone] = zones[zone] || {});
+                const d = (z[g.defect] = z[g.defect] || { need: {}, done: [], tire: false, hood: (PART_ZONES[j.part] || [])[0] === "hood" });
+                const title = j.title.toLowerCase();
+                if (j.done) { if (!d.done.includes(title)) d.done.push(title); }
+                else { d.need[title] = (d.need[title] || 0) + 1; if (j.part === "tire") d.tire = true; }
+            }
+        }
+    }
+
+    const issues = {};
+    for (const [zone, defects] of Object.entries(zones)) {
+        issues[zone] = [];
+        for (const [defect, d] of Object.entries(defects)) {
+            const need = Object.entries(d.need).map(([t, n]) => n > 1 ? `${t} ×${n}` : t);
+            if (need.length) {
+                if (!diagnosed && d.hood) issues[zone].push({ state: "warn", text: "Под капотом что-то не так — сделай диагностику" });
+                else issues[zone].push({ state: "bad", tire: d.tire, text: `${defect}. Нужно: ${need.join(", ")}` });
+            }
+            if (d.done.length) issues[zone].push({ state: "done", text: `✓ Заменено: ${d.done.join(", ")}` });
+        }
+    }
+    return issues;
+}
+
 function workshopOpts(car) {
     return {
+        issues: workshopIssues(car),
         title: `${car.name} · ${car.color_name.toLowerCase()}`,
         color: car.color,
         paint: car.paint,

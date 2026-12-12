@@ -176,7 +176,7 @@ function build3D(T) {
   const FS = `
     uniform float uMode, uPart, uFlashId, uFlashT, uPx;
     uniform vec3 uLight, uCam, uWheel, uBody;
-    uniform vec4 uTint[14];
+    uniform vec4 uTint[14]; uniform vec4 uExtra[8];
     varying vec3 vPos; varying vec3 vNrm; varying vec2 vPar;
     const float XA=${f(XA)}, XC=${f(XC)}, XRF=${f(XRF)}, XRR=${f(XRR)}, XF0=${f(XF0)}, XR0=${f(XR0)};
     const float FA=${f(FA)}, RA=${f(RA)}, WCY=${f(WCY)}, AR=${f(AR)}, XDF=${f(XDF)}, XB=${f(XB)}, XDR=${f(XDR)};
@@ -324,6 +324,13 @@ function build3D(T) {
       if (b == 20.0) col += 0.07 * smoothstep(0.2, 0.9, n.y);
       vec4 t = vec4(0.0);
       for (int i = 1; i < 14; i++) { if (abs(float(i) - b) < 0.5) t = uTint[i]; }
+      for (int i = 0; i < 8; i++) {
+        vec4 e = uExtra[i];
+        if (e.x > 0.5 && abs(e.x - b) < 0.5) {
+          bool hit = e.y == 0.0 || (e.y == -1.0 && vPos.z < 0.0) || (e.y == 1.0 && vPos.z > 0.0) || (e.y == 2.0 && n.x > 0.3);
+          if (hit) t = e.z > 1.5 ? vec4(0.92, 0.24, 0.27, 0.55) : vec4(1.0, 0.69, 0.16, 0.5);
+        }
+      }
       col = mix(col, t.rgb * (0.62 + 0.45 * sh), t.a);
       if (abs(b - uFlashId) < 0.5) col = mix(col, vec3(1.0), 0.5 * uFlashT);
       if (c.y < 100.0 && !inside) {
@@ -336,7 +343,7 @@ function build3D(T) {
 
   const shared = {
     uMode: {value: 0}, uLight: {value: new T.Vector3()}, uCam: {value: new T.Vector3()},
-    uTint: {value: Array.from({length: 14}, () => new T.Vector4(0, 0, 0, 0))}, uBody: {value: new T.Vector3(.7, .7, .72)}, uFlashId: {value: -1}, uFlashT: {value: 0}, uPx: {value: 1}
+    uTint: {value: Array.from({length: 14}, () => new T.Vector4(0, 0, 0, 0))}, uBody: {value: new T.Vector3(.7, .7, .72)}, uExtra: {value: Array.from({length: 8}, () => new T.Vector4(0, 0, 0, 0))}, uFlashId: {value: -1}, uFlashT: {value: 0}, uPx: {value: 1}
   };
   const mat = (part, wheel = [0, 0, 0]) => new T.ShaderMaterial({
     uniforms: {...shared, uPart: {value: part}, uWheel: {value: new T.Vector3(...wheel)}},
@@ -496,6 +503,33 @@ function build3D(T) {
     updateLabels();
   }
 
+  let lastNormal = [0, 0, 0], lastTapXY = [0, 0];
+  // Какая из одинаковых деталей ближе к пальцу (левая/правая фара, какое колесо).
+  function nearest(cands) {
+    let best = null, bd = 1e9;
+    for (const [key, x, y, z] of cands) {
+      tmp.set(x, y, z).project(camera);
+      const sx = (tmp.x + 1) / 2 * W, sy = (1 - tmp.y) / 2 * H;
+      const d = (sx - lastTapXY[0]) ** 2 + (sy - lastTapXY[1]) ** 2;
+      if (d < bd) { bd = d; best = key; }
+    }
+    return best;
+  }
+  const WHEELS = [["wheel_fl", FA, WCY, -.8], ["wheel_fr", FA, WCY, .8], ["wheel_rl", RA, WCY, -.8], ["wheel_rr", RA, WCY, .8]];
+  function zoneFor(base) {
+    if (KEY_BY_ID[base]) return KEY_BY_ID[base];
+    const n = lastNormal;
+    if (base === 27) return n[2] < 0 ? "sill_l" : "sill_r";
+    if (base === 21 || base === 22 || base === 35) return nearest([["headlight_l", 2.3, .62, -.6], ["headlight_r", 2.3, .62, .6]]);
+    if (base === 25) return nearest([["taillight_l", -2.35, .75, -.6], ["taillight_r", -2.35, .75, .6]]);
+    if (base === 20) return n[0] > .3 ? "windshield" : n[0] < -.3 ? "rear_glass" : (n[2] < 0 ? "glass_l" : "glass_r");
+    if (base === 29 || base === 30 || base === 31) return nearest(WHEELS);
+    if (base === 32) return nearest([["mirror_l", .75, .95, -.95], ["mirror_r", .75, .95, .95]]);
+    if (base === 23 || base === 24 || base === 33 || base === 34) return "front";
+    if (base === 39) return "exhaust";
+    return null;
+  }
+
   function readId(cx, cy) {
     const tw = idTarget.width, th = idTarget.height, r = Math.round(6 * pr);
     const px = Math.round(cx * pr), py = Math.round(th - cy * pr);
@@ -504,9 +538,11 @@ function build3D(T) {
     renderer.readRenderTargetPixels(idTarget, x0, y0, w, h, buf);
     let best = 0, bd = 1e9;
     for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) {
-      const a = buf[(yy * w + xx) * 4 + 3]; if (!a) continue;
-      const d = (x0 + xx - px) ** 2 + (y0 + yy - py) ** 2; if (d < bd) { bd = d; best = a; }
+      const o = (yy * w + xx) * 4, a = buf[o + 3]; if (!a) continue;
+      const d = (x0 + xx - px) ** 2 + (y0 + yy - py) ** 2;
+      if (d < bd) { bd = d; best = a; lastNormal = [buf[o] / 127.5 - 1, buf[o + 1] / 127.5 - 1, buf[o + 2] / 127.5 - 1]; }
     }
+    lastTapXY = [cx, cy];
     return best;
   }
 
@@ -552,7 +588,8 @@ function build3D(T) {
   function onTap(id) {
     if (!id) { const now = performance.now(); if (now - lastTap < 350) { zoom = zoom > 1.2 ? 1 : 1.7; poke(); } lastTap = now; return; }
     const base = id % 64;
-    tapPart(KEY_BY_ID[base] || null, OTHER[base] || "НЕ КУЗОВ");
+    shared.uFlashId.value = base; flashT = 1;
+    tapPart(zoneFor(base), OTHER[base] || "Деталь");
   }
 
   let dirty = 60;
@@ -581,6 +618,7 @@ function build3D(T) {
     flash(key) { shared.uFlashId.value = PID[key]; flashT = 1; },
     mark(key) { poke(); const c = STATE_RGB[state(measured[key])]; shared.uTint.value[PID[key]].set(c[0] / 255, c[1] / 255, c[2] / 255, state(measured[key]) === "ok" ? 0 : .5); },
     body(rgb) { shared.uBody.value.set(rgb[0], rgb[1], rgb[2]); poke(); },
+    extra(list) { shared.uExtra.value.forEach((v, i) => { const e = list[i]; if (e) v.set(e[0], e[1], e[2], 0); else v.set(0, 0, 0, 0); }); poke(); },
     remark() { shared.uTint.value.forEach(v => v.set(0, 0, 0, 0)); for (const key of Object.keys(measured)) this.mark(key); poke(5); },
     debug: {set(y, p) { auto = false; yaw = y; pitch = p; targetYaw = targetPitch = null; vYaw = 0; poke(); }, readId}
   };
@@ -588,13 +626,41 @@ function build3D(T) {
 
 
 
+const ZONE_NAMES = {
+  sill_l: "Порог левый", sill_r: "Порог правый", headlight_l: "Фара левая", headlight_r: "Фара правая",
+  taillight_l: "Фонарь левый", taillight_r: "Фонарь правый", windshield: "Лобовое стекло", rear_glass: "Заднее стекло",
+  glass_l: "Боковые стёкла слева", glass_r: "Боковые стёкла справа", mirror_l: "Зеркало левое", mirror_r: "Зеркало правое",
+  wheel_fl: "Колесо переднее левое", wheel_fr: "Колесо переднее правое", wheel_rl: "Колесо заднее левое", wheel_rr: "Колесо заднее правое",
+  front: "Решётка и передняя панель", exhaust: "Выхлоп"
+};
+let issues = {};
+
 function tapPart(key, otherName) {
-  if (!key) { el.info.innerHTML = `<b>${otherName}</b><span>Не кузовная деталь</span>`; return; }
-  const v = values[key];
-  api && api.flash(key);
-  const st = v == null ? "ok" : state(v);
-  el.info.innerHTML = `<b>${NAMES[key]}</b><span class="${st}">${v == null ? "" : `${STATE_TEXT[st]} · ${v} мкм`}</span>`;
+  const name = (key && (NAMES[key] || ZONE_NAMES[key])) || otherName;
+  const list = (key && issues[key]) || [];
+  const lines = [];
+  if (key && values[key] != null) {
+    const st = state(values[key]);
+    lines.push({state: st === "ok" ? "ok" : st, text: `Краска: ${STATE_TEXT[st]} · ${values[key]} мкм`});
+  }
+  lines.push(...list);
+  const bad = lines.some(l => l.state === "bad" || l.state === "warn");
+  if (!bad && !lines.some(l => l.state === "done")) lines.unshift({state: "ok", text: "✓ Деталь в порядке"});
+  el.info.innerHTML = `<div class="ws-info-head"><b>${name}</b><i class="${bad ? "bad" : "ok"}">${bad ? "Есть проблема" : "В порядке"}</i></div>` +
+    lines.map(l => `<div class="ws-info-line ${l.state}">${esc(l.text)}</div>`).join("");
   try { window.Telegram?.WebApp?.HapticFeedback?.impactOccurred("light"); } catch (e) {}
+}
+
+function applyExtra() {
+  if (!api) return;
+  const list = [];
+  const has = k => (issues[k] || []).some(l => l.state === "bad" || l.state === "warn");
+  if (has("sill_l") && has("sill_r")) list.push([27, 0, 2]);
+  else { if (has("sill_l")) list.push([27, -1, 2]); if (has("sill_r")) list.push([27, 1, 2]); }
+  for (const [k, side] of [["headlight_l", -1], ["headlight_r", 1]]) if (has(k)) { list.push([21, side, 2]); list.push([22, side, 2]); }
+  if (has("windshield")) list.push([20, 2, 2]);
+  if (["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"].every(k => (issues[k] || []).some(l => l.tire && l.state !== "done"))) list.push([29, 0, 1]);
+  api.extra(list);
 }
 
 function bindEls() {
@@ -606,10 +672,10 @@ function bindEls() {
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 
 function setData(opts) {
-  values = {}; measured = {};
+  values = {}; measured = {}; issues = opts.issues || {};
   (opts.paint || []).forEach(p => { values[p.key] = Number(p.value); if (p.state !== "factory") measured[p.key] = Number(p.value); });
   el.title.textContent = opts.title || "Мастерская";
-  el.info.innerHTML = `<b>Нажми на деталь</b><span>Покажу её состояние</span>`;
+  el.info.innerHTML = `<div class="ws-info-head"><b>Нажми на любую деталь</b><i>👆</i></div><div class="ws-info-line">Покажу, в порядке она или нет</div>`;
   const bad = (opts.paint || []).filter(p => p.state !== "factory");
   const items = [
     ...bad.map(p => `<span class="ws-chip ${p.state === "putty" ? "bad" : "warn"}">🎨 ${esc(NAMES[p.key] || p.title)} · ${p.state === "putty" ? "шпаклёвка" : "перекрас"}</span>`),
@@ -620,7 +686,7 @@ function setData(opts) {
 
 function update(opts) {
   setData(opts);
-  if (api) api.remark();
+  if (api) { api.remark(); applyExtra(); }
 }
 
 async function open(opts) {
@@ -633,6 +699,7 @@ async function open(opts) {
     if (!api) api = build3D(window.THREE);
     api.body(opts.color || [.7, .7, .72]);
     api.start();
+    applyExtra();
   } catch (e) {
     console.error(e);
     el.info.innerHTML = `<b>3D не загрузился</b><span>Проверь интернет</span>`;
