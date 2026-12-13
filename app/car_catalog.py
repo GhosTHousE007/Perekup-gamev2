@@ -121,6 +121,8 @@ def make_listing(condition_factor, conditions, condition_weights, rng=random):
     age = max(1, this_year - year)
     per_year = rng.uniform(1500, 5000) if exotic else rng.uniform(10_000, 24_000)
     mileage = max(2000 if exotic else 15_000, round_to(age * per_year, 1000))
+    # Старые машины не накатывают бесконечно: потолок 260–450 тыс. км.
+    mileage = min(mileage, round_to(rng.uniform(260_000, 450_000), 1000))
 
     if exotic or (year > 2012 and rng.random() < 0.8) or t["p2"] >= 5_000_000:
         gearbox = "Автомат"
