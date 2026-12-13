@@ -27,6 +27,7 @@ from pydantic import BaseModel
 
 from . import telegram_admin
 from . import reviews
+from . import car_specs
 from . import car_catalog
 from . import progress
 from . import haggle
@@ -2636,6 +2637,7 @@ def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(defaul
                 if not gone:
                     raise HTTPException(404, "Объявление снято с публикации — машину уже купили")
                 item = market_car_json(gone)
+                item["specs"] = car_specs.for_car(car_catalog.CATALOG, item.get("brand"), item.get("model"), item.get("gearbox"))
                 item["gone_reason"] = gone.get("gone_reason") or "sold"
                 item["similar"] = []
                 item["seller"] = seller_summary(conn, item.get("seller_id"))
@@ -2666,6 +2668,7 @@ def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(defaul
         """, (car_id, lo, hi, item.get("brand"), item.get("body"))).fetchall()
         item["similar"] = [market_car_json(c) for c in similar]
         item["seller"] = seller_summary(conn, item.get("seller_id"))
+        item["specs"] = car_specs.for_car(car_catalog.CATALOG, item.get("brand"), item.get("model"), item.get("gearbox"))
         return item
 
 
@@ -4287,8 +4290,9 @@ def do_buyer_inspection(conn, pid, chat_id):
             "status": chat["status"],
         }
 
+    # Покупатель оценивает машину только по тому, что сам нашёл (или о чём ему сказали).
     value = car_value({"id": chat["car_id"], "price": chat["car_price"],
-                       "hidden_defects": chat["hidden_defects"], "repairs_done": chat["repairs_done"]})
+                       "hidden_defects": json.dumps(defects, ensure_ascii=False), "repairs_done": chat["repairs_done"]})
     progress.track(conn, pid, "buyer_inspect")
     offer = int(chat["offer"])
     budget = int(chat["budget"])
@@ -4299,7 +4303,7 @@ def do_buyer_inspection(conn, pid, chat_id):
     if len(defects) >= 3 and random.random() < (0.35 if eff >= 3.5 else 0.55):
         result = "refused"
 
-    elif offer > value * 1.1:
+    elif defects and offer > value * 1.1:
         offer = round_price(value * random.uniform(0.95, 1.02))
         budget = min(budget, round_price(value * 1.08))
         accepted = False

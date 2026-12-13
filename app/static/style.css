@@ -3647,3 +3647,13 @@ body.rp-open{overflow:hidden}
 .av-name small:empty { display: none; }
 .fav-off { opacity: .55; }
 .fav-gone { display: inline-block; margin: 6px 0 0; padding: 6px 12px; border-radius: 10px; background: var(--panel-light); color: var(--muted); font-weight: 700; font-size: 13px; }
+
+/* Полный экран Telegram: игровые часы — в одной строке с кнопками Telegram, игра выше */
+body.tg-fullscreen #status-bar {
+    display: flex; justify-content: center; align-items: center; gap: 8px;
+    height: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px));
+    padding: var(--tg-safe-area-inset-top, 0px) 120px 0;
+    font-size: 13px;
+}
+body.tg-fullscreen #status-bar .sb-icons { display: none; }
+body.tg-fullscreen #status-bar .sb-date { font-size: 12px; }

@@ -419,6 +419,17 @@
                     ${c.color ? `<div><span>Цвет:</span>${esc(c.color)}</div>` : ""}${c.gearbox ? `<div><span>Коробка:</span>${esc(c.gearbox)}</div>` : ""}
                     ${c.owners ? `<div><span>Владельцев по ПТС:</span>${c.owners}</div>` : ""}<div><span>Состояние:</span>${esc(c.condition)}</div>
                 </div>
+                ${c.specs ? `<div class="mk-dh">Технические характеристики</div>
+                <div class="mk-params">
+                    <div><span>Двигатель:</span>${esc(c.specs.engine)}</div>
+                    <div><span>Мощность:</span>${c.specs.hp} л.с.</div>
+                    ${c.specs.cylinders ? `<div><span>Цилиндров:</span>${c.specs.cylinders}</div>` : ""}
+                    <div><span>Топливо:</span>${esc(c.specs.fuel)}</div>
+                    <div><span>Привод:</span>${esc(c.specs.drive)}</div>
+                    <div><span>Разгон 0–100 км/ч:</span>${esc(c.specs.accel)}</div>
+                    <div><span>Макс. скорость:</span>${esc(c.specs.top_speed)}</div>
+                    <div><span>Расход (смешанный):</span>${esc(c.specs.consumption)}</div>
+                </div>` : ""}
                 <div class="mk-dh">Описание</div>
                 <div class="mk-desc">${esc(c.description)}</div>
                 <div class="mk-mt" style="margin-top:16px">№ ${100000 + Number(c.id) * 37} · ${ago(c.listed_at)} · ${Number(c.views || 0)} ${plural(Number(c.views || 0), "просмотр", "просмотра", "просмотров")}</div>
