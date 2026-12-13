@@ -3657,3 +3657,16 @@ body.tg-fullscreen #status-bar {
 }
 body.tg-fullscreen #status-bar .sb-icons { display: none; }
 body.tg-fullscreen #status-bar .sb-date { font-size: 12px; }
+
+/* Главное меню: на весь экран, без прокрутки и без часов */
+body.on-menu #status-bar, body.tg-fullscreen.on-menu #status-bar { display: none; }
+html:has(body.on-menu), body.on-menu { overflow: hidden; overscroll-behavior: none; }
+body.on-menu #screen-menu {
+    height: 100vh;
+    height: var(--app-height, 100dvh);
+    min-height: 0;
+    overflow: hidden;
+}
+body.on-menu .menu-car { min-height: 0; flex: 1 1 0; }
+body.on-menu .app { padding-bottom: 0; }
+body.on-menu main { padding-top: 0; padding-bottom: 0; }
