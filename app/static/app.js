@@ -708,6 +708,8 @@ function finishTransition() {
 
 function transitionType(from, to) {
     if (!from || from === to) return null;
+    // Вкладки «Машины / Склад» в мастерской переключаются без анимации.
+    if (["workshop", "storage"].includes(from) && ["workshop", "storage"].includes(to)) return null;
     if (from === "menu") return to === "home" ? "phone-up" : "push";
     if (to === "menu") return from === "home" ? "phone-down" : "pop";
     if (from === "home") return "open";
