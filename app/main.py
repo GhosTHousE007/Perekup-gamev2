@@ -2503,7 +2503,6 @@ def api_listing_create(
                 RETURNING id
             """, (pid, data.car_id, data.price, now())).fetchone()["id"]
             progress.track(conn, pid, "list")
-            xp_reward(conn, pid, 10)
 
         conn.execute("UPDATE cars SET status='listed' WHERE id=%s", (data.car_id,))
 
@@ -3835,7 +3834,6 @@ def do_buyer_inspection(conn, pid, chat_id):
     value = car_value({"id": chat["car_id"], "price": chat["car_price"],
                        "hidden_defects": chat["hidden_defects"], "repairs_done": chat["repairs_done"]})
     progress.track(conn, pid, "buyer_inspect")
-    xp_reward(conn, pid, 10)
     offer = int(chat["offer"])
     budget = int(chat["budget"])
     accepted = bool(chat["buyer_accepted"])
@@ -4223,7 +4221,6 @@ def do_seller_inspection(conn, pid, car):
             WHERE player_id=%s AND car_id=%s
         """, (minimum, price, now(), json.dumps(defects, ensure_ascii=False), pid, car["id"]))
         progress.track(conn, pid, "inspect")
-        xp_reward(conn, pid, 15)
 
         note = (
             "🔍 Осмотр: " + "; ".join(defects) + ". Продавец снизил цену до "
