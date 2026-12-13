@@ -2161,6 +2161,8 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             "next_level_xp": progress.xp_to_next(int(player["level"] or 1)),
             "level_title": progress.level_title(int(player["level"] or 1)),
             "levelups": json.loads(player.get("levelup_queue") or "[]"),
+            **{k: v for k, v in progress.tasks_state(conn, pid, int(player["level"] or 1)).items()
+               if k in ("ready", "ach_ready")},
             "tasks_ready": progress.tasks_state(conn, pid, int(player["level"] or 1))["ready"],
             "limits": {
                 "price_cap": progress.price_cap(int(player["level"] or 1)),

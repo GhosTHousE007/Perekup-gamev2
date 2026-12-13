@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="theme-color" content="#0d0f14">
     <title>ПЕРЕКУП</title>
-    <link rel="stylesheet" href="/static/style.css?v=28">
+    <link rel="stylesheet" href="/static/style.css?v=29">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body class="locked on-home">
@@ -85,6 +85,7 @@
                 </button>
                 <div class="menu-row2">
                     <button class="menu-tile menu-tasks" onclick="showScreen('tasks')"><i>🎯</i><b>Задания</b><small id="menu-tasks-sub">Опыт и награды</small><span id="badge-tasks" class="menu-tag hot hidden"></span></button>
+                    <button class="menu-tile menu-ach" onclick="showScreen('achievements')"><i>🏆</i><b>Достижения</b><small id="menu-ach-sub">Большие цели</small><span id="badge-ach" class="menu-tag hot hidden"></span></button>
                     <button class="menu-tile" onclick="showScreen('calendar')"><i>📅</i><b>Календарь</b><small>Осмотры и сделки</small><span id="badge-calendar" class="menu-tag hot hidden"></span></button>
                 </div>
                 <div class="menu-row3">
@@ -390,6 +391,19 @@
                 </div>
             </div>
             <div id="tasks-body"></div>
+        </section>
+
+
+        <!-- ДОСТИЖЕНИЯ -->
+        <section id="screen-achievements" class="screen">
+            <div class="app-header">
+                <button class="back-button" onclick="goMenu()">‹</button>
+                <div class="app-header-title">
+                    <div class="app-brand">🏆 Достижения</div>
+                    <p>Большие цели — большие награды</p>
+                </div>
+            </div>
+            <div id="ach-body"></div>
         </section>
 
 
@@ -745,6 +759,6 @@
     <script src="/static/repair.js?v=3"></script>
 <script src="/static/menucar.js?v=2"></script>
 <script src="/static/market.js?v=4"></script>
-<script src="/static/app.js?v=34"></script>
+<script src="/static/app.js?v=35"></script>
 </body>
 </html>

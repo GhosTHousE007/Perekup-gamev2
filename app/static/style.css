@@ -3469,3 +3469,12 @@ body.rp-open{overflow:hidden}
 .mk-tile.lock i { color: #ffb454; }
 .tl-buy.locked { background: #242832; color: #ffb454; }
 .ws-part.locked { opacity: .7; }
+
+.menu-row2 { grid-template-columns: repeat(3, 1fr); }
+.menu-row2 .menu-tile small { font-size: 11px; }
+.menu-tile.menu-ach { border-color: #5b4a1e; background: linear-gradient(160deg, #2e2812, var(--panel) 70%); }
+.tk-note { color: var(--muted); font-size: 12.5px; text-align: center; margin: 14px 8px 110px; line-height: 1.4; }
+.ach-head { background: linear-gradient(150deg, #2e2812, #1b1e26 70%); border: 1px solid #5b4a1e; border-radius: 18px; padding: 14px 16px; margin-bottom: 12px; }
+.ach-head b { font-size: 24px; color: #ffd36a; }
+.ach-head span { color: var(--muted); font-size: 13px; margin-left: 8px; }
+#ach-body { padding-bottom: 110px; }

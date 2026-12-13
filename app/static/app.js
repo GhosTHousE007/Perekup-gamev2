@@ -667,17 +667,17 @@ const SCREEN_APP = {
     garage: "garage", createListing: "garage",
     calendar: "calendar", notifications: "notifications",
     shop: "shop", workshop: "workshop", storage: "workshop", settings: "settings",
-    bank: "bank", map: "map", tasks: "tasks", profile: "profile"
+    bank: "bank", map: "map", tasks: "tasks", profile: "profile", achievements: "achievements"
 };
 
 // Разделы, которые открываются из главного меню, а не из телефона.
-const MENU_SCREENS = ["calendar", "garage", "createListing", "workshop", "storage", "settings", "map", "tasks", "profile"];
+const MENU_SCREENS = ["calendar", "garage", "createListing", "workshop", "storage", "settings", "map", "tasks", "profile", "achievements"];
 
 // Глубина экрана: глубже — въезжает справа, мельче — уезжает вправо.
 const SCREEN_DEPTH = {
     menu: -1, home: 0, bank: 1, map: 1,
     market: 1, favorites: 1, myListings: 1, messages: 1, garage: 1, calendar: 1,
-    notifications: 1, shop: 1, workshop: 1, settings: 1, tasks: 1, profile: 1,
+    notifications: 1, shop: 1, workshop: 1, settings: 1, tasks: 1, profile: 1, achievements: 1,
     chat: 2, buyerChats: 2, createListing: 2, storage: 2,
     buyerChat: 3
 };
@@ -893,6 +893,7 @@ function showScreen(name) {
     if (name === "workshop") loadWorkshop();
     if (name === "storage") loadStorage();
     if (name === "tasks") loadTasks();
+    if (name === "achievements") loadAchievements();
     if (name === "profile") loadProfile();
     if (name !== "shop") { shopNeed = null; toolNeed = null; }
     if (name === "favorites") loadFavorites();
@@ -3869,6 +3870,10 @@ function applyProgressState(state) {
     updateBadge("badge-tasks", ready);
     const sub = document.getElementById("menu-tasks-sub");
     if (sub) sub.textContent = ready ? "Награды ждут!" : "Опыт и награды";
+    const achReady = Number(state.ach_ready || 0);
+    updateBadge("badge-ach", achReady);
+    const achSub = document.getElementById("menu-ach-sub");
+    if (achSub) achSub.textContent = achReady ? "Награды ждут!" : "Большие цели";
 
     const need = Number(state.limits?.workshop || 2);
     const lock = document.getElementById("lock-workshop");
@@ -3990,8 +3995,7 @@ async function loadTasks() {
                 ${story.slice(0, 3).map(t => taskRowHTML(t, "story")).join("")}` : ""}
             <div class="tk-sec"><b>☀️ На сегодня</b><small>${resetsIn(d.daily_resets_at)}</small></div>
             ${d.daily.map(t => taskRowHTML(t, "daily")).join("")}
-            <div class="tk-sec"><b>🏆 Достижения</b><small>навсегда</small></div>
-            ${[...d.achievements].sort((a, b) => (b.ready - a.ready) || (a.claimed - b.claimed)).map(t => taskRowHTML(t, "ach")).join("")}`;
+            <p class="tk-note">Задания «На сегодня» меняются каждый день в полночь по Москве — три новых случайных.</p>`;
         updateBadge("badge-tasks", d.ready);
     } catch (error) {
         box.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
@@ -4005,7 +4009,7 @@ async function claimTask(id, btn) {
         toast(r.message, "success");
         haptic("success");
         await loadState();
-        await loadTasks();
+        if (currentScreen === "achievements") await loadAchievements(); else await loadTasks();
     } catch (error) {
         toast(error.message, "error");
         if (btn) btn.disabled = false;
@@ -4053,6 +4057,24 @@ async function loadProfile() {
                         </div>`;
                 }).join("")}
             </div>`;
+    } catch (error) {
+        box.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
+    }
+}
+
+
+async function loadAchievements() {
+    const box = document.getElementById("ach-body");
+    if (!box.innerHTML) box.innerHTML = "<p class='muted'>Загружаем достижения...</p>";
+    try {
+        const d = await api("/api/tasks");
+        const list = [...d.achievements].sort((a, b) => (b.ready - a.ready) || (a.claimed - b.claimed));
+        const done = d.achievements.filter(t => t.claimed).length;
+        box.innerHTML = `
+            <div class="ach-head"><b>${done} / ${d.achievements.length}</b><span>достижений получено</span>
+                <div class="tk-bar"><i style="width:${d.achievements.length ? done / d.achievements.length * 100 : 0}%"></i></div></div>
+            ${list.map(t => taskRowHTML(t, "ach")).join("")}`;
+        updateBadge("badge-ach", d.ach_ready);
     } catch (error) {
         box.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
     }

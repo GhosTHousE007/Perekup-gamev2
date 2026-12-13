@@ -263,10 +263,11 @@ def tasks_state(conn, pid, level):
 
     daily = [task_view(t, today.get(t["key"], 0), (t["id"], today_key()) in got) for t in daily_for(pid)]
     achievements = [task_view(t, life.get(t["key"], 0), (t["id"], "") in got) for t in ACHIEVEMENTS]
-    ready = sum(1 for t in story + daily + achievements if t["ready"])
+    ready = sum(1 for t in story + daily if t["ready"])
+    ach_ready = sum(1 for t in achievements if t["ready"])
 
     return {"story": story, "daily": daily, "achievements": achievements,
-            "daily_resets_at": daily_reset_at(), "ready": ready}
+            "daily_resets_at": daily_reset_at(), "ready": ready, "ach_ready": ach_ready}
 
 
 def find_task(pid, task_id):
