@@ -3670,3 +3670,8 @@ body.on-menu #screen-menu {
 body.on-menu .menu-car { min-height: 0; flex: 1 1 0; }
 body.on-menu .app { padding-bottom: 0; }
 body.on-menu main { padding-top: 0; padding-bottom: 0; }
+
+/* Игра не «пружинит» и не уезжает целиком при свайпе */
+html, body { overscroll-behavior: none; }
+/* На рабочем столе телефона дата уже есть в большом виджете */
+body.on-home #sb-date { visibility: hidden; }

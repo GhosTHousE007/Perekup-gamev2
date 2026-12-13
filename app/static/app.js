@@ -4130,3 +4130,36 @@ async function loadAchievements() {
         box.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
     }
 }
+
+// Блокируем «резиновую» прокрутку всей игры (iOS): листается только то, что реально длиннее экрана,
+// и не дальше своих краёв.
+(function lockBounce() {
+    let lastX = 0, lastY = 0, axis = "";
+    const scroller = (el) => {
+        for (; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+            const st = getComputedStyle(el);
+            if (/(auto|scroll)/.test(st.overflowY) && el.scrollHeight > el.clientHeight + 1) return el;
+        }
+        return document.scrollingElement || document.documentElement;
+    };
+    document.addEventListener("touchstart", (e) => {
+        lastX = e.touches[0].clientX; lastY = e.touches[0].clientY; axis = "";
+    }, { passive: true });
+    document.addEventListener("touchmove", (e) => {
+        if (e.touches.length > 1) return;
+        const t = e.target;
+        if (t.closest && t.closest("input[type=range], canvas, .no-bounce-lock")) return;
+        const x = e.touches[0].clientX, y = e.touches[0].clientY;
+        const dx = x - lastX, dy = y - lastY;
+        lastX = x; lastY = y;
+        if (!axis) axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+        if (axis === "x" || dy === 0) return;
+        const el = scroller(t);
+        const isDoc = el === document.scrollingElement || el === document.documentElement;
+        const top = isDoc ? window.scrollY : el.scrollTop;
+        const max = isDoc ? document.documentElement.scrollHeight - window.innerHeight : el.scrollHeight - el.clientHeight;
+        if (max <= 1 || (dy > 0 && top <= 0) || (dy < 0 && top >= max - 1)) {
+            if (e.cancelable) e.preventDefault();
+        }
+    }, { passive: false });
+})();
