@@ -3147,6 +3147,12 @@ async function loadWorkshop() {
         const state = await api("/api/state");
         const cars = state.garage || [];
 
+        api("/api/storage").then(d => {
+            const el = document.getElementById("ws-tab-count");
+            const n = (d.items || []).length;
+            if (el) el.textContent = n ? String(n) : "";
+        }).catch(() => {});
+
         if (!cars.length) {
             container.innerHTML = `
                 <div class="empty-state">
@@ -3169,7 +3175,7 @@ async function loadWorkshop() {
                 </div>
                 <button class="primary-button full" onclick="openWorkshopCar(${Number(car.id)})">🔧 Загнать в мастерскую</button>
             </article>
-        `).join("") + `<button class="ws-storage-link" onclick="showScreen('storage')">📦 Склад б/у деталей<span>снятые детали · восстановить или продать</span></button>`;
+        `).join("");
     } catch (error) {
         container.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
     }
@@ -3251,8 +3257,9 @@ function workshopListHTML(car) {
             </div>`;
     }).join("");
 
-    const storage = `<button class="ws-storage-link" onclick="openStorageFromWorkshop()">📦 Склад б/у деталей${car.storage_count ? ` · ${Number(car.storage_count)}` : ""}<span>снятые детали · восстановить или продать</span></button>`;
-    return value + summary + comboHTML(car) + groups + storage;
+    const cnt = document.getElementById("ws-store-count");
+    if (cnt) cnt.textContent = car.storage_count ? String(Number(car.storage_count)) : "";
+    return value + summary + comboHTML(car) + groups;
 }
 
 // ---------- Несколько работ в одном месте — за один заход ----------
