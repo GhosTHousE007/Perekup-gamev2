@@ -6,6 +6,7 @@ import os
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
+    ChatMemberUpdated,
     Message,
     CallbackQuery,
     InlineKeyboardMarkup,
@@ -214,6 +215,37 @@ def build_dispatcher(bot):
                 "Не удалось опубликовать. Проверь, что бот — админ канала.",
                 show_alert=True
             )
+
+    @dp.chat_member()
+    async def channel_member(event: ChatMemberUpdated):
+        # Уведомление админу о новом подписчике канала
+        if ADMIN_ID is None or event.chat.type != "channel":
+            return
+        username = (event.chat.username or "").lower()
+        if CHANNEL_ID.startswith("@") and username != CHANNEL_ID[1:].lower():
+            return
+        was_in = event.old_chat_member.status in ("member", "administrator", "creator")
+        now_in = event.new_chat_member.status in ("member", "administrator", "creator")
+        if was_in or not now_in:
+            return
+        user = event.new_chat_member.user
+        name = html.escape(" ".join(x for x in (user.first_name, user.last_name) if x) or "Без имени")
+        who = f'<a href="tg://user?id={user.id}">{name}</a>'
+        if user.username:
+            who += f" (@{html.escape(user.username)})"
+        try:
+            total = await bot.get_chat_member_count(event.chat.id)
+            total_line = f"\n👥 Всего подписчиков: {total}"
+        except Exception:
+            total_line = ""
+        try:
+            await bot.send_message(
+                ADMIN_ID,
+                f"🎉 Новый подписчик в канале!\n\n👤 {who}{total_line}",
+                parse_mode="HTML",
+            )
+        except Exception as error:
+            print(f"[CHANNEL JOIN NOTIFY ERROR] {type(error).__name__}: {error}")
 
     return dp
 
