@@ -435,6 +435,7 @@ async function updateGameLive() {
 
     try {
         await refreshUnreadCounts(true);
+        if (Date.now() - (window.__stateAt || 0) > 20000) { window.__stateAt = Date.now(); loadState().catch(() => {}); }
 
         if (currentScreen === "myListings") {
             await loadMyListings(true);
@@ -666,17 +667,17 @@ const SCREEN_APP = {
     garage: "garage", createListing: "garage",
     calendar: "calendar", notifications: "notifications",
     shop: "shop", workshop: "workshop", storage: "workshop", settings: "settings",
-    bank: "bank", map: "map"
+    bank: "bank", map: "map", tasks: "tasks", profile: "profile"
 };
 
 // Разделы, которые открываются из главного меню, а не из телефона.
-const MENU_SCREENS = ["calendar", "garage", "createListing", "workshop", "storage", "settings", "map"];
+const MENU_SCREENS = ["calendar", "garage", "createListing", "workshop", "storage", "settings", "map", "tasks", "profile"];
 
 // Глубина экрана: глубже — въезжает справа, мельче — уезжает вправо.
 const SCREEN_DEPTH = {
     menu: -1, home: 0, bank: 1, map: 1,
     market: 1, favorites: 1, myListings: 1, messages: 1, garage: 1, calendar: 1,
-    notifications: 1, shop: 1, workshop: 1, settings: 1,
+    notifications: 1, shop: 1, workshop: 1, settings: 1, tasks: 1, profile: 1,
     chat: 2, buyerChats: 2, createListing: 2, storage: 2,
     buyerChat: 3
 };
@@ -889,6 +890,8 @@ function showScreen(name) {
     if (name === "garage") loadGarage();
     if (name === "workshop") loadWorkshop();
     if (name === "storage") loadStorage();
+    if (name === "tasks") loadTasks();
+    if (name === "profile") loadProfile();
     if (name !== "shop") { shopNeed = null; toolNeed = null; }
     if (name === "favorites") loadFavorites();
     if (name === "notifications") loadNotifications();
@@ -958,7 +961,7 @@ function openNickname(first) {
 }
 
 function openProfile() {
-    openNickname(false);
+    showScreen("profile");
 }
 
 function closeProfile() {
@@ -1104,6 +1107,8 @@ async function loadState() {
         const nick = gameState.nickname || telegramNick() || "Игрок";
         document.getElementById("menu-nick").textContent = nick;
         document.getElementById("menu-avatar").textContent = nick.trim().charAt(0).toUpperCase();
+
+        applyProgressState(gameState);
 
         return gameState;
     } catch (error) {
@@ -2902,7 +2907,10 @@ const TOOL_ART = {
 function toolsShopHTML(items) {
     const by = Object.fromEntries(items.map(i => [i.id, i]));
     const f = toolNeed?.tool;
+    const toolLv = gameState?.limits?.tools || {};
     const btn = it => it.owned ? `<span class="tl-have">✓ Есть</span>`
+        : toolLv[it.id] && featureLevel() < toolLv[it.id]
+            ? `<button class="tl-buy locked" onclick="showLocked(${Number(toolLv[it.id])}, '${safe(it.title)}')">🔒 ${Number(toolLv[it.id])} ур.</button>`
         : `<button class="tl-buy" onclick="buyTool('${safe(it.id)}', '${safe(it.title)}', ${Number(it.price)})">${money(it.price)}</button>`;
     const hero = (it, art) => it ? `
         <div class="tl-hero ${f === it.id ? "tl-focus" : ""}" id="tl-${safe(it.id)}">
@@ -3282,9 +3290,10 @@ function workshopListHTML(car) {
                 ${g.jobs.map(j => {
                     let state, cls;
                     const lacking = j.missing || [];
-                    const rm = !j.done && !j.removed && !lacking.length
+                    const rm = !j.done && !j.removed && !lacking.length && !j.locked && Number(car.level || 99) >= Number(car.storage_level || 0)
                         ? `<button class="ws-fix ghost" onclick="event.stopPropagation(); removePart('${safe(j.id)}')">Снять</button>` : "";
                     if (j.done) { cls = "done"; state = `<span class="ws-state done">✓ Стоит</span>`; }
+                    else if (j.locked) { cls = "need locked"; state = `<button class="ws-fix tool" onclick="event.stopPropagation(); showLocked(${Number(j.need_level)}, '${safe(j.title)}', 'Эту работу в мастерской можно делать с ${Number(j.need_level)} уровня')">🔒 ${Number(j.need_level)} ур.</button>`; }
                     else if (!j.qty) { cls = "need"; state = `<span class="ws-state need">В магазин ›</span>`; }
                     else if (lacking.length) { cls = "need"; state = `<button class="ws-fix tool" onclick="event.stopPropagation(); openToolShop('${safe(lacking[0])}')">Инструмент ›</button>`; }
                     else { cls = "ready"; state = `<button class="ws-fix" onclick="event.stopPropagation(); startRepair('${safe(j.id)}')">${j.removed ? "Поставить" : "Заменить"}</button>`; }
@@ -3317,7 +3326,7 @@ function workshopListHTML(car) {
 // ---------- Несколько работ в одном месте — за один заход ----------
 // Под капотом свечи, катушки и прокладку меняем, открыв капот один раз.
 const ENGINE_VARIANT = { ignition_coil: "coil", spark_plugs: "plugs", valve_gasket: "valve" };
-const jobReady = j => j.qty > 0 && !(j.missing || []).length;
+const jobReady = j => !j.locked && j.qty > 0 && !(j.missing || []).length;
 
 function hoodJobs(car) {
     const seen = new Set();
@@ -3540,6 +3549,7 @@ function applyRepairResult(result) {
     workshopCar = result.car;
     Workshop3D.update(workshopOpts(workshopCar));
     shopData = null;
+    loadState().catch(() => {});
 }
 
 async function startCombo() {
@@ -3716,6 +3726,17 @@ function renderStorage() {
     const bal = document.getElementById("storage-balance");
     if (bal) bal.textContent = money(d.balance);
 
+    if (Number(d.level || 99) < Number(d.storage_level || 0)) {
+        box.innerHTML = `
+            <div class="empty-state">
+                <div class="empty-icon">🔒</div>
+                <h3>Склад откроется на ${Number(d.storage_level)} уровне</h3>
+                <p>Снятые детали можно будет восстанавливать в ультразвуковой ванне и продавать.${d.items.length ? ` Сейчас на складе ждут: ${d.items.length}.` : ""}</p>
+                <button class="primary-button" onclick="showScreen('tasks')">🎯 К заданиям</button>
+            </div>`;
+        return;
+    }
+
     const bath = `
         <div class="st-bath" id="st-bath">
             <div class="st-bath-art">${BATH_ART}</div>
@@ -3829,5 +3850,208 @@ async function restoreOldPart(id) {
         loadStorage();
     } finally {
         storageBusy = false;
+    }
+}
+
+
+// --------------------------------------------------
+// УРОВНИ, ЗАДАНИЯ, ОТКРЫТИЕ ВОЗМОЖНОСТЕЙ
+// --------------------------------------------------
+
+function featureLevel() {
+    return Number(gameState?.limits?.feature_level || gameState?.level || 1);
+}
+
+function applyProgressState(state) {
+    const ready = Number(state.tasks_ready || 0);
+    updateBadge("badge-tasks", ready);
+    const sub = document.getElementById("menu-tasks-sub");
+    if (sub) sub.textContent = ready ? "Награды ждут!" : "Опыт и награды";
+
+    const need = Number(state.limits?.workshop || 2);
+    const lock = document.getElementById("lock-workshop");
+    if (lock) {
+        const locked = featureLevel() < need;
+        lock.textContent = locked ? `🔒 ${need}` : "";
+        lock.classList.toggle("hidden", !locked);
+        document.getElementById("menu-workshop")?.classList.toggle("locked", locked);
+    }
+
+    if ((state.levelups || []).length) showLevelUp(state.levelups);
+}
+
+function openWorkshopMenu() {
+    const need = Number(gameState?.limits?.workshop || 2);
+    if (featureLevel() < need) return showLocked(need, "Мастерская", "Чини машины своими руками и продавай дороже");
+    showScreen("workshop");
+}
+
+function showLocked(level, what, why = "") {
+    const box = document.getElementById("lvlpop");
+    const cur = Number(gameState?.level || 1);
+    box.innerHTML = `
+        <div class="lp-card">
+            <div class="lp-big lock">🔒</div>
+            <h2>Откроется на ${level} уровне</h2>
+            <p>${safe(what)}${why ? `<br><small>${safe(why)}</small>` : ""}</p>
+            <div class="lp-list">
+                <div><em>⭐</em>Сейчас ${cur} уровень · осталось ${Math.max(0, level - cur)}</div>
+                <div><em>🎯</em>Быстрее всего — выполнять задания</div>
+            </div>
+            <button class="primary-button full" onclick="closeLvlPop(); showScreen('tasks')">К заданиям</button>
+            <button class="lp-close" onclick="closeLvlPop()">Закрыть</button>
+        </div>`;
+    box.classList.remove("hidden");
+}
+
+function closeLvlPop() {
+    document.getElementById("lvlpop").classList.add("hidden");
+}
+
+let levelUpShowing = false;
+async function showLevelUp(levels) {
+    if (levelUpShowing || !levels.length) return;
+    levelUpShowing = true;
+    let data;
+    try { data = await api("/api/progress"); } catch (e) { levelUpShowing = false; return; }
+    const top = Math.max(...levels);
+    const got = data.levels.filter(l => levels.includes(l.level));
+    const unlocks = got.flatMap(l => l.unlocks);
+    const cash = got.reduce((a, l) => a + Number(l.reward.money || 0), 0);
+    const tools = got.flatMap(l => l.reward.tools || []).map(t => data.tool_titles[t] || t);
+    const box = document.getElementById("lvlpop");
+    haptic("success");
+    box.innerHTML = `
+        <div class="lp-card up">
+            <div class="lp-big">${top}</div>
+            <h2>Новый уровень!</h2>
+            <p>Ты теперь «${safe(data.levels.find(l => l.level === top)?.title || "")}»</p>
+            ${unlocks.length ? `<div class="lp-head">Открылось</div><div class="lp-list">${unlocks.map(u => `<div>${safe(u)}</div>`).join("")}</div>` : ""}
+            ${cash || tools.length ? `<div class="lp-head">Награда</div><div class="lp-list gold">
+                ${cash ? `<div><em>💰</em>+${money(cash)} на счёт</div>` : ""}
+                ${tools.map(t => `<div><em>🎁</em>${safe(t)}</div>`).join("")}
+            </div>` : ""}
+            <button class="primary-button full" onclick="closeLvlPop()">Круто!</button>
+        </div>`;
+    box.classList.remove("hidden");
+    try { await api("/api/progress/seen", { method: "POST" }); } catch (e) {}
+    if (gameState) gameState.levelups = [];
+    setTimeout(() => { levelUpShowing = false; }, 500);
+    if (typeof Repair !== "undefined" && Repair.sfx?.success) try { Repair.sfx.success(); } catch (e) {}
+}
+
+function xpLine(d) {
+    const pct = Math.min(100, d.need ? d.xp / d.need * 100 : 0);
+    return `<div class="tk-bar"><i style="width:${pct}%"></i></div><small>${d.xp} / ${d.need} XP до ${d.level + 1} уровня</small>`;
+}
+
+function taskRowHTML(t, kind) {
+    const pct = Math.min(100, t.goal ? t.value / t.goal * 100 : 0);
+    const prog = t.money_goal ? `${money(t.value)} / ${money(t.goal)}` : `${t.value} / ${t.goal}`;
+    const reward = `+${t.xp} XP${t.money ? `<span>+${money(t.money)}</span>` : ""}`;
+    const right = t.claimed ? `<div class="tk-rw done">✓</div>`
+        : t.ready ? `<button class="tk-claim" onclick="claimTask('${safe(t.id)}', this)">Забрать</button>`
+        : `<div class="tk-rw">${reward}</div>`;
+    return `
+        <div class="tk ${t.ready ? "ready" : ""} ${t.claimed ? "got" : ""} ${t.locked ? "locked" : ""} ${kind}">
+            <div class="tk-ic">${t.locked ? "🔒" : t.icon}</div>
+            <div class="tk-b">
+                <b>${safe(t.title)}</b>
+                <small>${t.locked ? "Откроется после предыдущего" : safe(t.sub || prog)}</small>
+                ${!t.claimed && !t.locked ? `<div class="tk-pb"><i style="width:${pct}%"></i></div>${t.sub ? `<small class="tk-prog">${prog}</small>` : ""}` : ""}
+            </div>
+            ${right}
+        </div>`;
+}
+
+function resetsIn(iso) {
+    const ms = new Date(iso).getTime() - Date.now();
+    const h = Math.max(0, Math.floor(ms / 3600000)), m = Math.max(0, Math.floor(ms % 3600000 / 60000));
+    return `обновятся через ${h} ч ${m} мин`;
+}
+
+async function loadTasks() {
+    const box = document.getElementById("tasks-body");
+    if (!box.innerHTML) box.innerHTML = "<p class='muted'>Загружаем задания...</p>";
+    try {
+        const d = await api("/api/tasks");
+        const story = d.story.filter(t => !t.claimed);
+        const storyDone = d.story.length - story.length;
+        box.innerHTML = `
+            <div class="tk-level" onclick="showScreen('profile')">
+                <div class="tk-num">${d.level}<small>УР.</small></div>
+                <div class="tk-lv"><b>${safe(d.title)}</b>${xpLine(d)}</div>
+                <span class="tk-more">›</span>
+            </div>
+            ${d.next_unlocks ? `<div class="tk-next"><em>🔓</em><div>На <b>${d.next_unlocks.level} уровне</b> откроется: ${d.next_unlocks.items.map(x => safe(x.replace(/^\S+\s/, ""))).join(", ")}</div></div>` : ""}
+            ${story.length ? `<div class="tk-sec"><b>📖 Путь перекупа</b><small>${storyDone} / ${d.story.length}</small></div>
+                ${story.slice(0, 3).map(t => taskRowHTML(t, "story")).join("")}` : ""}
+            <div class="tk-sec"><b>☀️ На сегодня</b><small>${resetsIn(d.daily_resets_at)}</small></div>
+            ${d.daily.map(t => taskRowHTML(t, "daily")).join("")}
+            <div class="tk-sec"><b>🏆 Достижения</b><small>навсегда</small></div>
+            ${[...d.achievements].sort((a, b) => (b.ready - a.ready) || (a.claimed - b.claimed)).map(t => taskRowHTML(t, "ach")).join("")}`;
+        updateBadge("badge-tasks", d.ready);
+    } catch (error) {
+        box.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
+    }
+}
+
+async function claimTask(id, btn) {
+    if (btn) btn.disabled = true;
+    try {
+        const r = await api("/api/tasks/claim", { method: "POST", body: JSON.stringify({ id }) });
+        toast(r.message, "success");
+        haptic("success");
+        await loadState();
+        await loadTasks();
+    } catch (error) {
+        toast(error.message, "error");
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function loadProfile() {
+    const box = document.getElementById("profile-body");
+    if (!box.innerHTML) box.innerHTML = "<p class='muted'>Загружаем профиль...</p>";
+    try {
+        const d = await api("/api/progress");
+        const st = gameState || {};
+        const nick = st.nickname || telegramNick() || "Игрок";
+        const profit = Number(st.total_profit || 0);
+        const toolName = t => d.tool_titles[t] || t;
+        box.innerHTML = `
+            <div class="pf-card">
+                <div class="pf-ava">${safe(nick.trim().charAt(0).toUpperCase())}<em>${d.level}</em></div>
+                <div class="pf-info">
+                    <b>${safe(nick)}</b>
+                    <span>${safe(d.title)}</span>
+                    <button class="pf-edit" onclick="openNickname(false)">✏️ Изменить ник</button>
+                </div>
+            </div>
+            <div class="tk-level static">
+                <div class="tk-num">${d.level}<small>УР.</small></div>
+                <div class="tk-lv"><b>Опыт</b>${xpLine(d)}</div>
+            </div>
+            <div class="pf-stats">
+                <div><span>Сделок</span><b>${st.deals || 0}</b></div>
+                <div><span>Прибыль</span><b class="${profit > 0 ? "plus" : profit < 0 ? "minus" : ""}">${profit ? (profit > 0 ? "+" : "−") + money(Math.abs(profit)) : money(0)}</b></div>
+                <div><span>Гараж</span><b>${d.garage_used} / ${d.garage_slots}</b></div>
+                <div><span>Машины до</span><b>${d.price_cap ? money(d.price_cap) : "∞"}</b></div>
+            </div>
+            <div class="tk-sec"><b>⭐ Уровни и награды</b><small>опыт за всё время: ${d.total_xp}</small></div>
+            <div class="pf-road">
+                ${d.levels.filter(l => l.unlocks.length || l.reward.money || l.level <= d.level + 1).map(l => {
+                    const state = l.level < d.level ? "ok" : l.level === d.level ? "cur" : "lockd";
+                    const reward = [l.reward.money ? `💰 +${money(l.reward.money)}` : "", ...(l.reward.tools || []).map(t => `🎁 ${toolName(t)}`)].filter(Boolean);
+                    return `
+                        <div class="pf-lv ${state}" data-n="${l.level}">
+                            <div class="pf-lt"><b>${safe(l.title)}</b><small>${state === "ok" ? "✓ открыто" : state === "cur" ? "ты здесь" : `${l.total_xp} XP`}</small></div>
+                            ${l.unlocks.length ? `<div class="pf-un">${l.unlocks.map(u => `<span>${safe(u)}</span>`).join("")}</div>` : ""}
+                            ${reward.length ? `<div class="pf-rw">${reward.map(r => `<span>${safe(r)}</span>`).join("")}</div>` : ""}
+                        </div>`;
+                }).join("")}
+            </div>`;
+    } catch (error) {
+        box.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
     }
 }

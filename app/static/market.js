@@ -97,14 +97,22 @@
     }
     window.marketCarPhoto = ph;
 
+    // Уровень: дороже лимита — замочек.
+    const CAPS = [[5, 1e6], [8, 3e6], [12, 10e6], [15, 30e6]];
+    const capNow = () => (typeof gameState !== "undefined" && gameState?.limits) ? gameState.limits.price_cap : null;
+    const lvlFor = price => { for (const [lv, cap] of CAPS) if (price >= cap && (CAPS.find(c => c[0] > lv)?.[1] ?? Infinity) > price) return lv; return CAPS.filter(c => price >= c[1]).pop()?.[0] || 1; };
+    const lockedPrice = price => { const cap = capNow(); return cap != null && Number(price) >= cap; };
+    const SEG_MIN = { s1: 0, s2: 3e5, s3: 1e6, s4: 3e6, s5: 10e6, s6: 30e6 };
+
     const title = c => `${esc(c.brand)} ${esc(clean(c.model))}, ${c.year}, ${kms(c.mileage)}`;
     const heart = on => `<svg width="22" height="22" viewBox="0 0 24 24" fill="${on ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.3-8.8-8.6C1.8 8 4 4.8 7.3 4.8c1.9 0 3.4 1 4.7 2.8 1.3-1.8 2.8-2.8 4.7-2.8 3.3 0 5.5 3.2 4.1 6.6C19 15.7 12 20 12 20z"/></svg>`;
 
     function card(c) {
         const b = BADGE[c.tag];
         const on = favs.has(Number(c.id));
-        return `<div class="mk-card">
-            <button class="mk-open" onclick="Market.openAd(${Number(c.id)})">${ph(c, `<span class="mk-cnt">1 из ${Number(c.photos) || 1}</span>${b ? `<span class="mk-badge ${b[0]}">${b[1]}</span>` : ""}`)}</button>
+        const lk = lockedPrice(c.price);
+        return `<div class="mk-card ${lk ? "mk-locked" : ""}">
+            <button class="mk-open" onclick="Market.openAd(${Number(c.id)})">${ph(c, `<span class="mk-cnt">1 из ${Number(c.photos) || 1}</span>${lk ? `<span class="mk-badge lock">🔒 ${lvlFor(Number(c.price))} ур.</span>` : b ? `<span class="mk-badge ${b[0]}">${b[1]}</span>` : ""}`)}</button>
             <div class="mk-ct"><button class="mk-t" onclick="Market.openAd(${Number(c.id)})">${title(c)}</button><button class="mk-heart ${on ? "on" : ""}" data-fav="${Number(c.id)}" onclick="Market.fav(${Number(c.id)})">${heart(on)}</button></div>
             <div class="mk-pr">${rub(c.price)}</div>
             <div class="mk-mt">${esc(c.city || "Москва")} · <span data-ago="${esc(c.listed_at || "")}">${ago(c.listed_at)}</span></div>
@@ -152,7 +160,10 @@
 
     // ---------- отрисовка ----------
     function renderTop() {
-        $("mk-tiles").innerHTML = SEG.map(s => `<button class="mk-tile ${F.seg === s.k ? "on" : ""}" onclick="Market.seg('${s.k}')"><b>${s.n}</b><i>${s.s}</i></button>`).join("");
+        $("mk-tiles").innerHTML = SEG.map(s => {
+            const lk = lockedPrice(SEG_MIN[s.k]);
+            return `<button class="mk-tile ${F.seg === s.k ? "on" : ""} ${lk ? "lock" : ""}" onclick="Market.seg('${s.k}')"><b>${s.n}</b><i>${lk ? `🔒 с ${lvlFor(SEG_MIN[s.k])} уровня` : s.s}</i></button>`;
+        }).join("");
         const list = [...new Set([...F.brand, ...POP])];
         $("mk-brands").innerHTML = `<button class="mk-bchip" onclick="Market.openBrands(true)"><span class="mk-logo">Все</span><small>Все марки</small></button>` +
             list.map((b, i) => `<button class="mk-bchip ${F.brand.includes(b) ? "on" : ""}" onclick="Market.brand(${i})"><span class="mk-logo">${LOGO(b)}</span><small>${esc(b)}</small></button>`).join("");
@@ -413,7 +424,9 @@
                 <div class="mk-mt" style="margin-top:16px">№ ${100000 + Number(c.id) * 37} · ${ago(c.listed_at)} · ${Number(c.views || 0)} ${plural(Number(c.views || 0), "просмотр", "просмотра", "просмотров")}</div>
                 ${c.similar && c.similar.length ? `<div class="mk-dh">Похожие объявления</div><div class="mk-grid flat">${c.similar.map(card).join("")}</div>` : ""}
             </div>
-            <div class="mk-sticky">${sold ? `<button class="mk-big gray" disabled>Снято с публикации</button>` : `<button class="mk-big blue" onclick="Market.write(${Number(c.id)})">Написать</button>`}</div>`;
+            <div class="mk-sticky">${sold ? `<button class="mk-big gray" disabled>Снято с публикации</button>`
+                : lockedPrice(c.price) ? `<button class="mk-big gray" onclick="showLocked(${lvlFor(Number(c.price))}, 'Машины за ${rub(c.price)}', 'Чем выше уровень — тем дороже машины можно покупать')">🔒 Откроется на ${lvlFor(Number(c.price))} уровне</button>`
+                : `<button class="mk-big blue" onclick="Market.write(${Number(c.id)})">Написать</button>`}</div>`;
         box.onscroll = () => { const t = $("mk-dttl"); if (t) t.style.opacity = box.scrollTop > 380 ? 1 : 0; };
     }
     const backIcon = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>`;

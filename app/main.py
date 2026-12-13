@@ -27,6 +27,7 @@ from pydantic import BaseModel
 
 from . import telegram_admin
 from . import car_catalog
+from . import progress
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -278,22 +279,88 @@ def nickname_hint(player_id):
 
 
 def xp_reward(conn, player_id, amount):
-    player = conn.execute("""
-        UPDATE players SET xp=xp+%s WHERE id=%s
-        RETURNING xp, level
-    """, (amount, player_id)).fetchone()
+    """Начисляет опыт. За каждый новый уровень — награда и окно «Новый уровень»."""
+    row = conn.execute("""
+        UPDATE players SET total_xp=total_xp+%s WHERE id=%s
+        RETURNING total_xp, level, levelup_queue
+    """, (int(amount), player_id)).fetchone()
 
-    xp = player["xp"]
-    level = player["level"]
+    if not row:
+        return 0
 
-    while xp >= level * 500:
-        xp -= level * 500
-        level += 1
+    total = int(row["total_xp"])
+    old_level = int(row["level"] or 1)
+    level = max(old_level, progress.level_from_total(total))
+    queue = json.loads(row["levelup_queue"] or "[]")
 
-    conn.execute(
-        "UPDATE players SET xp=%s, level=%s WHERE id=%s",
-        (xp, level, player_id)
-    )
+    for n in range(old_level + 1, level + 1):
+        reward = progress.level_reward(n)
+        if reward.get("money"):
+            conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (reward["money"], player_id))
+            log_transaction(conn, player_id, "level", f"Награда за {n} уровень", reward["money"])
+        for tool in reward.get("tools", []):
+            conn.execute("""
+                INSERT INTO player_tools (player_id, tool, bought_at) VALUES (%s, %s, %s)
+                ON CONFLICT (player_id, tool) DO NOTHING
+            """, (player_id, tool, now()))
+        add_notification(conn, player_id, f"⭐ Новый уровень {n} — «{progress.level_title(n)}»!")
+        queue.append(n)
+
+    conn.execute("""
+        UPDATE players SET level=%s, xp=%s, levelup_queue=%s WHERE id=%s
+    """, (level, total - progress.total_for_level(level), json.dumps(queue[-10:]), player_id))
+    return level - old_level
+
+
+def player_level(conn, pid):
+    row = conn.execute("SELECT level FROM players WHERE id=%s", (pid,)).fetchone()
+    return int(row["level"] or 1) if row else 1
+
+
+def is_legacy(conn, pid):
+    row = conn.execute("SELECT legacy FROM players WHERE id=%s", (pid,)).fetchone()
+    return bool(row and row["legacy"])
+
+
+def feature_level(conn, pid):
+    """Уровень для открытия функций. Старым игрокам всё, чем они пользовались, оставляем открытым."""
+    return 99 if is_legacy(conn, pid) else player_level(conn, pid)
+
+
+def slots_for(conn, pid):
+    slots = progress.garage_slots(player_level(conn, pid))
+    return max(slots, 5) if is_legacy(conn, pid) else slots
+
+
+def need_level(conn, pid, level, what):
+    if feature_level(conn, pid) < level:
+        raise HTTPException(403, f"🔒 {what} откроется на {level} уровне")
+
+
+def garage_count(conn, pid):
+    return conn.execute("""
+        SELECT COUNT(*) AS n FROM cars WHERE owner_id=%s AND status IN ('owned', 'listed')
+    """, (pid,)).fetchone()["n"]
+
+
+def check_price_level(conn, pid, price):
+    cap = progress.price_cap(player_level(conn, pid))
+    if cap is not None and price >= cap:
+        raise HTTPException(403, f"🔒 Машины за {money_text(price)} ₽ откроются на "
+                                 f"{progress.level_for_price(price)} уровне")
+
+
+def check_can_buy(conn, pid, price):
+    level = player_level(conn, pid)
+    cap = progress.price_cap(level)
+    if cap is not None and price >= cap:
+        raise HTTPException(403, f"🔒 Машины за {money_text(price)} ₽ откроются на "
+                                 f"{progress.level_for_price(price)} уровне")
+    slots = slots_for(conn, pid)
+    if garage_count(conn, pid) >= slots:
+        nxt = progress.next_slot_level(level)
+        raise HTTPException(403, f"🅿️ В гараже {slots} места — все заняты. Продай машину"
+                                 + (f" или дорасти до {nxt} уровня" if nxt else ""))
 
 
 # ---------------------------------------------------------
@@ -880,6 +947,35 @@ def init_db():
         add_column(conn, "players", "nickname", "TEXT")
         add_column(conn, "players", "level", "INTEGER NOT NULL DEFAULT 1")
         add_column(conn, "players", "xp", "INTEGER NOT NULL DEFAULT 0")
+        add_column(conn, "players", "total_xp", "BIGINT NOT NULL DEFAULT 0")
+        add_column(conn, "players", "levelup_queue", "TEXT NOT NULL DEFAULT '[]'")
+        add_column(conn, "players", "progress_v", "INTEGER NOT NULL DEFAULT 0")
+        add_column(conn, "players", "legacy", "INTEGER NOT NULL DEFAULT 0")
+        progress.ensure_tables(conn)
+
+        # Переход на новую систему уровней: опыт сохраняем, уровень пересчитываем.
+        for p in conn.execute("SELECT id, level, xp FROM players WHERE progress_v=0").fetchall():
+            total = progress.old_total(int(p["level"] or 1), int(p["xp"] or 0))
+            level = max(int(p["level"] or 1), progress.level_from_total(total))
+            # Кто уже играл — оставляем открытым всё, чем он пользовался, и переносим статистику.
+            stats = conn.execute("""
+                SELECT COUNT(*) FILTER (WHERE kind='buy') AS buys,
+                       COUNT(*) FILTER (WHERE kind='sell') AS sells,
+                       COALESCE(SUM(profit) FILTER (WHERE profit > 0), 0) AS profit,
+                       COUNT(*) FILTER (WHERE kind='sell' AND profit >= 50000) AS good
+                FROM transactions WHERE player_id=%s
+            """, (p["id"],)).fetchone()
+            legacy = 1 if (stats["buys"] or stats["sells"]) else 0
+            for key, value in (("buy", stats["buys"]), ("sell", stats["sells"]),
+                               ("profit", stats["profit"]), ("profit_sale_50k", stats["good"])):
+                if value:
+                    conn.execute("""
+                        INSERT INTO player_counters (player_id, key, day, value) VALUES (%s, %s, '', %s)
+                        ON CONFLICT (player_id, key, day) DO NOTHING
+                    """, (p["id"], key, int(value)))
+            conn.execute("""
+                UPDATE players SET total_xp=%s, level=%s, xp=%s, progress_v=1, legacy=%s WHERE id=%s
+            """, (total, level, total - progress.total_for_level(level), legacy, p["id"]))
         add_column(conn, "players", "time_offset", "BIGINT NOT NULL DEFAULT 0")
         add_column(conn, "players", "time_history", "TEXT")
 
@@ -2062,7 +2158,17 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             "balance": player["balance"],
             "level": player["level"],
             "xp": player["xp"],
-            "next_level_xp": player["level"] * 500,
+            "next_level_xp": progress.xp_to_next(int(player["level"] or 1)),
+            "level_title": progress.level_title(int(player["level"] or 1)),
+            "levelups": json.loads(player.get("levelup_queue") or "[]"),
+            "tasks_ready": progress.tasks_state(conn, pid, int(player["level"] or 1))["ready"],
+            "limits": {
+                "price_cap": progress.price_cap(int(player["level"] or 1)),
+                "garage_slots": slots_for(conn, pid),
+                "feature_level": feature_level(conn, pid),
+                "workshop": progress.WORKSHOP_LEVEL, "storage": progress.STORAGE_LEVEL,
+                "tools": progress.TOOL_LEVEL, "parts": progress.PART_LEVEL,
+            },
             "nickname": player.get("nickname"),
             "total_profit": int(profit["total"]),
             "deals": int(profit["deals"]),
@@ -2396,6 +2502,8 @@ def api_listing_create(
                 VALUES (%s, %s, %s, %s, 0, 0, 1)
                 RETURNING id
             """, (pid, data.car_id, data.price, now())).fetchone()["id"]
+            progress.track(conn, pid, "list")
+            xp_reward(conn, pid, 10)
 
         conn.execute("UPDATE cars SET status='listed' WHERE id=%s", (data.car_id,))
 
@@ -3024,6 +3132,7 @@ def api_workshop_car(car_id: int, x_telegram_init_data: str | None = Header(defa
         if not car:
             raise HTTPException(404, "Машина не найдена в гараже")
 
+        need_level(conn, pid, progress.WORKSHOP_LEVEL, "Мастерская")
         return workshop_view(conn, pid, car)
 
 
@@ -3035,7 +3144,12 @@ def workshop_view(conn, pid, car):
     base = int(car["price"] or 0)
     jobs = repair_jobs(car)
     removed = repairs_removed(car)
+    level = feature_level(conn, pid)
     groups = []
+
+    def job_level(j):
+        key = j["id"].split(":")[1] if j["id"].startswith("panel:") else j["part"]
+        return progress.PART_LEVEL.get(key, 1)
 
     for d in defects:
         mine = [j for j in jobs if j["defect"] == d]
@@ -3054,6 +3168,8 @@ def workshop_view(conn, pid, car):
                 "tools": PART_TOOLS.get(j["part"], []),
                 "missing": [t for t in PART_TOOLS.get(j["part"], []) if t not in owned],
                 "gain": int(loss * PARTS[j["part"]]["price"] / max(1, total)),
+                "need_level": job_level(j),
+                "locked": level < job_level(j),
             } for j in mine],
         })
 
@@ -3069,11 +3185,102 @@ def workshop_view(conn, pid, car):
         "groups": groups,
         "value": car_value(car),
         "value_repaired": car_value(car, assume_repaired=True),
+        "level": level,
+        "storage_level": progress.STORAGE_LEVEL,
         "storage_count": conn.execute(
             "SELECT COUNT(*) AS n FROM player_old_parts WHERE player_id=%s", (pid,)).fetchone()["n"],
         "tools": {k: {"title": SHOP_ITEMS[k]["title"], "size": SHOP_ITEMS[k].get("size"), "owned": k in owned}
                   for k in SHOP_ITEMS if SHOP_ITEMS[k].get("group") in ("hand", "socket", "lift")},
     }
+
+
+class TaskClaimInput(BaseModel):
+    id: str
+
+
+@app.get("/api/progress")
+def api_progress(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        player = conn.execute(
+            "SELECT level, xp, total_xp, levelup_queue FROM players WHERE id=%s", (pid,)
+        ).fetchone()
+        level = int(player["level"] or 1)
+        return {
+            "level": level,
+            "title": progress.level_title(level),
+            "xp": int(player["xp"] or 0),
+            "need": progress.xp_to_next(level),
+            "total_xp": int(player["total_xp"] or 0),
+            "levels": progress.levels_view(level),
+            "tool_titles": {k: v["title"] for k, v in SHOP_ITEMS.items()},
+            "price_cap": progress.price_cap(level),
+            "garage_slots": slots_for(conn, pid),
+            "garage_used": garage_count(conn, pid),
+            "feature_level": feature_level(conn, pid),
+            "pending": json.loads(player["levelup_queue"] or "[]"),
+        }
+
+
+@app.post("/api/progress/seen")
+def api_progress_seen(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        conn.execute("UPDATE players SET levelup_queue='[]' WHERE id=%s", (pid,))
+        return {"ok": True}
+
+
+@app.get("/api/tasks")
+def api_tasks(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        player = conn.execute("SELECT level, xp FROM players WHERE id=%s", (pid,)).fetchone()
+        level = int(player["level"] or 1)
+        return {
+            **progress.tasks_state(conn, pid, level),
+            "level": level, "title": progress.level_title(level),
+            "xp": int(player["xp"] or 0), "need": progress.xp_to_next(level),
+            "next_unlocks": next((
+                {"level": n, "items": progress.UNLOCKS[n]}
+                for n in sorted(progress.UNLOCKS) if n > level
+            ), None),
+        }
+
+
+@app.post("/api/tasks/claim")
+def api_tasks_claim(data: TaskClaimInput, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+
+    with db() as conn:
+        level = player_level(conn, pid)
+        state = progress.tasks_state(conn, pid, level)
+        view = next((t for group in ("story", "daily", "achievements") for t in state[group] if t["id"] == data.id), None)
+        task, period = progress.find_task(pid, data.id)
+
+        if not view or not task:
+            raise HTTPException(404, "Задание не найдено")
+        if view["claimed"]:
+            raise HTTPException(400, "Награда уже получена")
+        if not view["ready"]:
+            raise HTTPException(400, "Задание ещё не выполнено")
+
+        inserted = conn.execute("""
+            INSERT INTO player_task_claims (player_id, task_id, period, claimed_at)
+            VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING task_id
+        """, (pid, data.id, period, now())).fetchone()
+        if not inserted:
+            raise HTTPException(400, "Награда уже получена")
+
+        if task.get("money"):
+            conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (task["money"], pid))
+            log_transaction(conn, pid, "task", f"Задание: {task['title']}", task["money"])
+        ups = xp_reward(conn, pid, task["xp"])
+
+        reward = f"+{task['xp']} XP" + (f" · +{money_text(task['money'])} ₽" if task.get("money") else "")
+        return {"ok": True, "message": f"🎉 {reward}", "levelup": ups > 0}
 
 
 @app.get("/api/bank")
@@ -3174,6 +3381,10 @@ def api_shop_buy(
     with db() as conn:
         if data.item in player_tools(conn, pid):
             raise HTTPException(400, "Уже куплено")
+
+        need = progress.TOOL_LEVEL.get(data.item)
+        if need:
+            need_level(conn, pid, need, item["title"])
 
         paid = conn.execute("""
             UPDATE players SET balance=balance-%s
@@ -3398,8 +3609,22 @@ def api_workshop_repair(data: RepairInput, x_telegram_init_data: str | None = He
 
         car = dict(car)
         owned = player_tools(conn, pid)
+        level = feature_level(conn, pid)
+        if level < progress.WORKSHOP_LEVEL:
+            raise HTTPException(403, f"🔒 Мастерская откроется на {progress.WORKSHOP_LEVEL} уровне")
+        if mode == "remove" and level < progress.STORAGE_LEVEL:
+            raise HTTPException(403, f"🔒 Снимать детали на склад можно с {progress.STORAGE_LEVEL} уровня")
+        for job_id in ids:
+            part_key = job_id.split(":")[1] if job_id.startswith("panel:") else job_id.split(":")[0]
+            need = progress.PART_LEVEL.get(part_key, 1)
+            if level < need:
+                raise HTTPException(403, f"🔒 Эта работа откроется на {need} уровне")
         before = car_value(car)
         results = [apply_job(conn, pid, car, job_id, mode, owned) for job_id in ids]
+        replaced = sum(1 for job_id in ids) if mode == "replace" else 0
+        if replaced:
+            progress.track(conn, pid, "repair", replaced)
+            xp_reward(conn, pid, 10 * replaced)
         gain = car_value(car) - before
         stored = sum(r["stored"] for r in results)
         fixed = [r for r in results if r["fixed"]]
@@ -3435,6 +3660,8 @@ def api_storage(x_telegram_init_data: str | None = Header(default=None)):
 
         return {
             "balance": balance,
+            "level": feature_level(conn, pid),
+            "storage_level": progress.STORAGE_LEVEL,
             "bath": {"owned": "us_bath" in player_tools(conn, pid), "title": bath["title"],
                      "price": bath["price"], "description": bath["description"]},
             "broken_wear": BROKEN_WEAR,
@@ -3447,6 +3674,7 @@ def api_storage_sell(data: OldPartInput, x_telegram_init_data: str | None = Head
     pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
+        need_level(conn, pid, progress.STORAGE_LEVEL, "Склад б/у")
         row = conn.execute("""
             DELETE FROM player_old_parts WHERE id=%s AND player_id=%s
             RETURNING part, wear
@@ -3470,6 +3698,7 @@ def api_storage_restore(data: OldPartInput, x_telegram_init_data: str | None = H
     pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
+        need_level(conn, pid, progress.STORAGE_LEVEL, "Склад б/у")
         if "us_bath" not in player_tools(conn, pid):
             raise HTTPException(400, "Нужна ультразвуковая ванна — купи в магазине")
 
@@ -3605,6 +3834,8 @@ def do_buyer_inspection(conn, pid, chat_id):
 
     value = car_value({"id": chat["car_id"], "price": chat["car_price"],
                        "hidden_defects": chat["hidden_defects"], "repairs_done": chat["repairs_done"]})
+    progress.track(conn, pid, "buyer_inspect")
+    xp_reward(conn, pid, 10)
     offer = int(chat["offer"])
     budget = int(chat["budget"])
     accepted = bool(chat["buyer_accepted"])
@@ -3722,7 +3953,12 @@ def do_deal(conn, pid, chat_id):
         f"Автомобиль {chat['car_name']} продан за {money_text(final_price)} ₽.{profit_text}"
     )
 
-    xp_reward(conn, pid, 50 + max(0, (profit or 0) // 10_000))
+    progress.track(conn, pid, "sell")
+    if profit and profit > 0:
+        progress.track(conn, pid, "profit", profit)
+        if profit >= 50_000:
+            progress.track(conn, pid, "profit_sale_50k")
+    xp_reward(conn, pid, 60 + min(300, max(0, (profit or 0) // 5_000)))
 
     return {
         "ok": True,
@@ -3807,6 +4043,7 @@ def api_chat_open(
             if not negotiation:
                 check_market_car(car)
         else:
+            check_price_level(conn, pid, int(car["price"]))
             negotiation = ensure_negotiation(conn, pid, car)
 
         messages = conn.execute("""
@@ -3985,6 +4222,8 @@ def do_seller_inspection(conn, pid, car):
             SET inspected=1, min_price=%s, current_price=%s, updated_at=%s, found_defects=%s
             WHERE player_id=%s AND car_id=%s
         """, (minimum, price, now(), json.dumps(defects, ensure_ascii=False), pid, car["id"]))
+        progress.track(conn, pid, "inspect")
+        xp_reward(conn, pid, 15)
 
         note = (
             "🔍 Осмотр: " + "; ".join(defects) + ". Продавец снизил цену до "
@@ -4075,6 +4314,7 @@ def do_buy(conn, pid, car_id):
         raise HTTPException(400, "Сначала осмотри автомобиль")
 
     final_price = int(negotiation["current_price"])
+    check_can_buy(conn, pid, final_price)
 
     # Списание с проверкой баланса одной командой — двойная покупка невозможна.
     paid = conn.execute("""
@@ -4097,7 +4337,9 @@ def do_buy(conn, pid, car_id):
         WHERE kind='buy' AND car_id=%s AND status IN ('scheduled', 'arrived', 'inspecting')
     """, (car_id,))
 
-    xp_reward(conn, pid, 25)
+    progress.track(conn, pid, "buy")
+    progress.track(conn, pid, "buy_price", final_price, mode="max")
+    xp_reward(conn, pid, 40)
     log_transaction(conn, pid, "buy", f"Покупка: {car['name']}", -final_price, car_id=car_id)
     add_notification(conn, pid, f"Ты купил {car['name']} за {money_text(final_price)} ₽")
 
@@ -4416,6 +4658,7 @@ def api_appointment_create(
         else:
             car = get_car(conn, data.target_id)
             check_market_car(car)
+            check_price_level(conn, pid, int(car["price"]))
             ensure_negotiation(conn, pid, car)
 
             active = conn.execute("""

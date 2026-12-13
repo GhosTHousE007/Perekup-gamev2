@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="theme-color" content="#0d0f14">
     <title>ПЕРЕКУП</title>
-    <link rel="stylesheet" href="/static/style.css?v=27">
+    <link rel="stylesheet" href="/static/style.css?v=28">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body class="locked on-home">
@@ -84,12 +84,13 @@
                     <span id="badge-phone" class="menu-badge hidden"></span>
                 </button>
                 <div class="menu-row2">
+                    <button class="menu-tile menu-tasks" onclick="showScreen('tasks')"><i>🎯</i><b>Задания</b><small id="menu-tasks-sub">Опыт и награды</small><span id="badge-tasks" class="menu-tag hot hidden"></span></button>
                     <button class="menu-tile" onclick="showScreen('calendar')"><i>📅</i><b>Календарь</b><small>Осмотры и сделки</small><span id="badge-calendar" class="menu-tag hot hidden"></span></button>
-                    <button class="menu-tile soon" onclick="showScreen('map')"><i>🗺️</i><b>Карта</b><small>Город и районы</small><span class="menu-tag">СКОРО</span></button>
                 </div>
                 <div class="menu-row3">
                     <button class="menu-tile" onclick="showScreen('garage')"><i>🚗</i><b>Гараж</b></button>
-                    <button class="menu-tile" onclick="showScreen('workshop')"><i>🔧</i><b>Мастерская</b></button>
+                    <button class="menu-tile" id="menu-workshop" onclick="openWorkshopMenu()"><i>🔧</i><b>Мастерская</b><span id="lock-workshop" class="menu-tag lock hidden"></span></button>
+                    <button class="menu-tile soon" onclick="showScreen('map')"><i>🗺️</i><b>Карта</b><span class="menu-tag">СКОРО</span></button>
                     <button class="menu-tile" onclick="showScreen('settings')"><i>⚙️</i><b>Настройки</b></button>
                 </div>
             </div>
@@ -379,6 +380,32 @@
         </section>
 
 
+        <!-- ЗАДАНИЯ -->
+        <section id="screen-tasks" class="screen">
+            <div class="app-header">
+                <button class="back-button" onclick="goMenu()">‹</button>
+                <div class="app-header-title">
+                    <div class="app-brand">🎯 Задания</div>
+                    <p>Выполняй — получай опыт и деньги</p>
+                </div>
+            </div>
+            <div id="tasks-body"></div>
+        </section>
+
+
+        <!-- ПРОФИЛЬ И УРОВНИ -->
+        <section id="screen-profile" class="screen">
+            <div class="app-header">
+                <button class="back-button" onclick="goMenu()">‹</button>
+                <div class="app-header-title">
+                    <div class="app-brand">👤 Профиль</div>
+                    <p>Уровень, награды и что откроется дальше</p>
+                </div>
+            </div>
+            <div id="profile-body"></div>
+        </section>
+
+
         <!-- СКЛАД Б/У ДЕТАЛЕЙ -->
         <section id="screen-storage" class="screen">
             <div class="app-header">
@@ -535,6 +562,7 @@
 <div class="mk-sheet mk-adview" id="mk-ad"></div>
 
 <div id="arrival" class="arrival hidden"></div>
+<div id="lvlpop" class="lvlpop hidden"></div>
 
 <!-- ВЫБОР ВРЕМЕНИ ОСМОТРА -->
 <div id="sheet" class="sheet hidden" onclick="if (event.target === this) closeSheet()">
@@ -716,7 +744,7 @@
     <script src="/static/workshop3d.js?v=5"></script>
     <script src="/static/repair.js?v=3"></script>
 <script src="/static/menucar.js?v=2"></script>
-<script src="/static/market.js?v=3"></script>
-<script src="/static/app.js?v=32"></script>
+<script src="/static/market.js?v=4"></script>
+<script src="/static/app.js?v=33"></script>
 </body>
 </html>
