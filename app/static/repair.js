@@ -749,15 +749,17 @@ function strutArt() {
   return `<rect x="${cx - 10}" y="196" width="20" height="130" rx="5" fill="url(#r-steelH)"/>${spring}<path d="M${cx - 19},288 h38 l-6,30 h-26 z" fill="#2a2d32"/>`;
 }
 function hubArt(v) {
+  const L = Array.isArray(v) ? v : [v];
+  const is = k => L.includes(k);
   const cx = WCX, cy = WCY;
   const cb = [-28, 28].map(a => { const [x, y] = P(cx, cy, 68, a); return `<polygon points="${pts(Array.from({length: 6}, (_, i) => P(x, y, 4.2, i * 60 + 30)))}" fill="#c4c9ce"/>`; }).join("");
   const flange = [0, 1, 2, 3, 4].map(k => { const [x, y] = P(cx, cy, 30, -90 + 72 * k); return `<circle cx="${f1(x)}" cy="${f1(y)}" r="4.5" fill="#0d0e10"/>`; }).join("");
-  return `<g class="h-strut">${strutArt()}${v === "strut" ? `<rect class="r-bad" x="${cx - 30}" y="196" width="60" height="124" rx="10" fill="none" stroke="#ef3340" stroke-width="3.5"/>` : ""}</g>
-    <g class="h-arm"><path d="${ARM}" fill="#1c1e22"/>${v === "arm" ? bad(ARM) : ""}</g>
+  return `<g class="h-strut">${strutArt()}${is("strut") ? `<rect class="r-bad" x="${cx - 30}" y="196" width="60" height="124" rx="10" fill="none" stroke="#ef3340" stroke-width="3.5"/>` : ""}</g>
+    <g class="h-arm"><path d="${ARM}" fill="#1c1e22"/>${is("arm") ? bad(ARM) : ""}</g>
     <circle cx="${cx}" cy="${cy}" r="86" fill="#25282c"/>
     <circle cx="${cx}" cy="${cy}" r="40" fill="url(#r-steelH)"/>${flange}<circle cx="${cx}" cy="${cy}" r="11" fill="#15171a"/>
-    <g class="h-disc">${discArt(v === "disc")}${v === "disc" ? `<circle class="r-bad" cx="${cx}" cy="${cy}" r="72" fill="none" stroke="#ef3340" stroke-width="3.5"/>` : ""}</g>
-    <g class="h-pads"><path d="${PAD(v !== "pads")}" fill="#4a3f35" stroke="#8a9199" stroke-width="3"/>${v === "pads" ? bad(PAD(false)) : ""}</g>
+    <g class="h-disc">${discArt(is("disc"))}${is("disc") ? `<circle class="r-bad" cx="${cx}" cy="${cy}" r="72" fill="none" stroke="#ef3340" stroke-width="3.5"/>` : ""}</g>
+    <g class="h-pads"><path d="${PAD(!is("pads"))}" fill="#4a3f35" stroke="#8a9199" stroke-width="3"/>${is("pads") ? bad(PAD(false)) : ""}</g>
     <g class="h-cal"><path d="${CAL}" fill="url(#r-red)" stroke="#7d1515" stroke-width="5" stroke-linejoin="round"/>
       <path d="${arc(cx, cy, 79, -33, 33)}" stroke="rgba(255,255,255,.35)" stroke-width="2" fill="none"/>${cb}
       <path d="M${cx + 70},${cy - 46} C${cx + 104},${cy - 76} ${cx + 96},${cy - 126} ${cx + 132},${cy - 150}" stroke="#16171a" stroke-width="5" fill="none"/></g>`;
@@ -809,7 +811,9 @@ const JACK = `<ellipse cx="384" cy="482" rx="70" ry="5" fill="url(#r-shadow)"/>
   <rect x="350" y="456" width="22" height="10" rx="2" fill="rgba(255,255,255,.75)"/>`;
 
 SCENES.wheel = async (rig, o) => {
-  const v = o.variant, pos = o.pos;
+  // list — все работы на этом колесе за один заход (например, амортизатор + диск)
+  const list = o.list || [o.variant], has = k => list.includes(k);
+  const v = list.length === 1 ? list[0] : "multi", pos = o.pos;
   const mir = pos === "fr" || pos === "rl", front = pos[0] === "f";
   const mx = x => mir ? 420 - x : x;
   rig.mount(`${BG(480)}<g class="scene" ${mir ? `transform="translate(420 0) scale(-1 1)"` : ""}>
@@ -817,13 +821,13 @@ SCENES.wheel = async (rig, o) => {
     <g class="car">
       <rect x="-20" y="330" width="460" height="230" fill="url(#r-under)"/>
       <path d="M24.9,340 A146,146 0 0 1 315.1,340 Z" fill="url(#r-liner)"/>
-      <g class="hub">${hubArt(v)}</g>
+      <g class="hub">${hubArt(list)}</g>
       <g>${sideBody(front)}</g>
-      <g class="wheel">${wheelArt("wo" + pos, v === "tire" ? "old" : "ok", mir)}</g>
-      <g class="wheelN" style="display:none">${v === "tire" ? wheelArt("wn" + pos, "new", mir) : ""}</g>
+      <g class="wheel">${wheelArt("wo" + pos, has("tire") ? "old" : "ok", mir)}</g>
+      <g class="wheelN" style="display:none">${has("tire") ? wheelArt("wn" + pos, "new", mir) : ""}</g>
     </g>
     <g class="jack">${JACK}</g></g>`);
-  rig.plan({tire: 7, disc: 13, pads: 13, arm: 11, strut: 11}[v]);
+  rig.plan(7 + (has("disc") || has("pads") ? 4 : 0) + 2 * has("disc") + 2 * has("pads") + 4 * has("arm") + 4 * has("strut"));
   const q = s => rig.q(s);
   const car = q(".car"), wheel = q(".wheel"), wheelN = q(".wheelN"), jack = q(".jack"), jarm = q(".jarm"), shadow = q(".cshadow");
   const cal = q(".h-cal"), disc = q(".h-disc"), pads = q(".h-pads"), arm = q(".h-arm"), strut = q(".h-strut");
@@ -867,8 +871,86 @@ SCENES.wheel = async (rig, o) => {
     guide: [mx(WCX), WCY + rig.dy, mx(WCX - 70), WCY + rig.dy + 100]});
   SFX.wheelOff(); hap("heavy");
   const W0 = {x: -92, y: 100, s: .5, r: 0};   // где колесо ждёт на полу
-  if (v === "tire") {
-    { const fx = wheel._t.x, fy = wheel._t.y; SFX.roll(); await tween(560, k => T(wheel, {x: lerp(fx, -340, k), y: lerp(fy, 150, k), r: -90 * k, s: 1.12}), E.in); wheel.style.display = "none"; }
+  if (has("tire")) {
+    // старое колесо — в утиль
+    const fx = wheel._t.x, fy = wheel._t.y; SFX.roll(); await tween(560, k => T(wheel, {x: lerp(fx, -340, k), y: lerp(fy, 150, k), r: -90 * k, s: 1.12}), E.in); wheel.style.display = "none";
+  } else {
+    // колесо целое — откатываем в сторону, потом вернём
+    const fx = wheel._t.x, fy = wheel._t.y; SFX.roll(); await tween(520, k => T(wheel, {x: lerp(fx, -330, k), y: lerp(fy, 120, k), r: -80 * k, s: lerp(1.1, .5, k)}), E.in); wheel.style.display = "none";
+  }
+  const P0 = {x: -110, y: 120, s: .55, r: 0};   // где ждёт новая деталь
+
+  if (has("disc") || has("pads")) {
+    const cb = [-40, 40].map(a => { const [x, y] = P(WCX, WCY, 72, a); return {x: mx(x), y, size: 17, r: 7.5, hit: 17}; });
+    rig.addBolts(cb);
+    await rig.step("Открути 2 болта суппорта", "Головка 17 мм");
+    rig.tools(true); await rig.bolts(cb, "out", {center}); rig.tools(false);
+    await rig.step("Сними суппорт", "Потяни суппорт вверх и в сторону");
+    await rig.drag(cal, {mode: "away", min: 50, guide: [mx(WCX + 66), WCY + rig.dy, mx(WCX + 96), WCY + rig.dy - 90]});
+    SFX.lift(); hap("medium");
+    { const t0 = {...cal._t}; await tween(420, k => T(cal, {x: lerp(t0.x, 40, k), y: lerp(t0.y, -190, k), r: lerp(0, -25, k)}), E.in); }
+    const [px, py] = P(WCX, WCY, 66, 0);
+    if (has("pads")) {
+      await rig.step("Вынь старые колодки", "Нажми на стёртую колодку");
+      await rig.tapAt(mx(px), py + rig.dy, 30);
+      SFX.lift(); hap("light");
+      await rig.toss(pads, -320, 120, -40, 480);
+      pads.innerHTML = `<path d="${PAD(true)}" fill="#3a3026" stroke="#8a9199" stroke-width="3"/>` + tag(px + 4, py - 30, 0);
+      pads.style.display = "none";
+    }
+    if (has("disc")) {
+      await rig.step("Сними старый диск", "Он ржавый и стёртый — потяни на себя");
+      await rig.drag(disc, {mode: "away", min: 50, guide: [mx(WCX), WCY + rig.dy, mx(WCX - 80), WCY + rig.dy + 90]});
+      SFX.lift(); hap("medium");
+      await rig.toss(disc, -340, 160, -60);
+      disc.innerHTML = discArt(false) + tag(WCX - 40, WCY - 74, -12);
+      await rig.step("Поставь новый диск", "Перетащи его на ступицу");
+      await rig.arrive(disc, {x: -420, y: 120, s: .55, r: -200}, P0, 650);
+      await rig.drag(disc, {mode: "place", center: {x: WCX, y: WCY}, target: {x: WCX, y: WCY}, snap: 50,
+        onMove: t => T(disc, {s: .55 + .45 * clamp(1 - (Math.hypot(t.x, t.y) - 15) / 160, 0, 1)}), guide: [mx(WCX - 110), WCY + 120 + rig.dy, mx(WCX), WCY + rig.dy]});
+      T(disc, {s: 1}); disc.querySelector(".tag").remove(); SFX.place(); hap("medium");
+    }
+    if (has("pads")) {
+      pads.style.display = "";
+      await rig.step("Вставь новые колодки", "Перетащи колодки к диску");
+      await rig.arrive(pads, {x: -400, y: 140, s: .9}, {x: -150, y: 110, s: 1}, 600);
+      await rig.drag(pads, {mode: "place", center: {x: WCX, y: WCY}, target: {x: WCX, y: WCY}, snap: 40, guide: [mx(px - 150), py + 110 + rig.dy, mx(px), py + rig.dy]});
+      pads.querySelector(".tag").remove(); SFX.place(); hap("medium");
+    }
+    await rig.step("Поставь суппорт на место", "Опусти суппорт на диск");
+    await rig.arrive(cal, {...cal._t}, {x: 0, y: -60, r: 0}, 420);
+    await rig.drag(cal, {mode: "place", center: {x: WCX, y: WCY}, target: {x: WCX, y: WCY}, snap: 30, guide: [mx(WCX + 66), WCY - 60 + rig.dy, mx(WCX + 66), WCY + rig.dy]});
+    SFX.place(); hap("medium");
+    await rig.step("Закрути болты суппорта", "Головка 17 мм");
+    rig.tools(true); await rig.bolts(cb, "in", {center}); rig.tools(false);
+    rig.hideBolts(cb);
+  }
+
+  for (const kind of ["arm", "strut"].filter(has)) {
+    const isArm = kind === "arm", part = isArm ? arm : strut;
+    const bl = isArm ? [{x: mx(312), y: WCY + 23, size: 19}, {x: mx(WCX + 52), y: WCY + 58, size: 19}]
+                     : [{x: mx(WCX + 13), y: 296, size: 19}, {x: mx(WCX + 13), y: 316, size: 19}];
+    bl.forEach(b => { b.r = 8.5; b.hit = 17; b.ang = mir ? 180 - (isArm ? 20 : 0) : (isArm ? 20 : 0); });
+    rig.addBolts(bl);
+    const nm = isArm ? "рычага" : "амортизатора";
+    await rig.step(`Открути 2 болта ${nm}`, "Тут болты крупнее — головка 19 мм");
+    rig.tools(true); await rig.bolts(bl, "out"); rig.tools(false);
+    await rig.step(isArm ? "Сними рычаг" : "Сними амортизатор", "Потяни деталь вниз");
+    await rig.drag(part, {mode: "away", min: 50, guide: isArm ? [mx(270), WCY + 36 + rig.dy, mx(250), WCY + 130 + rig.dy] : [mx(WCX), 250 + rig.dy, mx(WCX - 40), 340 + rig.dy]});
+    SFX.lift(); hap("medium");
+    await rig.toss(part, -260, 260, -30);
+    part.innerHTML = isArm ? `<path d="${ARM}" fill="#24272c"/><path d="${ARM}" fill="none" stroke="rgba(255,255,255,.15)"/>` + tag(260, WCY + 60, -6) : strutArt() + tag(WCX + 42, 230, 8);
+    await rig.step(isArm ? "Поставь новый рычаг" : "Поставь новый амортизатор", "Перетащи деталь на место");
+    await rig.arrive(part, {x: -300, y: 180}, {x: -120, y: 130}, 600);
+    await rig.drag(part, {mode: "place", center: {x: WCX, y: WCY}, target: {x: WCX, y: WCY}, snap: 40,
+      guide: isArm ? [mx(150), WCY + 170 + rig.dy, mx(270), WCY + 40 + rig.dy] : [mx(WCX - 120), 390 + rig.dy, mx(WCX), 260 + rig.dy]});
+    part.querySelector(".tag").remove(); SFX.place(); hap("medium");
+    await rig.step(`Закрути болты ${nm}`, "Головка 19 мм");
+    rig.tools(true); await rig.bolts(bl, "in"); rig.tools(false);
+    rig.hideBolts(bl);
+  }
+
+  if (has("tire")) {
     await rig.step("Поставь новое колесо", "Перетащи его на ступицу");
     SFX.roll();
     await rig.arrive(wheelN, {x: -420, y: 100, s: .5, r: -320}, W0, 750);
@@ -877,73 +959,9 @@ SCENES.wheel = async (rig, o) => {
       guide: [mx(WCX - 92), WCY + 100 + rig.dy, mx(WCX), WCY + rig.dy]});
     T(wheelN, {s: 1}); SFX.wheelOn(); hap("heavy"); rig.shake(2);
   } else {
-    // колесо целое — откатываем в сторону, потом вернём
-    { const fx = wheel._t.x, fy = wheel._t.y; SFX.roll(); await tween(520, k => T(wheel, {x: lerp(fx, -330, k), y: lerp(fy, 120, k), r: -80 * k, s: lerp(1.1, .5, k)}), E.in); wheel.style.display = "none"; }
-    const P0 = {x: -110, y: 120, s: .55, r: 0};   // где ждёт новая деталь
-    if (v === "disc" || v === "pads") {
-      const cb = [-40, 40].map(a => { const [x, y] = P(WCX, WCY, 72, a); return {x: mx(x), y, size: 17, r: 7.5, hit: 17}; });
-      rig.addBolts(cb);
-      await rig.step("Открути 2 болта суппорта", "Головка 17 мм");
-      rig.tools(true); await rig.bolts(cb, "out", {center}); rig.tools(false);
-      await rig.step("Сними суппорт", "Потяни суппорт вверх и в сторону");
-      await rig.drag(cal, {mode: "away", min: 50, guide: [mx(WCX + 66), WCY + rig.dy, mx(WCX + 96), WCY + rig.dy - 90]});
-      SFX.lift(); hap("medium");
-      { const t0 = {...cal._t}; await tween(420, k => T(cal, {x: lerp(t0.x, 40, k), y: lerp(t0.y, -190, k), r: lerp(0, -25, k)}), E.in); }
-      if (v === "disc") {
-        await rig.step("Сними старый диск", "Он ржавый и стёртый — потяни на себя");
-        await rig.drag(disc, {mode: "away", min: 50, guide: [mx(WCX), WCY + rig.dy, mx(WCX - 80), WCY + rig.dy + 90]});
-        SFX.lift(); hap("medium");
-        await rig.toss(disc, -340, 160, -60);
-        disc.innerHTML = discArt(false) + tag(WCX - 40, WCY - 74, -12);
-        await rig.step("Поставь новый диск", "Перетащи его на ступицу");
-        await rig.arrive(disc, {x: -420, y: 120, s: .55, r: -200}, P0, 650);
-        await rig.drag(disc, {mode: "place", center: {x: WCX, y: WCY}, target: {x: WCX, y: WCY}, snap: 50,
-          onMove: t => T(disc, {s: .55 + .45 * clamp(1 - (Math.hypot(t.x, t.y) - 15) / 160, 0, 1)}), guide: [mx(WCX - 110), WCY + 120 + rig.dy, mx(WCX), WCY + rig.dy]});
-        T(disc, {s: 1}); disc.querySelector(".tag").remove(); SFX.place(); hap("medium");
-      } else {
-        await rig.step("Вынь старые колодки", "Нажми на стёртую колодку");
-        const [px, py] = P(WCX, WCY, 66, 0);
-        await rig.tapAt(mx(px), py + rig.dy, 30);
-        SFX.lift(); hap("light");
-        await rig.toss(pads, -320, 120, -40, 480);
-        pads.innerHTML = `<path d="${PAD(true)}" fill="#3a3026" stroke="#8a9199" stroke-width="3"/>` + tag(px + 4, py - 30, 0);
-        await rig.step("Вставь новые колодки", "Перетащи колодки к диску");
-        await rig.arrive(pads, {x: -400, y: 140, s: .9}, {x: -150, y: 110, s: 1}, 600);
-        await rig.drag(pads, {mode: "place", center: {x: WCX, y: WCY}, target: {x: WCX, y: WCY}, snap: 40, guide: [mx(px - 150), py + 110 + rig.dy, mx(px), py + rig.dy]});
-        pads.querySelector(".tag").remove(); SFX.place(); hap("medium");
-      }
-      await rig.step("Поставь суппорт на место", "Опусти суппорт на диск");
-      await rig.arrive(cal, {...cal._t}, {x: 0, y: -60, r: 0}, 420);
-      await rig.drag(cal, {mode: "place", center: {x: WCX, y: WCY}, target: {x: WCX, y: WCY}, snap: 30, guide: [mx(WCX + 66), WCY - 60 + rig.dy, mx(WCX + 66), WCY + rig.dy]});
-      SFX.place(); hap("medium");
-      await rig.step("Закрути болты суппорта", "Головка 17 мм");
-      rig.tools(true); await rig.bolts(cb, "in", {center}); rig.tools(false);
-      rig.hideBolts(cb);
-    } else {
-      const isArm = v === "arm", part = isArm ? arm : strut;
-      const bl = isArm ? [{x: mx(312), y: WCY + 23, size: 19, ang: isArm ? 0 : 180}, {x: mx(WCX + 52), y: WCY + 58, size: 19}]
-                       : [{x: mx(WCX + 13), y: 296, size: 19}, {x: mx(WCX + 13), y: 316, size: 19}];
-      bl.forEach(b => { b.r = 8.5; b.hit = 17; b.ang = mir ? 180 - (isArm ? 20 : 0) : (isArm ? 20 : 0); });
-      rig.addBolts(bl);
-      const nm = isArm ? "рычага" : "амортизатора";
-      await rig.step(`Открути 2 болта ${nm}`, "Тут болты крупнее — головка 19 мм");
-      rig.tools(true); await rig.bolts(bl, "out"); rig.tools(false);
-      await rig.step(isArm ? "Сними рычаг" : "Сними амортизатор", "Потяни деталь вниз");
-      await rig.drag(part, {mode: "away", min: 50, guide: isArm ? [mx(270), WCY + 36 + rig.dy, mx(250), WCY + 130 + rig.dy] : [mx(WCX), 250 + rig.dy, mx(WCX - 40), 340 + rig.dy]});
-      SFX.lift(); hap("medium");
-      await rig.toss(part, -260, 260, -30);
-      part.innerHTML = isArm ? `<path d="${ARM}" fill="#24272c"/><path d="${ARM}" fill="none" stroke="rgba(255,255,255,.15)"/>` + tag(260, WCY + 60, -6) : strutArt() + tag(WCX + 42, 230, 8);
-      await rig.step(isArm ? "Поставь новый рычаг" : "Поставь новый амортизатор", "Перетащи деталь на место");
-      await rig.arrive(part, {x: -300, y: 180}, {x: -120, y: 130}, 600);
-      await rig.drag(part, {mode: "place", center: {x: WCX, y: WCY}, target: {x: WCX, y: WCY}, snap: 40,
-        guide: isArm ? [mx(150), WCY + 170 + rig.dy, mx(270), WCY + 40 + rig.dy] : [mx(WCX - 120), 390 + rig.dy, mx(WCX), 260 + rig.dy]});
-      part.querySelector(".tag").remove(); SFX.place(); hap("medium");
-      await rig.step(`Закрути болты ${nm}`, "Головка 19 мм");
-      rig.tools(true); await rig.bolts(bl, "in"); rig.tools(false);
-      rig.hideBolts(bl);
-    }
     await rig.step("Поставь колесо обратно", "Перетащи колесо на ступицу");
     wheel.querySelectorAll(".r-bad").forEach(x => x.remove());
+    wheel.style.display = "";
     SFX.roll();
     await rig.arrive(wheel, {x: -420, y: 100, s: .5, r: -320}, W0, 700);
     await rig.drag(wheel, {mode: "place", center: {x: WCX, y: WCY}, target: {x: WCX, y: WCY}, snap: 60,
@@ -963,12 +981,16 @@ SCENES.wheel = async (rig, o) => {
   SFX.release();
   { const s0 = sy, l0 = rig.dy; await tween(950, k => { sy = lerp(s0, 344, k); setArm(); lift(lerp(l0, 0, k)); }, E.io); }
   hap("heavy");
-  const W = v === "tire" ? wheelN : wheel;
+  const W = has("tire") ? wheelN : wheel;
   await tween(280, (k, raw) => T(W, {sy: 1 - .025 * Math.sin(raw * Math.PI)}), E.lin);
   { const s0 = sy; await tween(380, k => { sy = lerp(s0, 432, k); setArm(); }); }
   SFX.jackRoll();
   await tween(450, k => T(jack, {x: 150 * k}), E.in);
   const where = o.where || "";
+  if (list.length > 1) {
+    const names = {tire: "шина", disc: "тормозной диск", pads: "колодки", arm: "рычаг", strut: "амортизатор"};
+    return {title: `Готово: ${list.length} ${list.length < 5 ? "работы" : "работ"} за один заход`, sub: "Заменили: " + list.map(k => names[k]).join(", ")};
+  }
   return {
     tire: {title: "Колесо заменено", sub: `Новая шина стоит${where ? ": " + where : ""}`},
     disc: {title: "Диск заменён", sub: "Новый тормозной диск — машина тормозит без биения"},
@@ -1719,6 +1741,7 @@ SCENES.uni = async (rig, o) => {
 const WHEEL_NAMES = {fl: "переднее левое", fr: "переднее правое", rl: "заднее левое", rr: "заднее правое"};
 function sceneFor(job) {
   if (job.combo) return ["engine", {variant: "multi", list: job.combo, title: job.title, zone: "hood"}];
+  if (job.wheelList) return ["wheel", {list: job.wheelList, variant: job.wheelList[0], pos: job.pos, where: WHEEL_NAMES[job.pos] + " колесо", title: job.title, zone: "wheel_" + job.pos}];
   const p = job.part, i = +(String(job.id).split(":")[1] || 0) || 0;
   const t = job.title;
   if (p === "tire") { const pos = ["fl", "fr", "rl", "rr"][i % 4]; return ["wheel", {variant: "tire", pos, where: WHEEL_NAMES[pos] + " колесо", title: `Шина · ${WHEEL_NAMES[pos]}`, zone: "wheel_" + pos}]; }

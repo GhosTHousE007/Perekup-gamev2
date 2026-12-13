@@ -3230,6 +3230,8 @@ function workshopListHTML(car) {
                     else if (!j.qty) { cls = "need"; state = `<span class="ws-state need">В магазин ›</span>`; }
                     else if (lacking.length) { cls = "need"; state = `<button class="ws-fix tool" onclick="event.stopPropagation(); openToolShop('${safe(lacking[0])}')">Инструмент ›</button>`; }
                     else { cls = "ready"; state = `<button class="ws-fix" onclick="event.stopPropagation(); startRepair('${safe(j.id)}')">${j.removed ? "Поставить" : "Заменить"}</button>`; }
+                    const also = cls === "ready" ? repairCompanions(car, j) : [];
+                    const alsoRow = also.length ? `<div class="ws-also">🔗 Заодно: ${also.map(x => safe(x.title)).join(", ")}</div>` : "";
                     if (j.removed) cls += " removed";
                     if (rm) state = `<div class="ws-acts">${state}${rm}</div>`;
                     const tap = !j.done && !j.qty ? `onclick="goPartsShop('${safe(j.part)}')"` : "";
@@ -3241,6 +3243,7 @@ function workshopListHTML(car) {
                                 <b>${safe(j.title)}</b>
                                 <span>${j.done ? "установлено" : j.removed ? `снято — место пустое · ${j.qty ? `на складе: ${Number(j.qty)}` : `купить · ${money(j.price)}`}` : j.qty ? `на складе: ${Number(j.qty)}` : `нет на складе · ${money(j.price)}`}</span>
                                 ${toolsRow}
+                                ${alsoRow}
                             </div>
                             ${state}
                         </div>`;
@@ -3405,6 +3408,29 @@ const REPAIR_FOCUS = (() => {
 })();
 
 let repairBusy = false;
+const WHEEL_TITLE = { fl: "Переднее левое", fr: "Переднее правое", rl: "Заднее левое", rr: "Заднее правое" };
+
+// Работы, которые удобно сделать в тот же заход: всё на том же колесе
+// (шина, диск, колодки, рычаг, амортизатор) или всё под капотом.
+function repairCompanions(car, job) {
+    if (!window.Repair || !car || !job) return [];
+    const [scene, o] = Repair.sceneFor(job);
+    if (scene === "wheel") {
+        const seen = new Set([o.variant]);
+        return workshopJobs(car).filter(j => {
+            if (j.id === job.id || j.done || !jobReady(j)) return false;
+            const [s2, o2] = Repair.sceneFor(j);
+            if (s2 !== "wheel" || o2.pos !== o.pos || seen.has(o2.variant)) return false;
+            seen.add(o2.variant);
+            return true;
+        });
+    }
+    if (scene === "engine" && ENGINE_VARIANT[job.part]) {
+        return hoodJobs(car).filter(j => j.id !== job.id && j.part !== job.part && jobReady(j));
+    }
+    return [];
+}
+
 async function startRepair(jobId) {
     const car = workshopCar;
     if (!car || repairBusy || !window.Repair) return;
@@ -3413,22 +3439,34 @@ async function startRepair(jobId) {
     if (!job.qty) return goPartsShop(job.part);
     if ((job.missing || []).length) return openToolShop(job.missing[0]);
 
+    const extra = repairCompanions(car, job);
+    const all = [job, ...extra];
+    const [scene, base] = Repair.sceneFor(job);
+    let task = job;
+    if (extra.length && scene === "wheel") {
+        const order = ["pads", "disc", "arm", "strut", "tire"];
+        const list = all.map(j => Repair.sceneFor(j)[1].variant).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+        task = { wheelList: list, pos: base.pos, title: `${WHEEL_TITLE[base.pos] || "Колесо"} · ${all.length} ${all.length < 5 ? "работы" : "работ"} за раз` };
+    } else if (extra.length) {
+        task = { combo: all.map(j => ENGINE_VARIANT[j.part]), title: `Под капотом · ${all.length} ${all.length < 5 ? "работы" : "работ"}` };
+    }
+
     repairBusy = true;
     try {
         Repair.unlock();
-        const [, opts] = Repair.sceneFor(job);
+        const [, opts] = Repair.sceneFor(task);
         const f = REPAIR_FOCUS[opts.zone] || REPAIR_FOCUS.hood;
         Workshop3D.focus(f[0], f[1], f[2], f[3]);
         await new Promise(r => setTimeout(r, 650));
         Workshop3D.pause();
-        const res = await Repair.run(job, car);
+        const res = await Repair.run(task, car);
         Workshop3D.resume();
         Workshop3D.unfocus();
         if (!res || !res.ok) return;
 
         applyRepairResult(await api("/api/workshop/repair", {
             method: "POST",
-            body: JSON.stringify({ car_id: car.id, job: jobId })
+            body: JSON.stringify(extra.length ? { car_id: car.id, jobs: all.map(j => j.id) } : { car_id: car.id, job: jobId })
         }));
     } catch (error) {
         toast(error.message, "error");
