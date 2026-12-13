@@ -1572,8 +1572,13 @@ async function sendChatMessage() {
         container.insertAdjacentHTML("beforeend", messageHTML({ sender: "seller", message: result.reply }, currentSellerName));
         updateSellerPrice(result.current_price ?? result.price);
 
-        if (result.negotiation_result === "accepted" || result.negotiation_result === "counter") {
+        if (["accepted", "counter", "argument"].includes(result.negotiation_result)) {
             haptic("success");
+        }
+        if (["rude", "rude_up"].includes(result.negotiation_result)) haptic("warning");
+        if (result.blocked) {
+            haptic("error");
+            setTimeout(() => openSellerChat(currentCarId, chatReturnScreen), 1200);
         }
     } catch (error) {
         hideTyping("chat-messages");

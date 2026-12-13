@@ -28,6 +28,7 @@ from pydantic import BaseModel
 from . import telegram_admin
 from . import car_catalog
 from . import progress
+from . import haggle
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -656,7 +657,7 @@ def generate_market_car(conn, listed_at=None):
     """, (
         car["name"], car["year"], car["mileage"], condition,
         car["price"], car["min_price"],
-        random.choice(SELLER_NAMES),
+        haggle.random_name(),
         random.choice(DESCRIPTIONS[condition]),
         json.dumps(generate_defects(condition), ensure_ascii=False),
         car["brand"], car["model"], car["body"], car["gearbox"],
@@ -1032,6 +1033,10 @@ def init_db():
             ("rounds", "INTEGER NOT NULL DEFAULT 0"),
             ("patience", "INTEGER NOT NULL DEFAULT 4"),
             ("hidden", "INTEGER NOT NULL DEFAULT 0"),
+            ("character", "TEXT"),
+            ("mood", "INTEGER NOT NULL DEFAULT 0"),
+            ("used_args", "TEXT NOT NULL DEFAULT '[]'"),
+            ("weak_pushes", "INTEGER NOT NULL DEFAULT 0"),
         ]:
             add_column(conn, "buyer_chats", name, definition)
 
@@ -1046,6 +1051,10 @@ def init_db():
             ("found_defects", "TEXT"),
             ("hidden", "INTEGER NOT NULL DEFAULT 0"),
             ("last_read_message_id", "BIGINT NOT NULL DEFAULT 0"),
+            ("mood", "INTEGER NOT NULL DEFAULT 0"),
+            ("used_args", "TEXT NOT NULL DEFAULT '[]'"),
+            ("weak_pushes", "INTEGER NOT NULL DEFAULT 0"),
+            ("blocked", "INTEGER NOT NULL DEFAULT 0"),
         ]:
             add_column(conn, "car_negotiations", name, definition)
 
@@ -1176,8 +1185,8 @@ def create_live_buyer(conn, listing, profile, event_time, value):
     chat_id = conn.execute("""
         INSERT INTO buyer_chats
         (player_id, listing_id, buyer_name, budget, offer,
-         inspected, status, created_at, patience)
-        VALUES (%s, %s, %s, %s, %s, 0, 'active', %s, %s)
+         inspected, status, created_at, patience, character)
+        VALUES (%s, %s, %s, %s, %s, 0, 'active', %s, %s, %s)
         RETURNING id
     """, (
         listing["player_id"],
@@ -1187,6 +1196,7 @@ def create_live_buyer(conn, listing, profile, event_time, value):
         offer,
         event_time.isoformat(),
         random.randint(3, 6),
+        profile.get("character") or haggle.pick_character(),
     )).fetchone()["id"]
 
     formatted = money_text(offer)
@@ -1224,21 +1234,25 @@ def pick_buyer_profile(conn, listing, existing_names):
         if row["buyer_name"] not in existing_names
     ]
 
-    if requests and random.random() < 0.6:
+    if requests and random.random() < 0.15:
         request = random.choice(requests)
         return {
             "name": request["buyer_name"],
             "factor": 1.03,
             "budget_cap": int(request["budget"]),
             "from_request": True,
+            "character": haggle.pick_character(),
         }
 
-    available = [
-        profile for profile in BUYER_PROFILES
-        if profile["name"] not in existing_names
-    ]
+    if len(existing_names) >= 8:
+        return None
 
-    return random.choice(available) if available else None
+    character = haggle.pick_character()
+    return {
+        "name": haggle.random_name(existing_names),
+        "factor": haggle.char(character)["budget"] * random.uniform(0.86, 1.06),
+        "character": character,
+    }
 
 
 def process_live_activity(conn, player_id):
@@ -1764,6 +1778,108 @@ def negotiate_price(message, current_price, minimum_price, rounds, patience):
     return max(minimum_price, current_price - reduction), "counter", rounds + 1
 
 
+# Вес аргумента: насколько продавец может уступить, если покупатель ткнул в этот недостаток.
+ARG_DROP = {"mileage": 0.02, "age": 0.012, "market": 0.02, "condition": 0.02}
+
+
+def seller_args(car, found, inspected):
+    """Какими доводами покупатель (игрок) может сбить цену у продавца."""
+    age = max(1, datetime.now().year - int(car["year"]))
+    args = {}
+    for d in (found if inspected else []):
+        args[d] = f"недостаток, найденный на осмотре: {d}"
+    if int(car["mileage"]) > 200_000 or int(car["mileage"]) > age * 22_000:
+        args["mileage"] = f"большой пробег ({car['mileage']} км)"
+    if age >= 10:
+        args["age"] = f"машине {age} лет"
+    if car["condition"] in ("Среднее", "Уставшее"):
+        args["condition"] = f"состояние «{car['condition']}», видно по объявлению"
+    args["market"] = "сравнение с ценами похожих машин на рынке"
+    return args
+
+
+def seller_decide(message, verdict, neg, minimum, character):
+    """Решение продавца с характером. Возвращает (цена, результат, причина, изменения)."""
+    ch = haggle.char(character)
+    current = int(neg["current_price"])
+    original = int(neg["original_price"])
+    used = set(json.loads(neg["used_args"] or "[]"))
+    weak = int(neg["weak_pushes"] or 0)
+    mood = haggle.mood_after(int(neg["mood"] or 0), verdict, character)
+    upd = {"mood": mood}
+
+    if haggle.offended(mood, character):
+        upd["blocked"] = 1
+        return current, "blocked", "", upd
+
+    if verdict["tone"] in ("rude", "insult"):
+        if character in ("touchy", "stubborn", "elder", "cunning"):
+            up = min(round_price(original * 1.05), round_price(current * random.uniform(1.02, 1.04)))
+            return max(current, up), "rude_up", "", upd
+        return current, "rude", "", upd
+
+    if verdict["apology"] and int(neg["mood"] or 0) < 0:
+        return current, "apology", "", upd
+
+    new_args = [a for a in verdict["args"] if a not in used]
+    repeat = [a for a in verdict["args"] if a in used]
+    proposed = offered_price(message)
+    price = current
+    reason = ""
+
+    if new_args:
+        drop = 0.0
+        for a in new_args:
+            drop += ARG_DROP.get(a, min(0.06, DEFECT_PENALTY.get(a, 0.04) * 0.7))
+        drop *= ch["concede"] * random.uniform(0.85, 1.15)
+        price = max(minimum, round_price(current * (1 - drop)))
+        used.update(new_args)
+        upd["used_args"] = json.dumps(sorted(used), ensure_ascii=False)
+        reason = ", ".join(lower_first(a) if a in DEFECT_PENALTY else {
+            "mileage": "большой пробег", "age": "возраст машины", "market": "цены на рынке",
+            "condition": "состояние машины"}.get(a, a) for a in new_args)
+
+    if proposed is not None:
+        if proposed >= price:
+            return price if new_args else current, "high" if not new_args else "argument", reason, upd
+        if proposed < minimum * 0.9:
+            upd["mood"] = mood - 1
+            return price, "insult", reason, upd
+        if price - proposed <= price * 0.02 and proposed >= minimum:
+            return proposed, "accepted", reason, upd
+        if new_args:
+            counter = max(minimum, round_price(price - (price - proposed) * 0.3 * ch["concede"]))
+            return min(price, counter), "argument", reason, upd
+        upd["weak_pushes"] = weak + 1
+        if weak >= ch["patience"]:
+            return current, "final", "", upd
+        if weak >= 1 + ch["weak"]:
+            return current, "need_reason", "", upd
+        counter = max(minimum, round_price(current - (current - proposed) * 0.18 * ch["concede"]))
+        return (counter, "counter", "", upd) if counter < current else (current, "need_reason", "", upd)
+
+    if new_args:
+        return price, "argument" if price < current else "final", reason, upd
+
+    if repeat:
+        return current, "repeat", "", upd
+
+    if verdict["bargain"]:
+        upd["weak_pushes"] = weak + 1
+        if weak >= ch["patience"]:
+            upd["mood"] = mood - 1
+            return current, "final", "", upd
+        if weak < ch["weak"] * 2 and current > minimum:
+            small = max(minimum, current - max(1000, round_price(current * random.uniform(0.008, 0.015))))
+            return small, "counter", "", upd
+        return current, "need_reason", "", upd
+
+    if verdict["bluff"]:
+        return current, "bluff", "", upd
+
+    return current, "none", "", upd
+
+
 PLAYER_AGREE_WORDS = [
     "согласен", "согласна", "договорились", "по рукам", "забирайте",
     "продаю", "идет", "давайте так",
@@ -1808,6 +1924,87 @@ def buyer_decision(message, offer, budget, rounds, patience):
 
     counter = round_price(offer + (proposed - offer) * random.uniform(0.4, 0.6))
     return "counter", min(budget, max(offer, counter)), rounds
+
+
+def buyer_args(chat):
+    """Чем игрок-продавец может убедить покупателя добавить."""
+    age = max(1, datetime.now().year - int(chat["year"]))
+    defects = parse_defects(chat["hidden_defects"])
+    done = parse_defects(chat.get("repairs_done"))
+    args = {}
+    if done:
+        args["repairs"] = f"продавец реально заменил детали ({len(done)} шт.)"
+    if not defects:
+        args["condition"] = "машина без скрытых проблем, в хорошем состоянии"
+    if int(chat["mileage"]) < age * 13_000:
+        args["mileage"] = f"небольшой для своих лет пробег ({chat['mileage']} км)"
+    args["market"] = "сравнение с ценами похожих машин на рынке"
+    return args
+
+
+def buyer_decide(message, verdict, chat, character):
+    """Решение покупателя с характером. Возвращает (решение, предложение, изменения)."""
+    ch = haggle.char(character)
+    offer, budget = int(chat["offer"]), int(chat["budget"])
+    used = set(json.loads(chat.get("used_args") or "[]"))
+    weak = int(chat.get("weak_pushes") or 0)
+    mood = haggle.mood_after(int(chat.get("mood") or 0), verdict, character)
+    upd = {"mood": mood}
+
+    if haggle.offended(mood, character):
+        return "leave_rude", offer, upd
+    if verdict["tone"] in ("rude", "insult"):
+        if character in ("touchy", "stubborn", "elder", "cunning"):
+            return "rude_down", max(round_price(offer * random.uniform(0.96, 0.98)), 1000), upd
+        return "rude", offer, upd
+    if verdict["apology"] and int(chat.get("mood") or 0) < 0:
+        return "apology", offer, upd
+
+    text = message.lower().replace("ё", "е")
+    proposed = offered_price(message)
+    new_args = [a for a in verdict["args"] if a not in used]
+
+    if proposed is None and not new_args:
+        negative = any(word in text for word in ("не согласен", "не продам", "мало"))
+        if not negative and any(word in text for word in PLAYER_AGREE_WORDS):
+            return "accepted", offer, upd
+
+    raised = offer
+    if new_args:
+        k = 0.3 * len(new_args) * ch["concede"]
+        raised = min(budget, round_price(offer + (budget - offer) * min(0.8, k)))
+        used.update(new_args)
+        upd["used_args"] = json.dumps(sorted(used), ensure_ascii=False)
+
+    if proposed is not None:
+        if proposed <= raised:
+            return "accepted", proposed, upd
+        if proposed > budget:
+            return ("argument" if raised > offer else "over_budget"), raised, upd
+        if proposed - raised <= raised * 0.02:
+            return "accepted", proposed, upd
+        if new_args:
+            return "argument", min(budget, round_price(raised + (proposed - raised) * 0.35 * ch["concede"])), upd
+        upd["weak_pushes"] = weak + 1
+        if weak >= ch["patience"] + 1:
+            return "leave", offer, upd
+        if weak >= ch["patience"]:
+            return "final", offer, upd
+        if weak >= 1 + ch["weak"]:
+            return "need_reason", offer, upd
+        counter = min(budget, round_price(offer + (proposed - offer) * 0.2 * ch["concede"]))
+        return ("counter", counter, upd) if counter > offer else ("need_reason", offer, upd)
+
+    if new_args:
+        return ("argument" if raised > offer else "final"), raised, upd
+
+    if verdict["bargain"]:
+        upd["weak_pushes"] = weak + 1
+        if weak >= ch["patience"]:
+            return "final", offer, upd
+        return "need_reason", offer, upd
+
+    return "talk", offer, upd
 
 
 # ---------------------------------------------------------
@@ -1878,6 +2075,35 @@ def get_gigachat_access_token():
         except urllib.error.URLError as error:
             print(f"[GIGACHAT AUTH CONNECTION ERROR] {error}")
             raise
+
+
+GIGACHAT_FAST_MODEL = os.getenv("GIGACHAT_FAST_MODEL", "GigaChat-2")
+
+
+def ai_quick(system_prompt, user_message):
+    """Короткий служебный запрос к ИИ (оценка сообщения). Возвращает текст или ''."""
+    if not GIGACHAT_AUTH_KEY:
+        return ""
+    try:
+        payload = {
+            "model": GIGACHAT_FAST_MODEL,
+            "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_message}],
+            "temperature": 0.1, "max_tokens": 160, "stream": False,
+        }
+        request = urllib.request.Request(
+            GIGACHAT_CHAT_URL,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Authorization": f"Bearer {get_gigachat_access_token()}", "Content-Type": "application/json",
+                     "Accept": "application/json", "User-Agent": "PerekupGame/1.0"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=20, context=ssl.create_default_context()) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        reply = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+        return str(reply or "")
+    except Exception as error:  # noqa: BLE001
+        print(f"[GIGACHAT QUICK ERROR] {type(error).__name__}: {error}")
+        return ""
 
 
 def get_ai_reply(system_prompt, history, user_message, ai_sender="seller", fallback=None):
@@ -2754,6 +2980,13 @@ def api_buyer_chat_history(
 
 
 BUYER_INSTRUCTIONS = {
+    "argument": "Продавец привёл убедительный довод. Признай это и подними своё предложение до ровно {offer} рублей.",
+    "need_reason": "Продавец просит больше денег, но не объясняет, почему машина того стоит. Не повышай ({offer} рублей). "
+                   "Спроси, чем машина лучше других, — пусть назовёт конкретику.",
+    "rude": "Продавец нагрубил. Сделай замечание, попроси общаться нормально. Твоё предложение {offer} рублей.",
+    "rude_down": "Продавец нагрубил, тебе неприятно. Холодно скажи, что теперь готов дать только {offer} рублей.",
+    "apology": "Продавец извинился. Прими извинения. Твоё предложение {offer} рублей.",
+    "leave_rude": "Продавец тебя оскорбил. Резко скажи, что с таким человеком дела иметь не будешь, и уходи. Сумм не называй.",
     "talk": "Продавец не назвал цену. Просто поддержи разговор, цену не меняй, своё предложение не повышай.",
     "accepted": "Ты СОГЛАСЕН купить за {offer} рублей. Прямо скажи, что согласен на {offer} ₽, и предложи встретиться для осмотра или оформления.",
     "counter": "Цена продавца для тебя высоковата. Предложи ровно {offer} рублей.",
@@ -2776,12 +3009,31 @@ def api_buyer_chat_send(
         raise HTTPException(400, "Напиши сообщение")
 
     with busy(("buyer", chat_id)):
+        # ---------- ШАГ 0: оцениваем сообщение (тон, доводы) ----------
+        with db() as conn:
+            pre = conn.execute("""
+                SELECT bc.id, bc.character, bc.buyer_name, c.name AS car_name, c.year, c.mileage,
+                       c.condition, c.hidden_defects, c.repairs_done
+                FROM buyer_chats bc
+                JOIN sale_listings sl ON sl.id=bc.listing_id
+                JOIN cars c ON c.id=sl.car_id
+                WHERE bc.id=%s AND bc.player_id=%s
+            """, (chat_id, pid)).fetchone()
+        if not pre:
+            raise HTTPException(404, "Диалог закрыт: покупатель ушёл или машина продана")
+        character = pre["character"] or haggle.pick_character(f"buyer:{chat_id}")
+        valid = buyer_args(dict(pre))
+        facts = (f"{pre['car_name']} {pre['year']} г., пробег {pre['mileage']} км, состояние {pre['condition']}. "
+                 f"Заменено деталей: {len(parse_defects(pre['repairs_done']))}.")
+        verdict = haggle.classify(ai_quick, message, "продавец (хочет, чтобы покупатель заплатил больше)",
+                                  facts, valid, "заплатить больше / поднять цену")
+
         # ---------- ШАГ 1: решение сервера (быстрая транзакция) ----------
         with db() as conn:
             chat = conn.execute("""
                 SELECT bc.*, sl.price, c.name AS car_name,
                        c.year, c.mileage, c.condition, c.description,
-                       c.hidden_defects
+                       c.hidden_defects, c.repairs_done
                 FROM buyer_chats bc
                 JOIN sale_listings sl ON sl.id=bc.listing_id
                 JOIN cars c ON c.id=sl.car_id
@@ -2798,19 +3050,19 @@ def api_buyer_chat_send(
                 VALUES (%s, 'player', %s, %s)
             """, (chat_id, message, now()))
 
-            decision, new_offer, rounds = buyer_decision(
-                message,
-                int(chat["offer"]),
-                int(chat["budget"]),
-                int(chat["rounds"]),
-                int(chat["patience"])
-            )
+            decision, new_offer, upd = buyer_decide(message, verdict, dict(chat), character)
+            rounds = int(chat["rounds"]) + (1 if decision in ("counter", "argument", "need_reason") else 0)
 
-            status = "refused" if decision == "leave" else "active"
+            status = "refused" if decision in ("leave", "leave_rude") else "active"
+            conn.execute("""
+                UPDATE buyer_chats SET mood=%s, used_args=COALESCE(%s, used_args),
+                    weak_pushes=COALESCE(%s, weak_pushes), character=%s
+                WHERE id=%s
+            """, (upd.get("mood", 0), upd.get("used_args"), upd.get("weak_pushes"), character, chat_id))
 
             if decision == "accepted":
                 accepted_value = 1
-            elif decision == "talk":
+            elif decision in ("talk", "apology", "need_reason"):
                 accepted_value = int(chat["buyer_accepted"])
             else:
                 # Игрок не согласился с ценой — договорённость сбрасывается.
@@ -2837,6 +3089,8 @@ def api_buyer_chat_send(
             f"Описание продавца: {chat['description'] or 'нет'}. "
             + (f"На осмотре ты нашёл: {', '.join(defects)}. " if defects else "")
             + f"Цена в объявлении: {chat['price']} рублей. "
+            + haggle.char(character)["style"] + haggle.gender_hint(chat["buyer_name"]) + " "
+            + ("Ты сейчас раздражён этим продавцом. " if upd.get("mood", 0) < 0 else "")
             + BUYER_INSTRUCTIONS[decision].format(offer=new_offer)
             + " Не называй других сумм. Время встречи сам не назначай и не предлагай: "
             "если речь об осмотре — попроси продавца назначить время осмотра в приложении. "
@@ -2851,6 +3105,12 @@ def api_buyer_chat_send(
             "over_budget": f"Столько у меня нет. Могу {money_text(new_offer)} ₽.",
             "final": f"{money_text(new_offer)} ₽ — моё последнее слово.",
             "leave": "Извините, я, пожалуй, посмотрю другие варианты.",
+            "leave_rude": "С таким отношением я у вас ничего покупать не буду. До свидания.",
+            "argument": f"Ну, убедили. Могу {money_text(new_offer)} ₽.",
+            "need_reason": f"А чем она лучше других? Пока моё предложение — {money_text(new_offer)} ₽.",
+            "rude": f"Давайте повежливее. Моё предложение — {money_text(new_offer)} ₽.",
+            "rude_down": f"С таким тоном — только {money_text(new_offer)} ₽.",
+            "apology": f"Ладно, проехали. Моё предложение — {money_text(new_offer)} ₽.",
         }
 
         # ---------- ШАГ 2: ответ ИИ (без открытой транзакции) ----------
@@ -4036,7 +4296,11 @@ def api_chat_open(
             raise HTTPException(404, "Машина не найдена")
 
         closed = car["status"] != "market" or car["owner_id"] is not None
-        if closed:
+        blocked_row = conn.execute(
+            "SELECT blocked FROM car_negotiations WHERE player_id=%s AND car_id=%s", (pid, data.car_id)
+        ).fetchone()
+        blocked = bool(blocked_row and blocked_row["blocked"])
+        if closed or blocked:
             negotiation = conn.execute("""
                 SELECT * FROM car_negotiations WHERE player_id=%s AND car_id=%s
             """, (pid, data.car_id)).fetchone()
@@ -4058,7 +4322,10 @@ def api_chat_open(
         """, (last_id, pid, data.car_id))
 
         closed_text = ""
-        if closed:
+        if blocked and not closed:
+            closed = True
+            closed_text = f"{car['seller_name']} обиделся и больше не хочет с тобой разговаривать. Эту машину тебе не продадут."
+        elif closed:
             closed_text = ("Ты купил эту машину." if car["owner_id"] == pid
                            else "Объявление снято с публикации — машину уже купили.")
 
@@ -4080,6 +4347,15 @@ def api_chat_open(
 
 
 SELLER_INSTRUCTIONS = {
+    "argument": "Покупатель привёл дельный довод ({reason}). Признай это и уступи: новая цена {price} рублей.",
+    "need_reason": "Покупатель просит скинуть, но не объясняет почему. Цену не снижай ({price} рублей). "
+                   "Спроси, с чего бы тебе уступать, — пусть назовёт конкретную причину.",
+    "repeat": "Покупатель повторяет довод, который ты уже учёл в цене. Скажи, что это уже учтено, цена {price} рублей.",
+    "rude": "Покупатель нагрубил. Сделай ему замечание и попроси общаться нормально. Цена {price} рублей.",
+    "rude_up": "Покупатель нагрубил, и тебе это неприятно. Холодно скажи, что для него цена теперь {price} рублей.",
+    "apology": "Покупатель извинился. Прими извинения, оттаивай. Цена {price} рублей.",
+    "bluff": "Покупатель выдумывает недостаток, которого у машины нет. Не соглашайся, скажи что это неправда. Цена {price} рублей.",
+    "blocked": "Покупатель тебя оскорбил. Ты больше не хочешь иметь с ним дела: резко скажи, что продавать ему не будешь, и прекрати разговор. Сумм не называй.",
     "none": "Покупатель не торгуется. Ответь на его вопрос, цена {price} рублей.",
     "high": "Покупатель готов заплатить не меньше цены. Подтверди цену {price} рублей.",
     "insult": "Покупатель предложил смешную сумму. Вежливо, но твёрдо откажи. Цена остаётся {price} рублей.",
@@ -4102,6 +4378,23 @@ def api_chat_send(
         raise HTTPException(400, "Напиши сообщение")
 
     with busy(("seller", pid, car_id)):
+        # ---------- ШАГ 0: читаем и оцениваем сообщение (тон, доводы) ----------
+        with db() as conn:
+            car = get_car(conn, car_id)
+            check_market_car(car)
+            negotiation = ensure_negotiation(conn, pid, car)
+            if negotiation["blocked"]:
+                raise HTTPException(403, f"{car['seller_name']} не хочет с тобой разговаривать")
+
+        character = haggle.seller_character(car_id)
+        found0 = (parse_defects(negotiation["found_defects"]) if negotiation["found_defects"] is not None
+                  else parse_defects(car["hidden_defects"])) if negotiation["inspected"] else []
+        valid = seller_args(car, found0, negotiation["inspected"])
+        facts = (f"{car['name']} {car['year']} г., пробег {car['mileage']} км, состояние {car['condition']}. "
+                 f"Найдено на осмотре: {', '.join(found0) if found0 else 'ничего / осмотра не было'}.")
+        verdict = haggle.classify(ai_quick, message, "покупатель (сбивает цену у продавца)", facts, valid,
+                                  "снизить цену")
+
         # ---------- ШАГ 1: решение сервера ----------
         with db() as conn:
             car = get_car(conn, car_id)
@@ -4110,19 +4403,24 @@ def api_chat_send(
             negotiation = ensure_negotiation(conn, pid, car)
             minimum = int(negotiation["min_price"] or car["min_price"])
 
-            new_price, result, rounds = negotiate_price(
-                message,
-                int(negotiation["current_price"]),
-                minimum,
-                int(negotiation["rounds"]),
-                int(negotiation["patience"])
-            )
+            new_price, result, reason, upd = seller_decide(message, verdict, negotiation, minimum, character)
+            rounds = int(negotiation["rounds"]) + (1 if result in ("counter", "argument", "accepted") else 0)
 
             conn.execute("""
                 UPDATE car_negotiations
-                SET current_price=%s, rounds=%s, updated_at=%s
+                SET current_price=%s, rounds=%s, updated_at=%s,
+                    mood=%s, used_args=COALESCE(%s, used_args),
+                    weak_pushes=COALESCE(%s, weak_pushes), blocked=COALESCE(%s, blocked)
                 WHERE player_id=%s AND car_id=%s
-            """, (new_price, rounds, now(), pid, car_id))
+            """, (new_price, rounds, now(), upd.get("mood", 0), upd.get("used_args"),
+                  upd.get("weak_pushes"), upd.get("blocked"), pid, car_id))
+
+            if result == "blocked":
+                conn.execute("""
+                    UPDATE appointments SET status='cancelled'
+                    WHERE player_id=%s AND kind='buy' AND car_id=%s
+                      AND status IN ('scheduled', 'arrived', 'inspecting')
+                """, (pid, car_id))
 
             conn.execute("""
                 INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
@@ -4158,20 +4456,29 @@ def api_chat_send(
         if not defects:
             defects_text = "Машина без скрытых проблем. "
 
+        mood_now = upd.get("mood", 0)
         prompt = (
             f"Ты — {car['seller_name']}, частный продавец автомобиля "
             f"{car['name']} {car['year']} года. Пробег: {car['mileage']} км. "
             f"Состояние: {car['condition']}. "
             f"Описание: {car['description'] or 'нет'}. "
+            + haggle.char(character)["style"] + haggle.gender_hint(car["seller_name"]) + " "
+            + ("Ты сейчас раздражён этим покупателем. " if mood_now < 0 else "")
             + defects_text
-            + SELLER_INSTRUCTIONS[result].format(price=new_price)
+            + SELLER_INSTRUCTIONS[result].format(price=new_price, reason=reason)
             + " Не называй других сумм и не говори, что машина уже продана. "
             "Время встречи сам не назначай: если покупатель хочет посмотреть машину, "
             "предложи ему выбрать время осмотра в приложении. "
             "Общайся как живой человек. Пиши по-русски, 1–3 коротких предложения."
         ) + nickname_hint(pid)
 
-        fallback = f"Цена — {money_text(new_price)} ₽. Что ещё хотите узнать?"
+        fallback = {
+            "blocked": "Знаете что, я вам продавать не буду. Всего доброго.",
+            "need_reason": f"А с чего мне скидывать? Назовите причину. Пока цена — {money_text(new_price)} ₽.",
+            "argument": f"Справедливо. Ладно, {money_text(new_price)} ₽.",
+            "rude": f"Давайте без грубостей. Цена — {money_text(new_price)} ₽.",
+            "rude_up": f"С таким тоном — {money_text(new_price)} ₽.",
+        }.get(result, f"Цена — {money_text(new_price)} ₽. Что ещё хотите узнать?")
 
         # ---------- ШАГ 2: ответ ИИ ----------
         reply = get_ai_reply(prompt, history[:-1], message, ai_sender="seller", fallback=fallback)
@@ -4196,7 +4503,8 @@ def api_chat_send(
         "reply": reply,
         "price": new_price,
         "current_price": new_price,
-        "negotiation_result": result
+        "negotiation_result": result,
+        "blocked": result == "blocked",
     }
 
 
@@ -4311,6 +4619,9 @@ def do_buy(conn, pid, car_id):
 
     if not negotiation or not negotiation["inspected"]:
         raise HTTPException(400, "Сначала осмотри автомобиль")
+
+    if negotiation["blocked"]:
+        raise HTTPException(403, "Продавец отказался продавать тебе эту машину")
 
     final_price = int(negotiation["current_price"])
     check_can_buy(conn, pid, final_price)
@@ -4658,7 +4969,8 @@ def api_appointment_create(
             car = get_car(conn, data.target_id)
             check_market_car(car)
             check_price_level(conn, pid, int(car["price"]))
-            ensure_negotiation(conn, pid, car)
+            if ensure_negotiation(conn, pid, car)["blocked"]:
+                raise HTTPException(403, "Продавец не хочет с тобой встречаться")
 
             active = conn.execute("""
                 SELECT id FROM appointments
