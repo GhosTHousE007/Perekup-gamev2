@@ -26,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import telegram_admin
+from . import reviews
 from . import car_catalog
 from . import progress
 from . import haggle
@@ -645,21 +646,24 @@ def generate_market_car(conn, listed_at=None):
     listed_at = listed_at or datetime.now(timezone.utc)
     expires_at = listed_at + timedelta(hours=random.uniform(*LISTING_LIFETIME_HOURS))
     condition = car["condition"]
+    seller = reviews.pick_seller(conn)
+    defects, description = reviews.adjust_listing(
+        seller, generate_defects(condition), DEFECTS, random.choice(DESCRIPTIONS[condition]))
 
     conn.execute("""
         INSERT INTO cars
         (owner_id, name, year, mileage, condition, price, min_price,
-         status, seller_name, description, hidden_defects,
+         status, seller_name, seller_id, description, hidden_defects,
          brand, model, body, gearbox, color, color_hex, city, owners, photos,
          tag, market_price, views, listed_at, expires_at)
-        VALUES (NULL, %s, %s, %s, %s, %s, %s, 'market', %s, %s, %s,
+        VALUES (NULL, %s, %s, %s, %s, %s, %s, 'market', %s, %s, %s, %s,
                 %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     """, (
         car["name"], car["year"], car["mileage"], condition,
         car["price"], car["min_price"],
-        haggle.random_name(),
-        random.choice(DESCRIPTIONS[condition]),
-        json.dumps(generate_defects(condition), ensure_ascii=False),
+        seller["name"], seller["id"],
+        description,
+        json.dumps(defects, ensure_ascii=False),
         car["brand"], car["model"], car["body"], car["gearbox"],
         car["color"], car["color_hex"], car["city"], car["owners"], car["photos"],
         car["tag"], car["market_price"],
@@ -944,6 +948,17 @@ def init_db():
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS transactions_player ON transactions (player_id, id DESC)")
+        reviews.ensure_tables(conn, add_column)
+        # Машинам, выставленным до системы рейтингов, назначаем продавцов.
+        for row in conn.execute("""
+            SELECT id, seller_name FROM cars
+            WHERE status='market' AND owner_id IS NULL AND seller_id IS NULL
+        """).fetchall():
+            sel = reviews.new_seller(conn)
+            if row["seller_name"] and row["seller_name"] != "Автосалон":
+                conn.execute("UPDATE sellers SET name=%s WHERE id=%s", (row["seller_name"], sel["id"]))
+            conn.execute("UPDATE cars SET seller_id=%s, seller_name=COALESCE(NULLIF(seller_name, 'Автосалон'), %s) WHERE id=%s",
+                         (sel["id"], sel["name"], row["id"]))
 
         add_column(conn, "players", "nickname", "TEXT")
         add_column(conn, "players", "level", "INTEGER NOT NULL DEFAULT 1")
@@ -1274,6 +1289,9 @@ def process_live_activity(conn, player_id):
         FOR UPDATE OF sl
     """, (player_id,)).fetchall()
 
+    rep_chance, rep_offer = reviews.market_effect(reviews.player_rating(conn, player_id)["effective"]) \
+        if listings else (1.0, 1.0)
+
     for row in listings:
         listing = dict(row)
         listing_id = listing["id"]
@@ -1358,8 +1376,8 @@ def process_live_activity(conn, player_id):
             )
             continue
 
-        if random.random() < buyer_chance(ratio):
-            create_live_buyer(conn, listing, profile, current_time, offer_value)
+        if random.random() < min(1.0, buyer_chance(ratio) * rep_chance):
+            create_live_buyer(conn, listing, profile, current_time, offer_value * rep_offer)
 
         conn.execute(
             "UPDATE sale_listings SET next_buyer_at=%s WHERE id=%s",
@@ -2329,6 +2347,7 @@ def api_heartbeat(x_telegram_init_data: str | None = Header(default=None)):
         """, (pid, current_time, online_until))
 
         appointments = refresh_appointments(conn, pid)
+        reviews.deliver(conn, pid, add_notification)
 
     return {
         "ok": True,
@@ -2380,7 +2399,11 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             FROM transactions WHERE player_id=%s
         """, (pid,)).fetchone()
 
+        rep = reviews.player_rating(conn, pid)
+
         return {
+            "rating": rep["rating"],
+            "rating_count": rep["count"],
             "balance": player["balance"],
             "level": player["level"],
             "xp": player["xp"],
@@ -2411,7 +2434,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
 
 PUBLIC_CAR_FIELDS = """
     id, id AS car_id, name, year, mileage, condition,
-    price, description, seller_name, status,
+    price, description, seller_name, seller_id, status,
     brand, model, body, gearbox, color, color_hex, city, owners, photos,
     tag, views, listed_at
 """
@@ -2605,7 +2628,121 @@ def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(defaul
             ORDER BY random() LIMIT 4
         """, (car_id, lo, hi, item.get("brand"), item.get("body"))).fetchall()
         item["similar"] = [market_car_json(c) for c in similar]
+        item["seller"] = seller_summary(conn, item.get("seller_id"))
         return item
+
+
+def seller_summary(conn, seller_id):
+    if not seller_id:
+        return None
+    s = conn.execute("SELECT * FROM sellers WHERE id=%s", (seller_id,)).fetchone()
+    if not s:
+        return None
+    listings = conn.execute("""
+        SELECT COUNT(*) AS n FROM cars WHERE seller_id=%s AND status='market' AND owner_id IS NULL
+    """, (seller_id,)).fetchone()["n"]
+    last = [r for r in reviews.generated_reviews(s, 2)]
+    real = conn.execute("""
+        SELECT author_name, stars, text, deal, tags FROM reviews
+        WHERE target_kind='seller' AND target_id=%s ORDER BY id DESC LIMIT 2
+    """, (seller_id,)).fetchall()
+    preview = [{"author": r["author_name"], "stars": r["stars"], "text": r["text"], "deal": r["deal"],
+                "tags": json.loads(r["tags"] or "[]"), "days_ago": 0} for r in real] + last
+    return {
+        "id": s["id"], "name": s["name"], "rating": round(float(s["rating"]), 1),
+        "reviews": int(s["reviews"]), "listings": int(listings),
+        "badge": reviews.badge(float(s["rating"]), int(s["reviews"])),
+        "since_days": int(s["since_days"]), "preview": preview[:2],
+    }
+
+
+@app.get("/api/seller/{seller_id}")
+def api_seller(seller_id: int, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        s = conn.execute("SELECT * FROM sellers WHERE id=%s", (seller_id,)).fetchone()
+        if not s:
+            raise HTTPException(404, "Продавец не найден")
+        summary = seller_summary(conn, seller_id)
+        cars = conn.execute(f"""
+            SELECT {PUBLIC_CAR_FIELDS} FROM cars
+            WHERE seller_id=%s AND status='market' AND owner_id IS NULL
+            ORDER BY listed_at DESC NULLS LAST LIMIT 12
+        """, (seller_id,)).fetchall()
+        real = conn.execute("""
+            SELECT author_name, author_player, stars, text, deal, tags, created_at FROM reviews
+            WHERE target_kind='seller' AND target_id=%s ORDER BY id DESC LIMIT 20
+        """, (seller_id,)).fetchall()
+        items = [{"author": r["author_name"], "stars": r["stars"], "text": r["text"], "deal": r["deal"],
+                  "tags": json.loads(r["tags"] or "[]"), "days_ago": 0, "mine": r["author_player"] == pid}
+                 for r in real]
+        items += reviews.generated_reviews(s, 8)
+        tags = json.loads(s["tags"] or "{}")
+        return {
+            **summary,
+            "distribution": reviews.distribution(float(s["rating"]), int(s["reviews"]), s["id"]),
+            "tags": sorted(tags.items(), key=lambda kv: -kv[1])[:6],
+            "cars": [market_car_json(c) for c in cars],
+            "items": items,
+        }
+
+
+class SellerReviewInput(BaseModel):
+    car_id: int
+    stars: int
+    tags: list[str] = []
+    text: str = ""
+
+
+@app.post("/api/seller/review")
+def api_seller_review(data: SellerReviewInput, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    stars = max(1, min(5, int(data.stars)))
+    allowed = set(reviews.POS_TAGS + reviews.NEG_TAGS)
+    tags = [t for t in data.tags if t in allowed][:5]
+    text = data.text.strip()[:500]
+    with db() as conn:
+        car = conn.execute("SELECT id, name, seller_id FROM cars WHERE id=%s", (data.car_id,)).fetchone()
+        bought = conn.execute("""
+            SELECT 1 FROM transactions WHERE player_id=%s AND car_id=%s AND kind='buy' LIMIT 1
+        """, (pid, data.car_id)).fetchone()
+        if not car or not car["seller_id"] or not bought:
+            raise HTTPException(400, "Отзыв можно оставить только после покупки")
+        done = conn.execute("""
+            SELECT 1 FROM reviews WHERE target_kind='seller' AND author_player=%s AND car_id=%s
+        """, (pid, data.car_id)).fetchone()
+        if done:
+            raise HTTPException(400, "Ты уже оставил отзыв об этой сделке")
+        player = conn.execute("SELECT nickname FROM players WHERE id=%s", (pid,)).fetchone()
+        conn.execute("""
+            INSERT INTO reviews (target_kind, target_id, author_name, author_player, role, stars, tags, text, deal, car_id)
+            VALUES ('seller', %s, %s, %s, 'buyer', %s, %s, %s, %s, %s)
+        """, (car["seller_id"], (player and player["nickname"]) or "Перекуп", pid, stars,
+              json.dumps(tags, ensure_ascii=False), text, f"Купил {car['name']}", data.car_id))
+        reviews.apply_review(conn, car["seller_id"], stars, tags)
+        return {"ok": True, "message": "Спасибо! Отзыв опубликован"}
+
+
+@app.get("/api/reputation")
+def api_reputation(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        reviews.deliver(conn, pid, add_notification)
+        r = reviews.player_rating(conn, pid)
+        rows = conn.execute("""
+            SELECT author_name, role, stars, tags, text, deal, visible_at FROM reviews
+            WHERE target_kind='player' AND target_id=%s AND visible_at <= NOW()
+            ORDER BY visible_at DESC LIMIT 40
+        """, (pid,)).fetchall()
+        return {
+            **r,
+            "badge": reviews.badge(r["rating"] or 0, r["count"]),
+            "effect": reviews.effect_text(r["effective"]),
+            "tags": list(reviews.tags_count(rows).items())[:6],
+            "items": [{"author": x["author_name"], "role": x["role"], "stars": x["stars"],
+                       "tags": json.loads(x["tags"] or "[]"), "text": x["text"], "deal": x["deal"],
+                       "at": x["visible_at"].isoformat()} for x in rows],
+        }
 
 
 # ---------------------------------------------------------
@@ -3049,6 +3186,13 @@ def api_buyer_chat_send(
                 INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
                 VALUES (%s, 'player', %s, %s)
             """, (chat_id, message, now()))
+
+            # Игрок сам рассказал о дефектах (или соврал, что их нет) — покупатель это запомнит.
+            said, lie = reviews.disclosure(message, parse_defects(chat["hidden_defects"]))
+            if said or lie:
+                known_now = sorted(set(parse_defects(chat.get("disclosed"))) | set(said))
+                conn.execute("UPDATE buyer_chats SET disclosed=%s, lied=GREATEST(lied, %s) WHERE id=%s",
+                             (json.dumps(known_now, ensure_ascii=False), 1 if lie else 0, chat_id))
 
             decision, new_offer, upd = buyer_decide(message, verdict, dict(chat), character)
             rounds = int(chat["rounds"]) + (1 if decision in ("counter", "argument", "need_reason") else 0)
@@ -4079,7 +4223,12 @@ def do_buyer_inspection(conn, pid, chat_id):
     if not chat:
         raise HTTPException(404, "Покупатель не найден или уже ушёл")
 
-    defects = parse_defects(chat["hidden_defects"])
+    all_defects = parse_defects(chat["hidden_defects"])
+    disclosed = set(parse_defects(chat.get("disclosed")))
+    # Без подсказки продавца покупатель замечает не всё: что-то вылезет уже после покупки.
+    rng = random.Random(f"miss:{chat_id}")
+    missed = [d for d in all_defects if d not in disclosed and rng.random() < 0.35]
+    defects = [d for d in all_defects if d not in missed]
     stages = build_stages(defects)
 
     if chat["inspected"]:
@@ -4101,7 +4250,8 @@ def do_buyer_inspection(conn, pid, chat_id):
     accepted = bool(chat["buyer_accepted"])
     result = "ok"
 
-    if len(defects) >= 3 and random.random() < 0.35:
+    eff = reviews.player_rating(conn, pid)["effective"]
+    if len(defects) >= 3 and random.random() < (0.35 if eff >= 3.5 else 0.55):
         result = "refused"
 
     elif offer > value * 1.1:
@@ -4126,9 +4276,9 @@ def do_buyer_inspection(conn, pid, chat_id):
     conn.execute("""
         UPDATE buyer_chats
         SET inspected=1, offer=%s, budget=%s,
-            buyer_accepted=%s, inspection_result=%s, status=%s
+            buyer_accepted=%s, inspection_result=%s, status=%s, missed=%s
         WHERE id=%s
-    """, (offer, budget, 1 if accepted else 0, result, status, chat_id))
+    """, (offer, budget, 1 if accepted else 0, result, status, json.dumps(missed, ensure_ascii=False), chat_id))
 
     conn.execute("""
         INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
@@ -4212,6 +4362,20 @@ def do_deal(conn, pid, chat_id):
         conn, pid,
         f"Автомобиль {chat['car_name']} продан за {money_text(final_price)} ₽.{profit_text}"
     )
+
+    # Покупатель оставит отзыв через какое-то время — когда поездит на машине.
+    car_row = conn.execute("SELECT id, price, hidden_defects, repairs_done FROM cars WHERE id=%s",
+                           (chat["car_id"],)).fetchone()
+    still = set(parse_defects(car_row["hidden_defects"])) if car_row else set()
+    missed = [d for d in parse_defects(chat.get("missed")) if d in still]
+    disclosed = [d for d in parse_defects(chat.get("disclosed")) if d in still]
+    value = car_value(dict(car_row)) if car_row else final_price
+    stars, rtags, rtext = reviews.review_after_sale(
+        chat["buyer_name"], chat["car_name"], missed, disclosed, bool(chat.get("lied")),
+        int(chat.get("mood") or 0), final_price / max(1, value))
+    reviews.add_player_review(conn, pid, chat["buyer_name"], "buyer", stars, rtags, rtext,
+                              f"Купил у тебя {chat['car_name']}", chat["car_id"],
+                              random.uniform(4, 9) if missed else random.uniform(2, 5))
 
     progress.track(conn, pid, "sell")
     if profit and profit > 0:
@@ -4653,13 +4817,25 @@ def do_buy(conn, pid, car_id):
     log_transaction(conn, pid, "buy", f"Покупка: {car['name']}", -final_price, car_id=car_id)
     add_notification(conn, pid, f"Ты купил {car['name']} за {money_text(final_price)} ₽")
 
+    # Продавец оставит отзыв о тебе как о покупателе (придёт чуть позже).
+    original = int(negotiation["original_price"] or car["price"] or final_price)
+    discount = 1 - final_price / max(1, original)
+    stars, rtags, rtext = reviews.review_after_buy(car.get("seller_name") or "Продавец", car["name"],
+                                                   int(negotiation["mood"] or 0), discount)
+    reviews.add_player_review(conn, pid, car.get("seller_name") or "Продавец", "seller", stars, rtags, rtext,
+                              f"Купил у него {car['name']}", car_id, random.uniform(1, 3))
+    seller_row = conn.execute("SELECT id, name, rating FROM sellers WHERE id=%s", (car.get("seller_id"),)).fetchone() \
+        if car.get("seller_id") else None
+
     # На место купленной машины приходит новая.
     ensure_market(conn)
 
     return {
         "ok": True,
         "price": final_price,
-        "message": f"Автомобиль куплен за {money_text(final_price)} ₽"
+        "message": f"Автомобиль куплен за {money_text(final_price)} ₽",
+        "review_seller": {"car_id": car_id, "car_name": car["name"], "seller_id": seller_row["id"],
+                          "name": seller_row["name"], "rating": round(float(seller_row["rating"]), 1)} if seller_row else None,
     }
 
 

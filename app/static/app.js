@@ -1645,6 +1645,7 @@ async function buyCar() {
 
         await loadState();
         showScreen("garage");
+        if (result.review_seller && window.Rating) Rating.askReview(result.review_seller);
     } catch (error) {
         toast(error.message, "error");
     }
@@ -2745,6 +2746,7 @@ async function inspectionAccept() {
         document.getElementById("insp-deal-block").classList.add("hidden");
         document.getElementById("insp-closed-text").textContent = result.message || "Сделка завершена!";
         document.getElementById("insp-closed-block").classList.remove("hidden");
+        if (result.review_seller && window.Rating) Rating.askReview(result.review_seller);
 
         await loadState().catch(() => {});
         refreshUnreadCounts();
@@ -4049,6 +4051,7 @@ async function loadProfile() {
                 <div><span>Гараж</span><b>${d.garage_used} / ${d.garage_slots}</b></div>
                 <div><span>Машины до</span><b>${d.price_cap ? money(d.price_cap) : "∞"}</b></div>
             </div>
+            <div id="pf-rating"></div>
             <div class="tk-sec"><b>⭐ Уровни и награды</b><small>опыт за всё время: ${d.total_xp}</small></div>
             <div class="pf-road">
                 ${d.levels.filter(l => l.unlocks.length || l.reward.money || l.level <= d.level + 1).map(l => {
@@ -4062,6 +4065,7 @@ async function loadProfile() {
                         </div>`;
                 }).join("")}
             </div>`;
+        if (window.Rating) Rating.loadMine();
     } catch (error) {
         box.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
     }
