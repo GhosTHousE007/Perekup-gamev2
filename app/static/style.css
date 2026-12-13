@@ -3675,3 +3675,5 @@ body.on-menu main { padding-top: 0; padding-bottom: 0; }
 html, body { overscroll-behavior: none; }
 /* На рабочем столе телефона дата уже есть в большом виджете */
 body.on-home #sb-date { visibility: hidden; }
+/* Рабочий стол: фон игры тянется до самого верха, без тёмной полосы под кнопками Telegram */
+body.on-home #status-bar { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; border: 0; box-shadow: none; }
