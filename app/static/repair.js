@@ -244,6 +244,17 @@ class Rig {
       <svg class="rp-ov" viewBox="0 0 420 560"><defs>${OVDEFS}</defs><g class="ovCar"></g><g class="ovFx"></g><g class="ovUi"></g><g class="ovGuide"></g></svg>`;
     this.base = st.querySelector(".rp-base"); this.ov = st.querySelector(".rp-ov");
     for (const k of ["ovCar", "ovFx", "ovUi", "ovGuide"]) this[k] = this.ov.querySelector("." + k);
+    // Надписи («НОВАЯ», подписи деталей) в зеркальных сценах разворачиваем обратно, чтобы читались.
+    const fixText = root => root.querySelectorAll && root.querySelectorAll("text").forEach(t => {
+      if (t.dataset.fx) return;
+      const m = t.getCTM && t.getCTM();
+      if (!m) return;
+      if ((m.a < 0) !== !!mirror) { t.dataset.fx = 1; const x = +t.getAttribute("x") || 0; t.setAttribute("transform", `translate(${2 * x} 0) scale(-1 1)`); }
+    });
+    if (this.mo) this.mo.disconnect();
+    this.mo = new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => n.nodeType === 1 && (n.tagName === "text" ? fixText(n.parentNode) : fixText(n)))));
+    this.mo.observe(this.base, {childList: true, subtree: true});
+    requestAnimationFrame(() => fixText(this.base));
     this.rat = S("g", {class: "ratchet", opacity: 0}, this.ovFx);
     this.rat.innerHTML = `<g transform="translate(5 8)" fill="rgba(0,0,0,.22)"><circle r="17"/><rect x="12" y="-7" width="112" height="14" rx="7"/></g>
       <rect x="10" y="-5.5" width="60" height="11" rx="5" fill="url(#o-chrome)" stroke="#7d848c" stroke-width=".6"/>
@@ -260,8 +271,19 @@ class Rig {
   }
   q(s) { return this.ui.stage.querySelector(s); }
   plan(n) { this.total = n; this.ui.prog.innerHTML = "<i></i>".repeat(n); }
+  // Подпись-указатель «что это за деталь» поверх сцены (не зеркалится).
+  pin(text, x, y, steps = 1) {
+    const g = S("g", {class: "rp-pin"}, this.ovUi);
+    const w = text.length * 6.6 + 18;
+    g.innerHTML = `<g transform="translate(${f1(x)} ${f1(y + (this.dy || 0))})"><rect x="${f1(-w / 2)}" y="-12" width="${f1(w)}" height="24" rx="12" fill="rgba(255,159,50,.95)"/>
+      <path d="M-6,12 L0,20 L6,12 Z" fill="rgba(255,159,50,.95)"/><text y="4.5" text-anchor="middle" font-size="11" font-weight="900" fill="#2a1700">${text}</text></g>`;
+    (this.pins = this.pins || []).push({g, steps});
+    return g;
+  }
   async step(title, sub) {
     if (this.dead) await new Promise(() => {});
+    (this.pins || []).forEach(p => { if (--p.steps < 0) p.g.remove(); });
+    this.pins = (this.pins || []).filter(p => p.steps >= 0);
     this.n++;
     [...this.ui.prog.children].forEach((x, i) => x.className = i < this.n - 1 ? "rp-ok" : i === this.n - 1 ? "rp-on" : "");
     const h = this.ui.hint;
@@ -879,6 +901,10 @@ SCENES.wheel = async (rig, o) => {
     const fx = wheel._t.x, fy = wheel._t.y; SFX.roll(); await tween(520, k => T(wheel, {x: lerp(fx, -330, k), y: lerp(fy, 120, k), r: -80 * k, s: lerp(1.1, .5, k)}), E.in); wheel.style.display = "none";
   }
   const P0 = {x: -110, y: 120, s: .55, r: 0};   // где ждёт новая деталь
+  if (has("disc")) rig.pin("ТОРМОЗНОЙ ДИСК", mx(WCX - 78), WCY - 58, 2);
+  if (has("pads")) rig.pin("КОЛОДКИ", mx(WCX + 66), WCY + 30, 2);
+  if (has("arm")) rig.pin("РЫЧАГ", mx(290), WCY + 70, 2);
+  if (has("strut")) rig.pin("АМОРТИЗАТОР", mx(WCX), 186, 2);
 
   if (has("disc") || has("pads")) {
     const cb = [-40, 40].map(a => { const [x, y] = P(WCX, WCY, 72, a); return {x: mx(x), y, size: 17, r: 7.5, hit: 17}; });
@@ -1208,6 +1234,7 @@ SCENES.sill = async (rig, o) => {
   T(el);
   const bl = [30, 112, 210, 308, 390].map(x => ({x: mx(x), y: 483, size: 8, r: 7, hit: 17, ang: -90}));
   rig.addBolts(bl);
+  rig.pin("ПОРОГ", mx(210), 452, 1);
   await rig.step("Открути 5 болтов порога", "Маленькие болты — головка 8 мм");
   rig.tools(true); await rig.bolts(bl, "out"); rig.tools(false);
   await rig.step("Сними ржавый порог", "Потяни порог вниз");
@@ -1542,6 +1569,7 @@ SCENES.front = async (rig, o) => {
     T(el, {cx, cy: 442});
     const bl = [{x: a - 2, y: 432 + SH}, {x: b + 2, y: 432 + SH}, {x: cx, y: 418 + SH}].map(p => ({...p, size: 10, r: 7, hit: 16}));
     rig.addBolts(bl);
+    rig.pin("ФАРА", cx, 378 + SH, 1);
     await rig.step("Открути 3 болта фары", "Головка 10 мм");
     rig.tools(true); await rig.bolts(bl, "out", {center: [cx, 470 + SH]}); rig.tools(false);
     await rig.step("Вытащи битую фару", "Потяни фару на себя");
@@ -1564,6 +1592,7 @@ SCENES.front = async (rig, o) => {
     T(el);
     const bl = [[34, 470], [386, 470], [96, 524], [324, 524]].map(([x, y]) => ({x, y: y + SH, size: 10, r: 7.5, hit: 17, ang: y < 500 ? -90 : 90}));
     rig.addBolts(bl);
+    rig.pin(o.rear ? "ЗАДНИЙ БАМПЕР" : "ПЕРЕДНИЙ БАМПЕР", 210, 452 + SH, 1);
     await rig.step("Открути 4 болта бампера", "Головка 10 мм");
     rig.tools(true); await rig.bolts(bl, "out"); rig.tools(false);
     await rig.step("Сними бампер", "Потяни бампер вниз");
@@ -1669,7 +1698,8 @@ SCENES.uni = async (rig, o) => {
   if (NEW_SCENES[o.part]) return NEW_SCENES[o.part](rig, o);
   const u = UNI[o.part], under = u.bg === "under", glass = u.bg === "glass";
   rig.mount(`${uniBg(u.bg)}<g class="part">${uniPart(u.art, false)}</g>
-    ${glass ? `<g class="wipers"><path d="M120,430 L230,380 M300,430 L390,386" stroke="#0d0e10" stroke-width="5" stroke-linecap="round"/></g>
+    ${glass ? `<g class="wipers"><path d="M120,430 L250,352 M300,430 L380,350" stroke="#5b6069" stroke-width="7" stroke-linecap="round"/><path d="M120,430 L250,352 M300,430 L380,350" stroke="#2a2d32" stroke-width="3" stroke-linecap="round"/>
+        <path d="M150,372 L340,334 M250,376 L405,318" stroke="#1a1c20" stroke-width="6" stroke-linecap="round"/><text x="210" y="472" text-anchor="middle" font-size="13" font-weight="800" fill="#ffb347">ДВОРНИКИ</text></g>
       <g class="seal"><path d="M86,150 L334,150 L362,372 L58,372 Z" fill="none" stroke="#0a0b0c" stroke-width="10" stroke-linejoin="round"/></g>` : ""}`,
     {defs: ENGINE_DEFS + (glass ? `<mask id="r-cutmask" maskUnits="userSpaceOnUse" x="-20" y="-20" width="460" height="600"><rect x="-20" y="-20" width="460" height="600" fill="#fff"/><g class="cutholes"></g></mask>` : "")});
   rig.plan(4 + (under ? 2 : 0) + (glass ? 1 : 0));
@@ -1850,8 +1880,26 @@ const screwIn = async (rig, bl, size, text, center) => {
   await rig.step(text, `Головка ${size} мм`);
   rig.tools(true); await rig.bolts(bl, "in", center ? {center} : {}); rig.tools(false);
 };
+// Точка, за которую реально можно схватить деталь (у рамок и колец середина пустая).
+function grabPoint(rig, el) {
+  const r = el.getBoundingClientRect();
+  const cand = [[.5, .5], [.5, .92], [.5, .08], [.08, .5], [.92, .5], [.3, .5], [.7, .5], [.5, .75], [.5, .25]];
+  const m = rig.ov.getScreenCTM();
+  for (const [fx, fy] of cand) {
+    const x = r.left + r.width * fx, y = r.top + r.height * fy;
+    const hit = document.elementsFromPoint(x, y).find(n => el.contains(n));
+    if (hit && m) { const pt = rig.ov.createSVGPoint(); pt.x = x; pt.y = y; const q = pt.matrixTransform(m.inverse()); return [q.x, q.y]; }
+  }
+  return null;
+}
+function autoGuide(rig, el, guide, dx, dy) {
+  const g = grabPoint(rig, el);
+  if (!g) return guide;
+  return [g[0], g[1], g[0] + dx, g[1] + dy];
+}
 async function takeOff(rig, el, title, sub, guide, to = [-420, 160, -20]) {
   await rig.step(title, sub);
+  guide = autoGuide(rig, el, guide, guide[2] - guide[0], guide[3] - guide[1]);
   await rig.drag(el, {mode: "away", min: 50, guide});
   SFX.lift(); hap("medium");
   await rig.toss(el, ...to);
@@ -1859,6 +1907,7 @@ async function takeOff(rig, el, title, sub, guide, to = [-420, 160, -20]) {
 async function putOn(rig, el, title, sub, c, from, guide) {
   await rig.step(title, sub);
   await rig.arrive(el, from, {x: from.x * .25, y: from.y * .4, s: .9}, 600);
+  guide = autoGuide(rig, el, guide, -from.x * .25, -from.y * .4);
   await rig.drag(el, {mode: "place", center: {x: c[0], y: c[1]}, target: {x: c[0], y: c[1]}, snap: 44,
     onMove: t => T(el, {s: .9 + .1 * clamp(1 - Math.hypot(t.x, t.y) / 120, 0, 1)}), guide});
   T(el, {s: 1}); const t = el.querySelector(".tag"); t && t.remove();
@@ -1927,24 +1976,28 @@ const NEW_SCENES = {
     rig.mount(`${UNDER_BG}<g class="lift"><g>${BOX.block}</g><g>${BOX.cover()}</g>
       <g class="fill"><rect x="300" y="166" width="30" height="20" rx="5" fill="#2b2e33"/></g>
       ${label(210, 112, "АВТОМАТИЧЕСКАЯ КОРОБКА")}</g>
-      <g class="stream" opacity="0"><path d="M210,330 Q206,380 212,440" stroke="#2a1c0b" stroke-width="10" stroke-linecap="round" fill="none"/></g>
-      <g class="basin"><path d="M150,440 H270 L258,474 H162 Z" fill="#3a3e45" stroke="#5b616a" stroke-width="2"/><rect class="lvl" x="164" y="470" width="92" height="0" fill="#2a1c0b"/></g>
-      ${UNDER_FLOOR}`, {defs: ENGINE_DEFS});
+      ${UNDER_FLOOR}
+      <g class="stream" opacity="0"><path d="M210,330 Q206,380 212,446" stroke="#2a1c0b" stroke-width="10" stroke-linecap="round" fill="none"/></g>
+      <g class="basin"><ellipse cx="210" cy="478" rx="74" ry="7" fill="rgba(0,0,0,.25)"/><path d="M140,436 H280 L266,476 H154 Z" fill="#3a3e45" stroke="#22252a" stroke-width="3"/>
+        <path d="M140,436 H280" stroke="#8b929b" stroke-width="5" stroke-linecap="round"/><rect class="lvl" x="156" y="472" width="108" height="0" fill="#2a1c0b"/>
+        ${label(210, 500, "ТАЗ ПОД МАСЛО")}</g>`, {defs: ENGINE_DEFS});
     rig.plan(8);
     const lift = rig.q(".lift"), basin = rig.q(".basin"), stream = rig.q(".stream"), lvl = rig.q(".lvl");
-    T(lift); T(basin, {cx: 210, cy: 456});
+    T(lift); T(basin, {cx: 210, cy: 456}); basin.style.display = "none";
     await liftUp(rig, [lift]);
     await rig.step("Подставь ёмкость под слив", "Перетащи таз под коробку");
     await rig.arrive(basin, {x: -260, y: 20}, {x: -160, y: 20}, 500);
-    await rig.drag(basin, {mode: "place", center: {x: 210, y: 456}, target: {x: 210, y: 456}, snap: 40, guide: [50, 476, 205, 470]});
-    SFX.place();
+    await rig.drag(basin, {mode: "place", center: {x: 210, y: 456}, target: {x: 210, y: 456}, snap: 40, guide: autoGuide(rig, basin, [50, 476, 205, 470], 160, 0)});
+    SFX.place(); basin.querySelector(".lbl")?.remove();
     const plug = [{x: 210, y: 300, size: 13, r: 9, hit: 20}];
     rig.addBolts(plug);
+    rig.pin("СЛИВНАЯ ПРОБКА", 210, 272, 1);
     await unscrew(rig, plug, 13, "Открути сливную пробку", null);
     await rig.step("Слей старое масло", "Оно чёрное и пахнет гарью — ждём");
     stream.setAttribute("opacity", 1);
-    await tween(2200, k => { lvl.setAttribute("y", f1(470 - 20 * k)); lvl.setAttribute("height", f1(20 * k)); stream.setAttribute("opacity", f1(k < .85 ? 1 : (1 - k) / .15)); }, E.lin);
+    await tween(2200, k => { lvl.setAttribute("y", f1(472 - 22 * k)); lvl.setAttribute("height", f1(22 * k)); stream.setAttribute("opacity", f1(k < .85 ? 1 : (1 - k) / .15)); }, E.lin);
     await screwIn(rig, plug, 13, "Закрути сливную пробку", null);
+    rig.pin("ЗАЛИВНАЯ ГОРЛОВИНА", 300, 118, 1);
     await rig.step("Залей новое масло", "Нажми на заливную горловину");
     await rig.tapAt(315, 144, 30);
     SFX.wipe && SFX.wipe(); hap("medium");
