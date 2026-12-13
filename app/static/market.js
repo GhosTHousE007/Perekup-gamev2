@@ -426,9 +426,6 @@
                     ${c.specs.cylinders ? `<div><span>Цилиндров:</span>${c.specs.cylinders}</div>` : ""}
                     <div><span>Топливо:</span>${esc(c.specs.fuel)}</div>
                     <div><span>Привод:</span>${esc(c.specs.drive)}</div>
-                    <div><span>Разгон 0–100 км/ч:</span>${esc(c.specs.accel)}</div>
-                    <div><span>Макс. скорость:</span>${esc(c.specs.top_speed)}</div>
-                    <div><span>Расход (смешанный):</span>${esc(c.specs.consumption)}</div>
                 </div>` : ""}
                 <div class="mk-dh">Описание</div>
                 <div class="mk-desc">${esc(c.description)}</div>
