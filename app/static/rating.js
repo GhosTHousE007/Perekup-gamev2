@@ -65,6 +65,20 @@
                 ${s.preview.map(r => reviewCard(r, ago(r.days_ago))).join("")}` : ""}`;
     }
 
+    // Своё объявление: настоящий рейтинг игрока, по нажатию — профиль.
+    function myBlock(c) {
+        const me = c.me || {};
+        const name = c.seller_name || "Вы";
+        return `
+            <button class="rt-seller" onclick="Market.closeAd(); showScreen('mkProfile')">
+                ${ava(name, 52)}
+                <span class="rt-sinfo"><b>${esc(name)} <small style="color:var(--muted);font-weight:500">(вы)</small></b>
+                    <span>${me.count ? `<em class="${me.rating < 3.5 ? "low" : ""}">★ ${fmt(me.rating)}</em> · ${me.count} ${plural(me.count, "отзыв", "отзыва", "отзывов")}` : "Пока нет отзывов"}</span>
+                </span>
+                <span class="rt-chev">›</span>
+            </button>`;
+    }
+
     // ---------- профиль продавца ----------
     function box() {
         let el = document.getElementById("rt-seller");
@@ -264,7 +278,7 @@
     }
 
     window.Rating = {
-        sellerBlock, openSeller, closeSeller, openCar, askReview, setStars, tag, skipReview, sendReview, loadMine,
+        sellerBlock, myBlock, openSeller, closeSeller, openCar, askReview, setStars, tag, skipReview, sendReview, loadMine,
         filter: k => { filter = k; if (document.getElementById("mkp-body")) drawMarketProfile(); drawMine(); }, stars, fmt, loadMarketProfile
     };
 })();

@@ -1237,7 +1237,7 @@ async function loadFavorites() {
         }
 
         container.innerHTML = cars.map(car => `
-            <article class="car-card">
+            <article class="car-card ${car.available ? "" : "fav-off"}" onclick="if(!event.target.closest('button'))Market.openAd(${Number(car.id)})">
                 ${carImageHTML(car, "small")}
 
                 <div class="car-card-top">
@@ -1254,7 +1254,7 @@ async function loadFavorites() {
 
                 ${car.available
                     ? `<button class="primary-button" onclick="openSellerChat(${Number(car.id)})">Открыть продавца</button>`
-                    : `<p class="muted">Этот автомобиль больше не продаётся.</p>`
+                    : `<p class="fav-gone">${car.gone_reason === "removed" ? "Снято с публикации" : "Продано"}</p>`
                 }
             </article>
         `).join("");
@@ -1465,7 +1465,7 @@ function chatHeader(prefix, person, name, car) {
     const sub = document.getElementById(prefix + "-sub");
     const who = document.getElementById(prefix + "-who");
     pic.innerHTML = avatarHTML(name);
-    sub.textContent = person ? `★ ${String(person.rating.toFixed ? person.rating.toFixed(1) : person.rating).replace(".", ",")} · ${person.reviews} ${person.reviews % 10 === 1 && person.reviews % 100 !== 11 ? "отзыв" : [2, 3, 4].includes(person.reviews % 10) && ![12, 13, 14].includes(person.reviews % 100) ? "отзыва" : "отзывов"}` : "Нажми, чтобы открыть профиль";
+    sub.textContent = "";
     who.onclick = person && window.Rating ? () => Rating.openSeller(person.id) : null;
     const strip = document.getElementById(prefix + "-item");
     if (strip) strip.onclick = car && car.id && window.Market ? () => Market.openAd(car.id) : null;

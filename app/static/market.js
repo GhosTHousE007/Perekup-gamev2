@@ -411,7 +411,7 @@
                 <div class="mk-dname">${title(c)}</div>
                 <div class="mk-tags">${b ? `<span class="${b[0]}">● ${b[1]}</span>` : ""}<span>${esc(c.condition)} состояние</span>${c.owners ? `<span>${c.owners} ${plural(c.owners, "владелец", "владельца", "владельцев")}</span>` : ""}</div>
                 <div class="mk-addr">${esc(c.city || "Москва")}, Московская обл.</div>
-                ${c.seller && window.Rating ? Rating.sellerBlock(c) : `<div class="mk-seller"><span class="mk-ava" style="background:${avaC}">${esc(String(c.seller_name || "П")[0])}</span><div><b>${esc(c.seller_name || "Продавец")}</b><span>${rating} </span><span class="mk-stars">★★★★★</span> <span class="mk-rev">${reviews} ${plural(reviews, "отзыв", "отзыва", "отзывов")}</span><small>Частное лицо · отвечает за несколько минут</small></div></div>`}
+                ${c.mine && window.Rating ? Rating.myBlock(c) : c.seller && window.Rating ? Rating.sellerBlock(c) : `<div class="mk-seller"><span class="mk-ava" style="background:${avaC}">${esc(String(c.seller_name || "П")[0])}</span><div><b>${esc(c.seller_name || "Продавец")}</b><span>${rating} </span><span class="mk-stars">★★★★★</span> <span class="mk-rev">${reviews} ${plural(reviews, "отзыв", "отзыва", "отзывов")}</span><small>Частное лицо · отвечает за несколько минут</small></div></div>`}
                 <div class="mk-dh">Характеристики</div>
                 <div class="mk-params">
                     <div><span>Марка:</span>${esc(c.brand)}</div><div><span>Модель:</span>${esc(clean(c.model))}</div><div><span>Год выпуска:</span>${c.year}</div>
@@ -425,7 +425,7 @@
                 ${c.similar && c.similar.length ? `<div class="mk-dh">Похожие объявления</div><div class="mk-grid flat">${c.similar.map(card).join("")}</div>` : ""}
             </div>
             <div class="mk-sticky">${c.mine ? `<button class="mk-big gray" disabled>${c.listed ? "Это ваше объявление" : "Эта машина уже у вас"}</button>`
-                : sold ? `<button class="mk-big gray" disabled>Снято с публикации</button>`
+                : sold ? `<button class="mk-big gray" disabled>${c.gone_reason === "sold" ? "Продано" : "Снято с публикации"}</button>`
                 : lockedPrice(c.price) ? `<button class="mk-big gray" onclick="showLocked(${lvlFor(Number(c.price))}, 'Машины за ${rub(c.price)}', 'Чем выше уровень — тем дороже машины можно покупать')">🔒 Откроется на ${lvlFor(Number(c.price))} уровне</button>`
                 : `<button class="mk-big blue" onclick="Market.write(${Number(c.id)})">Написать</button>`}</div>`;
         box.onscroll = () => { const t = $("mk-dttl"); if (t) t.style.opacity = box.scrollTop > 380 ? 1 : 0; };

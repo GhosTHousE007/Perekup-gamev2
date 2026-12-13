@@ -645,6 +645,9 @@ def generate_market_car(conn, listed_at=None):
     )
     listed_at = listed_at or datetime.now(timezone.utc)
     expires_at = listed_at + timedelta(hours=random.uniform(*LISTING_LIFETIME_HOURS))
+    # Часть машин уходит быстро: выгодные разбирают за минуты, кто-то передумал продавать.
+    if random.random() < (0.35 if car.get("tag") == "deal" else 0.12):
+        expires_at = listed_at + timedelta(minutes=random.uniform(8, 35))
     condition = car["condition"]
     seller = reviews.pick_seller(conn)
     defects, description = reviews.adjust_listing(
@@ -711,8 +714,9 @@ def market_tick(conn):
 
     # Машину, по которой игрок недавно торговался или записан на осмотр, не трогаем.
     recent = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
-    conn.execute("""
-        UPDATE cars c SET status='gone'
+    gone = conn.execute("""
+        UPDATE cars c SET status='gone',
+            gone_reason=CASE WHEN c.tag='deal' OR random() < 0.65 THEN 'sold' ELSE 'removed' END
         WHERE c.status='market' AND c.owner_id IS NULL
           AND c.expires_at < NOW()
           AND NOT EXISTS (
@@ -723,7 +727,14 @@ def market_tick(conn):
               SELECT 1 FROM appointments a
               WHERE a.car_id=c.id AND a.status IN ('scheduled', 'arrived', 'inspecting')
           )
-    """, (recent,))
+        RETURNING c.id, c.name, c.gone_reason
+    """, (recent,)).fetchall()
+
+    # Кто добавил ушедшую машину в избранное — узнает об этом.
+    for car in gone:
+        for fav in conn.execute("SELECT player_id FROM favorites WHERE car_id=%s", (car["id"],)).fetchall():
+            add_notification(conn, fav["player_id"],
+                             f"Из избранного: {car['name']} — " + ("продана" if car["gone_reason"] == "sold" else "снята с публикации"))
 
     # Просмотры у чужих объявлений тоже растут.
     conn.execute("""
@@ -949,6 +960,7 @@ def init_db():
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS transactions_player ON transactions (player_id, id DESC)")
         reviews.ensure_tables(conn, add_column)
+        add_column(conn, "cars", "gone_reason", "TEXT")
         # Машинам, выставленным до системы рейтингов, назначаем продавцов.
         for row in conn.execute("""
             SELECT id, seller_name FROM cars
@@ -2619,7 +2631,15 @@ def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(defaul
             # Своя машина (купленная или выставленная) — показываем объявление только для просмотра.
             car = conn.execute(f"SELECT {PUBLIC_CAR_FIELDS} FROM cars WHERE id=%s AND owner_id=%s", (car_id, pid)).fetchone()
             if not car:
-                raise HTTPException(404, "Объявление снято с публикации — машину уже купили")
+                gone = conn.execute(f"SELECT {PUBLIC_CAR_FIELDS}, gone_reason FROM cars WHERE id=%s AND status IN ('gone', 'sold')",
+                                    (car_id,)).fetchone()
+                if not gone:
+                    raise HTTPException(404, "Объявление снято с публикации — машину уже купили")
+                item = market_car_json(gone)
+                item["gone_reason"] = gone.get("gone_reason") or "sold"
+                item["similar"] = []
+                item["seller"] = seller_summary(conn, item.get("seller_id"))
+                return item
             mine = conn.execute("""
                 SELECT price, views, created_at FROM sale_listings WHERE car_id=%s AND player_id=%s AND active=1
             """, (car_id, pid)).fetchone() or {}
@@ -2634,6 +2654,7 @@ def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(defaul
             player = conn.execute("SELECT nickname FROM players WHERE id=%s", (pid,)).fetchone()
             item["seller_name"] = (player and player["nickname"]) or "Вы"
             item["seller_id"] = None
+            item["me"] = reviews.player_rating(conn, pid)
         seg = next((k for k, (lo, hi) in car_catalog.SEGMENTS.items() if lo <= item["price"] < hi), None)
         lo, hi = car_catalog.SEGMENTS.get(seg, (0, 10**12))
         similar = conn.execute(f"""
@@ -2775,7 +2796,7 @@ def api_favorites(x_telegram_init_data: str | None = Header(default=None)):
                    c.price, c.description, c.seller_name, c.status,
                    c.brand, c.model, c.body, c.gearbox, c.color, c.color_hex,
                    c.city, c.photos, c.tag, c.listed_at, c.views,
-                   c.owner_id, f.created_at AS favorite_at
+                   c.owner_id, c.gone_reason, f.created_at AS favorite_at
             FROM favorites f
             JOIN cars c ON c.id=f.car_id
             WHERE f.player_id=%s
