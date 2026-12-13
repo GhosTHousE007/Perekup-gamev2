@@ -2652,7 +2652,7 @@ def seller_summary(conn, seller_id):
         "id": s["id"], "name": s["name"], "rating": round(float(s["rating"]), 1),
         "reviews": int(s["reviews"]), "listings": int(listings),
         "badge": reviews.badge(float(s["rating"]), int(s["reviews"])),
-        "since_days": int(s["since_days"]), "preview": preview[:2],
+        "since_days": int(s["since_days"]), "preview": preview[:2], "kind": s.get("kind") or "seller",
     }
 
 
@@ -2817,7 +2817,7 @@ def api_my_listings(x_telegram_init_data: str | None = Header(default=None)):
             SELECT sl.id, sl.id AS listing_id, sl.car_id,
                    sl.price, sl.created_at, sl.views, sl.favorites,
                    c.name, c.year, c.mileage, c.condition, c.description,
-                   c.purchase_price,
+                   c.purchase_price, c.body, c.color_hex,
                    (SELECT COUNT(*) FROM buyer_chats bc
                     WHERE bc.listing_id=sl.id) AS contacts
             FROM sale_listings sl
@@ -3085,7 +3085,7 @@ def api_buyer_chat_history(
     with db() as conn:
         chat = conn.execute("""
             SELECT bc.id, bc.listing_id, bc.buyer_name, bc.budget, bc.offer,
-                   bc.inspected, bc.status, bc.buyer_accepted,
+                   bc.inspected, bc.status, bc.buyer_accepted, bc.person_id,
                    bc.inspection_result, c.name AS car_name
             FROM buyer_chats bc
             JOIN sale_listings sl ON sl.id=bc.listing_id
@@ -3109,10 +3109,18 @@ def api_buyer_chat_history(
             WHERE id=%s AND player_id=%s
         """, (last_id, chat_id, pid))
 
+        person = reviews.buyer_person(conn, {"id": chat_id, "person_id": chat.get("person_id"),
+                                             "buyer_name": chat["buyer_name"]})
         return {
             "chat": dict(chat),
             "messages": [dict(message) for message in messages],
             "appointment": active_appointment(conn, pid, "sell", chat_id),
+            "person": seller_summary(conn, person["id"]),
+            "car": dict(conn.execute("""
+                SELECT c.id, c.name, c.year, c.mileage, c.body, c.color_hex, sl.price
+                FROM buyer_chats bc JOIN sale_listings sl ON sl.id=bc.listing_id JOIN cars c ON c.id=sl.car_id
+                WHERE bc.id=%s
+            """, (chat_id,)).fetchone()),
         }
 
 
@@ -4497,6 +4505,7 @@ def api_chat_open(
             "closed": closed,
             "closed_text": closed_text,
             "car": public_car(car),
+            "seller": seller_summary(conn, car.get("seller_id")),
             "price": negotiation["current_price"],
             "current_price": negotiation["current_price"],
             "inspected": bool(negotiation["inspected"]),
@@ -4821,7 +4830,8 @@ def do_buy(conn, pid, car_id):
     original = int(negotiation["original_price"] or car["price"] or final_price)
     discount = 1 - final_price / max(1, original)
     stars, rtags, rtext = reviews.review_after_buy(car.get("seller_name") or "Продавец", car["name"],
-                                                   int(negotiation["mood"] or 0), discount)
+                                                   int(negotiation["mood"] or 0), discount,
+                                                   int(negotiation.get("weak_pushes") or 0))
     reviews.add_player_review(conn, pid, car.get("seller_name") or "Продавец", "seller", stars, rtags, rtext,
                               f"Купил у него {car['name']}", car_id, random.uniform(1, 3))
     seller_row = conn.execute("SELECT id, name, rating FROM sellers WHERE id=%s", (car.get("seller_id"),)).fetchone() \

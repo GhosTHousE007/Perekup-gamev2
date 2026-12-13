@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="theme-color" content="#0d0f14">
     <title>ПЕРЕКУП</title>
-    <link rel="stylesheet" href="/static/style.css?v=31">
+    <link rel="stylesheet" href="/static/style.css?v=32">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body class="locked on-home">
@@ -217,34 +217,33 @@
 
 
         <!-- ЧАТ С ИИ-ПРОДАВЦОМ -->
-        <section id="screen-chat" class="screen">
-            <div class="screen-heading">
-                <button class="back-button" onclick="showScreen(chatReturnScreen || 'market')">‹</button>
-                <div>
-                    <div class="eyebrow">ПРОДАВЕЦ</div>
-                    <h1 id="chat-title">Продавец</h1>
-                </div>
+        <section id="screen-chat" class="screen av-chat">
+            <div class="av-head">
+                <button class="av-back" onclick="showScreen(chatReturnScreen || 'market')" aria-label="Назад"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+                <button class="av-who" id="chat-who">
+                    <span class="av-pic" id="chat-pic"></span>
+                    <span class="av-name"><b id="chat-title">Продавец</b><small id="chat-sub"></small></span>
+                </button>
             </div>
-
-            <div id="chat-car-info" class="panel"></div>
-
-            <div class="price-panel">
-                <span>Текущая цена</span>
+            <div class="av-item">
+                <span class="av-ithumb" id="chat-thumb"></span>
+                <span class="av-itxt"><b id="chat-carname"></b><small>Цена сейчас</small></span>
                 <strong id="chat-price">0 ₽</strong>
             </div>
+            <div id="chat-car-info" class="av-info"></div>
 
             <div id="chat-messages" class="chat-messages"></div>
 
             <div id="chat-closed" class="chat-closed hidden"></div>
 
-            <div id="chat-input-row" class="chat-input-row">
-                <input id="chat-input" type="text" enterkeyhint="send" placeholder="Напиши продавцу...">
-                <button id="chat-send" onclick="sendChatMessage()">➤</button>
+            <div id="chat-actions" class="chat-actions">
+                <button class="secondary-button" onclick="openSlotPicker('buy', currentCarId)">📅 Осмотр</button>
+                <button id="chat-buy" class="primary-button" onclick="buyCar()" disabled>Купить</button>
             </div>
 
-            <div id="chat-actions" class="chat-actions">
-                <button class="secondary-button" onclick="openSlotPicker('buy', currentCarId)">📅 Договориться об осмотре</button>
-                <button id="chat-buy" class="primary-button" onclick="buyCar()" disabled>Купить</button>
+            <div id="chat-input-row" class="chat-input-row">
+                <input id="chat-input" type="text" enterkeyhint="send" placeholder="Сообщение">
+                <button id="chat-send" onclick="sendChatMessage()" aria-label="Отправить"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6 3.3 10l12.4 2-12.4 2z"/></svg></button>
             </div>
         </section>
 
@@ -265,33 +264,38 @@
 
 
         <!-- ЧАТ С ИИ-ПОКУПАТЕЛЕМ -->
-        <section id="screen-buyerChat" class="screen">
-            <div class="screen-heading">
-                <button class="back-button" onclick="goBackFromBuyerChat()">‹</button>
-                <div>
-                    <div class="eyebrow">ПОКУПАТЕЛЬ</div>
-                    <h1 id="buyer-chat-title">Покупатель</h1>
-                </div>
+        <section id="screen-buyerChat" class="screen av-chat">
+            <div class="av-head">
+                <button class="av-back" onclick="goBackFromBuyerChat()" aria-label="Назад"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+                <button class="av-who" id="buyer-who">
+                    <span class="av-pic" id="buyer-pic"></span>
+                    <span class="av-name"><b id="buyer-chat-title">Покупатель</b><small id="buyer-sub"></small></span>
+                </button>
             </div>
-
-            <div id="buyer-chat-info" class="panel"></div>
-
-            <div class="price-panel">
-                <span>Предложение покупателя</span>
+            <div class="av-item">
+                <span class="av-ithumb" id="buyer-thumb"></span>
+                <span class="av-itxt"><b id="buyer-carname"></b><small>Предлагает</small></span>
                 <strong id="buyer-offer">0 ₽</strong>
             </div>
+            <div id="buyer-chat-info" class="av-info"></div>
 
             <div id="buyer-chat-messages" class="chat-messages"></div>
-
-            <div class="chat-input-row">
-                <input id="buyer-chat-input" type="text" enterkeyhint="send" placeholder="Ответь покупателю...">
-                <button id="buyer-send" onclick="sendBuyerMessage()">➤</button>
-            </div>
 
             <div class="chat-actions single">
                 <button id="buyer-schedule" class="primary-button" onclick="openSlotPicker('sell', currentBuyerChatId)">📅 Назначить осмотр</button>
             </div>
+
+            <div class="chat-input-row">
+                <input id="buyer-chat-input" type="text" enterkeyhint="send" placeholder="Сообщение">
+                <button id="buyer-send" onclick="sendBuyerMessage()" aria-label="Отправить"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6 3.3 10l12.4 2-12.4 2z"/></svg></button>
+            </div>
             <button id="buyer-deal" class="hidden" onclick="completeBuyerDeal()"></button>
+        </section>
+
+        <!-- АВТОРЫНОК: ПРОФИЛЬ -->
+        <section id="screen-mkProfile" class="screen">
+            <div class="mkp-top"><b>Профиль</b></div>
+            <div id="mkp-body"></div>
         </section>
 
 
@@ -533,6 +537,9 @@
             <span><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4V6a1 1 0 0 1 1-1z"/></svg></span><small>Сообщения</small>
             <span id="messages-badge" class="badge tab-badge hidden"></span>
         </button>
+        <button class="tab-item" data-tab="mkProfile" onclick="showScreen('mkProfile')">
+            <span><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="8" r="4.2"/><path d="M4 20.5c0-4.4 3.6-7 8-7s8 2.6 8 7z"/></svg></span><small>Профиль</small>
+        </button>
     </nav>
 
     <!-- КНОПКА «ДОМОЙ» -->
@@ -759,7 +766,7 @@
     <script src="/static/repair.js?v=4"></script>
 <script src="/static/menucar.js?v=2"></script>
 <script src="/static/market.js?v=5"></script>
-<script src="/static/rating.js?v=1"></script>
-<script src="/static/app.js?v=37"></script>
+<script src="/static/rating.js?v=2"></script>
+<script src="/static/app.js?v=38"></script>
 </body>
 </html>

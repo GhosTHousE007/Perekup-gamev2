@@ -16,8 +16,8 @@
         return `<span class="rt-stars">${"★".repeat(full)}<i>${"★".repeat(5 - full)}</i></span>`;
     }
     function badge(b, who) {
-        if (b === "good") return `<span class="rt-badge good">${who === "me" ? "Надёжный перекуп" : "Надёжный продавец"}</span>`;
-        if (b === "bad") return `<span class="rt-badge bad">${who === "me" ? "Низкое доверие" : "Ненадёжный продавец"}</span>`;
+        if (b === "good") return `<span class="rt-badge good">${who === "me" ? "Надёжный перекуп" : who === "buyer" ? "Надёжный покупатель" : "Надёжный продавец"}</span>`;
+        if (b === "bad") return `<span class="rt-badge bad">${who === "me" ? "Низкое доверие" : who === "buyer" ? "Ненадёжный покупатель" : "Ненадёжный продавец"}</span>`;
         return "";
     }
     function ago(d) {
@@ -81,33 +81,33 @@
         const el = box();
         el.classList.add("on");
         el.scrollTop = 0;
-        el.innerHTML = `<div class="mk-dtop"><button class="mk-x" onclick="Rating.closeSeller()">${back}</button><div class="rt-top">Продавец</div></div><div class="mk-empty">Загружаем…</div>`;
+        el.innerHTML = `<div class="mk-dtop"><button class="mk-x" onclick="Rating.closeSeller()">${back}</button><div class="rt-top">Профиль</div></div><div class="mk-empty">Загружаем…</div>`;
         let s;
         try { s = await api(`/api/seller/${id}`); }
         catch (e) { el.innerHTML = `<div class="mk-dtop"><button class="mk-x" onclick="Rating.closeSeller()">${back}</button></div><div class="mk-empty">${esc(e.message)}</div>`; return; }
         const dist = s.distribution || {};
         const max = Math.max(1, ...Object.values(dist));
         el.innerHTML = `
-            <div class="mk-dtop"><button class="mk-x" onclick="Rating.closeSeller()">${back}</button><div class="rt-top">Продавец</div></div>
+            <div class="mk-dtop"><button class="mk-x" onclick="Rating.closeSeller()">${back}</button><div class="rt-top">Профиль</div></div>
             <div class="rt-body">
                 <div class="rt-card">
-                    <div class="rt-who">${ava(s.name, 64)}<div><b>${esc(s.name)}</b><span>Частное лицо · ${since(s.since_days)}</span>${badge(s.badge)}</div></div>
+                    <div class="rt-who">${ava(s.name, 64)}<div><b>${esc(s.name)}</b><span>Частное лицо · ${since(s.since_days)}</span>${badge(s.badge, s.kind)}</div></div>
                     <div class="rt-score">
                         <div class="rt-big"><b class="${s.rating < 3.5 ? "low" : ""}">${fmt(s.rating)}</b>${stars(s.rating)}<span>${s.reviews} ${plural(s.reviews, "отзыв", "отзыва", "отзывов")}</span></div>
                         <div class="rt-bars">${[5, 4, 3, 2, 1].map(n => `<div><span>${n}</span><i><u style="width:${(dist[n] || 0) / max * 100}%"></u></i></div>`).join("")}</div>
                     </div>
                     ${s.tags && s.tags.length ? `<div class="rt-tags big">${s.tags.map(([t, n]) => `<span class="${BAD_TAGS.includes(t) ? "neg" : ""}">${esc(t)} · ${n}</span>`).join("")}</div>` : ""}
                 </div>
-                ${s.badge === "bad" ? `<div class="rt-warn"><b>Ненадёжный продавец</b>У него часто находят скрытые дефекты и скрученный пробег. Перед покупкой обязательно осмотри машину.</div>` : ""}
-                <div class="mk-dh">Объявления продавца <small>${s.cars.length}</small></div>
+                ${s.badge === "bad" && s.kind !== "buyer" ? `<div class="rt-warn"><b>Ненадёжный продавец</b>У него часто находят скрытые дефекты и скрученный пробег. Перед покупкой обязательно осмотри машину.</div>` : ""}
+                <div class="mk-dh">Объявления <small>${s.cars.length}</small></div>
                 ${s.cars.length ? `<div class="rt-cars">${s.cars.map(c => `
                     <button class="rt-car" onclick="Rating.openCar(${Number(c.id)})">
                         ${typeof marketCarPhoto === "function" ? marketCarPhoto(c) : ""}
                         <b>${esc(c.brand || "")} ${esc(String(c.model || c.name || "").replace(/[«»]/g, ""))}, ${c.year}</b>
                         <span>${rub(c.price)}</span>
-                    </button>`).join("")}</div>` : `<div class="mk-empty small">Сейчас ничего не продаёт</div>`}
+                    </button>`).join("")}</div>` : `<div class="rt-none">Нет объявлений</div>`}
                 <div class="mk-dh">Отзывы</div>
-                ${s.items.map(r => reviewCard(r, ago(r.days_ago))).join("")}
+                ${s.items.length ? s.items.map(r => reviewCard(r, ago(r.days_ago))).join("") : `<div class="rt-none">Отзывов пока нет</div>`}
             </div>`;
     }
     function closeSeller() { const el = document.getElementById("rt-seller"); if (el) el.classList.remove("on"); }
@@ -201,8 +201,70 @@
                 : `<p class="rt-note">Отзывы появятся после первых сделок: их оставляют покупатели и продавцы.</p>`}`;
     }
 
+    // ---------- профиль на Авторынке (как на Авито) ----------
+    async function loadMarketProfile() {
+        const el = document.getElementById("mkp-body");
+        if (!el) return;
+        if (!el.innerHTML) el.innerHTML = `<div class="mk-empty">Загружаем…</div>`;
+        let listings = [];
+        try {
+            [rep, listings] = await Promise.all([api("/api/reputation"), api("/api/my-listings").catch(() => [])]);
+        } catch (e) { el.innerHTML = `<div class="mk-empty">${esc(e.message)}</div>`; return; }
+        myListings = listings;
+        drawMarketProfile();
+    }
+    let myListings = [];
+    function drawMarketProfile() {
+        const el = document.getElementById("mkp-body");
+        if (!el || !rep) return;
+        const st = (typeof gameState !== "undefined" && gameState) || {};
+        const nick = st.nickname || (typeof telegramNick === "function" && telegramNick()) || "Игрок";
+        const d = rep, e = d.effect;
+        const list = d.items.filter(r => filter === "all" || (filter === "buyers" ? r.role === "buyer" : r.role === "seller"));
+        const sign = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v) + "%";
+        const tg = window.Telegram && Telegram.WebApp && Telegram.WebApp.initDataUnsafe && Telegram.WebApp.initDataUnsafe.user;
+        const num = String(400000000 + (hash(String((tg && tg.id) || nick)) % 99999999)).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+        el.innerHTML = `
+            <div class="mkp-head">
+                <span class="mkp-ava">${esc(String(nick).trim().charAt(0).toUpperCase())}</span>
+                <b class="mkp-nick">${esc(nick)}</b>
+                <span>На Авторынке с 2026 года</span>
+                <span>Частное лицо</span>
+                <span>Номер профиля ${num}</span>
+                ${badge(d.badge, "me")}
+            </div>
+            <div class="mkp-cards">
+                <button class="mkp-card" onclick="document.getElementById('mkp-reviews').scrollIntoView({behavior:'smooth'})">
+                    <span class="mkp-rt"><b>${d.rating != null ? fmt(d.rating) : "0,0"}</b>${stars(d.rating || 0)}</span>
+                    <small>${d.count ? `${d.count} ${plural(d.count, "отзыв", "отзыва", "отзывов")}` : "Нет отзывов"}</small>
+                </button>
+                <div class="mkp-card">
+                    <span class="mkp-rt"><b>${e.agree}%</b><i class="mkp-bar"><u style="width:${e.agree}%;background:${e.agree < 60 ? "var(--red)" : "var(--green)"}"></u></i></span>
+                    <small>Доверие покупателей</small>
+                </div>
+            </div>
+            <div class="mkp-row"><span>Как продавец</span><b>${d.as_seller != null ? "★ " + fmt(d.as_seller) : "—"}</b></div>
+            <div class="mkp-row"><span>Как покупатель</span><b>${d.as_buyer != null ? "★ " + fmt(d.as_buyer) : "—"}</b></div>
+            <div class="mkp-row"><span>Покупатели пишут</span><b class="${e.chance < 0 ? "minus" : e.chance > 0 ? "plus" : ""}">${e.chance ? sign(e.chance) : "как у всех"}</b></div>
+            <p class="rt-note mkp-note">Честно рассказывай о дефектах в чате — покупатель учтёт это и не напишет плохой отзыв. Скрытый дефект, найденный после покупки, и грубость роняют рейтинг, а с ним — число покупателей.</p>
+            <div class="mkp-sec"><b>Мои объявления</b><small>${myListings.length}</small></div>
+            ${myListings.length ? `<div class="rt-cars">${myListings.map(c => `
+                <button class="rt-car" onclick="showScreen('myListings')">
+                    ${typeof marketCarPhoto === "function" ? marketCarPhoto({ id: c.car_id, body: c.body, color_hex: c.color_hex }) : ""}
+                    <b>${esc(c.name)}, ${c.year}</b>
+                    <span>${rub(c.price)}</span>
+                    <small>👁 ${Number(c.views || 0)} · 💬 ${Number(c.contacts || 0)}</small>
+                </button>`).join("")}</div>`
+                : `<div class="rt-none">Нет активных объявлений. <button class="mkp-link" onclick="showScreen('garage')">Выставить из гаража</button></div>`}
+            <div class="mkp-sec" id="mkp-reviews"><b>Отзывы</b><small>${d.count}</small></div>
+            ${d.tags && d.tags.length ? `<div class="rt-tags big">${d.tags.map(([t, n]) => `<span class="${BAD_TAGS.includes(t) ? "neg" : ""}">${esc(t)} · ${n}</span>`).join("")}</div>` : ""}
+            ${d.items.length ? `<div class="rt-filter">${[["all", "Все"], ["buyers", "От покупателей"], ["sellers", "От продавцов"]].map(([k, t]) => `<button class="${filter === k ? "on" : ""}" onclick="Rating.filter('${k}')">${t}</button>`).join("")}</div>
+                ${list.map(r => reviewCard(r, "")).join("") || `<div class="rt-none">Пока пусто</div>`}`
+                : `<div class="rt-none">Отзывы появятся после сделок: их оставляют покупатели и продавцы.</div>`}`;
+    }
+
     window.Rating = {
         sellerBlock, openSeller, closeSeller, openCar, askReview, setStars, tag, skipReview, sendReview, loadMine,
-        filter: k => { filter = k; drawMine(); }, stars, fmt
+        filter: k => { filter = k; if (document.getElementById("mkp-body")) drawMarketProfile(); drawMine(); }, stars, fmt, loadMarketProfile
     };
 })();

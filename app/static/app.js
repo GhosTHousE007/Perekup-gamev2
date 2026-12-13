@@ -653,7 +653,7 @@ async function enterGame() {
 // --------------------------------------------------
 
 // Экраны приложения «Авторынок» с нижними вкладками.
-const MARKET_TABS = ["market", "favorites", "myListings", "messages"];
+const MARKET_TABS = ["market", "favorites", "myListings", "messages", "mkProfile"];
 const MARKET_SCREENS = [...MARKET_TABS, "chat", "buyerChats", "buyerChat", "createListing"];
 
 // --------------------------------------------------
@@ -899,6 +899,8 @@ function showScreen(name) {
     if (name === "favorites") loadFavorites();
     if (name === "notifications") loadNotifications();
     if (name === "messages") { if (msgEdit) toggleMsgEdit(false); loadMessages(); }
+    if (name === "mkProfile" && window.Rating) Rating.loadMarketProfile();
+    if (name === "chat" || name === "buyerChat") requestAnimationFrame(fitChat);
     if (name === "settings") loadPhotoCredits();
     if (name === "shop") loadShop();
     if (name === "bank") loadBank();
@@ -1406,7 +1408,7 @@ function timeText(value) {
     return Number.isNaN(date.getTime()) ? "" : fmtGame(date, { hour: "2-digit", minute: "2-digit" });
 }
 
-function messageHTML(message, aiName) {
+function messageHTML(message, aiName, showAva = true) {
     if (message.sender === "system") {
         return `<div class="message message-system">${safe(message.message)}</div>`;
     }
@@ -1416,14 +1418,57 @@ function messageHTML(message, aiName) {
 
     return `
         <div class="message-row ${isPlayer ? "mine" : ""}">
-            ${isPlayer ? "" : avatarHTML(aiName, "small")}
+            ${isPlayer ? "" : (showAva ? avatarHTML(aiName, "small") : `<span class="av-gap"></span>`)}
             <div class="message ${isPlayer ? "message-player" : "message-ai"}">
-                ${isPlayer ? "" : `<div class="message-author">${safe(aiName)}</div>`}
-                <div class="message-text">${safe(message.message)}</div>
-                <div class="message-time">${time}</div>
+                <span class="message-text">${safe(message.message)}</span><span class="message-time">${time}${isPlayer ? ` <i class="av-check">✓</i>` : ""}</span>
             </div>
         </div>
     `;
+}
+
+// Лента как на Авито: разделители по дням, аватар у последнего сообщения в серии.
+function dayLabel(value) {
+    const d = toGameDate(value || new Date().toISOString());
+    if (Number.isNaN(d.getTime())) return "";
+    const key = x => fmtGame(x, { year: "numeric", month: "2-digit", day: "2-digit" });
+    const now = gameNowDate();
+    if (key(d) === key(now)) return "Сегодня";
+    if (key(d) === key(new Date(now.getTime() - 86400000))) return "Вчера";
+    return fmtGame(d, { weekday: "long", day: "numeric", month: "long" }).replace(/^./, c => c.toUpperCase());
+}
+
+function renderThread(messages, aiName) {
+    let lastDay = "";
+    return messages.map((m, i) => {
+        const day = dayLabel(m.created_at);
+        const sep = day && day !== lastDay ? `<div class="av-day">${day}</div>` : "";
+        lastDay = day || lastDay;
+        const next = messages[i + 1];
+        const showAva = !next || next.sender !== m.sender || (next && dayLabel(next.created_at) !== day);
+        return sep + messageHTML(m, aiName, showAva);
+    }).join("");
+}
+
+// Чат занимает всю высоту под игровой строкой состояния.
+function fitChat() {
+    document.querySelectorAll(".av-chat.active").forEach(el => {
+        const top = el.getBoundingClientRect().top + window.scrollY;
+        const h = (window.visualViewport ? window.visualViewport.height : window.innerHeight) - top;
+        el.style.height = Math.max(360, h) + "px";
+    });
+}
+window.addEventListener("resize", () => requestAnimationFrame(fitChat));
+if (window.visualViewport) window.visualViewport.addEventListener("resize", () => requestAnimationFrame(fitChat));
+
+function chatHeader(prefix, person, name, car) {
+    const pic = document.getElementById(prefix + "-pic");
+    const sub = document.getElementById(prefix + "-sub");
+    const who = document.getElementById(prefix + "-who");
+    pic.innerHTML = avatarHTML(name);
+    sub.textContent = person ? `★ ${String(person.rating.toFixed ? person.rating.toFixed(1) : person.rating).replace(".", ",")} · ${person.reviews} ${person.reviews % 10 === 1 && person.reviews % 100 !== 11 ? "отзыв" : [2, 3, 4].includes(person.reviews % 10) && ![12, 13, 14].includes(person.reviews % 100) ? "отзыва" : "отзывов"}` : "Нажми, чтобы открыть профиль";
+    who.onclick = person && window.Rating ? () => Rating.openSeller(person.id) : null;
+    const thumb = document.getElementById(prefix + "-thumb");
+    if (thumb && window.marketCarPhoto) thumb.innerHTML = window.marketCarPhoto({ id: car.id, body: car.body, color_hex: car.color_hex });
 }
 
 const AVATAR_COLORS = ["#e07a3f", "#3f8fe0", "#4caf7a", "#a35ed1", "#d9534f", "#2fa5a5", "#c9a227"];
@@ -1507,12 +1552,10 @@ async function openSellerChat(carId, from) {
         currentSellerName = result.car.seller_name || "Продавец";
 
         document.getElementById("chat-title").textContent = currentSellerName;
+        chatHeader("chat", result.seller, currentSellerName, result.car);
+        document.getElementById("chat-carname").textContent = `${result.car.name}, ${result.car.year}`;
 
         document.getElementById("chat-car-info").innerHTML = `
-            ${carImageHTML(result.car, "small")}
-            <h3>${safe(result.car.name)}</h3>
-            <p>${safe(result.car.year)} год · ${km(result.car.mileage)} · ${safe(result.car.condition || "")}</p>
-            <p>${safe(result.car.description || "")}</p>
             <div id="chat-inspection"></div>
             <div id="chat-appointment" class="chat-appointment hidden"></div>
         `;
@@ -1537,7 +1580,7 @@ async function openSellerChat(carId, from) {
         const container = document.getElementById("chat-messages");
 
         container.innerHTML = messages.length
-            ? messages.map(item => messageHTML(item, currentSellerName)).join("")
+            ? renderThread(messages, currentSellerName)
             : `<div class="message message-system">Напиши продавцу: спроси о машине или предложи свою цену.</div>`;
 
         showScreen("chat");
@@ -1608,8 +1651,7 @@ async function inspectCar() {
             body: JSON.stringify({ car_id: currentCarId })
         });
 
-        document.getElementById("chat-messages").innerHTML =
-            (chat.messages || []).map(item => messageHTML(item, currentSellerName)).join("");
+        document.getElementById("chat-messages").innerHTML = renderThread(chat.messages || [], currentSellerName);
 
         scrollChat("chat-messages");
 
@@ -1955,15 +1997,15 @@ async function openBuyerChat(chatId, returnScreen) {
         };
 
         document.getElementById("buyer-chat-title").textContent = currentBuyerName;
+        chatHeader("buyer", result.person, currentBuyerName, result.car || {});
+        document.getElementById("buyer-carname").textContent = chat.car_name || "";
         document.getElementById("buyer-chat-info").innerHTML = `
-            <p>🚗 ${safe(chat.car_name || "")}</p>
             <div id="buyer-deal-status" class="deal-status"></div>
             <div id="buyer-appointment" class="chat-appointment hidden"></div>
         `;
 
         document.getElementById("buyer-offer").textContent = money(chat.offer);
-        document.getElementById("buyer-chat-messages").innerHTML =
-            (result.messages || []).map(item => messageHTML(item, currentBuyerName)).join("");
+        document.getElementById("buyer-chat-messages").innerHTML = renderThread(result.messages || [], currentBuyerName);
 
         if (result.appointment && !appointments.some(item => item.id === result.appointment.id)) {
             appointments.push(result.appointment);
@@ -4051,7 +4093,6 @@ async function loadProfile() {
                 <div><span>Гараж</span><b>${d.garage_used} / ${d.garage_slots}</b></div>
                 <div><span>Машины до</span><b>${d.price_cap ? money(d.price_cap) : "∞"}</b></div>
             </div>
-            <div id="pf-rating"></div>
             <div class="tk-sec"><b>⭐ Уровни и награды</b><small>опыт за всё время: ${d.total_xp}</small></div>
             <div class="pf-road">
                 ${d.levels.filter(l => l.unlocks.length || l.reward.money || l.level <= d.level + 1).map(l => {
@@ -4065,7 +4106,6 @@ async function loadProfile() {
                         </div>`;
                 }).join("")}
             </div>`;
-        if (window.Rating) Rating.loadMine();
     } catch (error) {
         box.innerHTML = `<p class="muted">${safe(error.message)}</p>`;
     }

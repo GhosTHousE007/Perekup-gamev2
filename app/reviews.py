@@ -48,6 +48,8 @@ def ensure_tables(conn, add_column):
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS reviews_target ON reviews (target_kind, target_id, visible_at DESC)")
     add_column(conn, "cars", "seller_id", "INTEGER")
+    add_column(conn, "sellers", "kind", "TEXT NOT NULL DEFAULT 'seller'")
+    add_column(conn, "buyer_chats", "person_id", "INTEGER")
     for name, definition in [
         ("disclosed", "TEXT NOT NULL DEFAULT '[]'"),
         ("missed", "TEXT NOT NULL DEFAULT '[]'"),
@@ -80,15 +82,39 @@ def _seller_stats(h, rng):
     return round(rating, 1), count, {k: v for k, v in tags.items() if v > 0}
 
 
-def new_seller(conn, rng=random):
-    honest = rng.random() < 0.7
+def _buyer_stats(h, rng):
+    count = int(rng.choice([0, rng.randint(1, 8), rng.randint(5, 40)]))
+    rating = max(2.0, min(5.0, 2.6 + 2.4 * h + rng.uniform(-0.2, 0.2)))
+    tags = {
+        "Вежливый": int(count * rng.uniform(0.3, 0.7) * (0.5 + h / 2)),
+        "Быстро рассчитался": int(count * h * rng.uniform(0.4, 0.8)),
+        "Жёстко торговался": int(count * rng.uniform(0.05, 0.3)),
+        "Не приехал на осмотр": int(count * (1 - h) * rng.uniform(0.1, 0.4)),
+        "Грубил": int(count * (1 - h) * rng.uniform(0.05, 0.3)),
+    }
+    return round(rating, 1), count, {k: v for k, v in tags.items() if v > 0}
+
+
+def new_seller(conn, rng=random, kind="seller", name=None):
+    honest = rng.random() < (0.7 if kind == "seller" else 0.8)
     h = rng.uniform(0.72, 1.0) if honest else rng.uniform(0.1, 0.5)
-    rating, count, tags = _seller_stats(h, rng)
+    rating, count, tags = (_seller_stats if kind == "seller" else _buyer_stats)(h, rng)
     return conn.execute("""
-        INSERT INTO sellers (name, honesty, rating, reviews, tags, since_days)
-        VALUES (%s, %s, %s, %s, %s, %s) RETURNING *
-    """, (haggle.random_name(), h, rating, count, json.dumps(tags, ensure_ascii=False),
-          rng.randint(20, 1500))).fetchone()
+        INSERT INTO sellers (name, honesty, rating, reviews, tags, since_days, kind)
+        VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING *
+    """, (name or haggle.random_name(), h, rating, count, json.dumps(tags, ensure_ascii=False),
+          rng.randint(20, 1500), kind)).fetchone()
+
+
+def buyer_person(conn, chat):
+    """Профиль ИИ-покупателя: создаётся при первом обращении и потом не меняется."""
+    if chat.get("person_id"):
+        row = conn.execute("SELECT * FROM sellers WHERE id=%s", (chat["person_id"],)).fetchone()
+        if row:
+            return row
+    row = new_seller(conn, random.Random(f"buyer:{chat['id']}"), "buyer", chat["buyer_name"])
+    conn.execute("UPDATE buyer_chats SET person_id=%s WHERE id=%s", (row["id"], chat["id"]))
+    return row
 
 
 def pick_seller(conn, rng=random):
@@ -178,6 +204,22 @@ BAD_TEXTS = [
     "Сказал, что всё обслужено. Ага, а горящий чек просто скинули перед показом.",
     "Обходите стороной. Вся правая сторона в шпаклёвке.",
 ]
+BUYER_GOOD = [
+    "Приехал вовремя, всё посмотрел и сразу рассчитался.",
+    "Адекватный покупатель, без лишних вопросов.",
+    "Вежливый, торговался по делу. Приятно иметь дело.",
+    "Деньги перевёл сразу, документы оформили за час.",
+]
+BUYER_MID = [
+    "Торговался очень долго, но в итоге договорились.",
+    "Опоздал на осмотр на час, но купил.",
+    "Нормальный, но придирался к каждой царапине.",
+]
+BUYER_BAD = [
+    "Договорились на осмотр — не приехал и не предупредил.",
+    "Сбивал цену в два раза и хамил. Не рекомендую.",
+    "Забронировал машину и пропал на неделю.",
+]
 GOOD_TAGS = [["Честно о дефектах"], ["Вежливый"], ["Машина как в описании"], ["Честно о дефектах", "Вежливый"], ["Уступил в цене"]]
 BAD_TAGS = [["Скрыл дефекты"], ["Скрутил пробег"], ["Грубил"], ["Скрыл дефекты", "Грубил"]]
 
@@ -193,9 +235,22 @@ def generated_reviews(seller, n=6):
     rating = float(seller["rating"])
     out = []
     days = 1
+    buyer = (seller.get("kind") or "seller") == "buyer"
     for _ in range(min(n, int(seller["reviews"]))):
         stars = int(round(max(1, min(5, rng.gauss(rating, 0.7 if rating > 4 else 1.0)))))
         name = rng.choice(haggle.NAMES)
+        if buyer:
+            verb = "Продала ему" if haggle.is_female(name) else "Продал ему"
+            if stars >= 5:
+                text, tags = rng.choice(BUYER_GOOD), rng.choice([["Вежливый"], ["Быстро рассчитался"], ["Вежливый", "Быстро рассчитался"]])
+            elif stars >= 3:
+                text, tags = rng.choice(BUYER_MID), rng.choice([["Жёстко торговался"], []])
+            else:
+                text, tags = rng.choice(BUYER_BAD), rng.choice([["Грубил"], ["Не приехал на осмотр"]])
+            out.append({"author": name, "stars": stars, "text": text, "tags": tags,
+                        "deal": f"{verb} {_random_car(rng)}", "days_ago": days})
+            days += rng.randint(2, 20)
+            continue
         verb = "Купила" if haggle.is_female(name) else "Купил"
         if stars >= 5:
             text, tags = rng.choice(GOOD_TEXTS), rng.choice(GOOD_TAGS)
@@ -310,7 +365,7 @@ def review_after_sale(buyer_name, car_name, missed, disclosed, lied, mood, overp
     return _clamp_stars(stars), tags, " ".join(parts)
 
 
-def review_after_buy(seller_name, car_name, mood, discount):
+def review_after_buy(seller_name, car_name, mood, discount, pushes=0):
     """Отзыв продавца игроку-покупателю."""
     stars = 5.0
     tags, parts = [], []
@@ -328,7 +383,8 @@ def review_after_buy(seller_name, car_name, mood, discount):
         parts.append(random.choice(["Вежливый покупатель, приятно иметь дело.",
                                     "Приехал вовремя, всё посмотрел, общался нормально.",
                                     "Адекватный, без лишних вопросов."]))
-    if discount > 0.15:
+    if pushes >= 2:
+        # Только если продавец сам заметил в чате, что ты слишком много просишь скинуть.
         stars -= 0.6
         tags.append("Жёстко торговался")
         parts.append("Скидку выбил приличную, торговался до последнего." if mood >= 0 else "Скидку выбил приличную.")
@@ -339,6 +395,9 @@ def review_after_buy(seller_name, car_name, mood, discount):
 
 
 def add_player_review(conn, player_id, author, role, stars, tags, text, deal, car_id, delay_minutes):
+    # Отзыв оставляют не все: примерно три из четырёх.
+    if random.random() > 0.75:
+        return
     vis = datetime.now(timezone.utc) + timedelta(minutes=delay_minutes)
     conn.execute("""
         INSERT INTO reviews (target_kind, target_id, author_name, role, stars, tags, text, deal, car_id, visible_at)
