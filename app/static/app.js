@@ -2273,15 +2273,61 @@ function handleAppointments(list, arrived) {
 
         promptedArrivals.add(item.id);
         haptic("success");
-        toast(
-            item.kind === "sell"
-                ? `${item.person} приехал на осмотр ${item.car?.name || ""}`
-                : `Пора на осмотр: ${item.car?.name || ""}`,
-            "info",
-            5000
-        );
-        openInspection(item);
+        showArrivalPrompt(item);
         break;
+    }
+}
+
+// Приезд на осмотр: спрашиваем — осматривать или отказаться (или решить позже).
+function showArrivalPrompt(item) {
+    const box = document.getElementById("arrival");
+    if (!box) return openInspection(item);
+    const sell = item.kind === "sell";
+    box.innerHTML = `
+        <div class="arr-card">
+            <div class="arr-icon">${sell ? "🙋" : "🚗"}</div>
+            <div class="arr-title">${sell ? `${safe(item.person || "Покупатель")} приехал на осмотр` : "Пора на осмотр"}</div>
+            <div class="arr-sub">${safe(item.car?.name || "")}${item.car?.year ? ` · ${safe(item.car.year)}` : ""}${item.price ? ` · ${money(item.price)}` : ""}</div>
+            <p class="arr-text">${sell
+                ? "Покупатель ждёт у машины. Покажешь её? Он проверит кузов и технику и скажет свою цену."
+                : `Продавец ${safe(item.person || "")} ждёт тебя у машины. Поедешь смотреть?`}</p>
+            <button class="primary-button full" onclick="arrivalAnswer(${Number(item.id)}, 'yes')">🔍 ${sell ? "Согласиться на осмотр" : "Поехать на осмотр"}</button>
+            <button class="arr-no" onclick="arrivalAnswer(${Number(item.id)}, 'no')">${sell ? "Отказаться от осмотра" : "Отказаться и не ехать"}</button>
+            <button class="arr-later" onclick="arrivalAnswer(${Number(item.id)}, 'later')">Решу позже</button>
+        </div>`;
+    box.classList.remove("hidden");
+}
+
+async function arrivalAnswer(id, answer) {
+    const box = document.getElementById("arrival");
+    box.classList.add("hidden");
+    const item = appointments.find(entry => entry.id === id);
+    if (answer === "yes") {
+        if (item) openInspection(item);
+    } else if (answer === "no") {
+        await declineAppointment(id, true);
+    } else {
+        toast("Осмотр ждёт тебя в календаре 📅", "info");
+    }
+}
+
+async function declineAppointment(id, skipConfirm = false) {
+    const item = appointments.find(entry => entry.id === id);
+    if (!item) return;
+    if (!skipConfirm) {
+        const text = item.status === "scheduled"
+            ? `Отменить осмотр в ${item.label}?`
+            : item.kind === "sell" ? "Отказаться от осмотра? Покупатель уедет." : "Отказаться от осмотра?";
+        if (!(await askConfirm(text))) return;
+    }
+    try {
+        await api(`/api/appointments/${id}/decline`, { method: "POST" });
+        toast(item.status === "scheduled" ? "Осмотр отменён" : "Ты отказался от осмотра", "info");
+        await loadAppointments();
+        if (currentScreen === "chat" && item.kind === "buy") openSellerChat(item.car_id, chatReturnScreen);
+        if (currentScreen === "buyerChat" && item.kind === "sell") openBuyerChat(item.chat_id, buyerChatReturnScreen);
+    } catch (error) {
+        toast(error.message, "error");
     }
 }
 
@@ -2319,7 +2365,10 @@ function appointmentCardHTML(item) {
                 <div class="appointment-sub">${title}</div>
                 <div class="appointment-time">${appointmentStatusText(item)}</div>
             </div>
-            ${ready ? `<button class="primary-button small-button" onclick="openInspectionById(${item.id})">Осмотр</button>` : ""}
+            <div class="appt-btns col">
+                ${ready ? `<button class="primary-button small-button" onclick="openInspectionById(${item.id})">Осмотр</button>` : ""}
+                ${item.status !== "inspecting" ? `<button class="appt-decline" onclick="declineAppointment(${item.id})">${ready ? "Отказаться" : "Отменить"}</button>` : ""}
+            </div>
         </article>
     `;
 }
@@ -2384,9 +2433,12 @@ function renderChatAppointment(kind, targetId) {
     element.classList.remove("hidden");
     element.innerHTML = `
         <span>${appointmentStatusText(item)}</span>
+        <span class="appt-btns">
         ${item.status !== "scheduled"
-            ? `<button class="primary-button small-button" onclick="openInspectionById(${item.id})">Начать осмотр</button>`
+            ? `<button class="primary-button small-button" onclick="openInspectionById(${item.id})">${item.status === "inspecting" ? "К осмотру" : "Начать осмотр"}</button>`
             : ""}
+        ${item.status !== "inspecting" ? `<button class="appt-decline" onclick="declineAppointment(${item.id})">${item.status === "scheduled" ? "Отменить" : "Отказаться"}</button>` : ""}
+        </span>
     `;
 }
 

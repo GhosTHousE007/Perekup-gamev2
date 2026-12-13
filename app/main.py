@@ -4629,6 +4629,41 @@ def api_appointment_decline(
         if row["status"] in ("done", "cancelled"):
             return {"ok": True}
 
+        label = game_label(parse_datetime(row["scheduled_at"]))
+
+        # Отказ до приезда / до начала осмотра: просто отменяем встречу, сделка не срывается.
+        if row["status"] in ("scheduled", "arrived") and not row["inspected"]:
+            if row["kind"] == "sell":
+                if get_active_buyer_chat(conn, pid, row["chat_id"]):
+                    for sender, text in (
+                        ("player", f"Извините, осмотр в {label} отменяется." if row["status"] == "scheduled"
+                         else "Извините, сегодня показать машину не получится."),
+                        ("buyer", random.choice([
+                            "Жаль. Если что — пишите, договоримся на другое время.",
+                            "Понял, без проблем. Напишите, когда будет удобно.",
+                        ])),
+                    ):
+                        conn.execute("""
+                            INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
+                            VALUES (%s, %s, %s, %s)
+                        """, (row["chat_id"], sender, text, now()))
+            else:
+                for sender, text in (
+                    ("player", f"Извините, на осмотр в {label} не приеду." if row["status"] == "scheduled"
+                     else "Извините, не смогу подъехать на осмотр."),
+                    ("seller", random.choice([
+                        "Хорошо. Если надумаете — пишите.",
+                        "Понял. Машину пока не держу, кто первый — того и тапки.",
+                    ])),
+                ):
+                    conn.execute("""
+                        INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
+                        VALUES (%s, %s, %s, %s, %s)
+                    """, (pid, row["car_id"], sender, text, now()))
+
+            conn.execute("UPDATE appointments SET status='cancelled' WHERE id=%s", (appointment_id,))
+            return {"ok": True, "cancelled": True}
+
         if row["kind"] == "sell":
             chat = get_active_buyer_chat(conn, pid, row["chat_id"])
 
