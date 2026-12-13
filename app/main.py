@@ -1062,10 +1062,20 @@ def create_live_buyer(conn, listing, profile, event_time, value):
 
     budget = max(1000, budget)
 
+    # Адекватный торг: первое предложение не ниже ~85% от цены в объявлении
+    # и не ниже ~90% от того, сколько машина стоит. Кому такие деньги не по
+    # карману — просто не пишет (без предложений «за полцены»).
+    floor = round_price(max(price * random.uniform(0.84, 0.88), value * random.uniform(0.90, 0.94)))
+    floor = min(floor, price)
+    if budget < floor:
+        return False
+
     offer = round_price(min(
-        budget * random.uniform(0.90, 0.96),
+        budget * random.uniform(0.93, 0.98),
         price * random.uniform(0.90, 0.96)
     ))
+    offer = max(offer, floor)
+    offer = min(offer, budget, price)
 
     chat_id = conn.execute("""
         INSERT INTO buyer_chats
@@ -1167,6 +1177,15 @@ def process_live_activity(conn, player_id):
         }))
         ratio = int(listing["price"]) / value
 
+        # Скрытые дефекты покупатель до осмотра не видит: в первом предложении
+        # он ориентируется на то, как машина выглядит в объявлении.
+        offer_value = max(value, 0.92 * car_value({
+            "id": listing["car_id"],
+            "price": listing["car_price"],
+            "hidden_defects": listing["hidden_defects"],
+            "repairs_done": listing["repairs_done"],
+        }, assume_repaired=True))
+
         # ---------- ПРОСМОТРЫ ----------
         next_views = parse_datetime(listing["next_views_at"])
 
@@ -1230,7 +1249,7 @@ def process_live_activity(conn, player_id):
             continue
 
         if random.random() < buyer_chance(ratio):
-            create_live_buyer(conn, listing, profile, current_time, value)
+            create_live_buyer(conn, listing, profile, current_time, offer_value)
 
         conn.execute(
             "UPDATE sale_listings SET next_buyer_at=%s WHERE id=%s",
