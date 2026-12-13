@@ -1527,7 +1527,9 @@ SCENES.engine = async (rig, o) => {
 
 SCENES.front = async (rig, o) => {
   const v = o.variant;
-  rig.mount(engineBase(o), {defs: ENGINE_DEFS});
+  // Фара и бампер внизу кадра — сдвигаем «камеру» вниз, чтобы деталь была по центру.
+  const SH = v === "hood" ? 0 : -190;
+  rig.mount(SH ? `<rect x="-20" y="-20" width="460" height="620" fill="url(#r-floor)"/><g transform="translate(0 ${SH})">${engineBase(o)}</g>` : engineBase(o), {defs: ENGINE_DEFS});
   const q = s => rig.q(s);
   const hood = q(".hood");
   let phi = 0;
@@ -1538,72 +1540,63 @@ SCENES.front = async (rig, o) => {
     rig.plan(4);
     const el = q(".hl-" + o.side), [a, b] = HL(o.side), cx = (a + b) / 2;
     T(el, {cx, cy: 442});
-    const bl = [{x: a - 2, y: 432}, {x: b + 2, y: 432}, {x: cx, y: 418}].map(p => ({...p, size: 10, r: 7, hit: 16}));
+    const bl = [{x: a - 2, y: 432 + SH}, {x: b + 2, y: 432 + SH}, {x: cx, y: 418 + SH}].map(p => ({...p, size: 10, r: 7, hit: 16}));
     rig.addBolts(bl);
     await rig.step("Открути 3 болта фары", "Головка 10 мм");
-    rig.tools(true); await rig.bolts(bl, "out", {center: [cx, 470]}); rig.tools(false);
+    rig.tools(true); await rig.bolts(bl, "out", {center: [cx, 470 + SH]}); rig.tools(false);
     await rig.step("Вытащи битую фару", "Потяни фару на себя");
-    await rig.drag(el, {mode: "away", min: 40, onMove: t => T(el, {s: 1 + Math.min(.15, Math.hypot(t.x, t.y) / 300)}), guide: [cx, 442, cx, 520]});
+    await rig.drag(el, {mode: "away", min: 40, onMove: t => T(el, {s: 1 + Math.min(.15, Math.hypot(t.x, t.y) / 300)}), guide: [cx, 442 + SH, cx, 520 + SH]});
     SFX.lift(); hap("medium");
     await rig.toss(el, 0, 200, 15, 420);
     el.innerHTML = headlightArt(a, b, o.rear, false) + tag(cx, 414, 0);
     el.parentNode.appendChild(el);
     await rig.step("Поставь новую фару", "Вставь фару на место");
     await rig.arrive(el, {x: 0, y: 160, s: 1.1}, {x: 0, y: 70, s: 1.1}, 500);
-    await rig.drag(el, {mode: "place", center: {x: cx, y: 442}, target: {x: cx, y: 442}, snap: 26, onMove: t => T(el, {s: 1 + Math.min(.1, Math.hypot(t.x, t.y) / 600)}), guide: [cx, 512, cx, 446]});
+    await rig.drag(el, {mode: "place", center: {x: cx, y: 442}, target: {x: cx, y: 442}, snap: 26, onMove: t => T(el, {s: 1 + Math.min(.1, Math.hypot(t.x, t.y) / 600)}), guide: [cx, 512 + SH, cx, 446 + SH]});
     T(el, {s: 1}); el.querySelector(".tag").remove(); SFX.place(); hap("medium");
     await rig.step("Закрути 3 болта", "Головка 10 мм");
-    rig.tools(true); await rig.bolts(bl, "in", {center: [cx, 470]}); rig.tools(false);
+    rig.tools(true); await rig.bolts(bl, "in", {center: [cx, 470 + SH]}); rig.tools(false);
     return {title: "Фара заменена", sub: "Новая фара — светит ровно, без трещин"};
   }
   if (v === "bumper") {
     rig.plan(4);
     const el = q(".bumper");
     T(el);
-    const bl = [[30, 470], [390, 470], [96, 524], [324, 524]].map(([x, y]) => ({x, y, size: 10, r: 7.5, hit: 17, ang: y < 500 ? -90 : 90}));
+    const bl = [[34, 470], [386, 470], [96, 524], [324, 524]].map(([x, y]) => ({x, y: y + SH, size: 10, r: 7.5, hit: 17, ang: y < 500 ? -90 : 90}));
     rig.addBolts(bl);
     await rig.step("Открути 4 болта бампера", "Головка 10 мм");
     rig.tools(true); await rig.bolts(bl, "out"); rig.tools(false);
     await rig.step("Сними бампер", "Потяни бампер вниз");
-    await rig.drag(el, {mode: "away", axis: "y", min: 35, guide: [210, 498, 210, 556]});
+    await rig.drag(el, {mode: "away", axis: "y", min: 35, guide: [210, 498 + SH, 210, 556 + SH]});
     SFX.lift(); hap("medium");
     await rig.toss(el, 0, 160, 0, 420);
     el.innerHTML = bumperArt(o.rear, true, false);
     await rig.step("Поставь новый бампер", "Подними его на место");
     await rig.arrive(el, {x: 0, y: 160}, {x: 0, y: 60}, 520);
-    await rig.drag(el, {mode: "place", axis: "y", center: {x: 0, y: 0}, target: {x: 0, y: 0}, snap: 20, guide: [210, 556, 210, 500]});
+    await rig.drag(el, {mode: "place", axis: "y", center: {x: 0, y: 0}, target: {x: 0, y: 0}, snap: 20, guide: [210, 556 + SH, 210, 500 + SH]});
     el.querySelector(".tag").remove(); SFX.place(); hap("medium");
     await rig.step("Закрути 4 болта", "Головка 10 мм");
     rig.tools(true); await rig.bolts(bl, "in"); rig.tools(false);
     return {title: "Бампер заменён", sub: "Новый бампер в цвет кузова"};
   }
-  // капот целиком
-  rig.plan(6);
-  await rig.step("Открой капот", "Нажми на капот");
-  await rig.tapAt(210, 250, 80);
-  SFX.hoodOpen(); hap("medium");
-  await tween(950, k => { phi = 100 * k; drawHood(hood, phi, hopt); }, E.out);
-  const bl = [[72, 88], [100, 88], [320, 88], [348, 88]].map(([x, y]) => ({x, y, size: 10, r: 7.5, hit: 15, ang: 90}));
+  // капот целиком: откручиваем петли у лобового стекла, снимаем, ставим новый
+  rig.plan(4);
+  const bl = [[60, 110], [92, 106], [328, 106], [360, 110]].map(([x, y]) => ({x, y, size: 10, r: 7.5, hit: 15, ang: 90}));
   rig.addBolts(bl);
-  await rig.step("Открути 4 болта петель", "Головка 10 мм — держи капот!");
+  await rig.step("Открути 4 болта петель капота", "Головка 10 мм — петли у лобового стекла");
   rig.tools(true); await rig.bolts(bl, "out"); rig.tools(false);
   await rig.step("Сними капот", "Потяни капот вверх");
-  await rig.drag(hood, {mode: "away", axis: "y", min: 40, guide: [210, 40, 210, -20]});
+  await rig.drag(hood, {mode: "away", axis: "y", min: 40, guide: [210, 260, 210, 120]});
   SFX.lift(); hap("heavy");
-  await rig.toss(hood, 0, -360, 0, 480);
+  await rig.toss(hood, 0, -560, 0, 480);
   hopt.bad = false;
   drawHood(hood, phi, hopt);
-  await rig.step("Поставь новый капот", "Опусти капот на петли");
-  await rig.arrive(hood, {x: 0, y: -360}, {x: 0, y: -60}, 560);
-  await rig.drag(hood, {mode: "place", axis: "y", center: {x: 0, y: 0}, target: {x: 0, y: 0}, snap: 22, guide: [210, -10, 210, 50]});
-  SFX.place(); hap("heavy");
+  await rig.step("Поставь новый капот", "Опусти капот на место");
+  await rig.arrive(hood, {x: 0, y: -560}, {x: 0, y: -150}, 600);
+  await rig.drag(hood, {mode: "place", axis: "y", center: {x: 0, y: 0}, target: {x: 0, y: 0}, snap: 30, guide: [210, 150, 210, 280]});
+  SFX.place(); hap("heavy"); rig.shake(3);
   await rig.step("Закрути 4 болта", "Головка 10 мм");
   rig.tools(true); await rig.bolts(bl, "in"); rig.tools(false);
-  await rig.step("Закрой капот", "Нажми на капот");
-  await rig.tapAt(210, 40, 60);
-  rig.hideBolts(bl);
-  await tween(420, k => { phi = 100 * (1 - k); drawHood(hood, phi, hopt); }, E.in);
-  SFX.hoodClose(); hap("heavy"); rig.shake(5);
   return {title: "Капот заменён", sub: "Новый капот в цвет кузова — без шпаклёвки"};
 };
 
@@ -1673,6 +1666,7 @@ function uniBg(bg) {
   return `${BG(520)}<rect x="40" y="110" width="340" height="300" rx="30" fill="#1b1d21"/><path d="M60,140 H360 M60,380 H360" stroke="#2c2f35" stroke-width="6"/>`;
 }
 SCENES.uni = async (rig, o) => {
+  if (NEW_SCENES[o.part]) return NEW_SCENES[o.part](rig, o);
   const u = UNI[o.part], under = u.bg === "under", glass = u.bg === "glass";
   rig.mount(`${uniBg(u.bg)}<g class="part">${uniPart(u.art, false)}</g>
     ${glass ? `<g class="wipers"><path d="M120,430 L230,380 M300,430 L390,386" stroke="#0d0e10" stroke-width="5" stroke-linecap="round"/></g>
@@ -1733,6 +1727,278 @@ SCENES.uni = async (rig, o) => {
     await tween(800, k => T(ug, {y: -32 * (1 - k)}), E.io);
   }
   return {title: u.done, sub: u.sub};
+};
+
+// =====================================================================
+// ПОНЯТНЫЕ СЦЕНЫ: снять крышку/узел → заменить деталь внутри → собрать
+// =====================================================================
+const UNDER_BG = `<rect x="-20" y="-20" width="460" height="600" fill="#15171a"/>
+  <rect x="-20" y="-20" width="460" height="470" fill="url(#r-dark)"/>
+  <rect x="0" y="40" width="44" height="420" fill="#23262b"/><rect x="376" y="40" width="44" height="420" fill="#23262b"/>
+  <path d="M20,70 H400 M20,430 H400" stroke="#2c2f35" stroke-width="16"/>
+  <path d="M352,-20 C362,120 374,300 362,470" stroke="url(#r-steelH)" stroke-width="20" fill="none"/>`;
+const UNDER_FLOOR = `<rect x="-20" y="450" width="460" height="140" fill="url(#r-floor)"/>
+  <g class="ujack"><path d="M300,524 H380 L386,544 H294 Z" fill="url(#r-jack)"/><rect x="332" y="476" width="16" height="50" fill="#a81b22"/><rect x="320" y="468" width="40" height="10" rx="3" fill="#2f3237"/></g>`;
+const ring = (x0, y0, x1, y1, r, w) => `M${x0},${y0 + r} Q${x0},${y0} ${x0 + r},${y0} H${x1 - r} Q${x1},${y0} ${x1},${y0 + r} V${y1 - r} Q${x1},${y1} ${x1 - r},${y1} H${x0 + r} Q${x0},${y1} ${x0},${y1 - r} Z
+  M${x0 + w},${y0 + r} Q${x0 + w},${y0 + w} ${x0 + r},${y0 + w} H${x1 - r} Q${x1 - w},${y0 + w} ${x1 - w},${y0 + r} V${y1 - r} Q${x1 - w},${y1 - w} ${x1 - r},${y1 - w} H${x0 + r} Q${x0 + w},${y1 - w} ${x0 + w},${y1 - r} Z`;
+const circ = (cx, cy, r) => `M${cx - r},${cy} a${r},${r} 0 1,0 ${2 * r},0 a${r},${r} 0 1,0 ${-2 * r},0 Z`;
+const label = (x, y, text) => `<g class="lbl" transform="translate(${x} ${y})"><rect x="${-text.length * 3.6 - 8}" y="-11" width="${text.length * 7.2 + 16}" height="22" rx="11" fill="rgba(10,11,14,.78)" stroke="rgba(255,255,255,.18)"/><text y="4.5" text-anchor="middle" font-size="11.5" font-weight="800" fill="#fff">${text}</text></g>`;
+
+// Масляный поддон, вид снизу
+const PAN = {
+  block: `<rect x="70" y="170" width="280" height="196" rx="16" fill="#262a30"/><rect x="70" y="170" width="280" height="196" rx="16" fill="none" stroke="#3a3f46" stroke-width="3"/>
+    ${[[92, 192], [210, 188], [328, 192], [92, 344], [210, 348], [328, 344]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="5" fill="#0d0e10"/>`).join("")}`,
+  gasket: fresh => `<path d="${ring(80, 180, 340, 356, 14, 14)}" fill-rule="evenodd" fill="${fresh ? "#2f6e9e" : "#4a2a12"}"/>
+    ${fresh ? "" : `<path d="M110,356 q3,14 -1,22 M250,356 q4,10 0,18" stroke="#1c1307" stroke-width="5" stroke-linecap="round" fill="none"/>`}`,
+  pan: fresh => `<rect x="80" y="180" width="260" height="176" rx="14" fill="url(#r-alu)" stroke="#59606a" stroke-width="2"/>
+    <rect x="106" y="206" width="208" height="124" rx="10" fill="#b7bdc4" stroke="rgba(0,0,0,.18)" stroke-width="3"/>
+    ${[0, 1, 2, 3].map(i => `<path d="M128,${226 + i * 26} H292" stroke="rgba(0,0,0,.12)" stroke-width="5"/>`).join("")}
+    <circle cx="210" cy="300" r="11" fill="#2b2e33" stroke="#c9ced3" stroke-width="2"/>
+    ${fresh ? "" : `<path d="M150,330 q5,14 -1,24 M276,322 q4,12 0,20" stroke="#1c1307" stroke-width="6" stroke-linecap="round" fill="none" opacity=".85"/>`}`,
+  bolts: [[92, 192], [210, 188], [328, 192], [92, 344], [210, 348], [328, 344]],
+};
+// Шкив и сальник коленвала, вид спереди-снизу
+const CRANK = {
+  block: `<rect x="70" y="140" width="280" height="250" rx="26" fill="#262a30" stroke="#3a3f46" stroke-width="3"/>
+    <circle cx="210" cy="262" r="64" fill="#1b1e22"/><circle cx="210" cy="262" r="20" fill="#0d0e10"/>`,
+  seal: fresh => `<path d="${circ(210, 262, 46)} ${circ(210, 262, 24)}" fill-rule="evenodd" fill="${fresh ? "#2b2e34" : "#4a2a12"}" stroke="${fresh ? "#111" : "#2b140a"}" stroke-width="3"/>
+    <circle cx="210" cy="262" r="35" fill="none" stroke="${fresh ? "#ff9f32" : "#6b3a17"}" stroke-width="2" stroke-dasharray="3 4"/>
+    ${fresh ? "" : `<path d="M196,308 q4,16 -2,28 M226,306 q4,12 0,22" stroke="#1c1307" stroke-width="5" stroke-linecap="round" fill="none"/>`}`,
+  pulley: () => `<circle cx="210" cy="262" r="92" fill="#1d1f23"/><circle cx="210" cy="262" r="86" fill="none" stroke="#3a3e45" stroke-width="10" stroke-dasharray="2 4"/>
+    <circle cx="210" cy="262" r="66" fill="url(#r-alu)"/>${[0, 72, 144, 216, 288].map(a => { const [x, y] = P(210, 262, 42, a); return `<circle cx="${f1(x)}" cy="${f1(y)}" r="9" fill="#5b616a"/>`; }).join("")}
+    <circle cx="210" cy="262" r="20" fill="#2b2e33"/>`,
+  bolts: [[210, 262]],
+};
+// АКПП: крышка и пакет фрикционов
+const BOX = {
+  block: `<path d="M60,190 Q80,140 210,136 Q340,140 360,190 L360,350 Q340,396 210,398 Q80,396 60,350 Z" fill="#30343b" stroke="#454a52" stroke-width="3"/>
+    <circle cx="210" cy="268" r="104" fill="#1c1f23"/>`,
+  pack: fresh => `${[96, 80, 64, 48].map((r, i) => `<circle cx="210" cy="268" r="${r}" fill="none" stroke="${fresh ? (i % 2 ? "#c8cdd3" : "#c47a2c") : (i % 2 ? "#5a5148" : "#3a2414")}" stroke-width="12"/>`).join("")}
+    <circle cx="210" cy="268" r="30" fill="url(#r-steelH)"/><circle cx="210" cy="268" r="12" fill="#15171a"/>`,
+  cover: () => `<circle cx="210" cy="268" r="112" fill="url(#r-alu)" stroke="#59606a" stroke-width="2"/>
+    <circle cx="210" cy="268" r="80" fill="none" stroke="rgba(0,0,0,.14)" stroke-width="6"/><circle cx="210" cy="268" r="26" fill="#9aa1a9"/>`,
+  bolts: [0, 60, 120, 180, 240, 300].map(a => P(210, 268, 100, a - 90)),
+};
+// Компрессор кондиционера в моторном отсеке
+const COMP = {
+  bay: `<rect x="-20" y="-20" width="460" height="600" fill="url(#r-bay)"/>
+    <rect x="30" y="70" width="360" height="90" rx="18" fill="#2b2e34"/>${label(210, 110, "ДВИГАТЕЛЬ")}
+    <circle cx="96" cy="400" r="46" fill="#1d1f23" stroke="#3a3e45" stroke-width="8"/><circle cx="96" cy="400" r="14" fill="url(#r-alu)"/>
+    <path d="M300,160 C340,170 380,150 400,120" stroke="#2a2d33" stroke-width="12" fill="none"/>`,
+  belt: () => `<path d="M96,354 L222,236 M96,446 L262,320" stroke="#0e0f11" stroke-width="9" stroke-linecap="round"/>
+    <circle cx="242" cy="278" r="46" fill="none" stroke="#0e0f11" stroke-width="9"/>`,
+  comp: fresh => `<g><rect x="250" y="208" width="34" height="22" rx="6" fill="#3a3e45"/><rect x="250" y="328" width="34" height="22" rx="6" fill="#3a3e45"/>
+    <rect x="150" y="226" width="186" height="104" rx="40" fill="url(#r-alu)" stroke="#59606a" stroke-width="2"/>
+    <path d="M300,226 V214 M320,232 V206" stroke="#2b2e33" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="242" cy="278" r="38" fill="#1d1f23"/><circle cx="242" cy="278" r="30" fill="none" stroke="#3a3e45" stroke-width="6" stroke-dasharray="2 4"/><circle cx="242" cy="278" r="12" fill="url(#r-alu)"/>
+    <path d="M330,252 L360,240 M330,300 L362,312" stroke="#5b616a" stroke-width="14" stroke-linecap="round"/>
+    ${fresh ? "" : `<path d="M180,250 l10,8 m-4,-12 l6,14" stroke="#6b3a17" stroke-width="3"/>`}</g>`,
+  outline: "M150,266 Q150,226 190,226 H296 Q336,226 336,266 V290 Q336,330 296,330 H190 Q150,330 150,290 Z",
+  bolts: [[267, 219], [267, 339], [362, 240]],
+};
+// Крыша — вид сверху на машину
+const ROOF = {
+  car: `${BG(560)}<path d="M120,20 Q210,4 300,20 L320,150 Q326,300 320,470 Q210,500 100,470 Q94,300 100,150 Z" fill="url(#r-body)"/>
+    <path d="M128,128 Q210,112 292,128 L300,170 Q210,158 120,170 Z" fill="url(#r-glass)"/>
+    <path d="M122,400 Q210,410 298,400 L292,436 Q210,446 128,436 Z" fill="url(#r-glass)"/>
+    ${label(210, 60, "КАПОТ")}${label(210, 470, "БАГАЖНИК")}`,
+  roof: fresh => `<path d="M122,176 Q210,164 298,176 L304,392 Q210,402 116,392 Z" fill="url(#r-body)" stroke="rgba(255,255,255,.16)" stroke-width="2"/>
+    <path d="M150,190 Q210,182 270,190 L272,240 Q210,234 148,240 Z" fill="url(#r-refl)"/>
+    ${fresh ? "" : `<path d="M170,300 q18,-10 36,0 t36,0" stroke="rgba(255,255,255,.28)" stroke-width="3" fill="none"/><circle cx="240" cy="330" r="10" fill="rgba(0,0,0,.25)"/>`}`,
+  outline: "M122,176 Q210,164 298,176 L304,392 Q210,402 116,392 Z",
+  bolts: [[132, 196], [132, 286], [130, 376], [288, 196], [288, 286], [290, 376]],
+};
+// Крышка багажника — вид сзади
+const TRUNK = {
+  car: `${BG(500)}<rect x="-20" y="490" width="460" height="100" fill="url(#r-floor)"/>
+    <path d="M40,150 Q60,100 120,92 H300 Q360,100 380,150 L392,420 Q210,440 28,420 Z" fill="url(#r-body)"/>
+    <path d="M110,100 H310 L290,40 Q210,30 130,40 Z" fill="url(#r-glass)"/>
+    <rect x="40" y="260" width="70" height="44" rx="10" fill="url(#r-tail)"/><rect x="310" y="260" width="70" height="44" rx="10" fill="url(#r-tail)"/>
+    <rect x="30" y="420" width="360" height="50" rx="14" fill="#15171a"/><rect x="166" y="432" width="88" height="24" rx="3" fill="#fff" stroke="#111" stroke-width="1.5"/>
+    <text x="210" y="449" text-anchor="middle" font-size="12" font-weight="800" fill="#111">П 777 ЕР</text>
+    <path d="M128,112 L150,126 M292,112 L270,126" stroke="#9aa1a9" stroke-width="8" stroke-linecap="round"/>`,
+  lid: fresh => `<path d="M118,118 H302 Q322,120 324,140 L318,250 Q210,262 102,250 L96,140 Q98,120 118,118 Z" fill="url(#r-body)" stroke="rgba(255,255,255,.16)" stroke-width="2"/>
+    <path d="M128,136 H292 L290,170 Q210,176 130,170 Z" fill="url(#r-refl)"/>
+    <rect x="190" y="214" width="40" height="14" rx="4" fill="url(#r-chrome)"/>
+    ${fresh ? "" : `<path d="M150,190 q16,-8 32,0 t32,0" stroke="rgba(255,255,255,.28)" stroke-width="3" fill="none"/>`}`,
+  outline: "M118,118 H302 Q322,120 324,140 L318,250 Q210,262 102,250 L96,140 Q98,120 118,118 Z",
+  bolts: [[132, 126], [162, 128], [258, 128], [288, 126]],
+};
+
+async function liftUp(rig, groups) {
+  await rig.step("Подними машину", "Качай домкрат — нажимай на него");
+  for (let i = 0; i < 4; i++) {
+    await rig.tapAt(340, 500, 46);
+    SFX.pump(); hap("medium");
+    await tween(240, k => groups.forEach(g => T(g, {y: -(i + k) * 8})));
+  }
+  rig.setLift(-32);
+}
+async function liftDown(rig, groups, bl) {
+  await rig.step("Опусти машину", "Нажми на домкрат — стравить давление");
+  await rig.tapAt(340, 500, 46);
+  SFX.release(); hap("heavy");
+  rig.hideBolts(bl);
+  await tween(800, k => groups.forEach(g => T(g, {y: -32 * (1 - k)})), E.io);
+  rig.setLift(0);
+}
+const unscrew = async (rig, bl, size, text, center) => {
+  await rig.step(text, `Головка ${size} мм`);
+  rig.tools(true); await rig.bolts(bl, "out", center ? {center} : {}); rig.tools(false);
+};
+const screwIn = async (rig, bl, size, text, center) => {
+  await rig.step(text, `Головка ${size} мм`);
+  rig.tools(true); await rig.bolts(bl, "in", center ? {center} : {}); rig.tools(false);
+};
+async function takeOff(rig, el, title, sub, guide, to = [-420, 160, -20]) {
+  await rig.step(title, sub);
+  await rig.drag(el, {mode: "away", min: 50, guide});
+  SFX.lift(); hap("medium");
+  await rig.toss(el, ...to);
+}
+async function putOn(rig, el, title, sub, c, from, guide) {
+  await rig.step(title, sub);
+  await rig.arrive(el, from, {x: from.x * .25, y: from.y * .4, s: .9}, 600);
+  await rig.drag(el, {mode: "place", center: {x: c[0], y: c[1]}, target: {x: c[0], y: c[1]}, snap: 44,
+    onMove: t => T(el, {s: .9 + .1 * clamp(1 - Math.hypot(t.x, t.y) / 120, 0, 1)}), guide});
+  T(el, {s: 1}); const t = el.querySelector(".tag"); t && t.remove();
+  SFX.place(); hap("medium");
+}
+const pl = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c;
+
+const NEW_SCENES = {
+  async oil_pan_gasket(rig) {
+    rig.mount(`${UNDER_BG}<g class="lift"><g>${PAN.block}</g><g class="gk">${PAN.gasket(false)}${bad(ring(80, 180, 340, 356, 14, 14))}</g><g class="pan">${PAN.pan(false)}${bad("M80,194 Q80,180 94,180 H326 Q340,180 340,194 V342 Q340,356 326,356 H94 Q80,356 80,342 Z")}</g>${label(210, 150, "ПОДДОН ДВИГАТЕЛЯ")}</g>${UNDER_FLOOR}`, {defs: ENGINE_DEFS});
+    rig.plan(8);
+    const lift = rig.q(".lift"), pan = rig.q(".pan"), gk = rig.q(".gk"), lb = rig.q(".lbl");
+    [lift, pan, gk].forEach(g => T(g)); T(pan, {cx: 210, cy: 268}); T(gk, {cx: 210, cy: 268});
+    await liftUp(rig, [lift]);
+    const bl = PAN.bolts.map(([x, y]) => ({x, y, size: 10, r: 7.5, hit: 16}));
+    rig.addBolts(bl);
+    lb.style.display = "none";
+    await unscrew(rig, bl, 10, "Открути 6 болтов поддона", [210, 268]);
+    await takeOff(rig, pan, "Сними поддон", "Потяни поддон вниз", [210, 300, 210, 410], [0, 360, 0]);
+    pan.innerHTML = PAN.pan(true);
+    await takeOff(rig, gk, "Сними старую прокладку", "Она в масле и рассохлась — потяни", [92, 268, 40, 380]);
+    gk.innerHTML = PAN.gasket(true) + tag(210, 168, 0);
+    await putOn(rig, gk, "Положи новую прокладку", "Подтащи её на привалочную плоскость", [210, 268], {x: -320, y: 120}, [130, 400, 200, 290]);
+    await putOn(rig, pan, "Поставь поддон на место", "Подними поддон к блоку", [210, 268], {x: 0, y: 330}, [210, 430, 210, 300]);
+    await screwIn(rig, bl, 10, "Закрути 6 болтов", [210, 268]);
+    await liftDown(rig, [lift], bl);
+    return {title: "Прокладка поддона заменена", sub: "Поддон сухой — масло больше не капает"};
+  },
+  async crank_seal(rig) {
+    rig.mount(`${UNDER_BG}<g class="lift"><g>${CRANK.block}</g><g class="seal">${CRANK.seal(false)}${bad(circ(210, 262, 48))}</g><g class="pul">${CRANK.pulley()}</g>${label(210, 118, "ПЕРЕДНИЙ САЛЬНИК КОЛЕНВАЛА")}</g>${UNDER_FLOOR}`, {defs: ENGINE_DEFS});
+    rig.plan(8);
+    const lift = rig.q(".lift"), pul = rig.q(".pul"), seal = rig.q(".seal");
+    [lift, pul, seal].forEach(g => T(g, {cx: 210, cy: 262}));
+    await liftUp(rig, [lift]);
+    const bl = CRANK.bolts.map(([x, y]) => ({x, y, size: 13, r: 9, hit: 20}));
+    rig.addBolts(bl);
+    await unscrew(rig, bl, 13, "Открути болт шкива", null);
+    await takeOff(rig, pul, "Сними шкив коленвала", "Потяни шкив на себя", [210, 262, 330, 400], [420, 200, 30]);
+    await takeOff(rig, seal, "Выковырни старый сальник", "Он задубел и течёт — потяни", [210, 262, 110, 390]);
+    seal.innerHTML = CRANK.seal(true) + tag(210, 204, 0);
+    await putOn(rig, seal, "Вставь новый сальник", "Запрессуй его на место", [210, 262], {x: -300, y: 120}, [120, 390, 205, 275]);
+    await putOn(rig, pul, "Надень шкив обратно", "Посади шкив на вал", [210, 262], {x: 300, y: 120}, [320, 400, 215, 275]);
+    await screwIn(rig, bl, 13, "Затяни болт шкива", null);
+    await liftDown(rig, [lift], bl);
+    return {title: "Сальник коленвала заменён", sub: "Новый сальник — течи больше нет"};
+  },
+  async gearbox_kit(rig) {
+    rig.mount(`${UNDER_BG}<g class="lift"><g>${BOX.block}</g><g class="pack">${BOX.pack(false)}${bad(circ(210, 268, 104))}</g><g class="cov">${BOX.cover()}</g>${label(210, 112, "АВТОМАТИЧЕСКАЯ КОРОБКА")}</g>${UNDER_FLOOR}`, {defs: ENGINE_DEFS});
+    rig.plan(8);
+    const lift = rig.q(".lift"), cov = rig.q(".cov"), pack = rig.q(".pack");
+    [lift, cov, pack].forEach(g => T(g, {cx: 210, cy: 268}));
+    await liftUp(rig, [lift]);
+    const bl = BOX.bolts.map(([x, y]) => ({x, y, size: 13, r: 7.5, hit: 16}));
+    rig.addBolts(bl);
+    await unscrew(rig, bl, 13, "Открути 6 болтов крышки", [210, 268]);
+    await takeOff(rig, cov, "Сними крышку коробки", "Потяни крышку вниз", [210, 300, 210, 420], [0, 380, 0]);
+    await takeOff(rig, pack, "Вынь сгоревшие фрикционы", "Пакет весь чёрный — тяни его", [210, 268, 90, 400]);
+    pack.innerHTML = BOX.pack(true) + tag(210, 160, 0, "РЕМКОМПЛЕКТ");
+    await putOn(rig, pack, "Поставь новый пакет фрикционов", "Подтащи его в корпус", [210, 268], {x: -320, y: 120}, [110, 400, 205, 280]);
+    await putOn(rig, cov, "Закрой крышку", "Подними крышку на место", [210, 268], {x: 0, y: 340}, [210, 440, 210, 300]);
+    await screwIn(rig, bl, 13, "Закрути 6 болтов", [210, 268]);
+    await liftDown(rig, [lift], bl);
+    return {title: "Коробка перебрана", sub: "Новые фрикционы — передачи щёлкают мягко"};
+  },
+  async gearbox_oil(rig) {
+    rig.mount(`${UNDER_BG}<g class="lift"><g>${BOX.block}</g><g>${BOX.cover()}</g>
+      <g class="fill"><rect x="300" y="166" width="30" height="20" rx="5" fill="#2b2e33"/></g>
+      ${label(210, 112, "АВТОМАТИЧЕСКАЯ КОРОБКА")}</g>
+      <g class="stream" opacity="0"><path d="M210,330 Q206,380 212,440" stroke="#2a1c0b" stroke-width="10" stroke-linecap="round" fill="none"/></g>
+      <g class="basin"><path d="M150,440 H270 L258,474 H162 Z" fill="#3a3e45" stroke="#5b616a" stroke-width="2"/><rect class="lvl" x="164" y="470" width="92" height="0" fill="#2a1c0b"/></g>
+      ${UNDER_FLOOR}`, {defs: ENGINE_DEFS});
+    rig.plan(8);
+    const lift = rig.q(".lift"), basin = rig.q(".basin"), stream = rig.q(".stream"), lvl = rig.q(".lvl");
+    T(lift); T(basin, {cx: 210, cy: 456});
+    await liftUp(rig, [lift]);
+    await rig.step("Подставь ёмкость под слив", "Перетащи таз под коробку");
+    await rig.arrive(basin, {x: -260, y: 20}, {x: -160, y: 20}, 500);
+    await rig.drag(basin, {mode: "place", center: {x: 210, y: 456}, target: {x: 210, y: 456}, snap: 40, guide: [50, 476, 205, 470]});
+    SFX.place();
+    const plug = [{x: 210, y: 300, size: 13, r: 9, hit: 20}];
+    rig.addBolts(plug);
+    await unscrew(rig, plug, 13, "Открути сливную пробку", null);
+    await rig.step("Слей старое масло", "Оно чёрное и пахнет гарью — ждём");
+    stream.setAttribute("opacity", 1);
+    await tween(2200, k => { lvl.setAttribute("y", f1(470 - 20 * k)); lvl.setAttribute("height", f1(20 * k)); stream.setAttribute("opacity", f1(k < .85 ? 1 : (1 - k) / .15)); }, E.lin);
+    await screwIn(rig, plug, 13, "Закрути сливную пробку", null);
+    await rig.step("Залей новое масло", "Нажми на заливную горловину");
+    await rig.tapAt(315, 144, 30);
+    SFX.wipe && SFX.wipe(); hap("medium");
+    await liftDown(rig, [lift], plug);
+    return {title: "Масло в коробке заменено", sub: "Свежее масло АКПП — передачи переключаются мягко"};
+  },
+  async ac_compressor(rig) {
+    rig.mount(`${COMP.bay}<g class="belt">${COMP.belt()}</g><g class="comp">${COMP.comp(false)}${bad(COMP.outline)}</g>${label(243, 194, "КОМПРЕССОР КОНДИЦИОНЕРА")}`, {defs: ENGINE_DEFS});
+    rig.plan(6);
+    const comp = rig.q(".comp"), belt = rig.q(".belt"), lb = rig.q(".lbl");
+    T(comp, {cx: 243, cy: 278});
+    await rig.step("Сними приводной ремень", "Нажми на ремень — ослабим натяжитель");
+    await rig.tapAt(160, 380, 34);
+    SFX.lift(); await tween(380, k => belt.setAttribute("opacity", f1(1 - k)));
+    lb.style.display = "none";
+    const bl = COMP.bolts.map(([x, y]) => ({x, y, size: 13, r: 7.5, hit: 16}));
+    rig.addBolts(bl);
+    await unscrew(rig, bl, 13, "Открути 3 болта компрессора", [243, 278]);
+    await takeOff(rig, comp, "Сними старый компрессор", "Потяни компрессор на себя", [243, 278, 150, 430]);
+    comp.innerHTML = COMP.comp(true) + tag(243, 214, 0);
+    await putOn(rig, comp, "Поставь новый компрессор", "Подтащи его на кронштейн", [243, 278], {x: -300, y: 130}, [130, 420, 238, 290]);
+    await screwIn(rig, bl, 13, "Закрути 3 болта", [243, 278]);
+    await rig.step("Надень ремень", "Нажми на шкив компрессора");
+    await rig.tapAt(243, 278, 40);
+    SFX.place(); await tween(380, k => belt.setAttribute("opacity", f1(k)));
+    return {title: "Компрессор заменён", sub: "Кондиционер снова дует холодом"};
+  },
+  async roof(rig) {
+    rig.mount(`${ROOF.car}<g class="rf">${ROOF.roof(false)}${bad(ROOF.outline)}</g>`, {defs: ENGINE_DEFS});
+    rig.plan(4);
+    const rf = rig.q(".rf"); T(rf, {cx: 210, cy: 284});
+    const bl = ROOF.bolts.map(([x, y]) => ({x, y, size: 10, r: 7, hit: 15}));
+    rig.addBolts(bl);
+    await unscrew(rig, bl, 10, "Открути 6 креплений крыши", [210, 284]);
+    await takeOff(rig, rf, "Сними мятую крышу", "Потяни крышу вбок", [210, 284, 380, 300], [440, 40, 15]);
+    rf.innerHTML = ROOF.roof(true) + tag(210, 196, 0);
+    await putOn(rig, rf, "Положи новую крышу", "Подтащи её на кузов", [210, 284], {x: 300, y: 40}, [380, 300, 215, 288]);
+    await screwIn(rig, bl, 10, "Закрути 6 креплений", [210, 284]);
+    return {title: "Крыша заменена", sub: "Новая крыша без вмятин и перекраса"};
+  },
+  async trunk(rig) {
+    rig.mount(`${TRUNK.car}<g class="lid">${TRUNK.lid(false)}${bad(TRUNK.outline)}</g>${label(210, 300, "КРЫШКА БАГАЖНИКА")}`, {defs: ENGINE_DEFS});
+    rig.plan(4);
+    const lid = rig.q(".lid"), lb = rig.q(".lbl"); T(lid, {cx: 210, cy: 188});
+    const bl = TRUNK.bolts.map(([x, y]) => ({x, y, size: 10, r: 7, hit: 15, ang: 90}));
+    rig.addBolts(bl);
+    lb.style.display = "none";
+    await unscrew(rig, bl, 10, "Открути 4 болта петель", [210, 188]);
+    await takeOff(rig, lid, "Сними крышку багажника", "Потяни её вверх", [210, 190, 210, 60], [0, -360, 0]);
+    lid.innerHTML = TRUNK.lid(true) + tag(210, 118, 0);
+    await putOn(rig, lid, "Поставь новую крышку", "Опусти её на петли", [210, 188], {x: 0, y: -280}, [210, 40, 210, 180]);
+    await screwIn(rig, bl, 10, "Закрути 4 болта", [210, 188]);
+    return {title: "Крышка багажника заменена", sub: "Новая крышка в цвет кузова"};
+  },
 };
 
 // =====================================================================

@@ -3478,3 +3478,7 @@ body.rp-open{overflow:hidden}
 .ach-head b { font-size: 24px; color: #ffd36a; }
 .ach-head span { color: var(--muted); font-size: 13px; margin-left: 8px; }
 #ach-body { padding-bottom: 110px; }
+.bank-list { grid-template-columns: minmax(0, 1fr); }
+.bank-item { min-width: 0; }
+.bank-amount { white-space: nowrap; font-size: 14px; }
+.app { overflow-x: clip; }
