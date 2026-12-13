@@ -3636,3 +3636,11 @@ body.rp-open{overflow:hidden}
 .rt-none { color: #8e8e93; font-size: 14px; padding: 8px 0 4px; }
 .mkp-link { border: 0; background: none; color: #3e9bff; font: inherit; padding: 0; cursor: pointer; }
 .tabbar { grid-template-columns: repeat(5, 1fr); }
+/* чат и профиль Авторынка во время анимации перехода: без «расширения» */
+.av-chat.app-card, .av-chat.screen-ghost { display: flex; flex-direction: column; padding: 0 !important; background: #141414 !important; }
+.av-chat.app-card { margin: calc(-1 * var(--main-pad, 18px)) calc(-1 * var(--main-pad, 18px)) 0; min-height: 0; }
+.av-chat.screen-ghost, #screen-mkProfile.screen-ghost { left: 0; right: 0; margin-top: calc(-1 * var(--main-pad, 18px)); }
+#screen-mkProfile.app-card, #screen-mkProfile.screen-ghost { padding: 0 16px !important; background: #141414 !important; margin-left: calc(-1 * var(--main-pad, 18px)); margin-right: calc(-1 * var(--main-pad, 18px)); }
+.av-item { cursor: pointer; }
+.av-item:active { background: #1f1f21; }
+.av-item::after { content: "›"; color: #636366; font-size: 22px; margin-left: 2px; }

@@ -2605,19 +2605,35 @@ def api_market_meta(x_telegram_init_data: str | None = Header(default=None)):
 
 @app.get("/api/market/car/{car_id}")
 def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(default=None)):
-    player_id_from_header(x_telegram_init_data)
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
         car = conn.execute(f"""
             UPDATE cars SET views = views + 1
-            WHERE id=%s AND owner_id IS NULL
+            WHERE id=%s AND owner_id IS NULL AND status='market'
             RETURNING {PUBLIC_CAR_FIELDS}
         """, (car_id,)).fetchone()
+        mine = None
 
         if not car:
-            raise HTTPException(404, "Объявление снято с публикации")
+            # Своя машина (купленная или выставленная) — показываем объявление только для просмотра.
+            car = conn.execute(f"SELECT {PUBLIC_CAR_FIELDS} FROM cars WHERE id=%s AND owner_id=%s", (car_id, pid)).fetchone()
+            if not car:
+                raise HTTPException(404, "Объявление снято с публикации — машину уже купили")
+            mine = conn.execute("""
+                SELECT price, views, created_at FROM sale_listings WHERE car_id=%s AND player_id=%s AND active=1
+            """, (car_id, pid)).fetchone() or {}
 
         item = market_car_json(car)
+        if mine is not None:
+            item["mine"] = True
+            item["listed"] = bool(mine)
+            if mine:
+                item["price"] = int(mine["price"])
+                item["views"] = int(mine["views"] or 0)
+            player = conn.execute("SELECT nickname FROM players WHERE id=%s", (pid,)).fetchone()
+            item["seller_name"] = (player and player["nickname"]) or "Вы"
+            item["seller_id"] = None
         seg = next((k for k, (lo, hi) in car_catalog.SEGMENTS.items() if lo <= item["price"] < hi), None)
         lo, hi = car_catalog.SEGMENTS.get(seg, (0, 10**12))
         similar = conn.execute(f"""

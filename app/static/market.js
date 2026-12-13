@@ -402,7 +402,7 @@
         const n = Math.min(Number(c.photos) || 1, 5);
         const gal = Array.from({ length: n }, (_, i) => ph(c, i ? "" : `<span class="mk-cnt">1 из ${Number(c.photos) || 1}</span>`, i)).join("");
         const b = BADGE[c.tag];
-        const sold = c.status !== "market";
+        const sold = c.status !== "market" && !c.mine;
         box.innerHTML = `
             <div class="mk-dtop"><button class="mk-x" onclick="Market.closeAd()">${backIcon}</button><div class="mk-dttl" id="mk-dttl">${esc(c.brand)} ${esc(clean(c.model))}<b>${rub(c.price)}</b></div><button class="mk-heart ${on ? "on" : ""}" data-fav="${Number(c.id)}" onclick="Market.fav(${Number(c.id)})">${heart(on)}</button></div>
             <div class="mk-gal">${gal}</div>
@@ -424,7 +424,8 @@
                 <div class="mk-mt" style="margin-top:16px">№ ${100000 + Number(c.id) * 37} · ${ago(c.listed_at)} · ${Number(c.views || 0)} ${plural(Number(c.views || 0), "просмотр", "просмотра", "просмотров")}</div>
                 ${c.similar && c.similar.length ? `<div class="mk-dh">Похожие объявления</div><div class="mk-grid flat">${c.similar.map(card).join("")}</div>` : ""}
             </div>
-            <div class="mk-sticky">${sold ? `<button class="mk-big gray" disabled>Снято с публикации</button>`
+            <div class="mk-sticky">${c.mine ? `<button class="mk-big gray" disabled>${c.listed ? "Это ваше объявление" : "Эта машина уже у вас"}</button>`
+                : sold ? `<button class="mk-big gray" disabled>Снято с публикации</button>`
                 : lockedPrice(c.price) ? `<button class="mk-big gray" onclick="showLocked(${lvlFor(Number(c.price))}, 'Машины за ${rub(c.price)}', 'Чем выше уровень — тем дороже машины можно покупать')">🔒 Откроется на ${lvlFor(Number(c.price))} уровне</button>`
                 : `<button class="mk-big blue" onclick="Market.write(${Number(c.id)})">Написать</button>`}</div>`;
         box.onscroll = () => { const t = $("mk-dttl"); if (t) t.style.opacity = box.scrollTop > 380 ? 1 : 0; };

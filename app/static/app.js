@@ -900,7 +900,7 @@ function showScreen(name) {
     if (name === "notifications") loadNotifications();
     if (name === "messages") { if (msgEdit) toggleMsgEdit(false); loadMessages(); }
     if (name === "mkProfile" && window.Rating) Rating.loadMarketProfile();
-    if (name === "chat" || name === "buyerChat") requestAnimationFrame(fitChat);
+    if (name === "chat" || name === "buyerChat") { fitChat(); requestAnimationFrame(fitChat); }
     if (name === "settings") loadPhotoCredits();
     if (name === "shop") loadShop();
     if (name === "bank") loadBank();
@@ -1467,6 +1467,8 @@ function chatHeader(prefix, person, name, car) {
     pic.innerHTML = avatarHTML(name);
     sub.textContent = person ? `★ ${String(person.rating.toFixed ? person.rating.toFixed(1) : person.rating).replace(".", ",")} · ${person.reviews} ${person.reviews % 10 === 1 && person.reviews % 100 !== 11 ? "отзыв" : [2, 3, 4].includes(person.reviews % 10) && ![12, 13, 14].includes(person.reviews % 100) ? "отзыва" : "отзывов"}` : "Нажми, чтобы открыть профиль";
     who.onclick = person && window.Rating ? () => Rating.openSeller(person.id) : null;
+    const strip = document.getElementById(prefix + "-item");
+    if (strip) strip.onclick = car && car.id && window.Market ? () => Market.openAd(car.id) : null;
     const thumb = document.getElementById(prefix + "-thumb");
     if (thumb && window.marketCarPhoto) thumb.innerHTML = window.marketCarPhoto({ id: car.id, body: car.body, color_hex: car.color_hex });
 }
