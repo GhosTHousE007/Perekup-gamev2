@@ -177,6 +177,18 @@ function build3D(T) {
     uniform float uMode, uPart, uFlashId, uFlashT, uPx;
     uniform vec3 uLight, uCam, uWheel, uBody;
     uniform vec4 uTint[14]; uniform vec4 uExtra[12];
+    uniform vec4 uDA[12]; uniform vec4 uDB[12]; uniform vec4 uDC[12];
+    float h1(float x) { return fract(sin(x * 127.1) * 43758.5453); }
+    float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float vn(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+      return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), u.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), u.x), u.y); }
+    float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * vn(p); p = p * 2.07 + 1.3; a *= 0.5; } return s; }
+    vec3 rustCol(vec2 q) {
+      float m = fbm(q * 3.0 + 2.3);
+      vec3 c = mix(vec3(0.33, 0.12, 0.045), vec3(0.76, 0.38, 0.10), smoothstep(0.3, 0.72, m));
+      c = mix(c, vec3(0.88, 0.58, 0.24), smoothstep(0.66, 0.85, fbm(q * 7.0 + 9.0)) * 0.55);
+      return c;
+    }
     varying vec3 vPos; varying vec3 vNrm; varying vec2 vPar;
     const float XA=${f(XA)}, XC=${f(XC)}, XRF=${f(XRF)}, XRR=${f(XRR)}, XF0=${f(XF0)}, XR0=${f(XR0)};
     const float FA=${f(FA)}, RA=${f(RA)}, WCY=${f(WCY)}, AR=${f(AR)}, XDF=${f(XDF)}, XB=${f(XB)}, XDR=${f(XDR)};
@@ -317,11 +329,107 @@ function build3D(T) {
       vec3 c0, c1; pal(b, c0, c1);
       if (v == 1.0) { c0 = vec3(0.012); c1 = vec3(0.08); }
       vec3 V = normalize(uCam - vPos);
+      // ---- мелкие дефекты кузова: рыжики, сколы, царапины, вмятины, гниль, мутный лак ----
+      vec3 dcol = vec3(0.0); float da = 0.0, dspec = 1.0, dlight = 0.0; vec3 nP = vec3(0.0);
+      if (!inside && b < 14.0) {
+        vec3 t1 = abs(n.y) > 0.85 ? normalize(cross(n, vec3(1.0, 0.0, 0.0))) : normalize(cross(n, vec3(0.0, 1.0, 0.0)));
+        vec3 t2 = normalize(cross(n, t1));
+        for (int i = 0; i < 12; i++) {
+          vec4 A = uDA[i], B = uDB[i], C = uDC[i];
+          if (B.x < 0.5 || abs(B.y - b) > 0.5) continue;
+          vec3 d = vPos - A.xyz; float r = A.w;
+          bool longOne = B.x == 3.0 || B.x == 4.0 || B.x == 7.0;
+          if (!longOne && dot(d, d) > r * r * 9.0) continue;
+          vec2 q = vec2(dot(d, t1), dot(d, t2)) / r;
+          float rr = length(q);
+          if (B.x == 1.0) {                       // рыжик: ржавое пятно, вздутая краска, потёк вниз
+            float edge = 0.62 + 0.62 * fbm(q * 1.4 + B.w);
+            float spot = 1.0 - smoothstep(edge * 0.8, edge, rr);
+            float core = 1.0 - smoothstep(edge * 0.3, edge * 0.62, rr);
+            float halo = (1.0 - smoothstep(edge, edge * 1.6, rr)) * (1.0 - spot);
+            vec3 rc = rustCol(q * 1.6 + B.w);
+            rc *= 1.0 - 0.5 * core * smoothstep(0.45, 0.7, fbm(q * 5.0 + 5.0));
+            float stre = 0.0;
+            if (q.y > 0.2) stre = (1.0 - smoothstep(0.1, 0.26 + 0.14 * vn(vec2(q.y * 2.5, B.w)), abs(q.x - 0.12 * sin(q.y * 2.6 + B.w)))) * (1.0 - smoothstep(0.7, 2.8, q.y));
+            float bub = halo * smoothstep(0.5, 0.78, vn(q * 5.0 + B.w));
+            float a = max(spot, max(stre * 0.5, bub * 0.55));
+            dcol = mix(dcol, rc, a); da = max(da, a);
+            dspec *= 1.0 - spot * 0.9;
+            nP += (t1 * (vn(q * 6.0) - 0.5) + t2 * (vn(q * 6.0 + 4.0) - 0.5)) * halo * 0.5;
+          } else if (B.x == 2.0) {                // сколы: пятнышки грунта с тёмной кромкой
+            for (int k = 0; k < 6; k++) {
+              float fk = float(k);
+              vec2 o = k == 0 ? vec2(0.0) : (vec2(h1(B.w + fk * 1.7), h1(B.w + fk * 3.1 + 0.4)) - 0.5) * 3.2;
+              float cr = k == 0 ? 0.95 : 0.28 + 0.38 * h1(B.w + fk * 5.3);
+              vec2 qq = (q - o) / cr;
+              float dd = length(qq) + 0.32 * (vn(qq * 2.6 + fk) - 0.5);
+              float chip = 1.0 - smoothstep(0.82, 1.0, dd);
+              float rim = smoothstep(0.55, 0.95, dd) * chip;
+              vec3 cc = mix(vec3(0.82, 0.83, 0.82), vec3(0.16, 0.17, 0.18), rim * 0.75);
+              if (k == 0) cc = mix(rustCol(qq * 2.0), cc, smoothstep(0.2, 0.6, dd));
+              dcol = mix(dcol, cc, chip); da = max(da, chip); dspec *= 1.0 - chip;
+            }
+          } else if (B.x == 3.0 || B.x == 4.0) {  // царапина: 3 — до грунта, 4 — только по лаку
+            float L = length(C.xyz); vec3 u = C.xyz / max(L, 1e-5);
+            float t = dot(d, u);
+            if (abs(t) < L) {
+              vec3 pr = d - u * t; pr -= n * dot(pr, n);
+              vec3 side = normalize(cross(n, u));
+              float w = C.w * (0.5 + 0.8 * vn(vec2(t * 70.0, B.w)));
+              float s = dot(pr, side) + 0.0014 * sin(t * 30.0 + B.w) + 0.0008 * (vn(vec2(t * 160.0, 3.0)) - 0.5);
+              float line = (1.0 - smoothstep(w * 0.45, w, abs(s))) * smoothstep(L, L * 0.72, abs(t));
+              if (B.x == 3.0) {
+                float edgeD = (1.0 - smoothstep(w, w * 2.2, abs(s))) * (1.0 - line) * smoothstep(L, L * 0.72, abs(t));
+                dcol = mix(dcol, vec3(0.86, 0.86, 0.84), line); da = max(da, max(line, edgeD * 0.35));
+                dspec *= 1.0 - line;
+              } else dlight += line * 0.42;
+            }
+          } else if (B.x == 5.0 || B.x == 6.0) {  // вмятина (6 — с заломом и треснувшей краской)
+            vec3 dp = d - n * dot(d, n);
+            float g = exp(-dot(dp, dp) / (r * r) * 1.7);
+            nP += dp / r * g * B.z * 3.4;
+            if (B.x == 6.0) {
+              vec3 u = normalize(C.xyz), side = normalize(cross(n, u));
+              float s = dot(dp, side) / r, along = dot(dp, u) / r;
+              float win = 1.0 - smoothstep(0.35, 0.85, abs(along));
+              float cg = exp(-s * s / 0.012) * win;
+              nP += side * (s / 0.012) * cg * B.z * 0.9;
+              float cr = abs(fbm(q * 2.2 + B.w) - 0.5);
+              float crack = (1.0 - smoothstep(0.01, 0.028, cr)) * (1.0 - smoothstep(0.18, 0.55, rr)) * smoothstep(0.0, 0.25, win + 0.2);
+              float flake = (1.0 - smoothstep(0.02, 0.09, cr)) * (1.0 - smoothstep(0.1, 0.32, rr)) * smoothstep(0.55, 0.7, vn(q * 9.0));
+              float a = max(crack, flake);
+              dcol = mix(dcol, mix(vec3(0.78, 0.78, 0.75), vec3(0.55, 0.56, 0.58), flake), a); da = max(da, a); dspec *= 1.0 - a;
+            }
+          } else if (B.x == 7.0) {                // гниль по арке: ржавчина, пузыри и дыры
+            float ad = length(vPos.xy - C.xy) - C.z;
+            float win = 1.0 - smoothstep(r * 0.7, r * 1.2, length(d.xy));
+            if (ad > -0.02 && win > 0.0) {
+              float ang = atan(vPos.y - C.y, vPos.x - C.x);
+              float nz = fbm(vec2(ang * 7.0, ad * 22.0) + B.w);
+              float band = (1.0 - smoothstep(0.022 + 0.05 * nz, 0.05 + 0.07 * nz, ad)) * win;
+              float hole = (1.0 - smoothstep(0.006, 0.02, ad + 0.018 * (nz - 0.5))) * smoothstep(0.42, 0.62, vn(vec2(ang * 40.0, B.w))) * win;
+              vec3 rc = rustCol(vec2(ang * 6.0, ad * 30.0));
+              rc = mix(rc, vec3(0.02, 0.015, 0.012), hole);
+              float bub = (1.0 - smoothstep(0.05, 0.12, ad)) * win * smoothstep(0.58, 0.8, vn(vec2(ang * 25.0, ad * 50.0))) * (1.0 - band);
+              float a = max(band, bub * 0.6);
+              dcol = mix(dcol, rc, a); da = max(da, a); dspec *= 1.0 - band;
+            }
+          } else if (B.x == 8.0) {                // помутневший, выгоревший лак
+            float hz = (1.0 - smoothstep(0.45, 1.0, rr)) * (0.5 + 0.5 * fbm(q * 2.2 + B.w));
+            dlight += hz * 0.07; dspec *= 1.0 - hz * 0.85;
+            float bl = smoothstep(0.55, 0.8, fbm(q * 4.0 + 3.0)) * hz;
+            dcol = mix(dcol, vec3(0.6, 0.62, 0.66), bl * 0.45); da = max(da, bl * 0.4);
+          }
+        }
+        n = normalize(n - nP);
+      }
       float sh = clamp(0.2 + 0.8 * max(dot(n, uLight), 0.0), 0.0, 1.0);
       vec3 col = mix(c0, c1, sh);
       col += pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 3.0) * 0.14;
-      if (b < 14.0 || b == 32.0) col += pow(max(dot(reflect(-V, n), uLight), 0.0), 36.0) * 0.45;
+      if (b < 14.0 || b == 32.0) col += pow(max(dot(reflect(-V, n), uLight), 0.0), 36.0) * 0.45 * dspec;
       if (b == 20.0) col += 0.07 * smoothstep(0.2, 0.9, n.y);
+      col = mix(col, dcol * (0.42 + 0.72 * sh), clamp(da, 0.0, 1.0));
+      col += dlight;
       vec4 t = vec4(0.0);
       for (int i = 1; i < 14; i++) { if (abs(float(i) - b) < 0.5) t = uTint[i]; }
       for (int i = 0; i < 12; i++) {
@@ -343,7 +451,8 @@ function build3D(T) {
 
   const shared = {
     uMode: {value: 0}, uLight: {value: new T.Vector3()}, uCam: {value: new T.Vector3()},
-    uTint: {value: Array.from({length: 14}, () => new T.Vector4(0, 0, 0, 0))}, uBody: {value: new T.Vector3(.7, .7, .72)}, uExtra: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uFlashId: {value: -1}, uFlashT: {value: 0}, uPx: {value: 1}
+    uTint: {value: Array.from({length: 14}, () => new T.Vector4(0, 0, 0, 0))}, uBody: {value: new T.Vector3(.7, .7, .72)}, uExtra: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uFlashId: {value: -1}, uFlashT: {value: 0}, uPx: {value: 1},
+    uDA: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uDB: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uDC: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}
   };
   const mat = (part, wheel = [0, 0, 0]) => new T.ShaderMaterial({
     uniforms: {...shared, uPart: {value: part}, uWheel: {value: new T.Vector3(...wheel)}},
@@ -469,8 +578,30 @@ function build3D(T) {
     rl_fender: [[-1.62, .80, -.865, 0, .15, -1]], rr_fender: [[-1.62, .80, .865, 0, .15, 1]]
   };
   const labelsEl = el.labels, labelEls = {};
+  const wearEls = {};
+  // Износ — над подписью толщины той же детали, чтобы не перекрывать ни её, ни дефекты.
+  function placeLabel(el, anchors, lift = "") {
+    let best = null, bd = .22;
+    for (const a of anchors) {
+      const vx = camera.position.x - a[0], vy = camera.position.y - a[1], vz = camera.position.z - a[2], l = Math.hypot(vx, vy, vz);
+      const d = (a[3] * vx + a[4] * vy + a[5] * vz) / (l * Math.hypot(a[3], a[4], a[5]));
+      if (d > bd) { bd = d; best = a; }
+    }
+    if (!best) { el.style.display = "none"; return; }
+    tmp.set(best[0], best[1], best[2]).project(camera);
+    el.style.display = "";
+    el.style.transform = `translate(${(tmp.x + 1) / 2 * W}px, ${(1 - tmp.y) / 2 * H}px) translate(-50%, ${lift || "-50%"})`;
+  }
   function updateLabels() {
     for (const el0 of Object.values(labelEls)) el0.style.display = "none";
+    for (const el0 of Object.values(wearEls)) el0.style.display = "none";
+    for (const [key, w] of Object.entries(wearMap)) {
+      if (!ANCH[key]) continue;
+      let el = wearEls[key];
+      if (!el) { el = wearEls[key] = document.createElement("div"); labelsEl.appendChild(el); el.addEventListener("click", ev => { ev.stopPropagation(); shared.uFlashId.value = PID[key]; flashT = 1; poke(); tapPart(key, NAMES[key]); }); }
+      el.className = `ws-wear ${w.cls}`; el.textContent = w.text;
+      placeLabel(el, ANCH[key], "calc(-100% - 11px)");
+    }
     for (const key of Object.keys(measured)) {
       let el = labelEls[key];
       if (!el) { el = labelEls[key] = document.createElement("div"); labelsEl.appendChild(el); }
@@ -550,7 +681,7 @@ function build3D(T) {
   const ptrs = new Map();
   let last = null, moved = 0, pinch0 = null, wasPinch = false, lastTap = 0, flashT = 0;
   stage.addEventListener("pointerdown", e => {
-    if (e.target.closest(".ws-views")) return;
+    if (e.target.closest(".ws-views") || e.target.closest(".ws-wear")) return;
     stage.setPointerCapture(e.pointerId);
     ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
     if (ptrs.size === 1) { last = {x: e.clientX, y: e.clientY, t: performance.now()}; moved = 0; wasPinch = false; }
@@ -592,6 +723,73 @@ function build3D(T) {
     tapPart(zoneFor(base), OTHER[base] || "Деталь");
   }
 
+  // ---------- мелкие дефекты кузова ----------
+  const ray = new T.Raycaster();
+  const bodyMeshes = car.children.filter(m => m.material && m.material.uniforms && [1, 2, 3, 4, 5, 6].includes(m.material.uniforms.uPart.value));
+  const SL = {
+    door_f: [[.62, .45], [.30, .58], [.82, .70]], door_r: [[-.55, .60], [-.30, .46], [-.72, .72]],
+    fender_f: [[1.48, .80], [1.76, .76], [2.03, .58]], fender_r: [[-1.25, .80], [-1.95, .62], [-1.58, .86]],
+    hood: [[1.6, .25], [1.85, -.3], [1.35, .05]], roof: [[-.37, 0], [-.2, .3], [-.55, -.3]], trunk: [[-1.95, .3], [-1.85, -.35], [-2.02, .5]]
+  };
+  function slotRay(key, i) {
+    const side = key[1] === "r" ? 1 : -1;
+    const sideRay = (x, y) => [[x, y, side * 3], [0, 0, -side]];
+    if (/_door$/.test(key)) return sideRay(...(key[0] === "f" ? SL.door_f : SL.door_r)[i]);
+    if (/_fender$/.test(key)) return sideRay(...(key[0] === "f" ? SL.fender_f : SL.fender_r)[i]);
+    if (SL[key]) { const [x, z] = SL[key][i]; return [[x, 3, z], [0, -1, 0]]; }
+    if (key === "fbumper") return [[[2.2, .3, 3], [0, 0, -1]], [[3.5, .38, .45], [-1, 0, 0]], [[2.2, .3, -3], [0, 0, 1]]][i];
+    if (key === "rbumper") return [[[-2.25, .3, 3], [0, 0, -1]], [[-3.5, .4, -.45], [1, 0, 0]], [[-2.25, .3, -3], [0, 0, 1]]][i];
+    return null;
+  }
+  function surf(o, d) {
+    ray.set(new T.Vector3(...o), new T.Vector3(...d).normalize());
+    const hit = ray.intersectObjects(bodyMeshes, false)[0];
+    if (!hit) return null;
+    const n = hit.face ? hit.face.normal.clone() : new T.Vector3(...d).negate();
+    if (n.dot(ray.ray.direction) > 0) n.negate();
+    return {p: hit.point, n};
+  }
+  const DT = {rust: 1, chips: 2, scratch: 3, scratch_clear: 4, dent: 5, dent_crack: 6, rot: 7, haze: 8};
+  const HAZE_R = {roof: .55, hood: .42, trunk: .3};
+  const frac = v => v - Math.floor(v);
+  function defectDecals(panels) {
+    const main = [], extra = [];
+    for (const p of panels || []) {
+      const pid = PID[p.key];
+      if (!pid || !(p.defects || []).length) continue;
+      p.defects.forEach((d, j) => {
+        const h = k => frac(Math.sin((d.s + 1) * 91.7 + k * 13.1 + pid * 7.7) * 43758.5);
+        const slot = (Math.min(2, Math.floor(d.s * 3)) + j) % 3;
+        const r0 = slotRay(p.key, d.t === "haze" ? 0 : slot); if (!r0) return;
+        const hit = surf(r0[0], r0[1]); if (!hit) return;
+        const n = hit.n, up = Math.abs(n.y) > .85 ? new T.Vector3(0, 0, 1) : new T.Vector3(0, 1, 0);
+        const u = new T.Vector3().crossVectors(up, n).normalize(), v = new T.Vector3().crossVectors(n, u).normalize();
+        const along = (ang, len) => u.clone().multiplyScalar(Math.cos(ang)).add(v.clone().multiplyScalar(Math.sin(ang))).multiplyScalar(len);
+        const P = [hit.p.x, hit.p.y, hit.p.z], seed = 3.7 + main.length * 5.3 + j;
+        const t = DT[d.t];
+        if (d.t === "rust") main.push({a: [...P, .042 + .016 * h(1)], b: [t, pid, 1, seed], c: [0, 0, 0, 0]});
+        else if (d.t === "chips") main.push({a: [...P, .012 + .003 * h(1)], b: [t, pid, 1, seed], c: [0, 0, 0, 0]});
+        else if (d.t === "scratch") { const dir = along((h(2) - .5) * .5, .1 + .07 * h(3)); main.push({a: [...P, .03], b: [t, pid, 1, seed], c: [dir.x, dir.y, dir.z, .0034]}); }
+        else if (d.t === "scratch_clear") {
+          for (let k = 0; k < 3; k++) {
+            const off = v.clone().multiplyScalar((k - 1) * .055 + (h(k + 4) - .5) * .02).add(u.clone().multiplyScalar((h(k + 7) - .5) * .08));
+            const dir = along((h(k + 2) - .5) * .6, .08 + .07 * h(k + 3));
+            (k ? extra : main).push({a: [P[0] + off.x, P[1] + off.y, P[2] + off.z, .03], b: [t, pid, 1, seed + k], c: [dir.x, dir.y, dir.z, .0026 - .0003 * k]});
+          }
+        }
+        else if (d.t === "dent") main.push({a: [...P, .075 + .02 * h(1)], b: [t, pid, .8, seed], c: [0, 0, 0, 0]});
+        else if (d.t === "dent_crack") { const dir = along((h(2) - .5) * .4, 1); main.push({a: [...P, .1 + .015 * h(1)], b: [t, pid, 1, seed], c: [dir.x, dir.y, dir.z, 0]}); }
+        else if (d.t === "rot") {
+          const ax = /^f/.test(p.key) ? FA : RA, side = p.key[1] === "r" ? 1 : -1;
+          const hh = surf([ax + .06, WCY + AR + .03, side * 3], [0, 0, -side]) || hit;
+          main.push({a: [hh.p.x, hh.p.y, hh.p.z, .2], b: [t, pid, 1, seed], c: [ax, WCY, AR, 0]});
+        }
+        else if (d.t === "haze") main.push({a: [...P, HAZE_R[p.key] || .28], b: [t, pid, 1, seed], c: [0, 0, 0, 0]});
+      });
+    }
+    return [...main, ...extra].slice(0, 12);
+  }
+
   let dirty = 60;
   const poke = (n = 40) => { dirty = Math.max(dirty, n); };
   function loop() {
@@ -619,8 +817,18 @@ function build3D(T) {
     },
     stop() { active = false; },
     flash(key) { shared.uFlashId.value = PID[key]; flashT = 1; },
-    mark(key) { poke(); const c = STATE_RGB[state(measured[key])]; shared.uTint.value[PID[key]].set(c[0] / 255, c[1] / 255, c[2] / 255, state(measured[key]) === "ok" ? 0 : .5); },
+    mark(key) { poke(); const c = STATE_RGB[state(measured[key])]; shared.uTint.value[PID[key]].set(c[0] / 255, c[1] / 255, c[2] / 255, state(measured[key]) === "ok" || freshPaint.has(key) ? 0 : .5); },
     body(rgb) { shared.uBody.value.set(rgb[0], rgb[1], rgb[2]); poke(); },
+    decals(list) {
+      for (let i = 0; i < 12; i++) {
+        const d = list[i];
+        shared.uDA.value[i].set(...(d ? d.a : [0, 0, 0, 0]));
+        shared.uDB.value[i].set(...(d ? d.b : [0, 0, 0, 0]));
+        shared.uDC.value[i].set(...(d ? d.c : [0, 0, 0, 0]));
+      }
+      poke(30);
+    },
+    bodyDefects(panels) { this.decals(defectDecals(panels)); },
     extra(list) { shared.uExtra.value.forEach((v, i) => { const e = list[i]; if (e) v.set(e[0], e[1], e[2], 0); else v.set(0, 0, 0, 0); }); poke(); },
     remark() { shared.uTint.value.forEach(v => v.set(0, 0, 0, 0)); for (const key of Object.keys(measured)) this.mark(key); poke(5); },
     focus(y, p, z, t) {
@@ -631,7 +839,20 @@ function build3D(T) {
     unfocus() { zoomGoal = 1; targetPitch = .22; tgoal = new T.Vector3(0, .64, 0); unlockAfter = true; poke(60); },
     pause() { active = false; },
     resume() { if (!active) { active = true; if (!running) { running = true; requestAnimationFrame(loop); } } poke(30); },
-    debug: {set(y, p) { auto = false; yaw = y; pitch = p; targetYaw = targetPitch = null; vYaw = 0; poke(); }, readId}
+    debug: {set(y, p) { auto = false; yaw = y; pitch = p; targetYaw = targetPitch = null; vYaw = 0; poke(); }, readId,
+      probe() {
+        render();
+        const out = [];
+        for (let i = 0; i < 12; i++) {
+          const A = shared.uDA.value[i], B = shared.uDB.value[i];
+          if (B.x < .5) continue;
+          tmp.set(A.x, A.y, A.z).project(camera);
+          const sx = (tmp.x + 1) / 2 * W, sy = (1 - tmp.y) / 2 * H;
+          const id = readId(sx, sy) % 64;
+          out.push({type: B.x, want: B.y, got: id, sx: Math.round(sx), sy: Math.round(sy), on: tmp.z < 1 && sx > 0 && sx < W && sy > 0 && sy < H});
+        }
+        return out;
+      }}
   };
 }
 
@@ -645,6 +866,9 @@ const ZONE_NAMES = {
   front: "Решётка и передняя панель", exhaust: "Выхлоп"
 };
 let issues = {};
+let wearMap = {}, bodyPanels = [], bodyTap = null;
+let freshPaint = new Set();   // детали, которые игрок сам покрасил: свежую краску не заливаем цветом толщиномера
+const wearCls = w => w >= 70 ? 4 : w >= 40 ? 3 : w >= 15 ? 2 : 1;
 
 function tapPart(key, otherName) {
   const name = (key && (NAMES[key] || ZONE_NAMES[key])) || otherName;
@@ -655,6 +879,14 @@ function tapPart(key, otherName) {
     lines.push({state: st === "ok" ? "ok" : st, text: `Краска: ${STATE_TEXT[st]} · ${values[key]} мкм`});
   }
   lines.push(...list);
+  if (key && PID[key] && bodyTap) {
+    const html = bodyTap(key, lines);
+    if (html) {
+      el.info.innerHTML = html;
+      try { window.Telegram?.WebApp?.HapticFeedback?.impactOccurred("light"); } catch (e) {}
+      return;
+    }
+  }
   const bad = lines.some(l => l.state === "bad" || l.state === "warn");
   if (!bad && !lines.some(l => l.state === "done")) lines.unshift({state: "ok", text: "✓ Деталь в порядке"});
   el.info.innerHTML = `<div class="ws-info-head"><b>${name}</b><i class="${bad ? "bad" : "ok"}">${bad ? "Есть проблема" : "В порядке"}</i></div>` +
@@ -685,6 +917,13 @@ const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "
 
 function setData(opts) {
   values = {}; measured = {}; issues = opts.issues || {};
+  bodyPanels = (opts.body && opts.body.panels) || []; bodyTap = opts.onBodyTap || null; wearMap = {};
+  freshPaint = new Set(bodyPanels.filter(p => p.done && p.action !== "swap").map(p => p.key));
+  for (const p of bodyPanels) {
+    if (p.replaced || p.action === "swap") continue;
+    if ((p.defects || []).length) wearMap[p.key] = {text: p.wear + "%", cls: "w" + wearCls(p.wear)};
+    else if (p.done) wearMap[p.key] = {text: "✓ " + p.wear + "%", cls: "w1"};
+  }
   (opts.paint || []).forEach(p => { values[p.key] = Number(p.value); if (p.state !== "factory") measured[p.key] = Number(p.value); });
   el.title.textContent = opts.title || "Мастерская";
   el.info.innerHTML = `<div class="ws-info-head"><b>Нажми на любую деталь</b><i>👆</i></div><div class="ws-info-line">Покажу, в порядке она или нет</div>`;
@@ -698,7 +937,7 @@ function setData(opts) {
 
 function update(opts) {
   setData(opts);
-  if (api) { api.remark(); applyExtra(); }
+  if (api) { api.remark(); applyExtra(); api.bodyDefects(bodyPanels); }
 }
 
 async function open(opts) {
@@ -712,6 +951,7 @@ async function open(opts) {
     api.body(opts.color || [.7, .7, .72]);
     api.start();
     applyExtra();
+    api.bodyDefects(bodyPanels);
   } catch (e) {
     console.error(e);
     el.info.innerHTML = `<b>3D не загрузился</b><span>Проверь интернет</span>`;
@@ -723,6 +963,10 @@ function close() {
   el.root.classList.add("hidden");
   const cb = onClose; onClose = null; cb && cb();
 }
-return {open, close, update, focus: (...a) => api && api.focus(...a), unfocus: () => api && api.unfocus(),
+function tap(key) {
+  if (!el) return;
+  tapPart(key, NAMES[key]);
+}
+return {open, close, update, tap, debug: () => api && api.debug, focus: (...a) => api && api.focus(...a), unfocus: () => api && api.unfocus(),
   pause: () => api && api.pause(), resume: () => api && api.resume()};
 })();

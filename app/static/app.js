@@ -2915,6 +2915,15 @@ function renderShop() {
         return;
     }
 
+    if (shopTab === "paint") {
+        container.innerHTML = paintShopHTML(shopData);
+        if (toolNeed?.tool && !toolNeed.scrolled) {
+            toolNeed.scrolled = true;
+            setTimeout(() => document.getElementById("tl-" + toolNeed?.tool)?.scrollIntoView({ behavior: "smooth", block: "center" }), 300);
+        }
+        return;
+    }
+
     container.innerHTML = toolsShopHTML(shopData.items);
     if (toolNeed?.tool && !toolNeed.scrolled) {
         toolNeed.scrolled = true;
@@ -2992,6 +3001,46 @@ function toolsShopHTML(items) {
         <div class="tl-diag">${restore.map(d => `<div id="tl-${safe(d.id)}"><b>${d.icon} ${safe(d.title)}</b><small>${safe(d.description)}</small>${btn(d)}</div>`).join("")}</div>` : ""}
         <div class="tl-sec">Диагностика</div>
         <div class="tl-diag">${diag.map(d => `<div id="tl-${safe(d.id)}"><b>${d.icon} ${safe(d.title)}</b><small>${safe(d.description)}</small>${btn(d)}</div>`).join("")}</div>`;
+}
+
+const PAINT_ART = {
+    sander: `<svg viewBox="0 0 300 92"><ellipse cx="150" cy="84" rx="110" ry="5" fill="rgba(0,0,0,.35)"/><rect x="118" y="20" width="110" height="34" rx="16" fill="#1f2228"/><rect x="200" y="24" width="10" height="26" fill="#ff9f32"/><rect x="118" y="20" width="110" height="9" rx="4" fill="rgba(255,255,255,.08)"/><ellipse cx="110" cy="62" rx="66" ry="16" fill="#17191d"/><ellipse cx="110" cy="58" rx="62" ry="14" fill="#c39a62"/><g fill="rgba(0,0,0,.35)"><ellipse cx="80" cy="58" rx="4" ry="1.6"/><ellipse cx="140" cy="58" rx="4" ry="1.6"/><ellipse cx="110" cy="52" rx="4" ry="1.6"/><ellipse cx="110" cy="64" rx="4" ry="1.6"/><ellipse cx="110" cy="58" rx="7" ry="2.6"/></g><rect x="96" y="30" width="34" height="28" rx="8" fill="#2a2e35"/><path d="M228,37 h40 q8,0 8,8 v2 q0,8 -8,8 h-40 z" fill="#2a2e35"/></svg>`,
+    paint_gun: `<svg viewBox="0 0 300 92"><defs><linearGradient id="pgs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f6f8"/><stop offset=".5" stop-color="#b8bec5"/><stop offset="1" stop-color="#7d858e"/></linearGradient></defs><ellipse cx="160" cy="86" rx="90" ry="5" fill="rgba(0,0,0,.35)"/><path d="M130,6 h40 l-4,30 h-32 z" fill="rgba(220,230,240,.35)" stroke="#9aa3ad"/><path d="M134,14 h32 l-3,20 h-26 z" fill="#3c62c9" opacity=".8"/><rect x="100" y="34" width="110" height="20" rx="8" fill="url(#pgs)"/><rect x="86" y="38" width="20" height="12" rx="4" fill="#8d959e"/><circle cx="86" cy="44" r="9" fill="#b9c0c7" stroke="#6f777f"/><circle cx="86" cy="44" r="3" fill="#222"/><path d="M178,52 l14,32 q-8,6 -18,2 l-8,-34 z" fill="#23272e"/><path d="M160,54 q-6,14 4,18" stroke="#9aa2ab" stroke-width="4" fill="none"/></svg>`,
+    polisher: `<svg viewBox="0 0 300 92"><ellipse cx="150" cy="86" rx="110" ry="5" fill="rgba(0,0,0,.35)"/><rect x="90" y="18" width="150" height="30" rx="14" fill="#1f2228"/><rect x="215" y="22" width="9" height="22" fill="#ff9f32"/><rect x="40" y="26" width="60" height="14" rx="7" fill="#2a2e35"/><rect x="112" y="44" width="30" height="16" fill="#2a2e35"/><ellipse cx="127" cy="72" rx="50" ry="12" fill="#f08a24"/><ellipse cx="127" cy="68" rx="50" ry="11" fill="#f7a14a"/></svg>`,
+    ir_lamp: `<svg viewBox="0 0 300 92"><ellipse cx="150" cy="86" rx="80" ry="5" fill="rgba(0,0,0,.35)"/><rect x="146" y="44" width="8" height="40" fill="#555"/><rect x="110" y="80" width="80" height="6" rx="3" fill="#2a2e35"/><rect x="80" y="6" width="140" height="44" rx="10" fill="#262a31"/><rect x="92" y="14" width="116" height="7" rx="3.5" fill="#ff8a3a"/><rect x="92" y="25" width="116" height="7" rx="3.5" fill="#ff8a3a"/><rect x="92" y="36" width="116" height="7" rx="3.5" fill="#ff8a3a"/><rect x="80" y="6" width="140" height="44" rx="10" fill="none" stroke="rgba(255,140,60,.45)" stroke-width="6" opacity=".5"/></svg>`,
+    spotter: `<svg viewBox="0 0 300 92"><ellipse cx="150" cy="86" rx="110" ry="5" fill="rgba(0,0,0,.35)"/><rect x="40" y="26" width="90" height="56" rx="8" fill="#2f63c9"/><rect x="50" y="36" width="40" height="14" rx="3" fill="#0d1a33"/><text x="70" y="47" font-size="10" fill="#7ee08f" text-anchor="middle" font-family="monospace">3.2kA</text><circle cx="110" cy="44" r="7" fill="#ffb028"/><path d="M130,60 q30,10 50,-8" stroke="#222" stroke-width="5" fill="none"/><path d="M178,44 l26,-6 l8,14 l-26,8 z" fill="#2f63c9"/><rect x="210" y="40" width="70" height="5" fill="#cfd4da"/><rect x="240" y="33" width="18" height="19" rx="3" fill="#ff9f32"/></svg>`
+};
+const SUP_DISC = c => `<svg viewBox="0 0 40 40" width="28" height="28"><circle cx="20" cy="20" r="17" fill="${c}"/><g fill="rgba(0,0,0,.35)"><circle cx="20" cy="9" r="1.8"/><circle cx="31" cy="20" r="1.8"/><circle cx="20" cy="31" r="1.8"/><circle cx="9" cy="20" r="1.8"/><circle cx="20" cy="20" r="3.4"/></g></svg>`;
+const SUP_ICON = { "sup:p80": SUP_DISC("#9a6440"), "sup:p180": SUP_DISC("#c39a62"), "sup:p500": SUP_DISC("#a7afb6"), "sup:p1500": SUP_DISC("#5d646b") };
+
+function paintShopHTML(data) {
+    const items = (data.items || []).filter(i => i.group === "paint");
+    const by = Object.fromEntries(items.map(i => [i.id, i]));
+    const f = toolNeed?.tool;
+    const btn = it => it.owned ? `<span class="tl-have">✓ Есть</span>`
+        : `<button class="tl-buy" onclick="buyTool('${safe(it.id)}', '${safe(it.title)}', ${Number(it.price)})">${money(it.price)}</button>`;
+    const back = toolNeed?.carId ? `
+        <div class="tl-need ${f && by[f]?.owned ? "ok" : ""}">
+            <div><small>${f && by[f] ? (by[f].owned ? "Куплено — можно красить" : "Для ремонта не хватает") : "Из мастерской"}</small><b>${safe(f && by[f] ? by[f].title : toolNeed.carName || "")}</b></div>
+            <button onclick="backToRepair()">${f && by[f]?.owned ? "К ремонту ›" : "‹ В мастерскую"}</button>
+        </div>` : "";
+    const heroes = ["sander", "paint_gun", "polisher", "ir_lamp", "spotter"].filter(id => by[id]).map(id => `
+        <div class="tl-hero ${f === id ? "tl-focus" : ""}" id="tl-${id}">
+            <div class="tl-art">${PAINT_ART[id]}</div>
+            <div class="tl-row"><div class="tl-txt"><b>${safe(by[id].title)}</b><span>${safe(by[id].description)}</span></div>${btn(by[id])}</div>
+        </div>`).join("");
+    const sup = (data.supplies || []).map(s => `
+        <div class="tl-c" id="tl-${safe(s.id)}">
+            <span class="ic">${SUP_ICON[s.id] || s.icon}</span><b>${safe(s.title)} ×${Number(s.pack)}</b><small>${safe(s.description)}</small>
+            <span class="tl-qty ${s.qty <= 2 ? "low" : ""}">На складе: ${Number(s.qty)} шт</span>
+            <button class="tl-buy" onclick="buyTool('${safe(s.id)}', '${safe(s.title)}', ${Number(s.price)})">${money(s.price)}</button>
+        </div>`).join("");
+    return back + `
+        <div class="tl-sec">Инструмент для кузова и покраски</div>
+        ${heroes}
+        <div class="tl-sec">Расходники — тратятся на каждый ремонт</div>
+        <div class="tl-grid">${sup}</div>
+        <div class="tl-note">💡 Подкраска рыжика — около 3 000 ₽ расходников, а новая дверь — 22 000 ₽ и ещё покраска. Чем аккуратнее работа, тем дороже станет машина. А толщиномер покупателя покажет перекрас и шпаклёвку.</div>`;
 }
 
 async function buyTool(id, title, price) {
@@ -3312,7 +3361,7 @@ function workshopListHTML(car) {
                 <div class="ws-diag-icon">🔍</div>
                 <div class="ws-diag-text"><b>Диагностика</b><span>Механики проверят машину и составят список запчастей</span></div>
                 <button class="ws-diag-btn" onclick="runWorkshopDiag()">Начать</button>
-            </div>`;
+            </div>` + bodySectionHTML(car);
     }
 
     const jobs = workshopJobs(car);
@@ -3374,7 +3423,7 @@ function workshopListHTML(car) {
 
     const cnt = document.getElementById("ws-store-count");
     if (cnt) cnt.textContent = car.storage_count ? String(Number(car.storage_count)) : "";
-    return value + summary + comboHTML(car) + groups;
+    return value + summary + bodySectionHTML(car) + comboHTML(car) + groups;
 }
 
 // ---------- Несколько работ в одном месте — за один заход ----------
@@ -3461,14 +3510,17 @@ function workshopOpts(car) {
         color: car.color,
         paint: car.paint,
         defects: car.defects,
+        body: car.body,
+        onBodyTap: bodyCardHTML,
         listHTML: workshopListHTML(car)
     };
 }
 
-async function openWorkshopCar(carId) {
+async function openWorkshopCar(carId, panel = null) {
     try {
         workshopCar = await api(`/api/workshop/${carId}`);
-        Workshop3D.open(workshopOpts(workshopCar));
+        await Workshop3D.open(workshopOpts(workshopCar));
+        if (panel) setTimeout(() => openBodyPanel(panel), 250);
     } catch (error) {
         toast(error.message, "error");
     }
@@ -3669,10 +3721,10 @@ function openToolShop(toolId) {
 }
 
 function backToRepair() {
-    const id = toolNeed?.carId;
+    const id = toolNeed?.carId, panel = toolNeed?.panel;
     toolNeed = null;
     showScreen("workshop");
-    if (id) setTimeout(() => openWorkshopCar(id), 450);
+    if (id) setTimeout(() => openWorkshopCar(id, panel), 450);
 }
 
 // Список из мастерской, который показываем сверху вкладки «Запчасти».
@@ -3691,10 +3743,239 @@ function goPartsShop(focusPart = null) {
 }
 
 function backToWorkshop() {
-    const id = shopNeed?.carId;
+    const id = shopNeed?.carId, panel = shopNeed?.panel;
     shopNeed = null;
     showScreen("workshop");
-    if (id) setTimeout(() => openWorkshopCar(id), 450);
+    if (id) setTimeout(() => openWorkshopCar(id, panel), 450);
+}
+
+
+// --------------------------------------------------
+// КУЗОВ И ЛКП: мелкие дефекты, износ деталей, подкраска, восстановление, замена
+// --------------------------------------------------
+
+const BODY_FOCUS = (() => {
+    const PI = Math.PI;
+    return {
+        hood: [PI / 2, .7, 2.1, [1.55, .85, 0]], roof: [.85, 1.0, 1.8, [-.3, 1.25, 0]], trunk: [-PI / 2, .62, 2.3, [-1.95, .92, 0]],
+        fr_door: [.12, .1, 2.6, [.5, .58, .88]], rr_door: [-.12, .1, 2.6, [-.5, .6, .88]], fr_fender: [.5, .15, 2.5, [1.65, .6, .86]],
+        fl_door: [PI - .12, .1, 2.6, [.5, .58, -.88]], rl_door: [PI + .12, .1, 2.6, [-.5, .6, -.88]], fl_fender: [PI - .5, .15, 2.5, [1.65, .6, -.86]],
+        rl_fender: [PI + .5, .15, 2.5, [-1.6, .62, -.86]], rr_fender: [-.5, .15, 2.5, [-1.6, .62, .86]],
+        fbumper: [PI / 2, .15, 2.2, [2.2, .38, 0]], rbumper: [-PI / 2, .18, 2.2, [-2.25, .4, 0]]
+    };
+})();
+const BODY_ICON = { hood: "🚗", roof: "🏠", trunk: "🧳", fbumper: "🛡️", rbumper: "🛡️" };
+const bodyIcon = key => BODY_ICON[key] || (/_door$/.test(key) ? "🚪" : "🛞");
+const wearClass = w => w >= 70 ? 4 : w >= 40 ? 3 : w >= 15 ? 2 : 1;
+const isPolish = flow => flow === "polish" || flow === "haze";
+const PAINT_TOOL_SHORT = { sander: "шлифмашинка", paint_gun: "краскопульт", polisher: "полировалка", ir_lamp: "ИК-лампа", spotter: "споттер", ratchet: "трещотка", jack: "домкрат" };
+const BODY_DONE = { paint: "Подкрашено", polish: "Отполировано", panel: "Покрашено целиком", restore: "Восстановлено", replace: "Заменено и покрашено", swap: "Заменена новой деталью" };
+
+function bodyPanel(key) {
+    return (workshopCar?.body?.panels || []).find(p => p.key === key) || null;
+}
+
+function bodyDoneText(p) {
+    const kind = p.action === "paint" && isPolish(p.flow) ? "polish" : p.action === "restore" && p.flow === "rust_panel" ? "panel" : p.action;
+    return BODY_DONE[kind] || "Сделано";
+}
+
+function paintToolShort(id) {
+    const t = workshopCar?.tools?.[id];
+    return PAINT_TOOL_SHORT[id] || (t?.size ? `${t.size} мм` : t?.title || id);
+}
+
+function bodySectionHTML(car) {
+    const panels = (car.body?.panels || []).filter(p => (p.defects || []).length || (p.done && p.action !== "swap"));
+    if (!panels.length) return `
+        <div class="bw-sec">
+            <div class="bw-sec-head"><b>🎨 Кузов и ЛКП</b><small>мелких дефектов нет</small></div>
+            <button class="bw-shop" onclick="openPaintTool(null)">🎨 Малярка: инструмент и расходники ›</button>
+        </div>`;
+    const left = panels.filter(p => (p.defects || []).length);
+    const potential = left.reduce((sum, p) => sum + (p.options?.[p.best]?.gain || 0), 0);
+    const rows = panels.map(p => {
+        const done = !(p.defects || []).length;
+        const c = done ? 1 : wearClass(p.wear);
+        const best = p.options?.[p.best];
+        const sub = done
+            ? `✓ ${bodyDoneText(p)} · качество ${Number(p.quality || 0)}%`
+            : p.accident ? `⚠️ после ДТП — сначала замена · ${p.defects.map(d => d.label.toLowerCase()).join(", ")}`
+            : `${p.defects.map(d => `${d.icon} ${d.label}`).join(" · ")}${best ? ` · лучше: ${(best.label || "").toLowerCase()}` : ""}`;
+        return `
+            <button class="bw-row ${done ? "done" : ""}" onclick="openBodyPanel('${safe(p.key)}')">
+                <span class="bw-ico">${bodyIcon(p.key)}</span>
+                <span class="bw-rb"><b>${safe(p.title)}</b><small>${safe(sub)}</small></span>
+                <span class="bw-rw"><b class="bw-c${c}">${Number(p.wear)}%</b><i class="bw-bar"><i class="bw-bg${c}" style="width:${Math.max(4, Number(p.wear))}%"></i></i></span>
+            </button>`;
+    }).join("");
+    return `
+        <div class="bw-sec">
+            <div class="bw-sec-head"><b>🎨 Кузов и ЛКП</b><small>${left.length ? `с дефектами: ${left.length} · до +${money(potential)}` : "всё сделано"}</small></div>
+            ${rows}
+            <button class="bw-shop" onclick="openPaintTool(null)">🎨 Малярка: инструмент и расходники ›</button>
+        </div>`;
+}
+
+// Карточка детали в мастерской: износ, дефекты, толщиномер и три варианта ремонта.
+function bodyCardHTML(key, lines = []) {
+    const p = bodyPanel(key);
+    if (!p) return null;
+    const open = (p.defects || []).length;
+    if (!open && !(p.done && p.action !== "swap")) return null;
+    const c = open ? wearClass(p.wear) : 1;
+    const info = lines.filter(l => l.text && !/Деталь в порядке/.test(l.text))
+        .map(l => `<div class="ws-info-line ${safe(l.state)}">${safe(l.text)}</div>`).join("");
+    const head = `
+        <div class="bw-head"><span class="bw-ico">${bodyIcon(key)}</span>
+            <div><b>${safe(p.title)}</b><small>${open ? "износ ЛКП — мелкие дефекты" : "износ ЛКП после ремонта"}</small></div>
+            <em class="bw-w bw-c${c}">${Number(p.wear)}%</em></div>
+        <i class="bw-bar"><i class="bw-bg${c}" style="width:${Math.max(3, Number(p.wear))}%"></i></i>`;
+    if (!open) return `<div class="bw-card">${head}${info}
+        <div class="bw-done">✓ ${safe(bodyDoneText(p))} · качество ${Number(p.quality || 0)}%${p.gain ? ` · +${money(p.gain)} к цене` : ""}</div></div>`;
+
+    const defs = `<div class="bw-defs">${p.defects.map(d => `<em>${d.icon} ${safe(d.label)}</em>`).join("")}</div>`;
+    if (p.accident) {
+        const job = workshopJobs(workshopCar).find(j => j.id === "panel:" + key && !j.done);
+        const btn = !job ? ""
+            : job.locked ? `<button class="bw-go dark" onclick="showLocked(${Number(job.need_level)}, '${safe(job.title)}', 'Эту работу в мастерской можно делать с ${Number(job.need_level)} уровня')">🔒 ${Number(job.need_level)} ур.</button>`
+            : !job.qty ? `<button class="bw-go dark" onclick="goPartsShop('${safe(job.part)}')">🔩 Купить деталь · ${money(job.price)}</button>`
+            : (job.missing || []).length ? `<button class="bw-go dark" onclick="openToolShop('${safe(job.missing[0])}')">🧰 Нужен инструмент: ${safe(job.missing.map(paintToolShort).join(", "))}</button>`
+            : `<button class="bw-go" onclick="startRepair('${safe(job.id)}')">🔁 Заменить деталь</button>`;
+        return `<div class="bw-card">${head}${defs}${info}
+            <div class="bw-op"><p class="bw-no">⚠️ Деталь после ДТП — её всё равно менять. Подкрашивать нет смысла: новая придёт без дефектов.</p>${btn}</div></div>`;
+    }
+
+    const ICON = { paint: "🎨", restore: "🛠️", replace: "🔁" };
+    const ops = ["paint", "restore", "replace"].map(k => {
+        const o = p.options?.[k];
+        if (!o) return "";
+        const label = o.label || { paint: "Подкрасить", restore: "Восстановить", replace: "Заменить" }[k];
+        if (o.disabled) return `
+            <div class="bw-op off"><div class="bw-op-t"><i>${ICON[k]}</i><b>${safe(label)}</b></div><p class="bw-no">${safe(o.disabled)}</p></div>`;
+        const lackTools = o.missing_tools || [];
+        const lackSup = Object.keys(o.missing_supplies || {});
+        const cost = (o.cost || 0) + (o.part ? (o.part_price || 0) : 0);
+        let btn;
+        if (lackTools.length) btn = `<button class="bw-go dark" onclick="openPaintTool('${safe(lackTools[0])}', '${safe(key)}')">🧰 Нужно: ${safe(lackTools.map(paintToolShort).join(", "))}</button>`;
+        else if (o.part && !o.part_qty) btn = `<button class="bw-go dark" onclick="goBodyPartShop('${safe(key)}')">🔩 Купить деталь · ${money(o.part_price)}</button>`;
+        else if (lackSup.length) btn = `<button class="bw-go buy" onclick="buyBodySupplies('${safe(key)}', '${k}')">🛒 Докупить расходники · ${money(o.missing_cost)}</button>`;
+        else btn = `<button class="bw-go" onclick="startBodyWork('${safe(key)}', '${k}')">${isPolish(o.flow) ? "Полировать" : k === "replace" ? "Заменить и покрасить" : "Начать"}</button>`;
+        return `
+            <div class="bw-op ${p.best === k ? "best" : ""}">${p.best === k ? `<em class="bw-badge">выгоднее</em>` : ""}
+                <div class="bw-op-t"><i>${ICON[k]}</i><b>${safe(label)}</b><em>до +${money(o.gain)}</em></div>
+                <p>${safe(o.desc)}</p>
+                <div class="bw-op-s"><em>износ ${Number(p.wear)}% → ${Number(o.to)}%</em><em>${o.part ? "деталь + расходники" : "расходники"} ~${money(cost)}</em></div>
+                <div class="bw-op-th">Толщиномер после: <u>${safe(o.thick)}</u></div>
+                ${btn}
+            </div>`;
+    }).join("");
+    return `<div class="bw-card">${head}${defs}${info}${ops}</div>`;
+}
+
+function openBodyPanel(key) {
+    const f = BODY_FOCUS[key];
+    if (f) Workshop3D.focus(f[0], f[1], f[2], f[3]);
+    Workshop3D.tap(key);
+    document.querySelector(".ws-sheet")?.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+// Малярка в магазине: с подсветкой инструмента, которого не хватает для ремонта.
+function openPaintTool(toolId, panel = null) {
+    const paint = !toolId || ["sander", "paint_gun", "polisher", "ir_lamp", "spotter"].includes(toolId);
+    toolNeed = { tool: toolId, carId: workshopCar?.id, carName: workshopCar?.name, panel };
+    Workshop3D.close();
+    shopTab = paint ? "paint" : "tools";
+    document.querySelectorAll(".shop-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === shopTab));
+    showScreen("shop");
+}
+
+function goBodyPartShop(key) {
+    goPartsShop(key);
+    if (shopNeed) {
+        shopNeed.parts[key] = Math.max(shopNeed.parts[key] || 0, 1);
+        shopNeed.panel = key;
+    }
+}
+
+// Докупить недостающие расходники упаковками — и сразу обновить карточку.
+async function buyBodySupplies(key, action) {
+    const o = bodyPanel(key)?.options?.[action];
+    const info = workshopCar?.supplies_info || {};
+    if (!o) return;
+    const packs = Object.entries(o.missing_supplies || {}).map(([id, n]) => [id, Math.ceil(n / (info[id]?.pack || 1))]);
+    if (!packs.length) return;
+    if (!(await askConfirm(`Купить расходники за ${money(o.missing_cost)}?\n${packs.map(([id, n]) => `${info[id]?.title || id}${n > 1 ? ` ×${n}` : ""}`).join(", ")}`))) return;
+    try {
+        for (const [id, n] of packs) {
+            for (let k = 0; k < n; k++) await api("/api/shop/buy", { method: "POST", body: JSON.stringify({ item: "sup:" + id }) });
+        }
+        haptic("success");
+        try { window.Repair?.sfx?.coins(); } catch (e) {}
+        toast("Расходники на складе — можно начинать", "success");
+        shopData = null;
+        workshopCar = await api(`/api/workshop/${workshopCar.id}`);
+        Workshop3D.update(workshopOpts(workshopCar));
+        Workshop3D.tap(key);
+        loadState().catch(() => {});
+    } catch (error) {
+        toast(error.message, "error");
+        try {
+            workshopCar = await api(`/api/workshop/${workshopCar.id}`);
+            Workshop3D.update(workshopOpts(workshopCar));
+            Workshop3D.tap(key);
+        } catch (e) {}
+    }
+}
+
+async function startBodyWork(key, action) {
+    const car = workshopCar;
+    if (!car || repairBusy || !window.Paint) return;
+    const p = bodyPanel(key), o = p?.options?.[action];
+    if (!p || !o || o.disabled) return;
+    if ((o.missing_tools || []).length) return openPaintTool(o.missing_tools[0], key);
+    if (o.part && !o.part_qty) return goBodyPartShop(key);
+    if (Object.keys(o.missing_supplies || {}).length) return buyBodySupplies(key, action);
+
+    repairBusy = true;
+    let paused = false;
+    try {
+        const f = BODY_FOCUS[key];
+        if (f) Workshop3D.focus(f[0], f[1], f[2], f[3]);
+        await new Promise(r => setTimeout(r, 650));
+        Workshop3D.pause(); paused = true;
+        if (action === "replace" && window.Repair) {
+            Repair.unlock();
+            const swap = await Repair.run({ id: "body:" + key, part: key, title: p.title }, car);
+            if (!swap || !swap.ok) return;
+        }
+        const polish = isPolish(o.flow);
+        const res = await Paint.run(o.flow, {
+            title: p.title, color: car.color, code: car.paint_code, colorName: car.color_name,
+            doneTitle: polish ? "Отполировано!" : action === "replace" ? "Новая деталь покрашена!" : action === "restore" ? (o.flow === "dent" ? "Деталь восстановлена!" : "Деталь покрашена!") : "Подкрашено!",
+            result: q => {
+                const wearAfter = Math.round(o.to + (p.wear - o.to) * (1 - q / 100) * .55);
+                const gain = Math.round(o.gain * (.45 + .55 * q / 100) / 500) * 500;
+                return {
+                    stats: [[`${p.wear}% → ${wearAfter}%`, "износ"], ["+" + money(gain), "к цене"], [Number(o.cost || 0).toLocaleString("ru-RU"), "расходники, ₽"]],
+                    used: Object.entries(o.supplies || {}).map(([id, n]) => `${(car.supplies_info?.[id]?.title || id).toLowerCase()}${n > 1 ? ` ×${n}` : ""}`).join(", ")
+                };
+            }
+        });
+        Workshop3D.resume(); paused = false;
+        Workshop3D.unfocus();
+        if (!res || !res.ok) { toast("Ремонт брошен — расходники не потрачены", "info"); return; }
+        applyRepairResult(await api("/api/workshop/body", {
+            method: "POST",
+            body: JSON.stringify({ car_id: car.id, panel: key, action, quality: res.quality })
+        }));
+        setTimeout(() => openBodyPanel(key), 80);
+    } catch (error) {
+        toast(error.message, "error");
+    } finally {
+        if (paused) { Workshop3D.resume(); Workshop3D.unfocus(); }
+        repairBusy = false;
+    }
 }
 
 
