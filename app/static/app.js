@@ -227,6 +227,14 @@ async function api(path, options = {}) {
     }
 
     if (!response.ok) {
+        // «Ты не в том городе / не в мастерской» — сервер присылает подсказку, куда ехать.
+        if (data.detail && typeof data.detail === "object") {
+            const info = data.detail;
+            if (window.World) World.onError(info);
+            const err = new Error(info.message || "Ошибка");
+            err.info = info;
+            throw err;
+        }
         throw new Error(data.detail || data.message || "Ошибка сервера");
     }
 
@@ -436,6 +444,7 @@ function haptic(type = "success") {
 // --------------------------------------------------
 
 function toast(message, type = "info", duration = 3500) {
+    if (window.World && World.silenced(message)) return;
     const container = document.getElementById("toast-container");
 
     if (!container) return;
@@ -1035,6 +1044,8 @@ function showScreen(name) {
     if (name === "settings") loadPhotoCredits();
     if (name === "shop") loadShop();
     if (name === "bank") loadBank();
+    if (name === "map" && window.World) World.open();
+    if (name === "tickets" && window.World) World.tickets();
     if (name === "menu") {
         loadAppointments();
         loadState().catch(() => {});
@@ -1245,6 +1256,7 @@ async function loadState() {
         document.getElementById("menu-avatar").textContent = nick.trim().charAt(0).toUpperCase();
 
         applyProgressState(gameState);
+        applyWorldState(gameState);
 
         return gameState;
     } catch (error) {
@@ -1426,7 +1438,11 @@ async function loadGarage() {
             return;
         }
 
-        container.innerHTML = cars.map(car => `
+        const w = state.world || {};
+        const slotsLine = w.home_city ? `<div class="garage-slots">🅿️ Мест в гаражах: <b>${cars.length} / ${state.limits?.garage_slots ?? "?"}</b>
+            <button class="wm-link" onclick="showScreen('map')">Расширить на карте ›</button></div>` : "";
+        if (window.World && !World.data()) World.load().catch(() => {});
+        container.innerHTML = slotsLine + cars.map(car => `
             <article class="car-card">
                 ${carImageHTML(car, "small")}
 
@@ -1434,6 +1450,7 @@ async function loadGarage() {
                     <div>
                         <h3>${safe(car.name)}</h3>
                         <p>${safe(car.year)} год · ${km(car.mileage)}</p>
+                        ${car.city && w.home_city ? `<p class="car-city">${car.on_tow ? `🚛 Едет в ${safe(car.city)} · прибудет ${safe(car.arrive_label)}` : `📍 ${safe(car.city)}${car.city === w.city ? "" : " · не в твоём городе"}`}</p>` : ""}
                     </div>
                     <span class="listing-status ${car.is_listed ? "" : "neutral"}">
                         ${car.is_listed ? "На продаже" : "В гараже"}
@@ -1450,6 +1467,7 @@ async function loadGarage() {
                         ? `<button class="secondary-button" onclick="openMyOffers()">Статистика объявления</button>`
                         : `<button class="primary-button" onclick="prepareListing(${Number(car.id)})">Выставить на продажу</button>`
                     }
+                    ${w.home_city && !car.is_listed && !car.on_tow ? `<button class="secondary-button" onclick="World.load().then(() => World.towSheet(${Number(car.id)}))">🚛 Перегнать</button>` : ""}
                 </div>
             </article>
         `).join("");
@@ -3510,13 +3528,20 @@ async function loadWorkshop() {
             return;
         }
 
-        container.innerHTML = cars.map(car => `
+        let banner = "";
+        if (state.world?.home_city && window.World) {
+            const wd = await World.load().catch(() => null);
+            const c = wd && wd.cities.find(x => x.name === wd.city);
+            if (c && !c.workshop) banner = `<div class="ws-banner">🔧 В городе ${safe(c.name)} у тебя нет мастерской.<button class="primary-button small-button" onclick="showScreen('map'); setTimeout(() => World.place('workshop'), 300)">Открыть — ${money(c.workshop_price)}</button></div>`;
+            else if (c && wd.place !== "workshop") banner = `<div class="ws-banner">📍 Ты сейчас не в мастерской — ремонт только там.<button class="primary-button small-button" onclick="showScreen('map'); setTimeout(() => World.place('workshop'), 300)">Доехать</button></div>`;
+        }
+        container.innerHTML = banner + cars.map(car => `
             <article class="car-card">
                 ${carImageHTML(car, "small")}
                 <div class="car-card-top">
                     <div>
                         <h3>${safe(car.name)}</h3>
-                        <p>${safe(car.year)} год · ${km(car.mileage)}</p>
+                        <p>${safe(car.year)} год · ${km(car.mileage)}${car.city && state.world?.home_city ? ` · 📍 ${safe(car.city)}` : ""}</p>
                     </div>
                 </div>
                 <button class="primary-button full" onclick="openWorkshopCar(${Number(car.id)})">🔧 Загнать в мастерскую</button>
@@ -4412,7 +4437,25 @@ function applyProgressState(state) {
     if ((state.levelups || []).length) showLevelUp(state.levelups);
 }
 
+function applyWorldState(state) {
+    const w = state?.world;
+    if (!w) return;
+    const sub = document.getElementById("menu-city");
+    if (sub) sub.textContent = w.travel?.kind === "city" && w.travel.status === "road" ? `В пути → ${w.travel.to}` : (w.city || "Выбери город");
+    if (window.World) {
+        if (w.need_city) World.needCity(state);
+        else if (!World.data() || JSON.stringify(World.data().travel || null) !== JSON.stringify(w.travel || null)) World.load().catch(() => {});
+    }
+    // Мастерская теперь не по уровню, а покупается.
+    const lock = document.getElementById("lock-workshop");
+    if (lock && w.home_city) {
+        lock.classList.add("hidden");
+        document.getElementById("menu-workshop")?.classList.remove("locked");
+    }
+}
+
 function openWorkshopMenu() {
+    if (gameState?.world?.home_city) return showScreen("workshop");
     const need = Number(gameState?.limits?.workshop || 2);
     if (featureLevel() < need) return showLocked(need, "Мастерская", "Чини машины своими руками и продавай дороже");
     showScreen("workshop");

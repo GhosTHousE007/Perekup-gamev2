@@ -23,7 +23,7 @@
     const LEGACY_COLORS = ["#c4c8ce", "#24272d", "#e9e9e6", "#a8232b", "#1f4f8f", "#5b616b", "#2f5b49", "#b39b76"];
     const BODY_RU = { sedan: "седан", hatch: "хэтчбек", wagon: "универсал", suv: "внедорожник", coupe: "купе", van: "минивэн", pickup: "пикап" };
 
-    const blank = () => ({ brand: [], model: [], seg: "", pmin: "", pmax: "", ymin: "", ymax: "", kmax: "", cond: [], box: "", deal: false });
+    const blank = () => ({ brand: [], model: [], seg: "", pmin: "", pmax: "", ymin: "", ymax: "", kmax: "", cond: [], box: "", deal: false, city: [] });
     let F = blank(), D = blank(), Q = "", sort = "date";
     let items = [], total = 0, loading = false, meta = null, favs = new Set();
     let pollTimer = null, tickTimer = null, newestId = 0, brandDirect = false;
@@ -121,7 +121,7 @@
             <button class="mk-open" onclick="Market.openAd(${Number(c.id)})">${ph(c, `<span class="mk-cnt">1 из ${Number(c.photos) || 1}</span>${lk ? `<span class="mk-badge lock">🔒 ${lvlFor(Number(c.price))} ур.</span>` : b ? `<span class="mk-badge ${b[0]}">${b[1]}</span>` : ""}`)}</button>
             <div class="mk-ct"><button class="mk-t" onclick="Market.openAd(${Number(c.id)})">${title(c)}</button><button class="mk-heart ${on ? "on" : ""}" data-fav="${Number(c.id)}" onclick="Market.fav(${Number(c.id)})">${heart(on)}</button></div>
             <div class="mk-pr">${rub(c.price)}</div>
-            <div class="mk-mt">${esc(c.city || "Москва")} · <span data-ago="${esc(c.listed_at || "")}">${ago(c.listed_at)}</span></div>
+            <div class="mk-mt">${window.World ? World.cityTag(c.city) : esc(c.city || "Москва")} · <span data-ago="${esc(c.listed_at || "")}">${ago(c.listed_at)}</span></div>
         </div>`;
     }
 
@@ -132,6 +132,7 @@
         if (f.model.length) p.set("model", f.model.join(";;"));
         ["seg", "pmin", "pmax", "ymin", "ymax", "kmax", "box"].forEach(k => f[k] && p.set(k, f[k]));
         if (f.cond.length) p.set("cond", f.cond.join(","));
+        if ((f.city || []).length) p.set("city", f.city.join(","));
         if (f.deal) p.set("deal", "1");
         if (q) p.set("q", q);
         return "/api/listings?" + p.toString();
@@ -184,6 +185,7 @@
         if (F.ymin || F.ymax) ap.push([`${F.ymin || "…"}–${F.ymax || "…"} г.`, () => { F.ymin = F.ymax = ""; }]);
         if (F.kmax) ap.push([`до ${short(F.kmax)} км`, () => { F.kmax = ""; }]);
         F.cond.forEach(c => ap.push([c, () => { F.cond = F.cond.filter(x => x !== c); }]));
+        (F.city || []).forEach(c => ap.push(["📍 " + esc(c), () => { F.city = F.city.filter(x => x !== c); }]));
         if (F.box) ap.push([F.box, () => { F.box = ""; }]);
         if (F.deal) ap.push(["Ниже рынка", () => { F.deal = false; }]);
         chipActions = ap.map(a => a[1]);
@@ -305,6 +307,8 @@
             <div class="mk-two"><input class="mk-inp" inputmode="numeric" placeholder="С" value="${esc(d.ymin)}" oninput="Market.dset('ymin',this.value)"><input class="mk-inp" inputmode="numeric" placeholder="По" value="${esc(d.ymax)}" oninput="Market.dset('ymax',this.value)"></div>
             <h3>Пробег до, км</h3>
             <div class="mk-chips">${[50e3, 100e3, 150e3, 200e3, 300e3].map(k => `<button class="mk-chip ${+d.kmax === k ? "on" : ""}" onclick="Market.dkm(${k})">${short(k)}</button>`).join("")}</div>
+            ${window.World && World.cities().length ? `<h3>Город</h3>
+            <div class="mk-chips">${World.cities().slice().sort((a, b) => a.dist - b.dist).map(c => `<button class="mk-chip ${(d.city || []).includes(c.name) ? "on" : ""}" onclick="Market.dcity('${c.name}')">${esc(c.name)}<small>${c.dist ? c.dist + " км" : "ты тут"}</small></button>`).join("")}</div>` : ""}
             <h3>Состояние</h3>
             <div class="mk-chips">${["Отличное", "Хорошее", "Среднее", "Уставшее", "Битая"].map(c => `<button class="mk-chip ${d.cond.includes(c) ? "on" : ""}" onclick="Market.dcond('${c}')">${c}</button>`).join("")}</div>
             <h3>Коробка</h3>
@@ -416,7 +420,7 @@
                 <div class="mk-dprice">${rub(c.price)}</div>
                 <div class="mk-dname">${title(c)}</div>
                 <div class="mk-tags">${b ? `<span class="${b[0]}">● ${b[1]}</span>` : ""}<span>${esc(c.condition)} состояние</span>${c.owners ? `<span>${c.owners} ${plural(c.owners, "владелец", "владельца", "владельцев")}</span>` : ""}</div>
-                <div class="mk-addr">${esc(c.city || "Москва")}, Московская обл.</div>
+                <div class="mk-addr">${window.World ? World.adCity(c.city) : esc(c.city || "Москва")}</div>
                 ${c.wreck && !c.wreck.fixed ? wreckHTML(c.wreck) : ""}
                 ${c.mine && window.Rating ? Rating.myBlock(c) : c.seller && window.Rating ? Rating.sellerBlock(c) : `<div class="mk-seller"><span class="mk-ava" style="background:${avaC}">${esc(String(c.seller_name || "П")[0])}</span><div><b>${esc(c.seller_name || "Продавец")}</b><span>${rating} </span><span class="mk-stars">★★★★★</span> <span class="mk-rev">${reviews} ${plural(reviews, "отзыв", "отзыва", "отзывов")}</span><small>Частное лицо · отвечает за несколько минут</small></div></div>`}
                 <div class="mk-dh">Характеристики</div>
@@ -502,6 +506,8 @@
         dtoggle: k => { D[k] = !D[k]; renderFilters(); },
         dkm: k => { D.kmax = +D.kmax === k ? "" : k; renderFilters(); },
         dcond: c => { D.cond = D.cond.includes(c) ? D.cond.filter(x => x !== c) : [...D.cond, c]; renderFilters(); },
-        dbox: c => { D.box = c; renderFilters(); }
+        dbox: c => { D.box = c; renderFilters(); },
+        dcity: c => { D.city = (D.city || []).includes(c) ? D.city.filter(x => x !== c) : [...(D.city || []), c]; renderFilters(); },
+        onlyCity: c => { F = blank(); F.city = [c]; refresh(); }
     };
 })();

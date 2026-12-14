@@ -34,6 +34,7 @@ from . import body as bodywork
 from . import car_catalog
 from . import progress
 from . import haggle
+from . import world
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -354,6 +355,8 @@ def feature_level(conn, pid):
 
 
 def slots_for(conn, pid):
+    if conn.execute("SELECT home_city FROM players WHERE id=%s", (pid,)).fetchone()["home_city"]:
+        return world_slots(conn, pid)
     slots = progress.garage_slots(player_level(conn, pid))
     return max(slots, 5) if is_legacy(conn, pid) else slots
 
@@ -361,6 +364,97 @@ def slots_for(conn, pid):
 def need_level(conn, pid, level, what):
     if feature_level(conn, pid) < level:
         raise HTTPException(403, f"🔒 {what} откроется на {level} уровне")
+
+
+# ---------------------------------------------------------
+# МИР: где игрок, поездки, гаражи и мастерские
+# ---------------------------------------------------------
+
+class WorldError(HTTPException):
+    def __init__(self, code, message, **extra):
+        super().__init__(409, {"code": code, "message": message, **extra})
+
+
+def _travel(row):
+    try:
+        return json.loads(row["travel"]) if row and row.get("travel") else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def resolve_travel(conn, pid):
+    """Читает, где игрок. Если поездка закончилась — переносит его (и машину) в пункт назначения."""
+    row = conn.execute("SELECT home_city, city, place, travel FROM players WHERE id=%s", (pid,)).fetchone()
+    tr = _travel(row)
+    if tr and game_now() >= parse_datetime(tr["arrive_at"]):
+        conn.execute("UPDATE players SET city=%s, place=%s, travel=NULL WHERE id=%s",
+                     (tr["to"], tr["to_place"], pid))
+        if tr.get("car_id"):
+            conn.execute("UPDATE cars SET city=%s, mileage=mileage+%s WHERE id=%s AND owner_id=%s",
+                         (tr["to"], int(tr.get("km") or 0), tr["car_id"], pid))
+        if tr["kind"] == "city":
+            add_notification(conn, pid, f"🏁 Ты приехал: {tr['to']}")
+        row = {**row, "city": tr["to"], "place": tr["to_place"], "travel": None}
+        tr = None
+    return row, tr
+
+
+def on_the_way(tr):
+    return bool(tr) and game_now() >= parse_datetime(tr["depart_at"])
+
+
+def property_rows(conn, pid):
+    return conn.execute("SELECT city, kind, slots FROM player_property WHERE player_id=%s ORDER BY bought_at",
+                        (pid,)).fetchall()
+
+
+def world_slots(conn, pid):
+    return sum(int(r["slots"]) for r in property_rows(conn, pid) if r["kind"] == "garage")
+
+
+def has_workshop(conn, pid, city):
+    return bool(conn.execute("SELECT 1 FROM player_property WHERE player_id=%s AND city=%s AND kind='workshop'",
+                             (pid, city)).fetchone())
+
+
+def car_arrived(car):
+    at = car.get("arrive_at")
+    return not at or parse_datetime(at) <= game_now()
+
+
+def require_presence(conn, pid, city, what="Это"):
+    """Осмотр, покупка, продажа — только лично: игрок должен быть в городе машины и не в дороге."""
+    row, tr = resolve_travel(conn, pid)
+    if not row.get("home_city") or not city or not world.is_city(city):
+        return row
+    if on_the_way(tr):
+        raise WorldError("on_road", f"Ты в дороге до {tr['to']} — {what.lower()} можно будет после приезда",
+                         city=city)
+    if row["city"] != city:
+        raise WorldError("away", f"{what} — только лично, в городе {city}. А ты сейчас: {row['city']}. "
+                                 f"Доберись туда: билеты или своя машина.", city=city, here=row["city"])
+    return row
+
+
+def require_workshop(conn, pid, car):
+    """Ремонт — в своей мастерской того города, где стоит машина, и самому надо быть там."""
+    row, tr = resolve_travel(conn, pid)
+    if not row.get("home_city"):
+        return
+    city = car.get("city") or row["home_city"]
+    if not car_arrived(car):
+        raise WorldError("car_road", "Машина ещё едет на эвакуаторе")
+    if not has_workshop(conn, pid, city):
+        raise WorldError("no_workshop", f"В городе {city} у тебя нет мастерской",
+                         city=city, price=world.workshop_price(city, row["home_city"]))
+    if on_the_way(tr):
+        raise WorldError("on_road", f"Ты в дороге до {tr['to']} — ремонт после приезда", city=city)
+    if row["city"] != city:
+        raise WorldError("away", f"Машина в городе {city} — ремонт там, в твоей мастерской. А ты сейчас: {row['city']}.",
+                         city=city, here=row["city"])
+    if row["place"] != "workshop":
+        raise WorldError("go_place", "Ты не в мастерской — сначала доберись до неё", city=city, place="workshop",
+                         here_place=row["place"])
 
 
 def garage_count(conn, pid):
@@ -385,8 +479,7 @@ def check_can_buy(conn, pid, price):
     slots = slots_for(conn, pid)
     if garage_count(conn, pid) >= slots:
         nxt = progress.next_slot_level(level)
-        raise HTTPException(403, f"🅿️ В гараже {slots} места — все заняты. Продай машину"
-                                 + (f" или дорасти до {nxt} уровня" if nxt else ""))
+        raise HTTPException(403, f"🅿️ Мест в гаражах: {slots} — все заняты. Продай машину или расширь гараж на карте")
 
 
 # ---------------------------------------------------------
@@ -710,7 +803,22 @@ def car_value(car, assume_repaired=False):
         total = sum(PARTS[j["part"]]["price"] for j in mine)
         left = sum(PARTS[j["part"]]["price"] for j in mine if not j["done"])
         loss += full * left / max(1, total)
-    return int(max(base * floor, base - loss) + bodywork.bonus(car))
+    value = max(base * floor, base - loss) + bodywork.bonus(car)
+    # Цена задана в одном городе, а продаётся машина там, где стоит сейчас.
+    value *= city_factor(car)
+    return int(value)
+
+
+def city_factor(car):
+    city, pc = car.get("city"), car.get("price_city")
+    if "city" not in car and car.get("id") is not None:
+        with db() as c2:
+            row = c2.execute("SELECT city, price_city FROM cars WHERE id=%s", (car["id"],)).fetchone()
+        if row:
+            city, pc = row["city"], row["price_city"]
+    if not city or not world.is_city(city):
+        return 1.0
+    return world.price_k(city) / world.price_k(pc if pc and world.is_city(pc) else "Москва")
 
 
 # ---------------------------------------------------------
@@ -775,6 +883,14 @@ def generate_market_car(conn, listed_at=None):
     car = car_catalog.make_listing(
         CONDITION_FACTOR, MARKET_CONDITIONS, MARKET_CONDITION_WEIGHTS
     )
+    # Город продавца: в каждом свой уровень цен (Москва = 1.0).
+    car["city"] = world.pick_city()
+    ck = world.price_k(car["city"])
+    if ck != 1.0:
+        step = 5000 if car["price"] >= 300_000 else 1000
+        for key in ("price", "min_price", "market_price"):
+            if car.get(key):
+                car[key] = max(step, int(round(car[key] * ck / step) * step))
     wreck = make_wreck(car["price"]) if random.random() < WRECK_CHANCE and car["price"] >= 150_000 else None
     if wreck:
         car["tag"] = "wreck"
@@ -802,9 +918,9 @@ def generate_market_car(conn, listed_at=None):
         (owner_id, name, year, mileage, condition, price, min_price,
          status, seller_name, seller_id, description, hidden_defects,
          brand, model, body, gearbox, color, color_hex, city, owners, photos,
-         tag, market_price, views, listed_at, expires_at, wreck, repairs_removed)
+         tag, market_price, views, listed_at, expires_at, wreck, repairs_removed, price_city)
         VALUES (NULL, %s, %s, %s, %s, %s, %s, 'market', %s, %s, %s, %s,
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     """, (
         car["name"], car["year"], car["mileage"], condition,
         car["price"], car["min_price"],
@@ -816,7 +932,7 @@ def generate_market_car(conn, listed_at=None):
         car["tag"], car["market_price"],
         int(random.uniform(0, 40) * max(0.0, (datetime.now(timezone.utc) - listed_at).total_seconds() / 3600 + 0.2)),
         listed_at, expires_at,
-        json.dumps(wreck, ensure_ascii=False) if wreck else None, json.dumps(removed),
+        json.dumps(wreck, ensure_ascii=False) if wreck else None, json.dumps(removed), car["city"],
     ))
 
 
@@ -1151,6 +1267,32 @@ def init_db():
             """, (total, level, total - progress.total_for_level(level), legacy, p["id"]))
         add_column(conn, "players", "time_offset", "BIGINT NOT NULL DEFAULT 0")
         add_column(conn, "players", "time_history", "TEXT")
+        # ---- мир: города, поездки, недвижимость ----
+        add_column(conn, "players", "home_city", "TEXT")
+        add_column(conn, "players", "city", "TEXT")
+        add_column(conn, "players", "place", "TEXT")
+        add_column(conn, "players", "travel", "TEXT")
+        add_column(conn, "cars", "price_city", "TEXT")
+        add_column(conn, "cars", "arrive_at", "TIMESTAMPTZ")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS player_property (
+                player_id BIGINT NOT NULL,
+                city TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                slots INTEGER NOT NULL DEFAULT 1,
+                bought_at TEXT,
+                PRIMARY KEY (player_id, city, kind)
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS player_equipment (
+                player_id BIGINT NOT NULL,
+                city TEXT NOT NULL,
+                tool TEXT NOT NULL,
+                PRIMARY KEY (player_id, city, tool)
+            )
+        """)
+
 
         for name, definition in [
             ("year", "INTEGER DEFAULT 2015"),
@@ -1185,6 +1327,25 @@ def init_db():
             add_column(conn, "cars", name, definition)
 
         conn.execute("CREATE INDEX IF NOT EXISTS cars_market_idx ON cars (status, owner_id)")
+        # Старые объявления были «подмосковными» — разносим их по городам с местными ценами.
+        legacy = conn.execute("""
+            SELECT id, price, min_price, market_price, wreck FROM cars
+            WHERE status='market' AND owner_id IS NULL AND price_city IS NULL
+        """).fetchall()
+        for car in legacy:
+            city = world.pick_city()
+            k = world.price_k(city)
+            step = 5000 if int(car["price"] or 0) >= 300_000 else 1000
+            sc = lambda v: max(step, int(round(int(v) * k / step) * step)) if v else v
+            wreck = parse_wreck(car["wreck"])
+            if wreck:
+                for key in ("full", "asking", "loss"):
+                    if wreck.get(key):
+                        wreck[key] = int(wreck[key] * k)
+            conn.execute("""UPDATE cars SET city=%s, price_city=%s, price=%s, min_price=%s, market_price=%s,
+                            wreck=COALESCE(%s, wreck) WHERE id=%s""",
+                         (city, city, sc(car["price"]), sc(car["min_price"]), sc(car["market_price"]),
+                          json.dumps(wreck, ensure_ascii=False) if wreck else None, car["id"]))
 
         for name, definition in [
             ("views", "INTEGER NOT NULL DEFAULT 0"),
@@ -2666,7 +2827,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
         garage = conn.execute("""
             SELECT c.id, c.name, c.year, c.mileage, c.condition,
                    c.description, c.status, c.purchase_price,
-                   c.hidden_defects, c.known_defects,
+                   c.hidden_defects, c.known_defects, c.city, c.arrive_at,
                    CASE WHEN sl.id IS NULL THEN 0 ELSE 1 END AS is_listed,
                    sl.price AS listing_price
             FROM cars c
@@ -2683,6 +2844,9 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             hidden = item.pop("hidden_defects")
             known = item.pop("known_defects")
             item["defects"] = parse_defects(known if known is not None else hidden)
+            item["on_tow"] = not car_arrived(item)
+            item["arrive_label"] = game_label(parse_datetime(item["arrive_at"])) if item["on_tow"] else None
+            item["arrive_at"] = item["arrive_at"].isoformat() if item["arrive_at"] else None
             cars.append(item)
 
         profit = conn.execute("""
@@ -2715,6 +2879,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             "total_profit": int(profit["total"]),
             "deals": int(profit["deals"]),
             **game_clock_info(),
+            "world": world_brief(conn, pid),
             "garage": cars
         }
 
@@ -2798,6 +2963,11 @@ def market_where(params, skip_price=False):
         if "Битая" in conds:
             parts.append("tag = 'wreck'")
         where.append("(" + " OR ".join(parts) + ")")
+
+    cities = [c for c in _csv(params.get("city")) if world.is_city(c)]
+    if cities:
+        where.append("city = ANY(%s)")
+        args.append(cities)
 
     if params.get("box") in ("Автомат", "Механика"):
         where.append("gearbox = %s")
@@ -3181,6 +3351,11 @@ def api_listing_create(
 
         if car["status"] not in ("owned", "listed"):
             raise HTTPException(400, "Этот автомобиль нельзя выставить")
+        if not car_arrived(car):
+            raise HTTPException(400, "Машина ещё едет на эвакуаторе — выставишь, когда приедет")
+        _, trip = resolve_travel(conn, pid)
+        if trip and trip.get("car_id") == car["id"]:
+            raise HTTPException(400, "Ты сейчас едешь на этой машине — выставишь после приезда")
 
         existing = conn.execute("""
             SELECT id FROM sale_listings
@@ -3781,12 +3956,19 @@ ERROR_INFO = {
 }
 
 
-def player_tools(conn, pid):
-    return {
-        row["tool"] for row in conn.execute(
-            "SELECT tool FROM player_tools WHERE player_id=%s", (pid,)
-        ).fetchall()
-    }
+def player_tools(conn, pid, city=None):
+    """Инструмент игрока. Ручной и диагностика всегда с собой; оборудование — в мастерской своего города."""
+    base = {row["tool"] for row in conn.execute(
+        "SELECT tool FROM player_tools WHERE player_id=%s", (pid,)).fetchall()}
+    if not city:
+        return base
+    home = conn.execute("SELECT home_city FROM players WHERE id=%s", (pid,)).fetchone()["home_city"]
+    if not home or city == home:
+        return base
+    portable = {t for t in base if SHOP_ITEMS.get(t, {}).get("group") in world.PORTABLE_GROUPS}
+    there = {row["tool"] for row in conn.execute(
+        "SELECT tool FROM player_equipment WHERE player_id=%s AND city=%s", (pid, city)).fetchall()}
+    return portable | there
 
 
 # Без сканера видно только горящую лампу, а что именно сломалось — нет.
@@ -3926,14 +4108,28 @@ def api_workshop_car(car_id: int, x_telegram_init_data: str | None = Header(defa
         if not car:
             raise HTTPException(404, "Машина не найдена в гараже")
 
-        need_level(conn, pid, progress.WORKSHOP_LEVEL, "Мастерская")
+        car = dict(car)
+        loc = conn.execute("SELECT city, arrive_at FROM cars WHERE id=%s", (car_id,)).fetchone()
+        car.update(loc)
+        world_on = bool(conn.execute("SELECT home_city FROM players WHERE id=%s", (pid,)).fetchone()["home_city"])
+        if world_on:
+            require_workshop(conn, pid, car)
+        else:
+            need_level(conn, pid, progress.WORKSHOP_LEVEL, "Мастерская")
         return workshop_view(conn, pid, car)
+
+
+def workshop_gate(conn, pid, car):
+    if conn.execute("SELECT home_city FROM players WHERE id=%s", (pid,)).fetchone()["home_city"]:
+        require_workshop(conn, pid, car)
+    else:
+        need_level(conn, pid, progress.WORKSHOP_LEVEL, "Мастерская")
 
 
 def workshop_view(conn, pid, car):
     color_name, rgb = car_color(car["id"])
     stock = player_parts(conn, pid)
-    owned = player_tools(conn, pid)
+    owned = player_tools(conn, pid, car.get("city"))
     defects = parse_defects(car["hidden_defects"])
     base = car_base(car)
     jobs = repair_jobs(car)
@@ -4028,9 +4224,10 @@ def api_workshop_body(data: BodyWorkInput, x_telegram_init_data: str | None = He
         if not car:
             raise HTTPException(404, "Машина не найдена в гараже")
         car = dict(car)
-        need_level(conn, pid, progress.WORKSHOP_LEVEL, "Мастерская")
+        car.update(conn.execute("SELECT city, arrive_at FROM cars WHERE id=%s", (car["id"],)).fetchone())
+        workshop_gate(conn, pid, car)
 
-        owned = player_tools(conn, pid)
+        owned = player_tools(conn, pid, car.get("city"))
         stock = player_parts(conn, pid)
         view = bodywork.view({**car, "price": car_base(car)}, {k: p["price"] for k, p in PARTS.items()}, stock, owned, PART_TOOLS, replaced_panels(car), accident_panels(car))
         panel = next((p for p in view["panels"] if p["key"] == data.panel), None)
@@ -4198,20 +4395,32 @@ def api_bank(x_telegram_init_data: str | None = Header(default=None)):
         }
 
 
+def equipment_city(conn, pid):
+    """Куда ставится купленное оборудование: мастерская города, где ты сейчас, иначе — домашняя."""
+    row, tr = resolve_travel(conn, pid)
+    if not row.get("home_city"):
+        return None
+    if row["city"] and has_workshop(conn, pid, row["city"]):
+        return row["city"]
+    return row["home_city"]
+
+
 @app.get("/api/shop")
 def api_shop(x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
-        owned = player_tools(conn, pid)
+        shop_city = equipment_city(conn, pid)
+        owned = player_tools(conn, pid, shop_city)
         balance = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
 
         stock = player_parts(conn, pid)
 
         return {
             "balance": balance,
+            "equipment_city": shop_city,
             "items": [
-                {"id": key, **item, "owned": key in owned}
+                {"id": key, **item, "owned": key in owned, "portable": item.get("group") in world.PORTABLE_GROUPS}
                 for key, item in SHOP_ITEMS.items()
             ],
             "categories": PART_CATEGORIES,
@@ -4270,7 +4479,8 @@ def api_shop_buy(
         raise HTTPException(404, "Такого товара нет")
 
     with db() as conn:
-        if data.item in player_tools(conn, pid):
+        shop_city = equipment_city(conn, pid)
+        if data.item in player_tools(conn, pid, shop_city):
             raise HTTPException(400, "Уже куплено")
 
         need = progress.TOOL_LEVEL.get(data.item)
@@ -4286,11 +4496,17 @@ def api_shop_buy(
         if not paid:
             raise HTTPException(400, "Недостаточно денег")
 
-        conn.execute("""
-            INSERT INTO player_tools (player_id, tool, bought_at)
-            VALUES (%s, %s, %s)
-            ON CONFLICT (player_id, tool) DO NOTHING
-        """, (pid, data.item, now()))
+        home = conn.execute("SELECT home_city FROM players WHERE id=%s", (pid,)).fetchone()["home_city"]
+        if shop_city and home and shop_city != home and item.get("group") not in world.PORTABLE_GROUPS:
+            # Оборудование едет в мастерскую того города, где ты сейчас.
+            conn.execute("INSERT INTO player_equipment (player_id, city, tool) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                         (pid, shop_city, data.item))
+        else:
+            conn.execute("""
+                INSERT INTO player_tools (player_id, tool, bought_at)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (player_id, tool) DO NOTHING
+            """, (pid, data.item, now()))
 
         log_transaction(conn, pid, "shop", item["title"], -item["price"])
         add_notification(conn, pid, f"Куплено: {item['title']} за {money_text(item['price'])} ₽")
@@ -4532,10 +4748,10 @@ def api_workshop_repair(data: RepairInput, x_telegram_init_data: str | None = He
             raise HTTPException(404, "Машина не найдена в гараже")
 
         car = dict(car)
-        owned = player_tools(conn, pid)
+        car.update(conn.execute("SELECT city, arrive_at FROM cars WHERE id=%s", (car["id"],)).fetchone())
+        workshop_gate(conn, pid, car)
+        owned = player_tools(conn, pid, car.get("city"))
         level = feature_level(conn, pid)
-        if level < progress.WORKSHOP_LEVEL:
-            raise HTTPException(403, f"🔒 Мастерская откроется на {progress.WORKSHOP_LEVEL} уровне")
         if mode == "remove" and level < progress.STORAGE_LEVEL:
             raise HTTPException(403, f"🔒 Снимать детали на склад можно с {progress.STORAGE_LEVEL} уровня")
         for job_id in ids:
@@ -4737,6 +4953,7 @@ def get_active_buyer_chat(conn, pid, chat_id, lock=False):
 
 
 def do_buyer_inspection(conn, pid, chat_id):
+    require_presence(conn, pid, chat_car_city(conn, chat_id), "Показ машины")
     chat = get_active_buyer_chat(conn, pid, chat_id, lock=True)
 
     if not chat:
@@ -4828,6 +5045,7 @@ def do_buyer_inspection(conn, pid, chat_id):
 
 
 def do_deal(conn, pid, chat_id):
+    require_presence(conn, pid, chat_car_city(conn, chat_id), "Сделка")
     chat = conn.execute("""
         SELECT bc.*, sl.car_id, sl.id AS listing_id,
                c.name AS car_name, c.purchase_price
@@ -5204,7 +5422,16 @@ def api_chat_send(
     }
 
 
+def chat_car_city(conn, chat_id):
+    row = conn.execute("""
+        SELECT c.city FROM buyer_chats bc JOIN sale_listings sl ON sl.id=bc.listing_id
+        JOIN cars c ON c.id=sl.car_id WHERE bc.id=%s
+    """, (chat_id,)).fetchone()
+    return row["city"] if row else None
+
+
 def do_seller_inspection(conn, pid, car):
+    require_presence(conn, pid, car.get("city"), "Осмотр")
     negotiation = ensure_negotiation(conn, pid, car)
     tools = player_tools(conn, pid)
     all_defects = parse_defects(car["hidden_defects"])
@@ -5307,6 +5534,7 @@ def do_buy(conn, pid, car_id):
 
     if not car or car["status"] != "market" or car["owner_id"] is not None:
         raise HTTPException(404, "Автомобиль уже недоступен")
+    require_presence(conn, pid, car.get("city"), "Покупка")
 
     negotiation = conn.execute("""
         SELECT * FROM car_negotiations
@@ -5979,6 +6207,381 @@ def api_notifications(x_telegram_init_data: str | None = Header(default=None)):
 # ---------------------------------------------------------
 # HEALTH CHECK
 # ---------------------------------------------------------
+
+# ---------------------------------------------------------
+# МИР: API карты, билетов, поездок и недвижимости
+# ---------------------------------------------------------
+
+def advance_time(conn, pid, seconds):
+    """Перемотать время игрока вперёд (как сон)."""
+    offset, history = _time_offset.get()
+    offset += int(seconds)
+    history = history + [[datetime.now(timezone.utc).isoformat(), offset]]
+    conn.execute("UPDATE players SET time_offset=%s, time_history=%s WHERE id=%s",
+                 (offset, json.dumps(history[-50:]), pid))
+    _time_offset.set((offset, history[-50:]))
+
+
+def car_spec_info(car):
+    brand, model = car.get("brand"), car.get("model")
+    if not brand and car.get("name"):
+        brand, _, model = str(car["name"]).partition(" ")
+    sp = car_specs.for_car(car_catalog.CATALOG, brand, model, car.get("gearbox")) or {}
+    if not sp and brand and model:
+        t = next((x for x in car_catalog.CATALOG if x["brand"] == brand and x["model"].startswith(model)), None)
+        sp = car_specs.specs(t, car.get("gearbox")) if t else {}
+    cons = None
+    m = re.search(r"([\d,.]+)", str(sp.get("consumption") or ""))
+    if m:
+        try:
+            cons = float(m.group(1).replace(",", "."))
+        except ValueError:
+            cons = None
+    return {"hp": sp.get("hp"), "fuel": sp.get("fuel") or "Бензин", "consumption": cons,
+            "engine": sp.get("engine")}
+
+
+def travel_view(tr):
+    if not tr:
+        return None
+    now_ = game_now()
+    dep, arr = parse_datetime(tr["depart_at"]), parse_datetime(tr["arrive_at"])
+    return {**tr, "status": "road" if now_ >= dep else "waiting",
+            "depart_label": game_label(dep), "arrive_label": game_label(arr),
+            "seconds_left": max(0, int((arr - now_).total_seconds())),
+            "seconds_to_depart": max(0, int((dep - now_).total_seconds())),
+            "real_seconds_left": max(0, round((arr - now_).total_seconds() / GAME_SPEED))}
+
+
+def world_brief(conn, pid):
+    row, tr = resolve_travel(conn, pid)
+    return {"home_city": row["home_city"], "city": row["city"], "place": row["place"] or "home",
+            "need_city": not row["home_city"], "travel": travel_view(tr)}
+
+
+@app.get("/api/world")
+def api_world(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        me = world_brief(conn, pid)
+        here = me["city"] or "Москва"
+        props = property_rows(conn, pid)
+        mine = {}
+        for r in props:
+            mine.setdefault(r["city"], {})[r["kind"]] = int(r["slots"])
+        counts = {r["city"]: r["n"] for r in conn.execute("""
+            SELECT city, COUNT(*) AS n FROM cars WHERE status='market' AND owner_id IS NULL GROUP BY city
+        """).fetchall()}
+        my_cars = conn.execute("""
+            SELECT c.id, c.name, c.city, c.brand, c.model, c.gearbox, c.arrive_at,
+                   EXISTS(SELECT 1 FROM sale_listings sl WHERE sl.car_id=c.id AND sl.active=1) AS listed
+            FROM cars c WHERE c.owner_id=%s AND c.status IN ('owned','listed') ORDER BY c.id DESC
+        """, (pid,)).fetchall()
+        cars = []
+        for c in my_cars:
+            item = {"id": c["id"], "name": c["name"], "city": c["city"] or me["home_city"], "listed": bool(c["listed"]),
+                    "arrive_at": c["arrive_at"].isoformat() if c["arrive_at"] else None,
+                    "on_tow": not car_arrived(c), **car_spec_info(c)}
+            if item["on_tow"]:
+                item["arrive_label"] = game_label(parse_datetime(c["arrive_at"]))
+            cars.append(item)
+        cities = []
+        for name, c in world.CITIES.items():
+            x, y = world.map_xy(c["lat"], c["lon"])
+            m = mine.get(name, {})
+            cities.append({
+                "name": name, "short": c["short"], "x": x, "y": y, "lat": c["lat"], "lon": c["lon"],
+                "k": c["k"], "prop": c["prop"], "perk": c["perk"],
+                "dist": world.distance(here, name), "market": counts.get(name, 0),
+                "garage": m.get("garage", 0), "workshop": bool(m.get("workshop")),
+                "garage_next": world.garage_next(name, m.get("garage", 0)) if m.get("garage") else None,
+                "garage_price": None if m.get("garage") else world.prop_price(name, world.NEW_GARAGE),
+                "workshop_price": None if m.get("workshop") else world.workshop_price(name, me["home_city"] or name),
+            })
+        places = []
+        for key in world.city_places(here, me["home_city"]):
+            pl = world.PLACES[key]
+            places.append({"id": key, **pl})
+        car_here = next((c for c in cars if c["city"] == here and not c["on_tow"] and not c["listed"]), None)
+        moves = {}
+        if me["city"]:
+            for key in world.city_places(here, me["home_city"]):
+                moves[key] = world.move_options(here, me["place"], key, car_here)
+        return {
+            **me, "cities": cities, "places": places, "moves": moves, "cars": cars,
+            "slots": slots_for(conn, pid) if me["home_city"] else 0, "used": garage_count(conn, pid),
+            "balance": conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"],
+            **game_clock_info(),
+        }
+
+
+class HomeInput(BaseModel):
+    city: str
+
+
+@app.post("/api/world/home")
+def api_world_home(data: HomeInput, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    if not world.is_city(data.city):
+        raise HTTPException(400, "Такого города нет")
+    with db() as conn:
+        row = conn.execute("SELECT home_city FROM players WHERE id=%s FOR UPDATE", (pid,)).fetchone()
+        if row["home_city"]:
+            raise HTTPException(400, "Родной город уже выбран")
+        owned = garage_count(conn, pid)
+        veteran = owned > 0 or conn.execute("SELECT 1 FROM transactions WHERE player_id=%s LIMIT 1", (pid,)).fetchone()
+        slots = 1
+        if veteran:   # кто уже играл — не теряет гараж и мастерскую
+            slots = max(1, owned, progress.garage_slots(player_level(conn, pid)), 5 if is_legacy(conn, pid) else 1)
+        conn.execute("UPDATE players SET home_city=%s, city=%s, place='home', travel=NULL WHERE id=%s",
+                     (data.city, data.city, pid))
+        conn.execute("INSERT INTO player_property (player_id, city, kind, slots, bought_at) VALUES (%s,%s,'garage',%s,%s) "
+                     "ON CONFLICT DO NOTHING", (pid, data.city, slots, now()))
+        if veteran and feature_level(conn, pid) >= progress.WORKSHOP_LEVEL:
+            conn.execute("INSERT INTO player_property (player_id, city, kind, slots, bought_at) VALUES (%s,%s,'workshop',1,%s) "
+                         "ON CONFLICT DO NOTHING", (pid, data.city, now()))
+        conn.execute("""UPDATE cars SET city=%s, price_city=COALESCE(price_city, %s)
+                        WHERE owner_id=%s AND status IN ('owned','listed')""", (data.city, data.city, pid))
+        add_notification(conn, pid, f"🏠 Твой город — {data.city}. Здесь дом и гараж.")
+        return {"ok": True, **world_brief(conn, pid)}
+
+
+@app.get("/api/tickets")
+def api_tickets(to: str = Query(...), x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    if not world.is_city(to):
+        raise HTTPException(400, "Такого города нет")
+    with db() as conn:
+        me = world_brief(conn, pid)
+        here = me["city"]
+        if not here or here == to:
+            return {"from": here, "to": to, "items": [], **me}
+        local = game_now().astimezone(GAME_TZ)
+        items = [{**d, "depart": d["depart"].astimezone(timezone.utc).isoformat(),
+                  "arrive": d["arrive"].astimezone(timezone.utc).isoformat(),
+                  "depart_label": game_label(d["depart"]), "arrive_label": game_label(d["arrive"])}
+                 for d in world.departures(here, to, local)][:18]
+        return {"from": here, "to": to, "km": world.distance(here, to), "items": items,
+                "tow": world.tow_quote(here, to), **me}
+
+
+class TravelInput(BaseModel):
+    to: str
+    mode: str
+    depart: str | None = None
+    car_id: int | None = None
+
+
+def charge(conn, pid, amount, title, kind="world"):
+    if amount <= 0:
+        return conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
+    paid = conn.execute("UPDATE players SET balance=balance-%s WHERE id=%s AND balance>=%s RETURNING balance",
+                        (amount, pid, amount)).fetchone()
+    if not paid:
+        raise HTTPException(400, f"Не хватает денег: нужно {money_text(amount)} ₽")
+    log_transaction(conn, pid, kind, title, -amount)
+    return paid["balance"]
+
+
+def my_free_car(conn, pid, car_id, city):
+    car = conn.execute("SELECT * FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned','listed')",
+                       (car_id, pid)).fetchone()
+    if not car:
+        raise HTTPException(404, "Машина не найдена")
+    if (car["city"] or city) != city:
+        raise HTTPException(400, f"Эта машина в городе {car['city']}")
+    if not car_arrived(car):
+        raise HTTPException(400, "Машина ещё едет на эвакуаторе")
+    if conn.execute("SELECT 1 FROM sale_listings WHERE car_id=%s AND active=1", (car_id,)).fetchone():
+        raise HTTPException(400, "Машина выставлена на продажу — сними объявление, чтобы на ней ехать")
+    return car
+
+
+@app.post("/api/travel")
+def api_travel(data: TravelInput, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    if not world.is_city(data.to):
+        raise HTTPException(400, "Такого города нет")
+    with db() as conn:
+        conn.execute("SELECT id FROM players WHERE id=%s FOR UPDATE", (pid,))
+        row, tr = resolve_travel(conn, pid)
+        if not row["home_city"]:
+            raise HTTPException(400, "Сначала выбери свой город")
+        if tr:
+            raise HTTPException(400, "У тебя уже есть поездка — отмени её или дождись приезда")
+        here = row["city"]
+        if here == data.to:
+            raise HTTPException(400, "Ты уже здесь")
+        km = world.distance(here, data.to)
+        now_ = game_now()
+        has_garage = bool(conn.execute("SELECT 1 FROM player_property WHERE player_id=%s AND city=%s AND kind='garage'",
+                                       (pid, data.to)).fetchone())
+        if data.mode == "car":
+            car = my_free_car(conn, pid, data.car_id, here)
+            trip = world.car_trip(car_spec_info(car), km)
+            balance = charge(conn, pid, trip["fuel"], f"Бензин: {here} → {data.to}")
+            tr = {"kind": "city", "mode": "car", "title": car["name"], "from": here, "to": data.to, "km": km,
+                  "depart_at": now_.isoformat(), "arrive_at": (now_ + timedelta(hours=trip["hours"])).isoformat(),
+                  "to_place": "garage" if has_garage else "center", "price": trip["fuel"], "car_id": car["id"]}
+        else:
+            want = parse_datetime(data.depart) if data.depart else None
+            local = now_.astimezone(GAME_TZ)
+            dep = next((d for d in world.departures(here, data.to, local)
+                        if d["mode"] == data.mode and want and abs((d["depart"] - want).total_seconds()) < 90), None)
+            if not dep:
+                raise HTTPException(400, "Этот рейс уже недоступен — выбери другой")
+            balance = charge(conn, pid, dep["price"], f"Билет: {dep['title'].lower()} {here} → {data.to}")
+            tr = {"kind": "city", "mode": data.mode, "title": dep["title"], "from": here, "to": data.to, "km": km,
+                  "depart_at": dep["depart"].astimezone(timezone.utc).isoformat(),
+                  "arrive_at": dep["arrive"].astimezone(timezone.utc).isoformat(),
+                  "to_place": "station", "price": dep["price"]}
+        conn.execute("UPDATE players SET travel=%s WHERE id=%s", (json.dumps(tr, ensure_ascii=False), pid))
+        return {"ok": True, "balance": balance, "travel": travel_view(tr)}
+
+
+@app.post("/api/travel/cancel")
+def api_travel_cancel(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        conn.execute("SELECT id FROM players WHERE id=%s FOR UPDATE", (pid,))
+        row, tr = resolve_travel(conn, pid)
+        if not tr:
+            raise HTTPException(400, "Поездки нет")
+        if on_the_way(tr):
+            raise HTTPException(400, "Ты уже в пути — отменить нельзя")
+        refund = int(round(int(tr.get("price") or 0) * 0.9 / 10) * 10)
+        conn.execute("UPDATE players SET travel=NULL, balance=balance+%s WHERE id=%s", (refund, pid))
+        if refund:
+            log_transaction(conn, pid, "world", "Возврат билета (90%)", refund)
+        return {"ok": True, "refund": refund}
+
+
+@app.post("/api/travel/skip")
+def api_travel_skip(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        conn.execute("SELECT id FROM players WHERE id=%s FOR UPDATE", (pid,))
+        row, tr = resolve_travel(conn, pid)
+        if not tr:
+            raise HTTPException(400, "Поездки нет")
+        left = (parse_datetime(tr["arrive_at"]) - game_now()).total_seconds()
+        if left > 0:
+            advance_time(conn, pid, left + 1)
+        me = world_brief(conn, pid)
+        return {"ok": True, "skipped_hours": round(max(0, left) / 3600, 1), **me, **game_clock_info()}
+
+
+class MoveInput(BaseModel):
+    place: str
+    mode: str
+
+
+@app.post("/api/city/move")
+def api_city_move(data: MoveInput, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        conn.execute("SELECT id FROM players WHERE id=%s FOR UPDATE", (pid,))
+        row, tr = resolve_travel(conn, pid)
+        if not row["home_city"]:
+            raise HTTPException(400, "Сначала выбери свой город")
+        if tr:
+            raise HTTPException(400, "Ты уже в дороге")
+        here = row["city"]
+        if data.place not in world.city_places(here, row["home_city"]):
+            raise HTTPException(400, "Сюда не доехать")
+        car = None
+        if data.mode == "car":
+            cars = conn.execute("SELECT * FROM cars WHERE owner_id=%s AND status IN ('owned','listed') AND city=%s",
+                                (pid, here)).fetchall()
+            car = next((c for c in cars if car_arrived(c) and not conn.execute(
+                "SELECT 1 FROM sale_listings WHERE car_id=%s AND active=1", (c["id"],)).fetchone()), None)
+            if not car:
+                raise HTTPException(400, "Свободной машины в этом городе нет")
+            car = {**dict(car), **car_spec_info(car)}
+        opt = next((o for o in world.move_options(here, row["place"] or "home", data.place, car) if o["mode"] == data.mode), None)
+        if not opt:
+            raise HTTPException(400, "Так не доехать")
+        balance = charge(conn, pid, opt["price"], f"{opt['title']}: {world.PLACES[data.place]['title']}")
+        now_ = game_now()
+        tr = {"kind": "move", "mode": data.mode, "title": opt["title"], "from": here, "to": here, "km": 0,
+              "from_place": row["place"], "to_place": data.place, "depart_at": now_.isoformat(),
+              "arrive_at": (now_ + timedelta(minutes=opt["minutes"])).isoformat(), "price": opt["price"]}
+        conn.execute("UPDATE players SET travel=%s WHERE id=%s", (json.dumps(tr, ensure_ascii=False), pid))
+        return {"ok": True, "balance": balance, "travel": travel_view(tr)}
+
+
+class PropertyInput(BaseModel):
+    city: str
+    kind: str   # garage | expand | workshop
+
+
+@app.post("/api/property/buy")
+def api_property_buy(data: PropertyInput, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    if not world.is_city(data.city):
+        raise HTTPException(400, "Такого города нет")
+    with db() as conn:
+        conn.execute("SELECT id FROM players WHERE id=%s FOR UPDATE", (pid,))
+        row = require_presence(conn, pid, data.city, "Покупка")
+        mine = {r["kind"]: int(r["slots"]) for r in property_rows(conn, pid) if r["city"] == data.city}
+        if data.kind == "garage":
+            if "garage" in mine:
+                raise HTTPException(400, "Гараж здесь уже есть")
+            price = world.prop_price(data.city, world.NEW_GARAGE)
+            balance = charge(conn, pid, price, f"Гараж в городе {data.city}")
+            conn.execute("INSERT INTO player_property (player_id, city, kind, slots, bought_at) VALUES (%s,%s,'garage',1,%s)",
+                         (pid, data.city, now()))
+            msg = f"🅿️ Куплен гараж в городе {data.city}"
+        elif data.kind == "expand":
+            if "garage" not in mine:
+                raise HTTPException(400, "Сначала купи гараж")
+            nxt = world.garage_next(data.city, mine["garage"])
+            if not nxt:
+                raise HTTPException(400, "Гараж уже максимальный")
+            balance = charge(conn, pid, nxt["price"], f"Расширение гаража ({data.city}) до {nxt['slots']} мест")
+            conn.execute("UPDATE player_property SET slots=%s WHERE player_id=%s AND city=%s AND kind='garage'",
+                         (nxt["slots"], pid, data.city))
+            msg = f"🅿️ Гараж расширен: {nxt['slots']} {'места' if nxt['slots'] < 5 else 'мест'}"
+        elif data.kind == "workshop":
+            if "workshop" in mine:
+                raise HTTPException(400, "Мастерская здесь уже есть")
+            price = world.workshop_price(data.city, row["home_city"])
+            balance = charge(conn, pid, price, f"Мастерская в городе {data.city}")
+            conn.execute("INSERT INTO player_property (player_id, city, kind, slots, bought_at) VALUES (%s,%s,'workshop',1,%s)",
+                         (pid, data.city, now()))
+            msg = f"🔧 Мастерская открыта: {data.city}"
+        else:
+            raise HTTPException(400, "Неизвестная покупка")
+        add_notification(conn, pid, msg)
+        return {"ok": True, "balance": balance, "message": msg}
+
+
+class TowInput(BaseModel):
+    car_id: int
+    to: str
+
+
+@app.post("/api/tow")
+def api_tow(data: TowInput, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    if not world.is_city(data.to):
+        raise HTTPException(400, "Такого города нет")
+    with db() as conn:
+        car = conn.execute("SELECT * FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned','listed') FOR UPDATE",
+                           (data.car_id, pid)).fetchone()
+        if not car:
+            raise HTTPException(404, "Машина не найдена")
+        frm = car["city"]
+        my_free_car(conn, pid, data.car_id, frm)
+        if frm == data.to:
+            raise HTTPException(400, "Машина уже там")
+        q = world.tow_quote(frm, data.to)
+        balance = charge(conn, pid, q["price"], f"Эвакуатор {frm} → {data.to}: {car['name']}")
+        arrive = game_now() + timedelta(hours=q["hours"])
+        conn.execute("UPDATE cars SET city=%s, arrive_at=%s WHERE id=%s", (data.to, arrive, data.car_id))
+        add_notification(conn, pid, f"🚛 {car['name']} едет на эвакуаторе в {data.to} — прибудет {game_label(arrive)}")
+        return {"ok": True, "balance": balance, "arrive_label": game_label(arrive), "price": q["price"]}
+
 
 @app.get("/api/health")
 def health():

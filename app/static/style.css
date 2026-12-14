@@ -3873,3 +3873,106 @@ body.on-home #status-bar { background: transparent; backdrop-filter: none; -webk
 .dm-bar.ok{border-color:rgba(47,191,122,.45);background:rgba(47,191,122,.08);color:#bdf3d8}
 .dm-bar.ok em{color:#5be3a0}
 #sheet-body .primary-button[disabled]{opacity:.45}
+
+/* ================= МИР: карта, города, билеты ================= */
+.wm-tabs{display:flex;gap:6px;margin:4px 0 12px;padding:4px;background:var(--panel);border:1px solid var(--border);border-radius:14px}
+.wm-tab{flex:1;padding:10px;border:0;border-radius:10px;background:transparent;color:var(--muted);font:inherit;font-weight:800}
+.wm-tab.on{background:var(--accent);color:#1d1003}
+.wm-ru{width:100%;height:auto;display:block}
+.wm-sea{fill:#101722}
+.wm-land{stroke:#3a4356;stroke-width:1.2}
+.wm-river{fill:none;stroke:#24476b;stroke-width:1.3;stroke-linecap:round;opacity:.8}
+.wm-sea-t{fill:#33506e;font-size:8px;font-weight:700;letter-spacing:.5px}
+.wm-city{cursor:pointer}
+.wm-hit{fill:transparent}
+.wm-dot{fill:#8c96a8;stroke:#0e1117;stroke-width:1.5}
+.wm-city.own .wm-dot{fill:#39c98a}
+.wm-city.home .wm-dot{fill:#ffb454}
+.wm-city.here .wm-dot,.wm-city.sel .wm-dot{fill:var(--accent);stroke:#fff;stroke-width:1.6}
+.wm-lbl{fill:#dfe4ec;font-size:9.5px;font-weight:800;paint-order:stroke;stroke:#0f1218;stroke-width:3px;stroke-linejoin:round}
+.wm-city.here .wm-lbl,.wm-city.sel .wm-lbl{fill:#ffcf8a}
+.wm-ico{font-size:9px;text-anchor:middle}
+.wm-pulse{fill:none;stroke:var(--accent);stroke-width:2;animation:wmPulse 1.6s ease-out infinite;transform-box:fill-box;transform-origin:center}
+@keyframes wmPulse{0%{opacity:1;transform:scale(.5)}100%{opacity:0;transform:scale(1.8)}}
+.wm-route{stroke:var(--accent);stroke-width:2;stroke-dasharray:5 4;animation:wmDash 1s linear infinite}
+@keyframes wmDash{to{stroke-dashoffset:-9}}
+.wm-rubox{border-radius:18px;overflow:hidden;border:1px solid var(--border);background:#101722}
+.wm-legend{display:flex;gap:14px;justify-content:center;margin:8px 0 12px;font-size:12px;color:var(--muted)}
+.wm-legend .d{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.wm-legend .d.here{background:var(--accent)}.wm-legend .d.own{background:#39c98a}
+.wm-list{display:flex;flex-direction:column;gap:8px}
+.wm-row{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:14px;border:1px solid var(--border);background:var(--panel);color:var(--text);font:inherit;text-align:left}
+.wm-row b{font-size:15px}.wm-row span{flex:1;color:var(--muted);font-size:13px}.wm-row em{font-style:normal;color:var(--muted)}
+
+
+.wm-town{position:relative;aspect-ratio:1/1.02;border-radius:22px;overflow:hidden;border:1px solid var(--border);margin-bottom:12px}
+.wm-city-bg{position:absolute;inset:0;width:100%;height:100%}
+.wm-pin{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:4px;border:0;background:none;color:#fff;font:inherit;padding:0}
+.wm-pin i{font-style:normal;width:54px;height:54px;border-radius:17px;display:grid;place-items:center;font-size:26px;border:3px solid rgba(255,255,255,.85);box-shadow:0 6px 18px rgba(0,0,0,.45)}
+.wm-pin b{font-size:12px;font-weight:800;padding:2px 9px;border-radius:9px;background:rgba(10,12,16,.85);white-space:nowrap}
+.wm-pin em{position:absolute;top:-6px;right:-8px;font-style:normal;font-size:11px;font-weight:900;background:var(--accent);color:#1d1003;border-radius:8px;padding:1px 6px}
+.pin-home i{background:#ff9f32}.pin-garage i{background:#3b82f6}.pin-workshop i{background:#a855f7}.pin-center i{background:#22c55e}.pin-station i{background:#ef4444}
+.wm-pin.here i{box-shadow:0 0 0 5px rgba(255,159,50,.45),0 6px 18px rgba(0,0,0,.45)}
+.wm-pin.target i{animation:wmBlink 1s ease-in-out infinite}
+@keyframes wmBlink{50%{transform:scale(1.08);box-shadow:0 0 0 6px rgba(255,255,255,.25)}}
+.wm-me{position:absolute;top:-30px;font-size:24px;filter:drop-shadow(0 3px 4px rgba(0,0,0,.6));animation:wmBob 1.2s ease-in-out infinite}
+@keyframes wmBob{50%{transform:translateY(-4px)}}
+.wm-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.wm-card{display:flex;flex-direction:column;align-items:center;gap:6px;padding:16px 10px;border-radius:20px;border:1px solid var(--border);background:var(--panel);color:var(--text);font:inherit;text-align:center}
+.wm-card i{font-style:normal;font-size:30px}.wm-card b{font-size:16px}.wm-card small{color:var(--muted);font-size:12px;line-height:1.35}
+.wm-card.here{border-color:var(--accent);background:linear-gradient(160deg,#2b2116,var(--panel))}
+.wm-cityinfo{margin:14px 2px 6px;color:var(--text);font-size:14px;line-height:1.5}.wm-cityinfo small{color:var(--muted)}
+
+.wm-trip{display:flex;align-items:center;gap:12px;padding:12px 14px;margin-bottom:12px;border-radius:18px;background:linear-gradient(135deg,#1d2a44,#18202f);border:1px solid #2f4570}
+.wm-trip.road{background:linear-gradient(135deg,#3a2a15,#231c13);border-color:#6d4c22}
+.wm-trip-i{font-size:28px}.wm-trip-t{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}
+.wm-trip-t b{font-size:14px}.wm-trip-t span{font-size:12px;color:var(--muted)}.wm-trip-left{color:var(--accent)!important;font-weight:800}
+.wm-trip-b{display:flex;flex-direction:column;gap:6px}
+.wm-note{color:var(--muted);font-size:13.5px;line-height:1.45;margin:0 0 12px}
+.wm-sub{font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin:12px 0 8px}
+.wm-here{padding:12px;border-radius:12px;background:var(--accent-dark);border:1px solid var(--accent-border);color:#ffcf8a;font-weight:800;text-align:center;margin-bottom:10px}
+.wm-opts{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.wm-opt{display:flex;align-items:center;gap:10px;width:100%;padding:12px 14px;border-radius:14px;border:1px solid var(--border);background:var(--panel-light);color:var(--text);font:inherit;text-align:left;margin-bottom:8px}
+.wm-opts .wm-opt{margin:0}
+.wm-opt i{font-style:normal;font-size:22px}.wm-opt b{flex:1;font-size:14px}.wm-opt span{color:var(--muted);font-size:12.5px}.wm-opt em{font-style:normal;font-weight:800;color:var(--accent);white-space:nowrap}
+.wm-opt[disabled]{opacity:.5}
+.wm-cfacts{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.wm-cfacts span{padding:5px 10px;border-radius:10px;background:var(--panel-light);font-size:12.5px;font-weight:700}
+.wm-cfacts .g,.wp-ct em.g,.wp-row em.g{color:#5be3a0}.wm-cfacts .r,.wp-ct em.r,.wp-row em.r{color:#ff9b8a}
+.wm-own{padding:10px 12px;border-radius:12px;background:var(--green-dark);color:#9ff0c8;font-weight:700;font-size:13px;margin-bottom:10px}
+.wm-link{border:0;background:none;color:var(--accent);font:inherit;font-weight:800;padding:0 0 0 6px}
+#sheet-body .primary-button.full,#sheet-body .secondary-button.full{margin-bottom:8px}
+
+/* выбор стартового города */
+.world-pick{position:fixed;inset:0;z-index:300;background:var(--bg);overflow-y:auto;padding:calc(var(--top-safe) + 56px) 16px calc(var(--bottom-safe) + 24px)}
+.wp-head b{display:block;font-size:24px;font-weight:900;margin-bottom:6px}.wp-head span{display:block;color:var(--muted);font-size:14px;line-height:1.45}
+.wp-map{margin:14px 0;border-radius:20px;overflow:hidden;border:1px solid var(--border)}
+.wp-card{padding:14px;border-radius:18px;background:var(--panel);border:1px solid var(--accent-border);margin-bottom:14px}
+.wp-ct{display:flex;justify-content:space-between;align-items:center;gap:8px}.wp-ct b{font-size:20px}.wp-ct em{font-style:normal;font-weight:800;font-size:13px}
+.wp-card p{color:var(--muted);font-size:14px;margin:6px 0 10px}
+.wp-facts{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}.wp-facts span{font-size:12px;padding:5px 9px;border-radius:9px;background:var(--panel-light)}
+.wp-hint{text-align:center;color:var(--muted);padding:10px;margin-bottom:12px}
+.wp-list{display:flex;flex-direction:column;gap:8px}
+.wp-row{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:12px 14px;border-radius:14px;border:1px solid var(--border);background:var(--panel);color:var(--text);font:inherit;text-align:left}
+.wp-row b{font-size:15px}.wp-row em{grid-row:1/3;grid-column:2;align-self:center;font-style:normal;font-size:12px;font-weight:800}
+.wp-row small{color:var(--muted);font-size:12px}.wp-row.on{border-color:var(--accent);background:var(--accent-dark)}
+
+/* плашка поездки */
+.travel-pill{position:fixed;z-index:120;left:50%;transform:translateX(-50%);top:calc(var(--top-safe) + 8px);display:flex;align-items:center;gap:8px;padding:6px 6px 6px 12px;border-radius:20px;background:rgba(28,22,14,.95);border:1px solid #6d4c22;box-shadow:0 8px 24px rgba(0,0,0,.4);font-size:13px;max-width:88vw}
+.travel-pill b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.travel-pill em{font-style:normal;color:var(--accent);font-weight:800;white-space:nowrap}
+.travel-pill button{border:0;border-radius:14px;background:var(--accent);color:#1d1003;font-weight:900;padding:5px 10px}
+
+/* билеты */
+.tk-from{color:var(--muted);margin:2px 0 8px}.tk-from b{color:var(--text)}
+.tk-dest{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.tk-dest .mk-chip small{margin-left:4px;opacity:.6}
+.tk-empty{text-align:center;color:var(--muted);padding:30px 10px}
+.tk-item{display:flex;align-items:center;gap:10px;padding:12px;border-radius:14px;background:var(--panel);border:1px solid var(--border);margin-bottom:8px}
+.tk-i{font-size:24px}.tk-t{flex:1;display:flex;flex-direction:column;gap:2px}.tk-t b{font-size:14px}.tk-t span{color:var(--muted);font-size:12px}
+
+/* гараж и мастерская */
+.garage-slots{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px;border-radius:14px;background:var(--panel);border:1px solid var(--border);margin-bottom:12px;font-size:14px}
+.car-city{margin:4px 0 0;font-size:12.5px;color:#ffcf8a}
+.ws-banner{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:16px;background:var(--accent-dark);border:1px solid var(--accent-border);margin-bottom:12px;color:#ffe2b0;font-weight:700;font-size:14px}
+.mk-addr .wm-link{display:inline-block;margin-top:4px;padding:0}
