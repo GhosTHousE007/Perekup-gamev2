@@ -82,6 +82,7 @@
         return { hours, price, speed: Math.round(speed), liters: Math.round(km / 100 * cons) };
     }
     const towQuote = km => ({ price: Math.round((3000 + km * 35) / 100) * 100, hours: km / 55 + 6 });
+    const popTxt = p => p >= 1 ? `${String(Math.round(p * 10) / 10).replace(".", ",")} млн` : `${Math.round(p * 1000)} тыс.`;
     const hrs = h => { const m = Math.round(h * 60); return m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч${m % 60 ? " " + (m % 60) + " мин" : ""}`; };
 
     // ---------- выбор стартового города ----------
@@ -105,7 +106,7 @@
                 ${c ? `<div class="wp-card">
                     <div class="wp-ct"><b>${esc(c.name)}</b><em class="${c.k < 1 ? "g" : c.k > 1 ? "r" : ""}">Машины: ${pct(c.k)}</em></div>
                     <p>${esc(c.perk)}</p>
-                    <div class="wp-facts"><span>🚘 ${c.market} объявл.</span><span>🔧 Мастерская ${rub(50000)}</span><span>🅿️ Расширение от ${rub(Math.round(40 * c.prop) * 1000)}</span></div>
+                    <div class="wp-facts"><span>👥 ${popTxt(c.pop)}</span><span>🚘 ${c.market} объявл.</span><span>🔧 Мастерская ${rub(50000)}</span><span>🅿️ Расширение от ${rub(Math.round(40 * c.prop) * 1000)}</span></div>
                     <button class="primary-button full" onclick="World.choose()">Начать в городе ${esc(c.name)}</button>
                 </div>` : `<div class="wp-hint">Нажми на город на карте или выбери из списка</div>`}
                 <div class="wp-list">${list.map(x => `<button class="wp-row ${x.name === pickCity ? "on" : ""}" onclick="World.pick('${x.name}')">
@@ -243,7 +244,7 @@
         if (name === W.city) { tab = "city"; closeSheet(); render(); return; }
         const cars = (W.cars || []).filter(x => x.city === W.city && !x.on_tow && !x.listed);
         sheet(name, `
-            <div class="wm-cfacts"><span>${KM(c.dist)}</span><span class="${c.k < 1 ? "g" : c.k > 1 ? "r" : ""}">машины ${pct(c.k)}</span><span>${c.market} объявл.</span></div>
+            <div class="wm-cfacts"><span>${KM(c.dist)}</span><span>👥 ${popTxt(c.pop)}</span><span class="${c.k < 1 ? "g" : c.k > 1 ? "r" : ""}">машины ${pct(c.k)}</span><span>${c.market} объявл.</span></div>
             <p class="wm-note">${esc(c.perk)}</p>
             ${c.garage || c.workshop ? `<div class="wm-own">${c.garage ? `🅿️ Гараж: ${c.garage} мест` : ""}${c.workshop ? " · 🔧 мастерская" : ""}</div>` : ""}
             <div class="wm-sub">Как доехать</div>

@@ -6291,7 +6291,7 @@ def api_world(x_telegram_init_data: str | None = Header(default=None)):
             m = mine.get(name, {})
             cities.append({
                 "name": name, "short": c["short"], "x": x, "y": y, "lat": c["lat"], "lon": c["lon"],
-                "k": c["k"], "prop": c["prop"], "perk": c["perk"],
+                "k": c["k"], "prop": c["prop"], "perk": c["perk"], "pop": c["pop"],
                 "dist": world.distance(here, name), "market": counts.get(name, 0),
                 "garage": m.get("garage", 0), "workshop": bool(m.get("workshop")),
                 "garage_next": world.garage_next(name, m.get("garage", 0)) if m.get("garage") else None,
