@@ -1,5 +1,6 @@
 import os
 import re
+import math
 import json
 import hmac
 import time
@@ -1189,8 +1190,11 @@ def init_db():
             ("mood", "INTEGER NOT NULL DEFAULT 0"),
             ("used_args", "TEXT NOT NULL DEFAULT '[]'"),
             ("weak_pushes", "INTEGER NOT NULL DEFAULT 0"),
+            ("agreed_price", "BIGINT"),
+            ("low_check", "BIGINT"),
         ]:
             add_column(conn, "buyer_chats", name, definition)
+        add_column(conn, "sale_listings", "disclosed", "TEXT NOT NULL DEFAULT '[]'")
 
         for name, definition in [
             ("current_price", "BIGINT NOT NULL DEFAULT 0"),
@@ -1334,11 +1338,12 @@ def create_live_buyer(conn, listing, profile, event_time, value):
     offer = max(offer, floor)
     offer = min(offer, budget, price)
 
+    marks = set(parse_defects(listing.get("disclosed"))) & set(parse_defects(listing.get("hidden_defects")))
     chat_id = conn.execute("""
         INSERT INTO buyer_chats
         (player_id, listing_id, buyer_name, budget, offer,
-         inspected, status, created_at, patience, character)
-        VALUES (%s, %s, %s, %s, %s, 0, 'active', %s, %s, %s)
+         inspected, status, created_at, patience, character, disclosed)
+        VALUES (%s, %s, %s, %s, %s, 0, 'active', %s, %s, %s, %s)
         RETURNING id
     """, (
         listing["player_id"],
@@ -1349,6 +1354,7 @@ def create_live_buyer(conn, listing, profile, event_time, value):
         event_time.isoformat(),
         random.randint(3, 6),
         profile.get("character") or haggle.pick_character(),
+        json.dumps(sorted(marks), ensure_ascii=False),
     )).fetchone()["id"]
 
     formatted = money_text(offer)
@@ -1454,6 +1460,14 @@ def process_live_activity(conn, player_id):
             "body_work": listing["body_work"],
             "wreck": listing["wreck"],
         }, assume_repaired=True))
+        marks = set(parse_defects(listing.get("disclosed"))) & set(parse_defects(listing["hidden_defects"]))
+        if marks:
+            told = car_value({
+                "id": listing["car_id"], "price": listing["car_price"],
+                "hidden_defects": json.dumps(sorted(marks), ensure_ascii=False),
+                "repairs_done": listing["repairs_done"], "body_work": listing["body_work"], "wreck": listing["wreck"],
+            })
+            offer_value = max(value, min(offer_value, told))
 
         # ---------- ПРОСМОТРЫ ----------
         next_views = parse_datetime(listing["next_views_at"])
@@ -1809,6 +1823,15 @@ def clean_price_text(text):
 
 def extract_prices(text):
     """Все суммы из текста, по порядку появления."""
+    return [amount for _, _, amount in price_spans(text)]
+
+
+DISCOUNT_BEFORE = re.compile(r"(скин\w*|скидк\w*|уступ\w*|сброс\w*|минус|снизил\w*|опустил\w*|дешевле на|разниц\w*)\s*(уже\s*)?(на\s*)?$")
+DISCOUNT_AFTER = re.compile(r"^\s*(₽|руб\w*|р\.?)?\s*(уже\s*|и так\s*|итак\s*)?(скин\w*|скидк\w*|уступ\w*|сброс\w*|снизил\w*|опустил\w*|сверху|разниц\w*)")
+
+
+def price_spans(text):
+    """Суммы с позициями: [(начало, конец, сумма)] в порядке появления."""
     value = clean_price_text(text)
     found = []
 
@@ -1826,7 +1849,7 @@ def extract_prices(text):
                 continue
 
             if amount > 0:
-                found.append((match.start(), amount))
+                found.append((match.start(), match.end(), amount))
 
             value = value[:match.start()] + " " * (match.end() - match.start()) + value[match.end():]
 
@@ -1835,22 +1858,31 @@ def extract_prices(text):
 
         # Машины не стоят меньше 10 000 ₽ — меньшие числа это не цена.
         if amount >= 10_000:
-            found.append((match.start(), amount))
+            found.append((match.start(), match.end(), amount))
 
-    return [amount for _, amount in sorted(found)]
+    return sorted(found)
 
 
-def parse_price(text):
-    """Цена из сообщения: последняя названная сумма."""
-    prices = extract_prices(text)
-    return prices[-1] if prices else None
+def parse_price(text, ref=None):
+    """Цена из сообщения. «Давайте 500 000, я и так 50к скинула» — цена 500 000, а не 50 000:
+    суммы-скидки отбрасываем, из оставшихся берём ближайшую к текущему торгу (ref) или последнюю."""
+    spans = price_spans(text)
+    if not spans:
+        return None
+    low = clean_price_text(text)
+    prices = [amount for a, b, amount in spans
+              if not DISCOUNT_BEFORE.search(low[max(0, a - 24):a]) and not DISCOUNT_AFTER.search(low[b:b + 24])]
+    prices = prices or [amount for _, _, amount in spans]
+    if ref and len(prices) > 1:
+        return min(prices, key=lambda p: abs(math.log(max(p, 1) / max(ref, 1))))
+    return prices[-1]
 
 
 PRICE_INTENT_WORDS = [
     "₽", "руб", "р.", "отдам", "отдадите", "отдашь", "продам", "продаю", "за ",
     "цена", "цену", "хочу", "давай", "могу", "прошу", "уступ", "минимум",
     "последн", "итог", "дадите", "дашь", "предлагаю", "согласен на", "возьмете",
-    "возьмешь", "дешевле", "скинь", "скинете",
+    "возьмешь", "дешевле", "скинь", "скинете", "не меньше", "меньше не", "не ниже",
 ]
 
 
@@ -1858,15 +1890,15 @@ def has_price_intent(text):
     """Отличает предложение цены от упоминания числа в разговоре."""
     value = str(text or "").lower().replace("ё", "е").strip()
 
-    if re.fullmatch(r"[\d\s.,]+(?:к|тыс\w*|млн\w*|₽|руб\w*|р)?\.?\??", value):
+    if re.fullmatch(r"(?:(?:ну|ок|окей|а|и|ладно|хорошо|тогда|может|итого|всего|последняя|последнее)[\s,]+)*[\d\s.,]+(?:к|тыс\w*|млн\w*|₽|руб\w*|р)?\.?[?!]?", value):
         return True
 
     return any(word in value for word in PRICE_INTENT_WORDS)
 
 
-def offered_price(text):
+def offered_price(text, ref=None):
     """Цена, которую игрок предлагает, или None, если он просто разговаривает."""
-    return parse_price(text) if has_price_intent(text) else None
+    return parse_price(text, ref) if has_price_intent(text) else None
 
 
 def reply_mentions_wrong_price(reply, allowed):
@@ -2085,6 +2117,56 @@ def buyer_decision(message, offer, budget, rounds, patience):
     return "counter", min(budget, max(offer, counter)), rounds
 
 
+LEAVE_DECISIONS = ("leave", "leave_rude", "leave_deal")
+
+
+def save_buyer_turn(conn, chat_id, chat, decision, new_offer, upd):
+    """Записывает решение покупателя: предложение, договорённость, настроение. Возвращает статус."""
+    rounds = int(chat["rounds"]) + (1 if decision in ("counter", "argument", "need_reason") else 0)
+    status = "refused" if decision in LEAVE_DECISIONS else "active"
+    if decision == "accepted":
+        accepted_value = 1
+    elif decision in ("talk", "apology", "need_reason", "agreed_hold", "check_low"):
+        accepted_value = int(chat["buyer_accepted"])
+    else:
+        accepted_value = 0
+    agreed = int(chat.get("agreed_price") or 0) or None
+    if decision == "accepted":
+        agreed = int(new_offer)
+    elif agreed and new_offer < agreed:
+        agreed = None   # покупатель сам снизил цену — договорённость нарушена, можно торговаться заново
+    conn.execute("""
+        UPDATE buyer_chats SET mood=%s, used_args=COALESCE(%s, used_args),
+            weak_pushes=COALESCE(%s, weak_pushes), offer=%s, rounds=%s, status=%s,
+            buyer_accepted=%s, pending_offer=NULL, agreed_price=%s, low_check=COALESCE(%s, low_check)
+        WHERE id=%s
+    """, (upd.get("mood", 0), upd.get("used_args"), upd.get("weak_pushes"), new_offer, rounds, status,
+          accepted_value, agreed, upd.get("low_check"), chat_id))
+    return status
+
+
+def buyer_fallback(decision, offer, low=None):
+    o = money_text(offer)
+    return {
+        "talk": f"Я пока думаю. Моё предложение — {o} ₽.",
+        "accepted": f"Договорились, беру за {o} ₽.",
+        "counter": f"Давайте за {o} ₽?",
+        "over_budget": f"Столько у меня нет. Могу {o} ₽.",
+        "final": f"{o} ₽ — моё последнее слово.",
+        "leave": "Извините, я, пожалуй, посмотрю другие варианты.",
+        "leave_rude": "С таким отношением я у вас ничего покупать не буду. До свидания.",
+        "leave_deal": "Мы же договорились, а вы опять поднимаете. Так дела не делаются — всего доброго.",
+        "argument": f"Ну, убедили. Могу {o} ₽.",
+        "need_reason": f"А чем она лучше других? Пока моё предложение — {o} ₽.",
+        "rude": f"Давайте повежливее. Моё предложение — {o} ₽.",
+        "rude_down": f"С таким тоном — только {o} ₽.",
+        "apology": f"Ладно, проехали. Моё предложение — {o} ₽.",
+        "agreed_hold": f"Подождите, мы же договорились на {o} ₽. Больше я не дам.",
+        "check_low": (f"Вы точно за {money_text(low)} ₽? Я и так предлагал {o} ₽. Если да — напишите ещё раз."
+                      if low else f"Моё предложение — {o} ₽."),
+    }[decision]
+
+
 def buyer_args(chat):
     """Чем игрок-продавец может убедить покупателя добавить."""
     age = max(1, datetime.now().year - int(chat["year"]))
@@ -2123,8 +2205,26 @@ def buyer_decide(message, verdict, chat, character):
         return "apology", offer, upd
 
     text = message.lower().replace("ё", "е")
-    proposed = offered_price(message)
+    proposed = offered_price(message, ref=offer)
     new_args = [a for a in verdict["args"] if a not in used]
+    agreed = int(chat.get("agreed_price") or 0)
+
+    # Цена сильно ниже нашего торга — скорее опечатка: переспрашиваем, а не хватаем.
+    if proposed is not None and proposed < offer * 0.6:
+        if int(chat.get("low_check") or 0) == proposed:
+            upd["low_check"] = 0
+            return "accepted", proposed, upd
+        upd["low_check"] = proposed
+        return "check_low", offer, upd
+
+    # Уже договорились о цене: без новых обстоятельств больше не даём.
+    if agreed and proposed is not None and proposed > agreed and not new_args:
+        upd["weak_pushes"] = weak + 1
+        if weak >= 2:
+            return "leave_deal", agreed, upd
+        if weak >= 1:
+            upd["mood"] = mood - 1
+        return "agreed_hold", agreed, upd
 
     if proposed is None and not new_args:
         negative = any(word in text for word in ("не согласен", "не продам", "мало"))
@@ -2133,7 +2233,7 @@ def buyer_decide(message, verdict, chat, character):
 
     raised = offer
     if new_args:
-        k = 0.3 * len(new_args) * ch["concede"]
+        k = 0.3 * len(new_args) * ch["concede"] * (0.5 if agreed else 1.0)
         raised = min(budget, round_price(offer + (budget - offer) * min(0.8, k)))
         used.update(new_args)
         upd["used_args"] = json.dumps(sorted(used), ensure_ascii=False)
@@ -2390,6 +2490,32 @@ class MessageInput(BaseModel):
 class ListingInput(BaseModel):
     car_id: int
     price: int
+    disclosed: list[str] | None = None
+
+
+class DefectsInput(BaseModel):
+    car_id: int | None = None
+    defects: list[str] = []
+
+
+def clean_defect_marks(items):
+    return sorted({d for d in (items or []) if d in DEFECTS})
+
+
+def car_known_defects(car):
+    """Что игрок знает о своей машине: найденное на осмотре или, если не осматривал, всё."""
+    known = car.get("known_defects")
+    return parse_defects(known if known is not None else car.get("hidden_defects"))
+
+
+def spread_disclosed(conn, listing_id, marks, hidden):
+    """Отмеченные в объявлении косяки — все покупатели этого объявления о них знают."""
+    real = set(marks) & set(parse_defects(hidden))
+    if not real:
+        return
+    for chat in conn.execute("SELECT id, disclosed FROM buyer_chats WHERE listing_id=%s AND status='active'", (listing_id,)).fetchall():
+        merged = sorted(set(parse_defects(chat["disclosed"])) | real)
+        conn.execute("UPDATE buyer_chats SET disclosed=%s WHERE id=%s", (json.dumps(merged, ensure_ascii=False), chat["id"]))
 
 
 class FavoriteInput(BaseModel):
@@ -2997,7 +3123,7 @@ def api_my_listings(x_telegram_init_data: str | None = Header(default=None)):
             SELECT sl.id, sl.id AS listing_id, sl.car_id,
                    sl.price, sl.created_at, sl.views, sl.favorites,
                    c.name, c.year, c.mileage, c.condition, c.description,
-                   c.purchase_price, c.body, c.color_hex,
+                   c.purchase_price, c.body, c.color_hex, sl.disclosed, c.known_defects, c.hidden_defects,
                    (SELECT COUNT(*) FROM buyer_chats bc
                     WHERE bc.listing_id=sl.id) AS contacts
             FROM sale_listings sl
@@ -3006,7 +3132,14 @@ def api_my_listings(x_telegram_init_data: str | None = Header(default=None)):
             ORDER BY sl.id DESC
         """, (pid,)).fetchall()
 
-        return [dict(item) for item in listings]
+        out = []
+        for item in listings:
+            item = dict(item)
+            item["car_defects"] = car_known_defects(item)
+            item["disclosed"] = parse_defects(item["disclosed"])
+            item.pop("hidden_defects", None); item.pop("known_defects", None)
+            out.append(item)
+        return out
 
 
 @app.post("/api/listings/create")
@@ -3033,25 +3166,45 @@ def api_listing_create(
             WHERE car_id=%s AND player_id=%s AND active=1
         """, (data.car_id, pid)).fetchone()
 
+        marks = clean_defect_marks(data.disclosed) if data.disclosed is not None else None
         if existing:
             conn.execute(
-                "UPDATE sale_listings SET price=%s WHERE id=%s",
-                (data.price, existing["id"])
+                "UPDATE sale_listings SET price=%s, disclosed=COALESCE(%s, disclosed) WHERE id=%s",
+                (data.price, json.dumps(marks, ensure_ascii=False) if marks is not None else None, existing["id"])
             )
             listing_id = existing["id"]
 
         else:
             listing_id = conn.execute("""
                 INSERT INTO sale_listings
-                (player_id, car_id, price, created_at, views, favorites, active)
-                VALUES (%s, %s, %s, %s, 0, 0, 1)
+                (player_id, car_id, price, created_at, views, favorites, active, disclosed)
+                VALUES (%s, %s, %s, %s, 0, 0, 1, %s)
                 RETURNING id
-            """, (pid, data.car_id, data.price, now())).fetchone()["id"]
+            """, (pid, data.car_id, data.price, now(), json.dumps(marks or [], ensure_ascii=False))).fetchone()["id"]
             progress.track(conn, pid, "list")
+        if marks:
+            spread_disclosed(conn, listing_id, marks, car["hidden_defects"])
 
         conn.execute("UPDATE cars SET status='listed' WHERE id=%s", (data.car_id,))
 
         return {"ok": True, "listing_id": listing_id}
+
+
+@app.post("/api/listings/defects")
+def api_listing_defects(data: DefectsInput, x_telegram_init_data: str | None = Header(default=None)):
+    """Отметить косяки в уже опубликованном объявлении."""
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        row = conn.execute("""
+            SELECT sl.id, c.hidden_defects FROM sale_listings sl JOIN cars c ON c.id=sl.car_id
+            WHERE sl.car_id=%s AND sl.player_id=%s AND sl.active=1
+        """, (data.car_id, pid)).fetchone()
+        if not row:
+            raise HTTPException(404, "Объявление не найдено")
+        marks = clean_defect_marks(data.defects)
+        conn.execute("UPDATE sale_listings SET disclosed=%s WHERE id=%s", (json.dumps(marks, ensure_ascii=False), row["id"]))
+        spread_disclosed(conn, row["id"], marks, row["hidden_defects"])
+        return {"ok": True, "disclosed": marks}
 
 
 @app.post("/api/listings/remove")
@@ -3266,7 +3419,8 @@ def api_buyer_chat_history(
         chat = conn.execute("""
             SELECT bc.id, bc.listing_id, bc.buyer_name, bc.budget, bc.offer,
                    bc.inspected, bc.status, bc.buyer_accepted, bc.person_id,
-                   bc.inspection_result, c.name AS car_name
+                   bc.inspection_result, c.name AS car_name, bc.disclosed, bc.agreed_price,
+                   c.known_defects, c.hidden_defects
             FROM buyer_chats bc
             JOIN sale_listings sl ON sl.id=bc.listing_id
             JOIN cars c ON c.id=sl.car_id
@@ -3291,8 +3445,13 @@ def api_buyer_chat_history(
 
         person = reviews.buyer_person(conn, {"id": chat_id, "person_id": chat.get("person_id"),
                                              "buyer_name": chat["buyer_name"]})
+        chat = dict(chat)
+        car_defects = car_known_defects(chat)
+        chat["disclosed"] = parse_defects(chat["disclosed"])
+        chat.pop("hidden_defects", None); chat.pop("known_defects", None)
         return {
-            "chat": dict(chat),
+            "chat": chat,
+            "car_defects": car_defects,
             "messages": [dict(message) for message in messages],
             "appointment": active_appointment(conn, pid, "sell", chat_id),
             "person": seller_summary(conn, person["id"]),
@@ -3302,6 +3461,37 @@ def api_buyer_chat_history(
                 WHERE bc.id=%s
             """, (chat_id,)).fetchone()),
         }
+
+
+@app.post("/api/buyer-chat/{chat_id}/disclose")
+def api_buyer_chat_disclose(chat_id: int, data: DefectsInput, x_telegram_init_data: str | None = Header(default=None)):
+    """Игрок честно отмечает косяки — покупатель это запоминает, потом не будет «скрыл дефекты»."""
+    pid = player_id_from_header(x_telegram_init_data)
+    marks = clean_defect_marks(data.defects)
+    if not marks:
+        raise HTTPException(400, "Отметь хотя бы один косяк")
+    with db() as conn:
+        chat = get_active_buyer_chat(conn, pid, chat_id, lock=True)
+        if not chat:
+            raise HTTPException(404, "Покупатель уже ушёл")
+        before = set(parse_defects(chat.get("disclosed")))
+        new = [d for d in marks if d not in before]
+        if not new:
+            return {"ok": True, "disclosed": sorted(before)}
+        real = set(new) & set(parse_defects(chat["hidden_defects"]))
+        merged = sorted(before | real)
+        conn.execute("UPDATE buyer_chats SET disclosed=%s WHERE id=%s", (json.dumps(merged, ensure_ascii=False), chat_id))
+        said = "Скажу честно, есть косяки: " + ", ".join(lower_first(d) for d in new) + "."
+        reply = random.choice([
+            "Спасибо, что честно сказали. Учту, посмотрю на осмотре.",
+            "Ценю честность. Это учту, но машина всё равно интересна.",
+            "Хорошо, что предупредили заранее. На осмотре гляну.",
+        ])
+        for sender, text in (("player", said), ("system", "📝 Покупатель запомнил: " + ", ".join(lower_first(d) for d in new)),
+                             ("buyer", reply)):
+            conn.execute("INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at) VALUES (%s, %s, %s, %s)",
+                         (chat_id, sender, text, now()))
+        return {"ok": True, "disclosed": merged, "said": said, "reply": reply}
 
 
 BUYER_INSTRUCTIONS = {
@@ -3318,6 +3508,12 @@ BUYER_INSTRUCTIONS = {
     "over_budget": "Цена продавца выше твоего бюджета. Скажи, что столько у тебя нет, и предложи ровно {offer} рублей.",
     "final": "Ты больше не повышаешь цену. Скажи, что {offer} рублей — твоё последнее предложение.",
     "leave": "Тебе надоело торговаться. Вежливо попрощайся и скажи, что купишь другую машину.",
+    "agreed_hold": "Вы с продавцом уже договорились на {offer} рублей, а он без новых причин просит больше. "
+                   "Возмутись: напомни, что договорились на {offer} ₽, и твёрдо скажи, что больше не дашь.",
+    "leave_deal": "Продавец снова пытается поднять цену после договорённости. Скажи, что так дела не делаются, "
+                  "и уходи. Сумм не называй.",
+    "check_low": "Продавец назвал подозрительно низкую цену — {low} рублей, хотя ты предлагал {offer}. "
+                 "Переспроси, точно ли он имел в виду {low} ₽, — возможно, опечатался. Других сумм не называй.",
 }
 
 
@@ -3377,39 +3573,27 @@ def api_buyer_chat_send(
 
             # Игрок сам рассказал о дефектах (или соврал, что их нет) — покупатель это запомнит.
             said, lie = reviews.disclosure(message, parse_defects(chat["hidden_defects"]))
+            before = set(parse_defects(chat.get("disclosed")))
+            disclosed_now = [d for d in said if d not in before]
             if said or lie:
-                known_now = sorted(set(parse_defects(chat.get("disclosed"))) | set(said))
+                known_now = sorted(before | set(said))
                 conn.execute("UPDATE buyer_chats SET disclosed=%s, lied=GREATEST(lied, %s) WHERE id=%s",
                              (json.dumps(known_now, ensure_ascii=False), 1 if lie else 0, chat_id))
+            if disclosed_now:
+                conn.execute("""
+                    INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
+                    VALUES (%s, 'system', %s, %s)
+                """, (chat_id, "📝 Покупатель запомнил: " + ", ".join(lower_first(d) for d in disclosed_now), now()))
+            disclosed_list = sorted(before | set(said))
 
             decision, new_offer, upd = buyer_decide(message, verdict, dict(chat), character)
-            rounds = int(chat["rounds"]) + (1 if decision in ("counter", "argument", "need_reason") else 0)
-
-            status = "refused" if decision in ("leave", "leave_rude") else "active"
-            conn.execute("""
-                UPDATE buyer_chats SET mood=%s, used_args=COALESCE(%s, used_args),
-                    weak_pushes=COALESCE(%s, weak_pushes), character=%s
-                WHERE id=%s
-            """, (upd.get("mood", 0), upd.get("used_args"), upd.get("weak_pushes"), character, chat_id))
-
-            if decision == "accepted":
-                accepted_value = 1
-            elif decision in ("talk", "apology", "need_reason"):
-                accepted_value = int(chat["buyer_accepted"])
-            else:
-                # Игрок не согласился с ценой — договорённость сбрасывается.
-                accepted_value = 0
-
-            conn.execute("""
-                UPDATE buyer_chats
-                SET offer=%s, rounds=%s, status=%s,
-                    buyer_accepted=%s, pending_offer=NULL
-                WHERE id=%s
-            """, (new_offer, rounds, status, accepted_value, chat_id))
+            conn.execute("UPDATE buyer_chats SET character=%s WHERE id=%s", (character, chat_id))
+            status = save_buyer_turn(conn, chat_id, dict(chat), decision, new_offer, upd)
+            low = upd.get("low_check") or None
 
             history = conn.execute("""
                 SELECT sender, message FROM buyer_chat_messages
-                WHERE chat_id=%s ORDER BY id
+                WHERE chat_id=%s AND sender <> 'system' ORDER BY id
             """, (chat_id,)).fetchall()
 
         defects = parse_defects(chat["hidden_defects"]) if chat["inspected"] else []
@@ -3423,37 +3607,27 @@ def api_buyer_chat_send(
             + f"Цена в объявлении: {chat['price']} рублей. "
             + haggle.char(character)["style"] + haggle.gender_hint(chat["buyer_name"]) + " "
             + ("Ты сейчас раздражён этим продавцом. " if upd.get("mood", 0) < 0 else "")
-            + BUYER_INSTRUCTIONS[decision].format(offer=new_offer)
+            + (f"Продавец заранее честно предупредил о недостатках: {', '.join(lower_first(d) for d in disclosed_list)}. "
+               if disclosed_list else "")
+            + (f"Вы уже договорились о цене {chat['agreed_price']} рублей. " if chat.get("agreed_price") and decision != "accepted" else "")
+            + BUYER_INSTRUCTIONS[decision].format(offer=new_offer, low=low or 0)
             + " Не называй других сумм. Время встречи сам не назначай и не предлагай: "
             "если речь об осмотре — попроси продавца назначить время осмотра в приложении. "
             "Веди себя как живой человек, "
             "не выдумывай факты о машине. Пиши по-русски, 1–3 коротких предложения."
         ) + nickname_hint(pid)
 
-        fallbacks = {
-            "talk": f"Я пока думаю. Моё предложение — {money_text(new_offer)} ₽.",
-            "accepted": f"Договорились, беру за {money_text(new_offer)} ₽.",
-            "counter": f"Давайте за {money_text(new_offer)} ₽?",
-            "over_budget": f"Столько у меня нет. Могу {money_text(new_offer)} ₽.",
-            "final": f"{money_text(new_offer)} ₽ — моё последнее слово.",
-            "leave": "Извините, я, пожалуй, посмотрю другие варианты.",
-            "leave_rude": "С таким отношением я у вас ничего покупать не буду. До свидания.",
-            "argument": f"Ну, убедили. Могу {money_text(new_offer)} ₽.",
-            "need_reason": f"А чем она лучше других? Пока моё предложение — {money_text(new_offer)} ₽.",
-            "rude": f"Давайте повежливее. Моё предложение — {money_text(new_offer)} ₽.",
-            "rude_down": f"С таким тоном — только {money_text(new_offer)} ₽.",
-            "apology": f"Ладно, проехали. Моё предложение — {money_text(new_offer)} ₽.",
-        }
+        fallback = buyer_fallback(decision, new_offer, low)
 
         # ---------- ШАГ 2: ответ ИИ (без открытой транзакции) ----------
         reply = get_ai_reply(
             prompt, history[:-1], message,
-            ai_sender="buyer", fallback=fallbacks[decision]
+            ai_sender="buyer", fallback=fallback
         )
 
         # ИИ не должен называть суммы, о которых не договаривались.
-        if reply_mentions_wrong_price(reply, [new_offer, chat["price"]]):
-            reply = fallbacks[decision]
+        if reply_mentions_wrong_price(reply, [new_offer, chat["price"], low]):
+            reply = fallback
 
         # ---------- ШАГ 3: сохраняем ответ ----------
         with db() as conn:
@@ -3477,6 +3651,7 @@ def api_buyer_chat_send(
     return {
         "reply": reply,
         "offer": new_offer,
+        "disclosed_now": disclosed_now,
         "budget": int(chat["budget"]),
         "decision": decision,
         "accepted": bool(chat_state["buyer_accepted"]),
@@ -4575,22 +4750,30 @@ def do_buyer_inspection(conn, pid, chat_id):
     accepted = bool(chat["buyer_accepted"])
     result = "ok"
 
+    # Злят только сюрпризы: о чём продавец честно сказал — то покупатель уже учёл.
+    surprises = [d for d in defects if d not in disclosed]
+    told = [d for d in defects if d in disclosed]
+
     eff = reviews.player_rating(conn, pid)["effective"]
-    if len(defects) >= 3 and random.random() < (0.35 if eff >= 3.5 else 0.55):
+    if len(surprises) >= 3 and random.random() < (0.35 if eff >= 3.5 else 0.55):
         result = "refused"
 
-    elif defects and offer > value * 1.1:
+    elif surprises and offer > value * 1.1:
         offer = round_price(value * random.uniform(0.95, 1.02))
         budget = min(budget, round_price(value * 1.08))
         accepted = False
         result = "renegotiate"
 
-    found = ", ".join(lower_first(item) for item in defects)
+    found = ", ".join(lower_first(item) for item in surprises)
 
     if result == "refused":
-        message = f"Нашёл: {found}. Слишком много проблем, я откажусь. Извините."
+        message = f"Нашёл: {found}. Вы об этом не говорили. Слишком много проблем, я откажусь."
     elif result == "renegotiate":
-        message = f"Нашёл: {found}. С такими проблемами готов дать только {money_text(offer)} ₽."
+        message = f"Нашёл: {found}. Вы об этом не говорили — готов дать только {money_text(offer)} ₽."
+    elif told and not surprises:
+        message = f"Всё как вы и говорили, спасибо за честность. Беру за {money_text(offer)} ₽."
+    elif surprises:
+        message = f"Есть нюансы: {found}. Но меня устраивает, предлагаю {money_text(offer)} ₽."
     elif defects:
         message = f"Есть нюансы: {found}. Но меня устраивает, предлагаю {money_text(offer)} ₽."
     else:
@@ -4601,9 +4784,11 @@ def do_buyer_inspection(conn, pid, chat_id):
     conn.execute("""
         UPDATE buyer_chats
         SET inspected=1, offer=%s, budget=%s,
-            buyer_accepted=%s, inspection_result=%s, status=%s, missed=%s
+            buyer_accepted=%s, inspection_result=%s, status=%s, missed=%s,
+            agreed_price=CASE WHEN %s THEN NULL ELSE agreed_price END
         WHERE id=%s
-    """, (offer, budget, 1 if accepted else 0, result, status, json.dumps(missed, ensure_ascii=False), chat_id))
+    """, (offer, budget, 1 if accepted else 0, result, status, json.dumps(missed, ensure_ascii=False),
+          result != "ok", chat_id))
 
     conn.execute("""
         INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
@@ -5588,22 +5773,17 @@ def api_appointment_bargain(
             if not chat:
                 raise HTTPException(404, "Покупатель уже ушёл")
 
-            decision, offer, rounds = buyer_decision(
-                str(data.price), int(chat["offer"]), int(chat["budget"]),
-                int(chat["rounds"]), int(chat["patience"])
-            )
-
+            # Тот же покупатель, что и в чате: с характером и памятью о договорённости.
+            said = f"Отдам за {money_text(data.price)} ₽"
+            chat = dict(chat)
+            character = chat.get("character") or haggle.pick_character(f"buyer:{row['chat_id']}")
+            verdict = haggle.heuristic(said, buyer_args(chat))
+            decision, offer, upd = buyer_decide(said, verdict, chat, character)
+            status = save_buyer_turn(conn, row["chat_id"], chat, decision, offer, upd)
             accepted = decision == "accepted"
-            status = "refused" if decision == "leave" else "active"
-            reply = BUYER_PHRASES[decision].format(offer=money_text(offer))
+            reply = buyer_fallback(decision, offer, upd.get("low_check") or None)
 
-            conn.execute("""
-                UPDATE buyer_chats
-                SET offer=%s, rounds=%s, status=%s, buyer_accepted=%s
-                WHERE id=%s
-            """, (offer, rounds, status, 1 if accepted else 0, row["chat_id"]))
-
-            for sender, text in (("player", f"Отдам за {money_text(data.price)} ₽"), ("buyer", reply)):
+            for sender, text in (("player", said), ("buyer", reply)):
                 conn.execute("""
                     INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
                     VALUES (%s, %s, %s, %s)

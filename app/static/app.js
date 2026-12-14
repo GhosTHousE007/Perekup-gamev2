@@ -268,6 +268,137 @@ function dateText(value, short = false) {
     });
 }
 
+// --------------------------------------------------
+// КОСЯКИ МАШИНЫ: честно отмечаем — покупатель знает, плохих отзывов нет
+// --------------------------------------------------
+
+const DEFECT_ICON = {
+    "Скручен пробег": "🧭", "Крашеное крыло после ДТП": "🎨", "Подтекает масло из двигателя": "🛢️",
+    "Изношены тормозные диски": "🛞", "Стучит передняя подвеска": "🔩", "Ржавчина на порогах": "🟤",
+    "Не работает кондиционер": "❄️", "Трещина на лобовом стекле": "🪟", "Горит Check Engine": "⚠️",
+    "Проблемы с коробкой передач": "⚙️", "Битая фара": "💡", "Изношена резина": "⭕"
+};
+
+function defectChipsHTML(defects, marked, onclick, locked = []) {
+    return `<div class="dm-chips">${defects.map(d => {
+        const lock = locked.includes(d);
+        const on = lock || marked.has(d);
+        return `<button class="dm-chip ${on ? "on" : ""} ${lock ? "lock" : ""}" ${lock ? "disabled" : `onclick="${onclick}('${safe(d)}')"`}>
+            <i>${DEFECT_ICON[d] || "⚠️"}</i><span>${safe(d)}</span><b>${on ? "✓" : "+"}</b></button>`;
+    }).join("")}</div>`;
+}
+
+// ---- объявление ----
+let listingMarks = new Set();
+let listingDefects = [];
+
+function renderListingDefects() {
+    const box = document.getElementById("listing-defects");
+    if (!box) return;
+    if (!listingDefects.length) { box.innerHTML = ""; return; }
+    const n = listingMarks.size, all = listingDefects.length;
+    box.innerHTML = `
+        <div class="dm-card">
+            <div class="dm-head"><b>🔎 Косяки в объявлении</b><em class="${n === all ? "ok" : n ? "mid" : "bad"}">${n} из ${all}</em></div>
+            <p class="dm-note">Отмеченное покупатели увидят сразу. Цена может быть чуть ниже, зато после покупки не будет отзывов «скрыл дефекты».</p>
+            ${defectChipsHTML(listingDefects, listingMarks, "toggleListingMark")}
+            ${n < all ? `<div class="dm-warn">⚠️ Неотмеченное покупатель может найти сам — или узнает после покупки и напишет плохой отзыв</div>` : `<div class="dm-good">👍 Честное объявление — хорошие отзывы и меньше споров на осмотре</div>`}
+        </div>`;
+}
+
+function toggleListingMark(d) {
+    listingMarks.has(d) ? listingMarks.delete(d) : listingMarks.add(d);
+    haptic("success");
+    renderListingDefects();
+}
+
+// ---- уже опубликованное объявление ----
+let editMarks = { carId: null, defects: [], marked: new Set() };
+
+function openListingDefects(carId, defects, marked) {
+    editMarks = { carId, defects, marked: new Set(marked) };
+    document.getElementById("sheet-title").textContent = "Косяки в объявлении";
+    renderEditMarks();
+    document.getElementById("sheet").classList.remove("hidden");
+}
+
+function renderEditMarks() {
+    document.getElementById("sheet-body").innerHTML = `
+        <p class="dm-note">Отметь всё, что знаешь о машине. Те, кто уже пишет тебе, тоже узнают.</p>
+        ${defectChipsHTML(editMarks.defects, editMarks.marked, "toggleEditMark")}
+        <button class="primary-button full" onclick="saveListingDefects()">Сохранить</button>`;
+}
+
+function toggleEditMark(d) {
+    editMarks.marked.has(d) ? editMarks.marked.delete(d) : editMarks.marked.add(d);
+    renderEditMarks();
+}
+
+async function saveListingDefects() {
+    try {
+        await api("/api/listings/defects", { method: "POST", body: JSON.stringify({ car_id: editMarks.carId, defects: [...editMarks.marked] }) });
+        closeSheet();
+        toast("Косяки отмечены в объявлении", "success");
+        haptic("success");
+        loadMyListings(true);
+    } catch (error) {
+        toast(error.message, "error");
+    }
+}
+
+// ---- переписка с покупателем ----
+let buyerMarks = { all: [], disclosed: [], pick: new Set() };
+
+function renderBuyerMarks() {
+    const box = document.getElementById("buyer-marks");
+    if (!box) return;
+    const { all, disclosed } = buyerMarks;
+    if (!all.length) { box.innerHTML = ""; return; }
+    const known = all.filter(d => disclosed.includes(d)).length;
+    const ok = known === all.length;
+    box.innerHTML = `
+        <button class="dm-bar ${ok ? "ok" : ""}" onclick="openBuyerMarks()">
+            <span>🔎 Косяки: покупатель знает <b>${known} из ${all.length}</b></span>
+            <em>${ok ? "✓ всё честно" : "Рассказать ›"}</em>
+        </button>`;
+}
+
+function openBuyerMarks() {
+    buyerMarks.pick = new Set();
+    document.getElementById("sheet-title").textContent = "Что рассказать покупателю?";
+    renderBuyerMarkSheet();
+    document.getElementById("sheet").classList.remove("hidden");
+}
+
+function renderBuyerMarkSheet() {
+    const left = buyerMarks.all.filter(d => !buyerMarks.disclosed.includes(d));
+    document.getElementById("sheet-body").innerHTML = `
+        <p class="dm-note">Зелёные покупатель уже знает. Отметь остальные — он запомнит, и после покупки не будет отзыва «скрыл дефекты».</p>
+        ${defectChipsHTML(buyerMarks.all, buyerMarks.pick, "toggleBuyerMark", buyerMarks.disclosed)}
+        ${left.length ? `<button class="primary-button full" ${buyerMarks.pick.size ? "" : "disabled"} onclick="sendBuyerMarks()">Сказать покупателю${buyerMarks.pick.size ? ` (${buyerMarks.pick.size})` : ""}</button>`
+                     : `<div class="dm-good">👍 Покупатель знает обо всех косяках</div>`}`;
+}
+
+function toggleBuyerMark(d) {
+    buyerMarks.pick.has(d) ? buyerMarks.pick.delete(d) : buyerMarks.pick.add(d);
+    renderBuyerMarkSheet();
+}
+
+async function sendBuyerMarks() {
+    if (!buyerMarks.pick.size || !currentBuyerChatId) return;
+    try {
+        const result = await api(`/api/buyer-chat/${currentBuyerChatId}/disclose`, {
+            method: "POST", body: JSON.stringify({ defects: [...buyerMarks.pick] })
+        });
+        closeSheet();
+        haptic("success");
+        buyerMarks.disclosed = result.disclosed || buyerMarks.disclosed;
+        openBuyerChat(currentBuyerChatId);
+    } catch (error) {
+        toast(error.message, "error");
+    }
+}
+
 function defectsHTML(defects) {
     if (!defects || !defects.length) {
         return `<div class="defects defects-ok">✅ Серьёзных проблем не найдено</div>`;
@@ -1182,6 +1313,11 @@ async function loadMyListings(silent = false) {
                     <div class="listing-stat"><span>💬 Обращения</span><strong>${Number(item.contacts || 0)}</strong></div>
                 </div>
 
+                ${(item.car_defects || []).length ? `
+                <button class="dm-bar ${(item.disclosed || []).length >= item.car_defects.length ? "ok" : ""}" onclick='openListingDefects(${Number(item.car_id)}, ${safe(JSON.stringify(item.car_defects))}, ${safe(JSON.stringify(item.disclosed || []))})'>
+                    <span>🔎 Косяки в объявлении: <b>${(item.disclosed || []).filter(d => item.car_defects.includes(d)).length} из ${item.car_defects.length}</b></span>
+                    <em>Отметить ›</em>
+                </button>` : ""}
                 <p class="muted small">Опубликовано: ${dateText(item.created_at)}</p>
                 <p class="muted small">Чем сильнее цена выше рынка, тем реже пишут покупатели.</p>
 
@@ -1347,6 +1483,9 @@ async function prepareListing(carId) {
         `;
 
         document.getElementById("listing-price").value = "";
+        listingDefects = car.defects || [];
+        listingMarks = new Set(listingDefects);
+        renderListingDefects();
 
         showScreen("createListing");
     } catch (error) {
@@ -1370,7 +1509,7 @@ async function createListing() {
     try {
         await api("/api/listings/create", {
             method: "POST",
-            body: JSON.stringify({ car_id: listingCarId, price })
+            body: JSON.stringify({ car_id: listingCarId, price, disclosed: [...listingMarks] })
         });
 
         listingCarId = null;
@@ -2002,9 +2141,12 @@ async function openBuyerChat(chatId, returnScreen) {
         chatHeader("buyer", result.person, currentBuyerName, result.car || {});
         document.getElementById("buyer-carname").textContent = chat.car_name || "";
         document.getElementById("buyer-chat-info").innerHTML = `
+            <div id="buyer-marks"></div>
             <div id="buyer-deal-status" class="deal-status"></div>
             <div id="buyer-appointment" class="chat-appointment hidden"></div>
         `;
+        buyerMarks = { all: result.car_defects || [], disclosed: chat.disclosed || [], pick: new Set() };
+        renderBuyerMarks();
 
         document.getElementById("buyer-offer").textContent = money(chat.offer);
         document.getElementById("buyer-chat-messages").innerHTML = renderThread(result.messages || [], currentBuyerName);
@@ -2059,6 +2201,11 @@ async function sendBuyerMessage() {
 
         if (result.decision === "accepted") haptic("success");
         if (result.status === "refused") haptic("error");
+        if ((result.disclosed_now || []).length) {
+            container.insertAdjacentHTML("beforeend", messageHTML({ sender: "system", message: "📝 Покупатель запомнил: " + result.disclosed_now.map(d => d.toLowerCase()).join(", ") }, currentBuyerName));
+            buyerMarks.disclosed = [...new Set([...buyerMarks.disclosed, ...result.disclosed_now])];
+            renderBuyerMarks();
+        }
     } catch (error) {
         hideTyping("buyer-chat-messages");
         toast(error.message, "error");
@@ -2737,14 +2884,20 @@ async function startInspection(skipAnimation = false) {
     }
 }
 
+let inspSending = false;
+
 async function inspectionBargain() {
     const input = document.getElementById("insp-offer-input");
-    const price = Number(String(input.value).replace(/\D/g, ""));
+    const raw = String(input.value).trim();
+    if (!raw || inspSending) return;
 
-    if (!price) {
-        toast("Введи сумму", "error");
-        return;
-    }
+    // Просто число — это цена. Любой другой текст — разговор с человеком.
+    const onlyPrice = /^[\d\s.,]+(к|тыс\.?|₽|р\.?|руб\.?)?$/i.test(raw);
+    if (!onlyPrice) return inspectionTalk(raw);
+
+    let price = Number(raw.replace(/[^\d]/g, ""));
+    if (/к|тыс/i.test(raw)) price *= 1000;
+    if (!price) return;
 
     const item = inspection.item;
     inspectionSay(
@@ -2772,6 +2925,36 @@ async function inspectionBargain() {
         }
     } catch (error) {
         toast(error.message, "error");
+    }
+}
+
+async function inspectionTalk(text) {
+    const item = inspection.item;
+    const input = document.getElementById("insp-offer-input");
+    inspSending = true;
+    input.value = "";
+    inspectionSay(text, "me");
+    try {
+        const url = item.kind === "sell" ? `/api/buyer-chat/${item.chat_id}` : `/api/chat/${item.car_id}`;
+        const result = await api(url, { method: "POST", body: JSON.stringify({ message: text }) });
+        if ((result.disclosed_now || []).length) {
+            document.getElementById("insp-dialog").insertAdjacentHTML("beforeend",
+                messageHTML({ sender: "system", message: "📝 Покупатель запомнил: " + result.disclosed_now.map(d => d.toLowerCase()).join(", ") }, ""));
+        }
+        inspectionSay(result.reply);
+        const price = item.kind === "sell" ? result.offer : (result.price || result.current_price);
+        if (price) setInspectionPrice(price);
+        if (result.decision === "accepted") haptic("success");
+        if (item.kind === "sell" && result.status && result.status !== "active") {
+            document.getElementById("insp-deal-block").classList.add("hidden");
+            document.getElementById("insp-closed-text").textContent = "Покупатель уехал. Сделка не состоялась.";
+            document.getElementById("insp-closed-block").classList.remove("hidden");
+            haptic("error");
+        }
+    } catch (error) {
+        toast(error.message, "error");
+    } finally {
+        inspSending = false;
     }
 }
 
