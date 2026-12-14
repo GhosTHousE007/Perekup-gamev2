@@ -506,6 +506,98 @@ DEFECT_PENALTY = {
 # Пробег не вернуть — запчасти от этого нет.
 UNFIXABLE = {"Скручен пробег"}
 
+# ---------------------------------------------------------
+# БИТЫЕ МАШИНЫ: после серьёзного ДТП части деталей нет, часть разбита
+# ---------------------------------------------------------
+
+WRECK_PREFIX = "wreck:"
+WRECK_KINDS = {
+    "front": ("удар спереди", ["fbumper", "hood", "headlight_l", "headlight_r", "fl_fender", "fr_fender", "windshield", "arm_l", "arm_r"]),
+    "left": ("удар в левый бок", ["fl_door", "rl_door", "fl_fender", "rl_fender", "sill_l", "arm_l"]),
+    "right": ("удар в правый бок", ["fr_door", "rr_door", "fr_fender", "rr_fender", "sill_r", "arm_r"]),
+    "rear": ("удар сзади", ["rbumper", "trunk", "rl_fender", "rr_fender"]),
+}
+# Что может просто отсутствовать (сняли или потерялось). Остальное — на месте, но разбито.
+WRECK_CAN_MISS = {"fbumper", "rbumper", "hood", "trunk", "headlight_l", "headlight_r",
+                  "fl_fender", "fr_fender", "fl_door", "fr_door", "rl_door", "rr_door"}
+WRECK_CHANCE = 0.1
+
+
+def parse_wreck(value):
+    if isinstance(value, dict):
+        return value
+    try:
+        res = json.loads(value) if value else None
+        return res if isinstance(res, dict) and res.get("parts") else None
+    except (ValueError, TypeError):
+        return None
+
+
+def active_wreck(car):
+    w = parse_wreck(car.get("wreck"))
+    return w if w and not w.get("fixed") else None
+
+
+def wreck_title(w):
+    return f"После ДТП: {w['title']}"
+
+
+def make_wreck(price, rng=random):
+    """Битая машина: что разбито и чего нет, сколько стоит как есть. None — если не выйдет выгодно.
+    После восстановления машина стоит чуть меньше целой: история ДТП всё равно всплывёт."""
+    full_price = int(price * 0.92)
+    kind = rng.choice(list(WRECK_KINDS))
+    title, pool = WRECK_KINDS[kind]
+    main = pool[:2]
+    rest = rng.sample(pool[2:], rng.randint(1, min(4, len(pool) - 2)))
+    chosen = main + rest
+    # Детали не должны стоить больше 45% машины — иначе это хлам, а не машина под восстановление.
+    while chosen and sum(PARTS[p]["price"] for p in chosen) > full_price * 0.45:
+        chosen.pop()
+    if len(chosen) < 2:
+        return None
+    parts = [{"part": p, "missing": p in WRECK_CAN_MISS and rng.random() < 0.4} for p in chosen]
+    cost = sum(PARTS[p["part"]]["price"] for p in parts)
+    step = 5000 if full_price < 1_000_000 else 10000
+    asking = max(full_price * 0.3, full_price * rng.uniform(0.55, 0.68) - cost * rng.uniform(0.3, 0.6))
+    asking = max(5000, int(round(asking / step) * step))
+    value = int(asking * rng.uniform(1.04, 1.1))
+    return {"kind": kind, "title": title, "full": int(full_price), "asking": asking,
+            "loss": max(0, int(full_price) - value), "parts": parts}
+
+
+def wreck_text(w):
+    miss = [PARTS[p["part"]]["title"].lower() for p in w["parts"] if p["missing"]]
+    broken = [PARTS[p["part"]]["title"].lower() for p in w["parts"] if not p["missing"]]
+    lines = [f"Битая, {w['title']}."]
+    if miss:
+        lines.append("Нет: " + ", ".join(miss) + ".")
+    if broken:
+        lines.append("Разбито: " + ", ".join(broken) + ".")
+    lines.append(random.choice([
+        "Продаю как есть, под восстановление. Двигатель и коробка живые.",
+        "Восстанавливать некогда — отдам дёшево. Мотор заводится.",
+        "Кузов по геометрии ровный, остальное поменять на болтах. Торг у капота.",
+        "Отдам за полцены, всё навесное купите — будет как новая.",
+    ]))
+    return " ".join(lines)
+
+
+def wreck_public(w):
+    """Что показываем в объявлении: список деталей."""
+    if not w:
+        return None
+    return {"title": w["title"], "fixed": bool(w.get("fixed")),
+            "parts": [{"part": p["part"], "title": PARTS[p["part"]]["title"], "icon": PARTS[p["part"]]["icon"],
+                       "missing": p["missing"]} for p in w["parts"]],
+            "parts_cost": sum(PARTS[p["part"]]["price"] for p in w["parts"])}
+
+
+def car_base(car):
+    """Цена машины «как целая»: у битой — сколько она стоит после восстановления."""
+    w = parse_wreck(car.get("wreck"))
+    return int(w["full"]) if w else int(car.get("price") or 0)
+
 # Инструмент для замены каждой детали. Головка — под размер болтов этой детали.
 _BODY10 = ["ratchet", "s10"]
 _WHEEL = ["jack", "ratchet", "s17"]
@@ -553,6 +645,12 @@ def repair_jobs(car):
             if who == defect:
                 add(defect, f"panel:{panel}", panel)
 
+    w = active_wreck(car)
+    if w:
+        for p in w["parts"]:
+            add(wreck_title(w), WRECK_PREFIX + p["part"], p["part"])
+            jobs[-1]["wreck"] = True
+
     return jobs
 
 
@@ -565,10 +663,20 @@ def defect_loss(base, defect, jobs=()):
 
 def car_value(car, assume_repaired=False):
     """Реальная рыночная стоимость. Каждая поставленная запчасть возвращает часть цены."""
-    base = int(car["price"] or 0)
+    base = car_base(car)
     defects = parse_defects(car.get("hidden_defects"))
     jobs = repair_jobs(car) if car.get("id") is not None else []
     loss = 0
+    w = active_wreck(car)
+    floor = 0.25 if w else 0.5
+    if w and not assume_repaired:
+        mine = [j for j in jobs if j.get("wreck")]
+        if mine:
+            total = sum(PARTS[j["part"]]["price"] for j in mine)
+            left = sum(PARTS[j["part"]]["price"] for j in mine if not j["done"])
+            loss += w["loss"] * left / max(1, total)
+        else:
+            loss += w["loss"]
     for d in defects:
         mine = [j for j in jobs if j["defect"] == d]
         full = defect_loss(base, d, mine)
@@ -580,7 +688,7 @@ def car_value(car, assume_repaired=False):
         total = sum(PARTS[j["part"]]["price"] for j in mine)
         left = sum(PARTS[j["part"]]["price"] for j in mine if not j["done"])
         loss += full * left / max(1, total)
-    return int(max(base * 0.5, base - loss) + bodywork.bonus(car))
+    return int(max(base * floor, base - loss) + bodywork.bonus(car))
 
 
 # ---------------------------------------------------------
@@ -645,24 +753,36 @@ def generate_market_car(conn, listed_at=None):
     car = car_catalog.make_listing(
         CONDITION_FACTOR, MARKET_CONDITIONS, MARKET_CONDITION_WEIGHTS
     )
+    wreck = make_wreck(car["price"]) if random.random() < WRECK_CHANCE and car["price"] >= 150_000 else None
+    if wreck:
+        car["tag"] = "wreck"
     listed_at = listed_at or datetime.now(timezone.utc)
     expires_at = listed_at + timedelta(hours=random.uniform(*LISTING_LIFETIME_HOURS))
     # Часть машин уходит быстро: выгодные разбирают за минуты, кто-то передумал продавать.
-    if random.random() < (0.35 if car.get("tag") == "deal" else 0.12):
+    if random.random() < (0.35 if car.get("tag") in ("deal", "wreck") else 0.12):
         expires_at = listed_at + timedelta(minutes=random.uniform(8, 35))
     condition = car["condition"]
     seller = reviews.pick_seller(conn)
     defects, description = reviews.adjust_listing(
         seller, generate_defects(condition), DEFECTS, random.choice(DESCRIPTIONS[condition]))
+    removed = []
+    if wreck:
+        car["price"] = wreck["asking"]
+        car["min_price"] = max(5000, int(round(wreck["asking"] * random.uniform(0.84, 0.92) / 5000) * 5000))
+        car["tag"] = "wreck"
+        description = wreck_text(wreck)
+        # Детали после ДТП: битую машину красить по-старому никто не будет — других «крашеных» нет.
+        defects = [d for d in defects if d not in ("Крашеное крыло после ДТП", "Битая фара")]
+        removed = [WRECK_PREFIX + p["part"] for p in wreck["parts"] if p["missing"]]
 
     conn.execute("""
         INSERT INTO cars
         (owner_id, name, year, mileage, condition, price, min_price,
          status, seller_name, seller_id, description, hidden_defects,
          brand, model, body, gearbox, color, color_hex, city, owners, photos,
-         tag, market_price, views, listed_at, expires_at)
+         tag, market_price, views, listed_at, expires_at, wreck, repairs_removed)
         VALUES (NULL, %s, %s, %s, %s, %s, %s, 'market', %s, %s, %s, %s,
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     """, (
         car["name"], car["year"], car["mileage"], condition,
         car["price"], car["min_price"],
@@ -674,6 +794,7 @@ def generate_market_car(conn, listed_at=None):
         car["tag"], car["market_price"],
         int(random.uniform(0, 40) * max(0.0, (datetime.now(timezone.utc) - listed_at).total_seconds() / 3600 + 0.2)),
         listed_at, expires_at,
+        json.dumps(wreck, ensure_ascii=False) if wreck else None, json.dumps(removed),
     ))
 
 
@@ -1023,6 +1144,7 @@ def init_db():
             ("repairs_done", "TEXT DEFAULT '[]'"),
             ("repairs_removed", "TEXT DEFAULT '[]'"),
             ("body_work", "TEXT DEFAULT '{}'"),
+            ("wreck", "TEXT"),
             ("brand", "TEXT"),
             ("model", "TEXT"),
             ("body", "TEXT"),
@@ -1296,7 +1418,7 @@ def process_live_activity(conn, player_id):
 
     listings = conn.execute("""
         SELECT sl.*, c.name, c.year, c.mileage, c.condition,
-               c.price AS car_price, c.hidden_defects, c.repairs_done, c.body_work
+               c.price AS car_price, c.hidden_defects, c.repairs_done, c.body_work, c.wreck
         FROM sale_listings sl
         JOIN cars c ON c.id=sl.car_id
         WHERE sl.player_id=%s AND sl.active=1
@@ -1318,6 +1440,7 @@ def process_live_activity(conn, player_id):
             "hidden_defects": listing["hidden_defects"],
             "repairs_done": listing["repairs_done"],
             "body_work": listing["body_work"],
+            "wreck": listing["wreck"],
         }))
         ratio = int(listing["price"]) / value
 
@@ -1329,6 +1452,7 @@ def process_live_activity(conn, player_id):
             "hidden_defects": listing["hidden_defects"],
             "repairs_done": listing["repairs_done"],
             "body_work": listing["body_work"],
+            "wreck": listing["wreck"],
         }, assume_repaired=True))
 
         # ---------- ПРОСМОТРЫ ----------
@@ -2456,7 +2580,7 @@ PUBLIC_CAR_FIELDS = """
     id, id AS car_id, name, year, mileage, condition,
     price, description, seller_name, seller_id, status,
     brand, model, body, gearbox, color, color_hex, city, owners, photos,
-    tag, views, listed_at
+    tag, views, listed_at, wreck
 """
 
 MARKET_SORTS = {
@@ -2476,6 +2600,8 @@ def market_car_json(row):
         item["model"] = parts[1] if len(parts) > 1 else ""
     if item.get("listed_at") is not None and hasattr(item["listed_at"], "isoformat"):
         item["listed_at"] = item["listed_at"].isoformat()
+    if "wreck" in item:
+        item["wreck"] = wreck_public(parse_wreck(item["wreck"]))
     return item
 
 
@@ -3205,7 +3331,7 @@ def api_buyer_chat_send(
         with db() as conn:
             pre = conn.execute("""
                 SELECT bc.id, bc.character, bc.buyer_name, c.name AS car_name, c.year, c.mileage,
-                       c.condition, c.hidden_defects, c.repairs_done, c.body_work
+                       c.condition, c.hidden_defects, c.repairs_done, c.body_work, c.wreck
                 FROM buyer_chats bc
                 JOIN sale_listings sl ON sl.id=bc.listing_id
                 JOIN cars c ON c.id=sl.car_id
@@ -3590,7 +3716,7 @@ def api_workshop_car(car_id: int, x_telegram_init_data: str | None = Header(defa
 
     with db() as conn:
         car = conn.execute("""
-            SELECT id, name, year, mileage, condition, price, hidden_defects, repairs_done, repairs_removed, body_work
+            SELECT id, name, year, mileage, condition, price, hidden_defects, repairs_done, repairs_removed, body_work, wreck
             FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned', 'listed')
         """, (car_id, pid)).fetchone()
 
@@ -3606,25 +3732,26 @@ def workshop_view(conn, pid, car):
     stock = player_parts(conn, pid)
     owned = player_tools(conn, pid)
     defects = parse_defects(car["hidden_defects"])
-    base = int(car["price"] or 0)
+    base = car_base(car)
     jobs = repair_jobs(car)
     removed = repairs_removed(car)
     level = feature_level(conn, pid)
     groups = []
+    wreck = active_wreck(car)
 
     def job_level(j):
-        key = j["id"].split(":")[1] if j["id"].startswith("panel:") else j["part"]
+        key = j["id"].split(":")[1] if j["id"].startswith(("panel:", WRECK_PREFIX)) else j["part"]
         return progress.PART_LEVEL.get(key, 1)
 
-    for d in defects:
+    for d in ([wreck_title(wreck)] if wreck else []) + defects:
         mine = [j for j in jobs if j["defect"] == d]
         if not mine:
             groups.append({"defect": d, "fixable": False, "jobs": []})
             continue
         total = sum(PARTS[j["part"]]["price"] for j in mine)
-        loss = defect_loss(base, d, mine)
+        loss = wreck["loss"] if wreck and d == wreck_title(wreck) else defect_loss(base, d, mine)
         groups.append({
-            "defect": d, "fixable": True,
+            "defect": d, "fixable": True, "wreck": bool(wreck) and d == wreck_title(wreck),
             "jobs": [{
                 "id": j["id"], "part": j["part"], "title": PARTS[j["part"]]["title"],
                 "icon": PARTS[j["part"]]["icon"], "done": j["done"], "price": PARTS[j["part"]]["price"],
@@ -3647,6 +3774,7 @@ def workshop_view(conn, pid, car):
         "color_name": color_name,
         "paint": paint_report(car),
         "defects": defects,
+        "wreck": wreck_public(wreck),
         "groups": groups,
         "value": car_value(car),
         "value_repaired": car_value(car, assume_repaired=True),
@@ -3656,7 +3784,7 @@ def workshop_view(conn, pid, car):
             "SELECT COUNT(*) AS n FROM player_old_parts WHERE player_id=%s", (pid,)).fetchone()["n"],
         "tools": {k: {"title": SHOP_ITEMS[k]["title"], "size": SHOP_ITEMS[k].get("size"), "owned": k in owned}
                   for k in SHOP_ITEMS if SHOP_ITEMS[k].get("group") in ("hand", "socket", "lift", "paint")},
-        "body": bodywork.view(car, {k: p["price"] for k, p in PARTS.items()}, stock, owned, PART_TOOLS, replaced_panels(car), accident_panels(car)),
+        "body": bodywork.view({**car, "price": car_base(car)}, {k: p["price"] for k, p in PARTS.items()}, stock, owned, PART_TOOLS, replaced_panels(car), accident_panels(car)),
         "paint_code": PAINT_CODES.get(color_name, "303"),
         "supplies_info": {k: {"title": v[0], "icon": v[1], "price": v[2], "pack": v[3]} for k, v in bodywork.SUPPLIES.items()},
     }
@@ -3667,12 +3795,12 @@ PAINT_CODES = {"Серебристый": "354", "Чёрный": "668", "Белы
 
 
 def replaced_panels(car):
-    return {job[6:] for job in repairs_done(car) if job.startswith("panel:")}
+    return {job.split(":", 1)[1] for job in repairs_done(car) if job.startswith(("panel:", WRECK_PREFIX))}
 
 
 def accident_panels(car):
     """Детали после ДТП, которые ещё не заменили."""
-    return {j["id"][6:] for j in repair_jobs(car) if j["id"].startswith("panel:") and not j["done"]}
+    return {j["id"].split(":", 1)[1] for j in repair_jobs(car) if j["id"].startswith(("panel:", WRECK_PREFIX)) and not j["done"]}
 
 
 class BodyWorkInput(BaseModel):
@@ -3690,7 +3818,7 @@ def api_workshop_body(data: BodyWorkInput, x_telegram_init_data: str | None = He
 
     with db() as conn:
         car = conn.execute("""
-            SELECT id, name, year, mileage, condition, price, hidden_defects, known_defects, repairs_done, repairs_removed, body_work
+            SELECT id, name, year, mileage, condition, price, hidden_defects, known_defects, repairs_done, repairs_removed, body_work, wreck
             FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned', 'listed')
             FOR UPDATE
         """, (data.car_id, pid)).fetchone()
@@ -3701,7 +3829,7 @@ def api_workshop_body(data: BodyWorkInput, x_telegram_init_data: str | None = He
 
         owned = player_tools(conn, pid)
         stock = player_parts(conn, pid)
-        view = bodywork.view(car, {k: p["price"] for k, p in PARTS.items()}, stock, owned, PART_TOOLS, replaced_panels(car), accident_panels(car))
+        view = bodywork.view({**car, "price": car_base(car)}, {k: p["price"] for k, p in PARTS.items()}, stock, owned, PART_TOOLS, replaced_panels(car), accident_panels(car))
         panel = next((p for p in view["panels"] if p["key"] == data.panel), None)
         if not panel or panel.get("done"):
             raise HTTPException(400, "С этой деталью делать нечего")
@@ -3721,8 +3849,8 @@ def api_workshop_body(data: BodyWorkInput, x_telegram_init_data: str | None = He
             conn.execute("UPDATE player_parts SET qty=qty-%s WHERE player_id=%s AND part=%s AND qty>=%s",
                          (n, pid, bodywork.SUP_KEY + sup, n))
         if opt.get("part"):
-            job_id = f"panel:{data.panel}"
-            if any(j["id"] == job_id and not j["done"] for j in repair_jobs(car)):
+            job_id = next((j["id"] for j in repair_jobs(car) if j["id"] in (f"panel:{data.panel}", WRECK_PREFIX + data.panel) and not j["done"]), None)
+            if job_id:
                 # деталь после ДТП: обычная замена — старая уедет на склад б/у, неисправность закроется
                 apply_job(conn, pid, car, job_id, "replace", owned)
             else:
@@ -4040,6 +4168,8 @@ def old_part_wear(car_id, job_id, part):
         return rng.randint(82, 97)
     if part == "tire":
         return rng.randint(45, 95)
+    if str(job_id).startswith(WRECK_PREFIX):
+        return rng.randint(84, 98)   # с битой машины — только на лом
     return rng.randint(25, 95)
 
 
@@ -4130,10 +4260,11 @@ def apply_job(conn, pid, car, job_id, mode, owned):
 
     done = repairs_done(car) | {job["id"]}
     defect = job["defect"]
-    if job["id"].startswith("panel:") and job["id"][6:] in bodywork.PANELS:
+    panel_key = job["id"].split(":", 1)[1]
+    if job["id"].startswith(("panel:", WRECK_PREFIX)) and panel_key in bodywork.PANELS:
         work = bodywork.parse_work(car.get("body_work"))
-        if job["id"][6:] not in work:
-            work[job["id"][6:]] = {"a": "swap", "q": 100, "g": 0, "w": 1}
+        if panel_key not in work:
+            work[panel_key] = {"a": "swap", "q": 100, "g": 0, "w": 1}
             car["body_work"] = json.dumps(work, ensure_ascii=False)
             conn.execute("UPDATE cars SET body_work=%s WHERE id=%s", (car["body_work"], car["id"]))
     fixed = all(j["done"] or j["id"] == job["id"] for j in jobs if j["defect"] == defect)
@@ -4141,6 +4272,12 @@ def apply_job(conn, pid, car, job_id, mode, owned):
     hidden = parse_defects(car["hidden_defects"])
     known = parse_defects(car["known_defects"]) if car["known_defects"] is not None else None
 
+    if fixed and job.get("wreck"):
+        # Битую машину восстановили целиком: дальше она стоит как целая.
+        w = parse_wreck(car.get("wreck"))
+        w["fixed"] = True
+        car["wreck"] = json.dumps(w, ensure_ascii=False)
+        conn.execute("UPDATE cars SET wreck=%s WHERE id=%s", (car["wreck"], car["id"]))
     if fixed:
         # Неисправность ушла целиком — убираем её и все её работы.
         mine = {x["id"] for x in jobs if x["defect"] == defect}
@@ -4183,7 +4320,7 @@ def api_workshop_repair(data: RepairInput, x_telegram_init_data: str | None = He
 
     with db() as conn:
         car = conn.execute("""
-            SELECT id, name, year, mileage, condition, price, hidden_defects, known_defects, repairs_done, repairs_removed, body_work
+            SELECT id, name, year, mileage, condition, price, hidden_defects, known_defects, repairs_done, repairs_removed, body_work, wreck
             FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned', 'listed')
             FOR UPDATE
         """, (data.car_id, pid)).fetchone()
@@ -4199,7 +4336,7 @@ def api_workshop_repair(data: RepairInput, x_telegram_init_data: str | None = He
         if mode == "remove" and level < progress.STORAGE_LEVEL:
             raise HTTPException(403, f"🔒 Снимать детали на склад можно с {progress.STORAGE_LEVEL} уровня")
         for job_id in ids:
-            part_key = job_id.split(":")[1] if job_id.startswith("panel:") else job_id.split(":")[0]
+            part_key = job_id.split(":")[1] if job_id.startswith(("panel:", WRECK_PREFIX)) else job_id.split(":")[0]
             need = progress.PART_LEVEL.get(part_key, 1)
             if level < need:
                 raise HTTPException(403, f"🔒 Эта работа откроется на {need} уровне")
@@ -4385,7 +4522,7 @@ def build_stages(defects):
 def get_active_buyer_chat(conn, pid, chat_id, lock=False):
     return conn.execute(f"""
         SELECT bc.*, sl.car_id, sl.id AS listing_id, sl.price AS listing_price,
-               c.name AS car_name, c.price AS car_price, c.hidden_defects, c.repairs_done, c.body_work,
+               c.name AS car_name, c.price AS car_price, c.hidden_defects, c.repairs_done, c.body_work, c.wreck,
                c.purchase_price, c.year, c.mileage
         FROM buyer_chats bc
         JOIN sale_listings sl ON sl.id=bc.listing_id
@@ -4424,7 +4561,7 @@ def do_buyer_inspection(conn, pid, chat_id):
     # Покупатель оценивает машину только по тому, что сам нашёл (или о чём ему сказали).
     value = car_value({"id": chat["car_id"], "price": chat["car_price"],
                        "hidden_defects": json.dumps(defects, ensure_ascii=False), "repairs_done": chat["repairs_done"],
-                       "body_work": chat.get("body_work")})
+                       "body_work": chat.get("body_work"), "wreck": chat.get("wreck")})
     progress.track(conn, pid, "buyer_inspect")
     offer = int(chat["offer"])
     budget = int(chat["budget"])
@@ -4545,7 +4682,7 @@ def do_deal(conn, pid, chat_id):
     )
 
     # Покупатель оставит отзыв через какое-то время — когда поездит на машине.
-    car_row = conn.execute("SELECT id, price, hidden_defects, repairs_done, body_work FROM cars WHERE id=%s",
+    car_row = conn.execute("SELECT id, price, hidden_defects, repairs_done, body_work, wreck FROM cars WHERE id=%s",
                            (chat["car_id"],)).fetchone()
     still = set(parse_defects(car_row["hidden_defects"])) if car_row else set()
     missed = [d for d in parse_defects(chat.get("missed")) if d in still]

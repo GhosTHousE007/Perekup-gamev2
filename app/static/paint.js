@@ -853,7 +853,7 @@ function sandCell(i, c, g) {
   if (left > 0 && T1[o + PRIMER]) {
     cutStat.primer += left;
     T1[o + PSM] = SR(T1[o + PSM] + g.smooth * left);
-    const v = T1[o + PRIMER], r = g.primer * .45 * left;
+    const v = T1[o + PRIMER], r = g.primer * .06 * left * clamp(v / 80, .2, 1);
     if (v > r) { T1[o + PRIMER] = SR(v - r); left = 0; } else { T1[o + PRIMER] = 0; left *= 1 - v / r; }
   }
   if (left > 0 && PF[i] > 0) {
@@ -866,7 +866,8 @@ function sandCell(i, c, g) {
     const dep = T0[o + DEPTH];
     if (dep < 255) {
       cutStat.paint += left;
-      T0[o + DEPTH] = SR(dep + g.paint * left);
+      // мелкий круг (P500 и тоньше) только матует лак: дальше режет очень медленно, не протрёшь дверь до металла
+      T0[o + DEPTH] = SR(dep + g.paint * left * (g.paint <= 40 && dep >= 10 ? .06 : 1));
       if (T3[o + STAIN] && dep < 200) T3[o + STAIN] = SR(T3[o + STAIN] - 500 * left);
       if (T0[o + RUST] && dep > 150) T0[o + RUST] = SR(T0[o + RUST] - g.rust * .5 * left);
       if (T2[o + GLOSS] < 255 && dep < 30) T2[o + GLOSS] = 255;
@@ -1585,24 +1586,25 @@ async function flowRepair(kind) {
     res();
   }));
   // 8. грунт
-  add("Нанеси грунт", "На шпаклёвку и весь переход. Веди ровно, внахлёст — задержишься, будет подтёк", () => new Promise(async res => {
+  add("Нанеси грунт", "Два слоя на шпаклёвку и голый металл. Веди ровно, внахлёст — задержишься, будет подтёк", () => new Promise(async res => {
     flag.fill(0);
     primerZ = new Uint8Array(N);
     for (let i = 0; i < N; i++) { const o = i * 4; primerZ[i] = (T0[o + PUTTY] > 0 || T0[o + DEPTH] >= 22) && !T2[o + MASK] ? 1 : 0; }
-    setZone(i => primerZ[i], i => T1[i * 4 + PRIMER] >= 120);
+    setZone(i => primerZ[i], i => T1[i * 4 + PRIMER] >= 150);
     guideCircle(8); R.showMiss = true; R.wetDecay = 60;
     sprayStep({layer: "primer", radius: panelScope ? 44 : 38, rate: 520});
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) { T1[i * 4 + PRIMER] = 160; T2[i * 4 + WET] = 120; } };
-    await waitZone(.85, p => sub(`Грунт: ${Math.floor(p * 100)}% · шпаклёвка и металл должны скрыться`));
+    await waitZone(.85, p => sub(`Грунт: ${Math.floor(p * 100)}% · ${p < .5 ? "первый слой" : "второй слой — шпаклёвка должна скрыться"}`));
     R.showMiss = false; el.miss.innerHTML = ""; el.tool.innerHTML = "";
     sub("Грунт сохнет…"); R.wetDecay = 900; await sleep(380);
     res();
   }));
   // 9. шлифовка грунта
   add(panelScope ? "Отшлифуй грунт и заматуй дверь" : "Отшлифуй грунт", panelScope ? "Круг P500 по грунту и по всей двери — по глянцу краска не держится" : "Круг P500 — грунт станет гладким и матовым. Не протри до шпаклёвки", () => new Promise(async res => {
-    if (panelScope) setZone(i => inPanel(i) && !T2[i * 4 + MASK], i => primerZ[i] ? (T1[i * 4 + PSM] >= 190 && T3[i * 4 + DRIP] <= 20) : T0[i * 4 + DEPTH] >= 8);
+    if (panelScope) setZone(i => inPanel(i) && !T2[i * 4 + MASK], i => { const o = i * 4; return primerZ[i] || T1[o + PRIMER] > 20 ? (T1[o + PSM] >= 190 && T3[o + DRIP] <= 20) : T0[o + DEPTH] >= 8; });
     else setZone(i => primerZ[i], i => T1[i * 4 + PSM] >= 190 && T3[i * 4 + DRIP] <= 20);
-    guideCircle(8); R.showMiss = true;
+    if (panelScope) guideRect(...win); else guideCircle(8);
+    R.showMiss = true;
     let through = 0; keep.fill(0);
     sandStep({want: 500, tip: "P500 — мелкий круг: делает грунт гладким и не протирает его", use: panelScope ? "Пройди по грунту и по всей двери" : "Пройди по всему серому грунту", demo: "sweep", wrong: sandHintWrong(500, "primer"), radius: panelScope ? 40 : 34, outside: i => !keep[i] && primerZ[i] && T1[i * 4 + PRIMER] < 25 && (T0[i * 4 + PUTTY] > 0 || T0[i * 4 + DEPTH] > 240), onOutside: i => { keep[i] = 1; through++; }});
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) { if (T1[i * 4 + PRIMER]) T1[i * 4 + PSM] = 220; else T0[i * 4 + DEPTH] = Math.max(T0[i * 4 + DEPTH], 12); T3[i * 4 + RISK] = 50; T3[i * 4 + DRIP] = 0; } };

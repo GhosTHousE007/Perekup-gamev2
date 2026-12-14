@@ -3388,7 +3388,7 @@ function workshopListHTML(car) {
         const doneN = g.jobs.filter(j => j.done).length;
         return `
             <div class="ws-group">
-                <div class="ws-group-head"><span>${safe(g.defect)}</span><em>${doneN}/${g.jobs.length}</em></div>
+                <div class="ws-group-head"><span>${g.wreck ? "💥 " : ""}${safe(g.defect)}</span><em>${doneN}/${g.jobs.length}</em></div>
                 <div class="ws-progress"><i style="width:${Math.round(doneN / g.jobs.length * 100)}%"></i></div>
                 ${g.jobs.map(j => {
                     let state, cls;
@@ -3503,6 +3503,15 @@ function workshopIssues(car) {
     return issues;
 }
 
+// Битая машина на 3D: разбитые детали — во вмятинах, снятых деталей нет совсем.
+function wreckView(car) {
+    const jobs = workshopJobs(car);
+    return {
+        broken: jobs.filter(j => String(j.id).startsWith("wreck:") && !j.done && !j.removed).map(j => j.part),
+        missing: jobs.filter(j => j.removed && !j.done).map(j => j.part)
+    };
+}
+
 function workshopOpts(car) {
     return {
         issues: workshopIssues(car),
@@ -3511,6 +3520,7 @@ function workshopOpts(car) {
         paint: car.paint,
         defects: car.defects,
         body: car.body,
+        wreck: wreckView(car),
         onBodyTap: bodyCardHTML,
         listHTML: workshopListHTML(car)
     };
@@ -3811,7 +3821,7 @@ function bodySectionHTML(car) {
     }).join("");
     return `
         <div class="bw-sec">
-            <div class="bw-sec-head"><b>🎨 Кузов и ЛКП</b><small>${left.length ? `с дефектами: ${left.length} · до +${money(potential)}` : "всё сделано"}</small></div>
+            <div class="bw-sec-head"><b>🎨 Кузов и ЛКП</b><small>${left.length ? `с дефектами: ${left.length}${potential ? ` · до +${money(potential)}` : ""}` : "всё сделано"}</small></div>
             ${rows}
             <button class="bw-shop" onclick="openPaintTool(null)">🎨 Малярка: инструмент и расходники ›</button>
         </div>`;
@@ -3836,12 +3846,12 @@ function bodyCardHTML(key, lines = []) {
 
     const defs = `<div class="bw-defs">${p.defects.map(d => `<em>${d.icon} ${safe(d.label)}</em>`).join("")}</div>`;
     if (p.accident) {
-        const job = workshopJobs(workshopCar).find(j => j.id === "panel:" + key && !j.done);
+        const job = workshopJobs(workshopCar).find(j => (j.id === "panel:" + key || j.id === "wreck:" + key) && !j.done);
         const btn = !job ? ""
             : job.locked ? `<button class="bw-go dark" onclick="showLocked(${Number(job.need_level)}, '${safe(job.title)}', 'Эту работу в мастерской можно делать с ${Number(job.need_level)} уровня')">🔒 ${Number(job.need_level)} ур.</button>`
             : !job.qty ? `<button class="bw-go dark" onclick="goPartsShop('${safe(job.part)}')">🔩 Купить деталь · ${money(job.price)}</button>`
             : (job.missing || []).length ? `<button class="bw-go dark" onclick="openToolShop('${safe(job.missing[0])}')">🧰 Нужен инструмент: ${safe(job.missing.map(paintToolShort).join(", "))}</button>`
-            : `<button class="bw-go" onclick="startRepair('${safe(job.id)}')">🔁 Заменить деталь</button>`;
+            : `<button class="bw-go" onclick="startRepair('${safe(job.id)}')">${job.removed ? "🔧 Поставить деталь" : "🔁 Заменить деталь"}</button>`;
         return `<div class="bw-card">${head}${defs}${info}
             <div class="bw-op"><p class="bw-no">⚠️ Деталь после ДТП — её всё равно менять. Подкрашивать нет смысла: новая придёт без дефектов.</p>${btn}</div></div>`;
     }

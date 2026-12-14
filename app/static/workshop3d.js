@@ -176,7 +176,7 @@ function build3D(T) {
   const FS = `
     uniform float uMode, uPart, uFlashId, uFlashT, uPx;
     uniform vec3 uLight, uCam, uWheel, uBody;
-    uniform vec4 uTint[14]; uniform vec4 uExtra[12];
+    uniform vec4 uTint[14]; uniform vec4 uExtra[12]; uniform float uMiss[14];
     uniform vec4 uDA[12]; uniform vec4 uDB[12]; uniform vec4 uDC[12];
     float h1(float x) { return fract(sin(x * 127.1) * 43758.5453); }
     float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -324,6 +324,9 @@ function build3D(T) {
       if (inside) n = -n;
       vec2 c = classify(vPos, n, vPar);
       float id = inside ? 31.0 : c.x;
+      if ((abs(uPart - 5.0) < 0.5 && uMiss[4] > 0.5) || (abs(uPart - 6.0) < 0.5 && uMiss[5] > 0.5)) discard;   // бампера нет целиком
+      { float pb = c.x - floor(c.x / 64.0 + 0.001) * 64.0;
+        if (pb > 0.5 && pb < 13.5) for (int k = 1; k < 14; k++) { if (abs(float(k) - pb) < 0.5 && uMiss[k] > 0.5) discard; } }
       if (uMode > 0.5) { gl_FragColor = vec4(n * 0.5 + 0.5, id / 255.0); return; }
       float v = floor(id / 64.0 + 0.001), b = id - v * 64.0;
       vec3 c0, c1; pal(b, c0, c1);
@@ -452,6 +455,7 @@ function build3D(T) {
   const shared = {
     uMode: {value: 0}, uLight: {value: new T.Vector3()}, uCam: {value: new T.Vector3()},
     uTint: {value: Array.from({length: 14}, () => new T.Vector4(0, 0, 0, 0))}, uBody: {value: new T.Vector3(.7, .7, .72)}, uExtra: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uFlashId: {value: -1}, uFlashT: {value: 0}, uPx: {value: 1},
+    uMiss: {value: new Array(14).fill(0)},
     uDA: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uDB: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uDC: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}
   };
   const mat = (part, wheel = [0, 0, 0]) => new T.ShaderMaterial({
@@ -752,6 +756,10 @@ function build3D(T) {
   const DT = {rust: 1, chips: 2, scratch: 3, scratch_clear: 4, dent: 5, dent_crack: 6, rot: 7, haze: 8};
   const HAZE_R = {roof: .55, hood: .42, trunk: .3};
   const frac = v => v - Math.floor(v);
+  function wreckPanels(w) {
+    return ((w && w.broken) || []).filter(k => PID[k]).map((k, i) => ({key: k, defects: [
+      {t: "dent_crack", s: .05 + (i * .37) % .3, big: true}, {t: "scratch", s: .55}, {t: "dent", s: .9}]}));
+  }
   function defectDecals(panels) {
     const main = [], extra = [];
     for (const p of panels || []) {
@@ -778,7 +786,7 @@ function build3D(T) {
           }
         }
         else if (d.t === "dent") main.push({a: [...P, .075 + .02 * h(1)], b: [t, pid, .8, seed], c: [0, 0, 0, 0]});
-        else if (d.t === "dent_crack") { const dir = along((h(2) - .5) * .4, 1); main.push({a: [...P, .1 + .015 * h(1)], b: [t, pid, 1, seed], c: [dir.x, dir.y, dir.z, 0]}); }
+        else if (d.t === "dent_crack") { const dir = along((h(2) - .5) * .4, 1); main.push({a: [...P, (d.big ? .17 : .1) + .015 * h(1)], b: [t, pid, d.big ? 1.6 : 1, seed], c: [dir.x, dir.y, dir.z, 0]}); }
         else if (d.t === "rot") {
           const ax = /^f/.test(p.key) ? FA : RA, side = p.key[1] === "r" ? 1 : -1;
           const hh = surf([ax + .06, WCY + AR + .03, side * 3], [0, 0, -side]) || hit;
@@ -828,7 +836,8 @@ function build3D(T) {
       }
       poke(30);
     },
-    bodyDefects(panels) { this.decals(defectDecals(panels)); },
+    bodyDefects(panels, wreck) { this.decals(defectDecals(wreckPanels(wreck).concat(panels || []))); },
+    missing(keys) { const m = new Array(14).fill(0); for (const k of keys || []) if (PID[k]) m[PID[k]] = 1; shared.uMiss.value = m; poke(30); },
     extra(list) { shared.uExtra.value.forEach((v, i) => { const e = list[i]; if (e) v.set(e[0], e[1], e[2], 0); else v.set(0, 0, 0, 0); }); poke(); },
     remark() { shared.uTint.value.forEach(v => v.set(0, 0, 0, 0)); for (const key of Object.keys(measured)) this.mark(key); poke(5); },
     focus(y, p, z, t) {
@@ -867,7 +876,8 @@ const ZONE_NAMES = {
 };
 let issues = {};
 let wearMap = {}, bodyPanels = [], bodyTap = null;
-let freshPaint = new Set();   // детали, которые игрок сам покрасил: свежую краску не заливаем цветом толщиномера
+let freshPaint = new Set();
+let wreckInfo = null;         // {broken: [детали], missing: [детали]} — битая машина и снятые детали   // детали, которые игрок сам покрасил: свежую краску не заливаем цветом толщиномера
 const wearCls = w => w >= 70 ? 4 : w >= 40 ? 3 : w >= 15 ? 2 : 1;
 
 function tapPart(key, otherName) {
@@ -919,6 +929,7 @@ function setData(opts) {
   values = {}; measured = {}; issues = opts.issues || {};
   bodyPanels = (opts.body && opts.body.panels) || []; bodyTap = opts.onBodyTap || null; wearMap = {};
   freshPaint = new Set(bodyPanels.filter(p => p.done && p.action !== "swap").map(p => p.key));
+  wreckInfo = opts.wreck || null;
   for (const p of bodyPanels) {
     if (p.replaced || p.action === "swap") continue;
     if ((p.defects || []).length) wearMap[p.key] = {text: p.wear + "%", cls: "w" + wearCls(p.wear)};
@@ -937,7 +948,7 @@ function setData(opts) {
 
 function update(opts) {
   setData(opts);
-  if (api) { api.remark(); applyExtra(); api.bodyDefects(bodyPanels); }
+  if (api) { api.remark(); applyExtra(); api.bodyDefects(bodyPanels, wreckInfo); api.missing(wreckInfo && wreckInfo.missing); }
 }
 
 async function open(opts) {
@@ -951,7 +962,7 @@ async function open(opts) {
     api.body(opts.color || [.7, .7, .72]);
     api.start();
     applyExtra();
-    api.bodyDefects(bodyPanels);
+    api.bodyDefects(bodyPanels, wreckInfo); api.missing(wreckInfo && wreckInfo.missing);
   } catch (e) {
     console.error(e);
     el.info.innerHTML = `<b>3D не загрузился</b><span>Проверь интернет</span>`;

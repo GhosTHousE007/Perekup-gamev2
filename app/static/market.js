@@ -12,7 +12,13 @@
     ];
     const SORTS = [["date", "По дате"], ["cheap", "Сначала дешевле"], ["expensive", "Сначала дороже"], ["mileage", "Пробег меньше"], ["year", "Год новее"]];
     const POP = ["Lada", "ВАЗ", "Toyota", "BMW", "Mercedes-Benz", "Kia", "Hyundai", "Volkswagen", "Audi", "Nissan", "Porsche", "Lamborghini", "Ferrari"];
-    const BADGE = { deal: ["g", "Ниже рынка"], urgent: ["r", "Срочно"], haggle: ["o", "Торг"] };
+    const BADGE = { deal: ["g", "Ниже рынка"], urgent: ["r", "Срочно"], haggle: ["o", "Торг"], wreck: ["r", "💥 Битая"] };
+    const wreckHTML = w => !w ? "" : `
+        <div class="mk-wreck">
+            <div class="mk-wreck-h"><b>💥 Битая — ${esc(w.title)}</b><span>Детали на восстановление ≈ ${rub(w.parts_cost)}</span></div>
+            ${w.parts.map(p => `<div class="mk-wreck-r ${p.missing ? "miss" : ""}"><span>${p.icon} ${esc(p.title)}</span><em>${p.missing ? "нет детали" : "разбито"}</em></div>`).join("")}
+            <small>Детали покупаются в магазине и ставятся в мастерской. Восстановишь — машина будет стоить как целая.</small>
+        </div>`;
     const BG = [["#2b3440", "#556273"], ["#33302b", "#6b6257"], ["#24323a", "#4c6a75"], ["#30333a", "#6a7180"], ["#2e2a33", "#5e5669"]];
     const LEGACY_COLORS = ["#c4c8ce", "#24272d", "#e9e9e6", "#a8232b", "#1f4f8f", "#5b616b", "#2f5b49", "#b39b76"];
     const BODY_RU = { sedan: "седан", hatch: "хэтчбек", wagon: "универсал", suv: "внедорожник", coupe: "купе", van: "минивэн", pickup: "пикап" };
@@ -411,6 +417,7 @@
                 <div class="mk-dname">${title(c)}</div>
                 <div class="mk-tags">${b ? `<span class="${b[0]}">● ${b[1]}</span>` : ""}<span>${esc(c.condition)} состояние</span>${c.owners ? `<span>${c.owners} ${plural(c.owners, "владелец", "владельца", "владельцев")}</span>` : ""}</div>
                 <div class="mk-addr">${esc(c.city || "Москва")}, Московская обл.</div>
+                ${c.wreck && !c.wreck.fixed ? wreckHTML(c.wreck) : ""}
                 ${c.mine && window.Rating ? Rating.myBlock(c) : c.seller && window.Rating ? Rating.sellerBlock(c) : `<div class="mk-seller"><span class="mk-ava" style="background:${avaC}">${esc(String(c.seller_name || "П")[0])}</span><div><b>${esc(c.seller_name || "Продавец")}</b><span>${rating} </span><span class="mk-stars">★★★★★</span> <span class="mk-rev">${reviews} ${plural(reviews, "отзыв", "отзыва", "отзывов")}</span><small>Частное лицо · отвечает за несколько минут</small></div></div>`}
                 <div class="mk-dh">Характеристики</div>
                 <div class="mk-params">
