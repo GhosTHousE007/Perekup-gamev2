@@ -614,7 +614,7 @@ function tickDemo(now) {
     x = d.cx + dir * (f * 2 - 1) * d.rx * .85; y = yy;
   } else if (d.kind === "tap" && d.opt.pts && d.opt.pts.length) {
     const per = .9, k = Math.floor(t / per) % d.opt.pts.length, f = (t / per) % 1;
-    [x, y] = d.opt.pts[k]; press = f < .35 ? 1 - f / .35 * .25 : .75 + (f - .35) * .4;
+    const pt = d.opt.pts[k]; if (pt) [x, y] = pt; press = f < .35 ? 1 - f / .35 * .25 : .75 + (f - .35) * .4;
   } else if (d.kind === "pull" && d.opt.pt) {
     const f = (t % 1.6) / 1.6;
     [x, y] = d.opt.pt; if (f > .25) y += Math.min(1, (f - .25) / .45) * 32; press = f < .2 ? 1 - f * 1.2 : .78;
@@ -710,6 +710,25 @@ function initChip(cx, cy) {
     for (const [ox, oy, r] of chips) {
       const d = Math.hypot(lx - cx - ox, ly - cy - oy) + 1.2 * (vnoise(lx * .8, ly * .8) - .5);
       if (d < r) { T0[o + DEPTH] = Math.max(T0[o + DEPTH], d < r * .55 ? 255 : 190); if (r > 4 && d < 2.2) T0[o + RUST] = 150; }
+    }
+  }
+}
+// Глубокая царапина до грунта: одна длинная борозда и пара коротких рядом.
+function initDeepScratch(cx, cy) {
+  clearAll();
+  const lines = [
+    [cx - 70, cy - 18, cx + 72, cy + 16, 1.7, 255],
+    [cx - 40, cy + 10, cx + 26, cy + 26, 1.1, 185],
+    [cx + 30, cy - 26, cx + 78, cy - 14, .9, 175]
+  ];
+  for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) {
+    const lx = x / SS, ly = y / SS, o = (y * SW + x) * 4;
+    for (const [x0, y0, x1, y1, w, v] of lines) {
+      const vx = x1 - x0, vy = y1 - y0, L2 = vx * vx + vy * vy;
+      const t = clamp(((lx - x0) * vx + (ly - y0) * vy) / L2, 0, 1);
+      const ds = Math.hypot(lx - x0 - vx * t, ly - y0 - vy * t) + .6 * (vnoise(lx * .7, ly * .7) - .5);
+      const width = w * (1 - Math.abs(t - .5) * 1.3) + .35;
+      if (ds < width) T0[o + DEPTH] = Math.max(T0[o + DEPTH], ds < width * .5 ? v : Math.min(v, 175));
     }
   }
 }
@@ -1453,6 +1472,11 @@ async function flowRepair(kind) {
   const F = R.flow;
   const steps = [];
   const isDent = kind === "dent";
+  // Что зачищаем: ржавчину, скол или царапину — от этого зависят подсказки.
+  const what = R.flowId === "scratch" ? "scratch" : R.flowId === "chip" ? "chip" : "rust";
+  const stripTitle = {rust: "Сними ржавчину до металла", chip: "Зачисти скол до металла", scratch: "Зачисти царапину до металла"}[what];
+  const stripUse = {rust: "Води по рыжику, пока не заблестит металл", chip: "Води по сколу, пока края не станут ровными", scratch: "Води вдоль царапины, пока не заблестит металл"}[what];
+  const stripDone = {rust: "Ржавчина снята", chip: "Скол зачищен", scratch: "Царапина зачищена"}[what];
   const add = (t, s, fn) => steps.push({t, s, fn});
   const geo = F.geo;
   // стартовые маски
@@ -1466,14 +1490,14 @@ async function flowRepair(kind) {
   let bare = null, win = null, primerZ = null, clearZ = null;
 
   // 1. зачистка
-  add(isDent ? "Зачисти вмятину до металла" : "Сними ржавчину до металла", isDent ? "Круг P80. Споттер варит только по голому металлу" : "Круг P80 — грубый. Води по рыжику, пока не заблестит металл", () => new Promise(res => {
+  add(isDent ? "Зачисти вмятину до металла" : stripTitle, isDent ? "Круг P80. Споттер варит только по голому металлу" : "Круг P80 — грубый. " + stripUse, () => new Promise(res => {
     setZone(i => core[i], isDent ? (i => T0[i * 4 + DEPTH] >= 245) : (i => T0[i * 4 + RUST] === 0 && T0[i * 4 + DEPTH] >= 245));
     guideCircle(5);
     let outside = 0; keep.fill(0);
-    sandStep({want: 80, tip: "P80 — самый грубый круг: снимает ржавчину и краску до металла", use: isDent ? "Шлифуй всю вмятину до блеска металла" : "Води по рыжику, пока не заблестит металл", demo: isDent ? "sweep" : "rub", wrong: sandHintWrong(80, isDent ? "strip" : "rust"), radius: 32,
+    sandStep({want: 80, tip: "P80 — самый грубый круг: снимает ржавчину и краску до металла", use: isDent ? "Шлифуй всю вмятину до блеска металла" : stripUse, demo: isDent ? "sweep" : "rub", wrong: sandHintWrong(80, isDent || what !== "rust" ? "strip" : "rust"), radius: 32,
       outside: i => !keep[i] && !core[i] && dCore[i] > 34 * SS && T0[i * 4 + DEPTH] > 120, onOutside: i => { keep[i] = 1; outside++; } });
     R.autoDone = () => { for (let i = 0; i < N; i++) if (core[i]) { const o = i * 4; T0[o + RUST] = 0; T0[o + DEPTH] = 255; T3[o + RISK] = 255; } };
-    waitZone(.85, p => sub(`${isDent ? "Зачищено" : "Ржавчина снята"}: ${Math.floor(p * 100)}%`)).then(() => {
+    waitZone(.85, p => sub(`${isDent ? "Зачищено" : stripDone}: ${Math.floor(p * 100)}%`)).then(() => {
       if (outside > 9000) penal("wide", 4, "Зацепил живую краску — зона ремонта выросла");
       res();
     });
@@ -1754,6 +1778,7 @@ const FLOWS = {
   rust: {kind: "ЛОКАЛЬНАЯ ПОДКРАСКА", geo: {kind: 0, crease: .2, gap: .935}, init: () => initRust(132, 236, 1.3), build: () => flowRepair("rust")},
   rust_panel: {kind: "ПОКРАСКА ДЕТАЛИ", geo: {kind: 0, crease: .2, gap: .935}, scope: "panel", init: () => initRust(132, 236, 1.3), build: () => flowRepair("rust")},
   chip: {kind: "ЛОКАЛЬНАЯ ПОДКРАСКА", geo: {kind: 1, crease: 0, gap: 0}, init: () => initChip(150, 200), build: () => flowRepair("rust")},
+  scratch: {kind: "ЛОКАЛЬНАЯ ПОДКРАСКА", geo: {kind: 1, crease: 0, gap: 0}, init: () => initDeepScratch(150, 200), build: () => flowRepair("rust")},
   dent: {kind: "ВОССТАНОВЛЕНИЕ", geo: {kind: 0, crease: .16, gap: .935}, init: () => initDent(128, 228, 58), build: () => flowRepair("dent")},
   polish: {kind: "ПОЛИРОВКА", geo: {kind: 1, crease: 0, gap: 0}, init: () => initScratches(3), build: flowPolish},
   haze: {kind: "ПОЛИРОВКА", geo: {kind: 1, crease: 0, gap: 0}, init: initHaze, build: flowPolish},
@@ -1780,7 +1805,7 @@ async function run(flowId, opts = {}) {
   Q = {score: 100, notes: [], k: {}};
   return new Promise(async resolve => {
     const car = opts.color || [.09, .15, .34];
-    R = {flow: F, resolve, scale: 1, dpr: 1, need: true, win: [-1, -1, 2, 2], heat: 0, lamp: {x: 0, y: 0}, paste: false, wetDecay: 120,
+    R = {flow: F, flowId, resolve, scale: 1, dpr: 1, need: true, win: [-1, -1, 2, 2], heat: 0, lamp: {x: 0, y: 0}, paste: false, wetDecay: 120,
       carColor: car, newColor: car, newHex: "#" + car.map(v => Math.round(v * 255).toString(16).padStart(2, "0")).join(""), newRGB: car.map(v => Math.round(v * 255)), carRGB: car.map(v => Math.round(v * 255)),
       code: opts.code || "303", colorName: opts.colorName || "Тёмно-синий", stepT: performance.now()};
     fit();
