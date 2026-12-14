@@ -599,6 +599,7 @@ function build3D(T) {
   }
   function updateLabels() {
     for (const el0 of Object.values(labelEls)) el0.style.display = "none";
+    if (focusBox) { for (const el0 of Object.values(wearEls)) el0.style.display = "none"; return; }
     for (const el0 of Object.values(wearEls)) el0.style.display = "none";
     for (const [key, w] of Object.entries(wearMap)) {
       if (!ANCH[key]) continue;
@@ -686,7 +687,7 @@ function build3D(T) {
   const ptrs = new Map();
   let last = null, moved = 0, pinch0 = null, wasPinch = false, lastTap = 0, flashT = 0;
   stage.addEventListener("pointerdown", e => {
-    if (e.target.closest(".ws-views") || e.target.closest(".ws-wear") || e.target.closest(".ws-peek")) return;
+    if (e.target.closest(".ws-views") || e.target.closest(".ws-wear") || e.target.closest(".ws-peek") || e.target.closest(".ws-all")) return;
     stage.setPointerCapture(e.pointerId);
     ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
     if (ptrs.size === 1) { last = {x: e.clientX, y: e.clientY, t: performance.now()}; moved = 0; wasPinch = false; }
@@ -696,9 +697,19 @@ function build3D(T) {
   stage.addEventListener("pointermove", e => {
     if (!ptrs.has(e.pointerId)) return;
     ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
-    if (ptrs.size >= 2 && pinch0) { const [a, b] = [...ptrs.values()]; zoom = clamp(pinch0.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch0.d, 1, MAXZ); if (zoom > 1.05) lockFit = true; zoomGoal = null; return; }
+    if (ptrs.size >= 2 && pinch0) {
+      const [a, b] = [...ptrs.values()];
+      zoom = clamp(pinch0.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch0.d, focusBox ? 1.6 : 1, MAXZ);
+      if (zoom > 1.05) lockFit = true; zoomGoal = null; return;
+    }
     const dx = e.clientX - last.x, dy = e.clientY - last.y, now = performance.now();
     moved += Math.abs(dx) + Math.abs(dy);
+    if (focusBox) {
+      // Режим детали: палец двигает камеру вдоль детали, машина стоит на месте
+      if (moved > 6) pan(dx, dy);
+      last = {x: e.clientX, y: e.clientY, t: now};
+      return;
+    }
     yaw -= dx * .0042; pitch = clamp(pitch + dy * .0026, .02, .85);
     vYaw = clamp(-dx * .0042 / Math.max(8, now - last.t) * 16, -.05, .05);
     last = {x: e.clientX, y: e.clientY, t: now};
@@ -722,23 +733,70 @@ function build3D(T) {
     targetPitch = Number(b.dataset.pitch);
     resetView();
   }));
-  // Тап по детали: камера плавно подъезжает к этой точке, дальше щипком можно приблизить вплотную.
+  // Тап по детали: камера подъезжает к этой точке и переходит в режим детали —
+  // палец двигает камеру в пределах детали, щипок приближает.
   const tapRay = new T.Raycaster();
-  function flyTo(cx, cy) {
+  const SIDE = (x0, x1, y0, y1) => sg => [[x0, y0, sg > 0 ? .55 : -.95], [x1, y1, sg > 0 ? .95 : -.55]];
+  const BOX = {
+    hood: [[1.0, .7, -.8], [2.35, 1.0, .8]], roof: [[-.95, 1.2, -.7], [.2, 1.5, .7]], trunk: [[-2.45, .55, -.8], [-1.45, 1.05, .8]],
+    fbumper: [[2.0, .12, -.95], [2.5, .55, .95]], rbumper: [[-2.5, .12, -.95], [-2.0, .55, .95]],
+    fender_f: SIDE(1.0, 2.35, .25, .95), door_f: SIDE(-.05, 1.08, .22, 1.0), door_r: SIDE(-1.0, .0, .22, 1.0), fender_r: SIDE(-2.4, -.95, .25, 1.0),
+    sill: SIDE(-1.2, 1.2, .15, .4)
+  };
+  let focusBox = null;
+  function boxFor(key, p) {
+    let b = null;
+    const sg = key && key.includes("_l") || (key && key[1] === "l") ? -1 : 1;
+    if (BOX[key]) b = BOX[key];
+    else if (/_door$/.test(key || "")) b = (key[0] === "f" ? BOX.door_f : BOX.door_r)(sg);
+    else if (/_fender$/.test(key || "")) b = (key[0] === "f" ? BOX.fender_f : BOX.fender_r)(sg);
+    else if (/^sill_/.test(key || "")) b = BOX.sill(key.endsWith("_l") ? -1 : 1);
+    const lo = new T.Vector3(), hi = new T.Vector3();
+    if (b) { lo.set(...b[0]); hi.set(...b[1]); }
+    else { lo.copy(p).subScalar(.35); hi.copy(p).addScalar(.35); }
+    lo.min(p); hi.max(p);
+    return {lo, hi};
+  }
+  function flyTo(cx, cy, key) {
     tapRay.setFromCamera(new T.Vector2(cx / W * 2 - 1, -(cy / H) * 2 + 1), camera);
     const hit = tapRay.intersectObjects(car.children, false)[0];
     if (!hit) return;
-    auto = false; lockFit = true; unlockAfter = false;
+    auto = false; lockFit = true; unlockAfter = false; vYaw = 0;
+    focusBox = boxFor(key, hit.point); allBtn.classList.add("on");
     tgoal = hit.point.clone();
-    zoomGoal = Math.max(zoom, 2.6);
+    zoomGoal = Math.max(zoom, 2.8);
+    hint.textContent = "☝️ Веди пальцем по детали · щипок — ближе · двойной тап — назад";
+    hint.style.opacity = 1; clearTimeout(hintT); hintT = setTimeout(() => { hint.style.opacity = 0; }, 3500);
     poke(60);
   }
-  function resetView() { zoomGoal = 1; tgoal = new T.Vector3(0, .64, 0); unlockAfter = true; poke(60); }
+  let hintT = 0;
+  const camRight = new T.Vector3(), camUp = new T.Vector3();
+  function pan(dx, dy) {
+    tgoal = null;
+    const k = 2 * R * Math.tan(camera.fov * Math.PI / 360) / Math.max(.01, camera.zoom) / Math.max(1, H);
+    camRight.setFromMatrixColumn(camera.matrixWorld, 0); camUp.setFromMatrixColumn(camera.matrixWorld, 1);
+    target.addScaledVector(camRight, -dx * k).addScaledVector(camUp, dy * k);
+    target.clamp(focusBox.lo, focusBox.hi);
+    poke(10);
+  }
+  function resetView() {
+    focusBox = null; allBtn.classList.remove("on"); zoomGoal = 1; tgoal = new T.Vector3(0, .64, 0); unlockAfter = true;
+    hint.textContent = "↔ Крути · нажми на деталь · щипок — ближе";
+    poke(60);
+  }
+  const allBtn = document.createElement("button");
+  allBtn.className = "ws-all"; allBtn.textContent = "⤢ Вся машина";
+  allBtn.addEventListener("pointerdown", e => e.stopPropagation());
+  allBtn.addEventListener("click", e => { e.stopPropagation(); resetView(); });
+  stage.appendChild(allBtn);
   function onTap(id) {
-    if (!id) { const now = performance.now(); if (now - lastTap < 350) resetView(); lastTap = now; return; }
+    const now = performance.now();
+    if (now - lastTap < 350 && (!id || focusBox)) { lastTap = 0; resetView(); return; }
+    lastTap = now;
+    if (!id) return;
     const base = id % 64;
     shared.uFlashId.value = base; flashT = 1;
-    flyTo(lastTapXY[0], lastTapXY[1]);
+    flyTo(lastTapXY[0], lastTapXY[1], zoneFor(base));
     hint.style.opacity = 0;
     tapPart(zoneFor(base), OTHER[base] || "Деталь");
   }
@@ -861,11 +919,11 @@ function build3D(T) {
     extra(list) { shared.uExtra.value.forEach((v, i) => { const e = list[i]; if (e) v.set(e[0], e[1], e[2], 0); else v.set(0, 0, 0, 0); }); poke(); },
     remark() { shared.uTint.value.forEach(v => v.set(0, 0, 0, 0)); for (const key of Object.keys(measured)) this.mark(key); poke(5); },
     focus(y, p, z, t) {
-      auto = false; vYaw = 0;
+      auto = false; vYaw = 0; focusBox = null; allBtn.classList.remove("on");
       targetYaw = yaw + (((y - yaw) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
       targetPitch = p; zoomGoal = z; tgoal = new T.Vector3(t[0], t[1], t[2]); lockFit = true; unlockAfter = false; poke(60);
     },
-    unfocus() { zoomGoal = 1; targetPitch = .22; tgoal = new T.Vector3(0, .64, 0); unlockAfter = true; poke(60); },
+    unfocus() { focusBox = null; allBtn.classList.remove("on"); zoomGoal = 1; targetPitch = .22; tgoal = new T.Vector3(0, .64, 0); unlockAfter = true; poke(60); },
     pause() { active = false; },
     resume() { if (!active) { active = true; if (!running) { running = true; requestAnimationFrame(loop); } } poke(30); },
     debug: {set(y, p) { auto = false; yaw = y; pitch = p; targetYaw = targetPitch = null; vYaw = 0; poke(); }, readId,

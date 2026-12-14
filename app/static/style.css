@@ -3847,3 +3847,5 @@ body.on-home #status-bar { background: transparent; backdrop-filter: none; -webk
 .ws-pk-bar i.w1{background:#18a673}.ws-pk-bar i.w2{background:#e8a400}.ws-pk-bar i.w3{background:#f2700f}.ws-pk-bar i.w4{background:#e0333f}
 .ws-pk-l{font-size:11.5px;line-height:1.35;color:#5b616b;margin-top:4px}
 .ws-pk-l.ok,.ws-pk-l.done{color:#18a673}.ws-pk-l.warn{color:#c47800}.ws-pk-l.bad{color:#d42633;font-weight:600}
+.ws-all{position:absolute;right:10px;top:8px;z-index:4;height:34px;padding:0 12px;border:1px solid rgba(0,0,0,.08);border-radius:11px;background:rgba(255,255,255,.94);color:#15181d;font-weight:800;font-size:12px;box-shadow:0 4px 14px rgba(20,24,30,.12);display:none}
+.ws-all.on{display:block}
