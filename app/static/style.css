@@ -3834,3 +3834,16 @@ body.on-home #status-bar { background: transparent; backdrop-filter: none; -webk
 .mk-wreck-r{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid rgba(255,255,255,.06);font-size:13.5px}
 .mk-wreck-r em{font-style:normal;font-size:12px;font-weight:700;color:#ffb454}.mk-wreck-r.miss em{color:#ff5a5a}
 .mk-wreck small{display:block;margin-top:8px;font-size:12px;color:#9299a8;line-height:1.4}
+
+/* ---------- окошко состояния детали поверх 3D ---------- */
+.ws-peek{position:absolute;left:10px;top:8px;z-index:4;width:min(62%,250px);padding:9px 11px 10px;border-radius:14px;background:rgba(255,255,255,.94);border:1px solid rgba(0,0,0,.07);box-shadow:0 6px 20px rgba(20,24,30,.14);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:none;pointer-events:auto}
+.ws-peek.on{display:block;animation:pkIn .22s ease-out}
+@keyframes pkIn{from{opacity:0;transform:translateY(-6px)}}
+.ws-pk-h{display:flex;align-items:center;gap:6px}.ws-pk-h b{flex:1;font-size:13.5px;line-height:1.2}
+.ws-pk-h em{font-style:normal;font-size:12px;font-weight:900;color:#fff;padding:2px 7px;border-radius:7px;background:#18a673}
+.ws-pk-h em.w2{background:#e8a400}.ws-pk-h em.w3{background:#f2700f}.ws-pk-h em.w4{background:#e0333f}
+.ws-pk-h button{width:22px;height:22px;border:0;border-radius:7px;background:#eef0f3;color:#15181d;font-size:11px;padding:0}
+.ws-pk-bar{height:5px;border-radius:3px;background:#e6e9ee;overflow:hidden;margin:7px 0 4px}.ws-pk-bar i{display:block;height:100%}
+.ws-pk-bar i.w1{background:#18a673}.ws-pk-bar i.w2{background:#e8a400}.ws-pk-bar i.w3{background:#f2700f}.ws-pk-bar i.w4{background:#e0333f}
+.ws-pk-l{font-size:11.5px;line-height:1.35;color:#5b616b;margin-top:4px}
+.ws-pk-l.ok,.ws-pk-l.done{color:#18a673}.ws-pk-l.warn{color:#c47800}.ws-pk-l.bad{color:#d42633;font-weight:600}

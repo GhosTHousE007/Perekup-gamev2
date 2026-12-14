@@ -537,6 +537,7 @@ function build3D(T) {
   const edgeScene = new T.Scene(), orthoCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   { const q = new T.Mesh(new T.PlaneGeometry(2, 2), edgeMat); q.frustumCulled = false; edgeScene.add(q); }
 
+  const MAXZ = 7;
   const camera = new T.PerspectiveCamera(24, 1, .5, 60), target = new T.Vector3(0, .64, 0), R = 12;
   let W = 0, H = 0, pr = 1;
   let yaw = 0.85, pitch = 0.22, vYaw = 0, auto = true, zoom = 1, fitZ = 0, targetYaw = null, targetPitch = null;
@@ -685,7 +686,7 @@ function build3D(T) {
   const ptrs = new Map();
   let last = null, moved = 0, pinch0 = null, wasPinch = false, lastTap = 0, flashT = 0;
   stage.addEventListener("pointerdown", e => {
-    if (e.target.closest(".ws-views") || e.target.closest(".ws-wear")) return;
+    if (e.target.closest(".ws-views") || e.target.closest(".ws-wear") || e.target.closest(".ws-peek")) return;
     stage.setPointerCapture(e.pointerId);
     ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
     if (ptrs.size === 1) { last = {x: e.clientX, y: e.clientY, t: performance.now()}; moved = 0; wasPinch = false; }
@@ -695,7 +696,7 @@ function build3D(T) {
   stage.addEventListener("pointermove", e => {
     if (!ptrs.has(e.pointerId)) return;
     ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
-    if (ptrs.size >= 2 && pinch0) { const [a, b] = [...ptrs.values()]; zoom = clamp(pinch0.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch0.d, 1, 2.4); return; }
+    if (ptrs.size >= 2 && pinch0) { const [a, b] = [...ptrs.values()]; zoom = clamp(pinch0.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch0.d, 1, MAXZ); if (zoom > 1.05) lockFit = true; zoomGoal = null; return; }
     const dx = e.clientX - last.x, dy = e.clientY - last.y, now = performance.now();
     moved += Math.abs(dx) + Math.abs(dy);
     yaw -= dx * .0042; pitch = clamp(pitch + dy * .0026, .02, .85);
@@ -719,13 +720,32 @@ function build3D(T) {
     const t = Number(b.dataset.yaw);
     targetYaw = yaw + (((t - yaw) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
     targetPitch = Number(b.dataset.pitch);
+    resetView();
   }));
+  // Тап по детали: камера плавно подъезжает к этой точке, дальше щипком можно приблизить вплотную.
+  const tapRay = new T.Raycaster();
+  function flyTo(cx, cy) {
+    tapRay.setFromCamera(new T.Vector2(cx / W * 2 - 1, -(cy / H) * 2 + 1), camera);
+    const hit = tapRay.intersectObjects(car.children, false)[0];
+    if (!hit) return;
+    auto = false; lockFit = true; unlockAfter = false;
+    tgoal = hit.point.clone();
+    zoomGoal = Math.max(zoom, 2.6);
+    poke(60);
+  }
+  function resetView() { zoomGoal = 1; tgoal = new T.Vector3(0, .64, 0); unlockAfter = true; poke(60); }
   function onTap(id) {
-    if (!id) { const now = performance.now(); if (now - lastTap < 350) { zoom = zoom > 1.2 ? 1 : 1.7; poke(); } lastTap = now; return; }
+    if (!id) { const now = performance.now(); if (now - lastTap < 350) resetView(); lastTap = now; return; }
     const base = id % 64;
     shared.uFlashId.value = base; flashT = 1;
+    flyTo(lastTapXY[0], lastTapXY[1]);
+    hint.style.opacity = 0;
     tapPart(zoneFor(base), OTHER[base] || "Деталь");
   }
+  stage.addEventListener("wheel", e => {
+    e.preventDefault(); auto = false; zoomGoal = null;
+    zoom = clamp(zoom * Math.exp(-e.deltaY * .0015), 1, MAXZ); if (zoom > 1.05) lockFit = true; poke(20);
+  }, {passive: false});
 
   // ---------- мелкие дефекты кузова ----------
   const ray = new T.Raycaster();
@@ -880,6 +900,28 @@ let freshPaint = new Set();
 let wreckInfo = null;         // {broken: [детали], missing: [детали]} — битая машина и снятые детали   // детали, которые игрок сам покрасил: свежую краску не заливаем цветом толщиномера
 const wearCls = w => w >= 70 ? 4 : w >= 40 ? 3 : w >= 15 ? 2 : 1;
 
+function peek(key, name, lines) {
+  const box = el.peek; if (!box) return;
+  const bp = key && bodyPanels.find(p => p.key === key);
+  const rows = [];
+  let badge = "", cls = "ok";
+  if (bp && !bp.replaced && bp.action !== "swap") {
+    const w = Number(bp.wear), c = wearCls(w);
+    badge = `${w}%`; cls = "w" + (bp.done ? 1 : c);
+    rows.push(`<div class="ws-pk-bar"><i class="w${bp.done ? 1 : c}" style="width:${Math.max(4, w)}%"></i></div>`);
+    if ((bp.defects || []).length) rows.push(`<div class="ws-pk-l bad">${bp.defects.map(d => esc(d.icon + " " + d.label)).join("<br>")}</div>`);
+    else if (bp.done) rows.push(`<div class="ws-pk-l ok">✓ Сделано · износ ЛКП</div>`);
+  }
+  const shown = lines.filter(l => l.text).slice(0, 3);
+  for (const l of shown) rows.push(`<div class="ws-pk-l ${esc(l.state)}">${esc(l.text)}</div>`);
+  const bad = lines.some(l => l.state === "bad" || l.state === "warn") || (bp && (bp.defects || []).length);
+  if (!badge) { badge = bad ? "!" : "✓"; cls = bad ? "w4" : "w1"; }
+  if (!rows.length) rows.push(`<div class="ws-pk-l ok">✓ В порядке</div>`);
+  box.innerHTML = `<div class="ws-pk-h"><b>${esc(name)}</b><em class="${cls}">${badge}</em><button aria-label="Закрыть">✕</button></div>${rows.join("")}`;
+  box.classList.add("on");
+  box.querySelector("button").onclick = ev => { ev.stopPropagation(); box.classList.remove("on"); };
+}
+
 function tapPart(key, otherName) {
   const name = (key && (NAMES[key] || ZONE_NAMES[key])) || otherName;
   const list = (key && issues[key]) || [];
@@ -889,6 +931,7 @@ function tapPart(key, otherName) {
     lines.push({state: st === "ok" ? "ok" : st, text: `Краска: ${STATE_TEXT[st]} · ${values[key]} мкм`});
   }
   lines.push(...list);
+  peek(key, name, lines);
   if (key && PID[key] && bodyTap) {
     const html = bodyTap(key, lines);
     if (html) {
@@ -919,7 +962,7 @@ function applyExtra() {
 
 function bindEls() {
   const $ = id => document.getElementById(id);
-  el = {root: $("ws"), labels: $("ws-labels"), title: $("ws-title"), info: $("ws-info"), list: $("ws-list")};
+  el = {root: $("ws"), labels: $("ws-labels"), title: $("ws-title"), info: $("ws-info"), list: $("ws-list"), peek: $("ws-peek")};
   stage = $("ws-stage"); cv = $("ws-cv"); hint = $("ws-hint");
 }
 
@@ -953,6 +996,7 @@ function update(opts) {
 
 async function open(opts) {
   if (!el) bindEls();
+  el.peek && el.peek.classList.remove("on");
   onClose = opts.onClose || null;
   setData(opts);
   el.root.classList.remove("hidden");
