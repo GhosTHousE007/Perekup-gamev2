@@ -18,6 +18,7 @@ from contextlib import contextmanager, asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from urllib.parse import parse_qsl
 
+import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
@@ -125,10 +126,30 @@ def columns(conn, table):
 
 
 def add_column(conn, table, name, definition):
-    if name not in columns(conn, table):
-        conn.execute(
-            f"ALTER TABLE {table} ADD COLUMN {name} {definition}"
-        )
+    if name in columns(conn, table):
+        return
+
+    # При деплое старый сервер ещё работает и держит таблицы.
+    # Каждую колонку добавляем отдельной короткой транзакцией:
+    # не ждём блокировку дольше 3 секунд и пробуем снова, а не падаем в deadlock.
+    conn.commit()
+    last_error = None
+
+    for attempt in range(10):
+        try:
+            conn.execute("SET LOCAL lock_timeout = '3s'")
+            conn.execute(
+                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {name} {definition}"
+            )
+            conn.commit()
+            return
+        except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected) as error:
+            conn.rollback()
+            last_error = error
+            print(f"[DB] {table}.{name}: таблица занята, повтор {attempt + 1}")
+            time.sleep(1 + attempt)
+
+    raise last_error
 
 
 def now():
