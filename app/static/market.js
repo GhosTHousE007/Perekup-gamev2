@@ -306,7 +306,7 @@
             <h3>Пробег до, км</h3>
             <div class="mk-chips">${[50e3, 100e3, 150e3, 200e3, 300e3].map(k => `<button class="mk-chip ${+d.kmax === k ? "on" : ""}" onclick="Market.dkm(${k})">${short(k)}</button>`).join("")}</div>
             <h3>Состояние</h3>
-            <div class="mk-chips">${["Отличное", "Хорошее", "Среднее", "Уставшее"].map(c => `<button class="mk-chip ${d.cond.includes(c) ? "on" : ""}" onclick="Market.dcond('${c}')">${c}</button>`).join("")}</div>
+            <div class="mk-chips">${["Отличное", "Хорошее", "Среднее", "Уставшее", "Битая"].map(c => `<button class="mk-chip ${d.cond.includes(c) ? "on" : ""}" onclick="Market.dcond('${c}')">${c}</button>`).join("")}</div>
             <h3>Коробка</h3>
             <div class="mk-chips">${["", "Автомат", "Механика"].map(c => `<button class="mk-chip ${d.box === c ? "on" : ""}" onclick="Market.dbox('${c}')">${c || "Любая"}</button>`).join("")}</div>`;
         recount();

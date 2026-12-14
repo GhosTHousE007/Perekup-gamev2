@@ -2642,8 +2642,15 @@ def market_where(params, skip_price=False):
 
     conds = _csv(params.get("cond"))
     if conds:
-        where.append("condition = ANY(%s)")
-        args.append(conds)
+        # «Битая» — не состояние, а метка объявления; битые не попадают в обычные состояния.
+        normal = [c for c in conds if c != "Битая"]
+        parts = []
+        if normal:
+            parts.append("(condition = ANY(%s) AND COALESCE(tag, '') <> 'wreck')")
+            args.append(normal)
+        if "Битая" in conds:
+            parts.append("tag = 'wreck'")
+        where.append("(" + " OR ".join(parts) + ")")
 
     if params.get("box") in ("Автомат", "Механика"):
         where.append("gearbox = %s")
