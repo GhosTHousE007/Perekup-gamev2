@@ -938,7 +938,7 @@ function polishCell(i, c, pad) {
 // ---------- шаги ----------
 // Каждый шаг: async (ctx) — настраивает лоток, зону и ждёт выполнения.
 const STEP = {};
-function waitZone(th = .85, fmt) {
+function waitZone(th = .97, fmt) {
   return new Promise(res => {
     R.check = () => {
       const p = progress();
@@ -952,10 +952,10 @@ function waitZone(th = .85, fmt) {
 // Подсказка «пропустил место»: мигающие точки там, где зона не сделана.
 let missT = 0;
 function updateMiss(now) {
-  el.miss.innerHTML = ""; return;
-  if (!zoneN || !R.showMiss) { el.miss.innerHTML = ""; return; }
+  // Точки «здесь не доделано» — только на финише (после 85%), чтобы легко добить до 100%.
+  if (!zoneN || !R.check) { el.miss.innerHTML = ""; return; }
   const p = progress();
-  if (p < .55 && (now - R.stepT) < 9000) { el.miss.innerHTML = ""; return; }
+  if (p < .85) { el.miss.innerHTML = ""; return; }
   const B = 12, bx = Math.ceil(LW / B), by = Math.ceil(LH / B), out = [];
   for (let gy = 0; gy < by; gy++) for (let gx = 0; gx < bx; gx++) {
     let z = 0, ok = 0;
@@ -1497,7 +1497,7 @@ async function flowRepair(kind) {
     sandStep({want: 80, tip: "P80 — самый грубый круг: снимает ржавчину и краску до металла", use: isDent ? "Шлифуй всю вмятину до блеска металла" : stripUse, demo: isDent ? "sweep" : "rub", wrong: sandHintWrong(80, isDent || what !== "rust" ? "strip" : "rust"), radius: 32,
       outside: i => !keep[i] && !core[i] && dCore[i] > 34 * SS && T0[i * 4 + DEPTH] > 120, onOutside: i => { keep[i] = 1; outside++; } });
     R.autoDone = () => { for (let i = 0; i < N; i++) if (core[i]) { const o = i * 4; T0[o + RUST] = 0; T0[o + DEPTH] = 255; T3[o + RISK] = 255; } };
-    waitZone(.85, p => sub(`${isDent ? "Зачищено" : stripDone}: ${Math.floor(p * 100)}%`)).then(() => {
+    waitZone(.97, p => sub(`${isDent ? "Зачищено" : stripDone}: ${Math.floor(p * 100)}%`)).then(() => {
       if (outside > 9000) penal("wide", 4, "Зацепил живую краску — зона ремонта выросла");
       res();
     });
@@ -1510,7 +1510,7 @@ async function flowRepair(kind) {
     spotterStep({onPull: () => {}});
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) setDent(i, Math.min(DF[i], 20 + 4 * vnoise((i % SW) * .03, (i / SW | 0) * .03))); };
     let t = 0;
-    waitZone(.85, p => { if (++t % 10 === 0) sub(`Глубина вмятины: ${(maxD() / 255 * 4).toFixed(1)} мм → нужно меньше 0,5 мм`); }).then(res);
+    waitZone(.97, p => { if (++t % 10 === 0) sub(`Глубина вмятины: ${(maxD() / 255 * 4).toFixed(1)} мм → нужно меньше 0,5 мм`); }).then(res);
   }));
   // 3. переход
   add("Сделай плавный переход", "Круг P180. Пройди кольцом вокруг металла — краска уйдёт ступеньками", () => new Promise(res => {
@@ -1521,7 +1521,7 @@ async function flowRepair(kind) {
     el.guides.innerHTML = `<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r)}" class="pt-dash"/><circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(Math.max(4, r - 17))}" class="pt-dash pt-dim"/>`;
     sandStep({want: 180, tip: "P180 — средний круг: снимает краску ступеньками", use: "Пройди кольцом вокруг голого металла", demo: "ring", wrong: sandHintWrong(180, "feather"), radius: 30});
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) { const o = i * 4, k = 1 - dB[i] / (17 * SS); T0[o + DEPTH] = Math.max(T0[o + DEPTH], Math.round(50 + 200 * k * k)); T3[o + RISK] = Math.max(T3[o + RISK], 150); } };
-    waitZone(.85, p => sub(`Переход: ${Math.floor(p * 100)}% · металл → грунт → краска → лак`)).then(() => {
+    waitZone(.97, p => sub(`Переход: ${Math.floor(p * 100)}% · металл → грунт → краска → лак`)).then(() => {
       let inner = 0, innerOk = 0;
       for (let i = 0; i < N; i++) if (zone[i] && dB[i] < 7 * SS) { inner++; if (T0[i * 4 + DEPTH] > 110) innerOk++; }
       if (inner && innerOk / inner < .45) penal("sharp", 5, "Резкий переход — граница ремонта видна под краской");
@@ -1543,7 +1543,7 @@ async function flowRepair(kind) {
     sub("Веди шпателем широкими движениями, внахлёст", "pt-ok");
     spatulaTool(fillLevel);
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) { const o = i * 4; setPutty(i, fillLevel(i) + 24 + 8 * vnoise(i % SW * .05, (i / SW | 0) * .2)); } };
-    await waitZone(.85, p => sub(`Закрыто шпаклёвкой: ${Math.floor(p * 100)}%`));
+    await waitZone(.97, p => sub(`Закрыто шпаклёвкой: ${Math.floor(p * 100)}%`));
     el.tool.innerHTML = ""; R.down = R.up = R.tick = null;
     sub("Шпаклёвка сохнет…"); R.wetDecay = 600;
     await sleep(450);
@@ -1561,7 +1561,7 @@ async function flowRepair(kind) {
     sub("Натри проявку по всей шпаклёвке", "pt-ok");
     wipeTool("guide", 30, (i, w) => { if (w > .15) T0[i * 4 + GUIDE] = Math.max(T0[i * 4 + GUIDE], 255); });
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) T0[i * 4 + GUIDE] = 255; };
-    await waitZone(.85, p => sub(`Проявка: ${Math.floor(p * 100)}%`));
+    await waitZone(.97, p => sub(`Проявка: ${Math.floor(p * 100)}%`));
     el.tool.innerHTML = "";
     const inPutty = i => target[i];
     setZone(gz, i => { const o = i * 4; if (T0[o + GUIDE] > 20) return false; if (!inPutty(i)) return true; const p = T0[o + PUTTY], f = fillLevel(i); return p <= f + 6 && (p >= f - 7 || p === 0 && f < 8); });
@@ -1571,7 +1571,7 @@ async function flowRepair(kind) {
       extraTray: [{id: "spatula", label: "Шпатель", icon: ICON.spatula, sub: "ямки"}],
       onExtra: () => { spatulaTool(fillLevel); sub("Добей шпаклёвку в ямки, потом снова шлифуй", ""); } });
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) { const o = i * 4; T0[o + GUIDE] = 0; if (inPutty(i)) setPutty(i, DF[i] + pit(i)); T3[o + RISK] = Math.min(T3[o + RISK], 150); } };
-    await waitZone(.85, p => {
+    await waitZone(.97, p => {
       if (++lowWarn % 40 === 0) {
         let low = 0; for (let i = 0; i < N; i += 3) if (zone[i] && inPutty(i)) { const pp = T0[i * 4 + PUTTY], ff = fillLevel(i); if ((pp > 0 && pp < ff - 7) || (pp === 0 && ff >= 8)) low++; }
         if (low > 60) sub("Чёрное в ямках не уходит — добей шпаклёвку шпателем", "pt-err");
@@ -1606,7 +1606,7 @@ async function flowRepair(kind) {
     R.wetDecay = 160; R.paste = false;
     wipeTool("cloth", panelScope ? 48 : 40, (i, w) => { if (w > .1) { flag[i] = 1; T2[i * 4 + WET] = Math.max(T2[i * 4 + WET], 230); const p = T0[i * 4 + PUTTY]; if (!(p > 0 && p + 7 < fillLevel(i))) T0[i * 4 + GUIDE] = 0; } });
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) { flag[i] = 1; T0[i * 4 + GUIDE] = 0; } };
-    await waitZone(.85, p => sub(`Протёрто: ${Math.floor(p * 100)}%`));
+    await waitZone(.97, p => sub(`Протёрто: ${Math.floor(p * 100)}%`));
     res();
   }));
   // 8. грунт
@@ -1618,7 +1618,7 @@ async function flowRepair(kind) {
     guideCircle(8); R.showMiss = true; R.wetDecay = 60;
     sprayStep({layer: "primer", radius: panelScope ? 44 : 38, rate: 520});
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) { T1[i * 4 + PRIMER] = 160; T2[i * 4 + WET] = 120; } };
-    await waitZone(.85, p => sub(`Грунт: ${Math.floor(p * 100)}% · ${p < .5 ? "первый слой" : "второй слой — шпаклёвка должна скрыться"}`));
+    await waitZone(.97, p => sub(`Грунт: ${Math.floor(p * 100)}% · ${p < .5 ? "первый слой" : "второй слой — шпаклёвка должна скрыться"}`));
     R.showMiss = false; el.miss.innerHTML = ""; el.tool.innerHTML = "";
     sub("Грунт сохнет…"); R.wetDecay = 900; await sleep(380);
     res();
@@ -1632,7 +1632,7 @@ async function flowRepair(kind) {
     let through = 0; keep.fill(0);
     sandStep({want: 500, tip: "P500 — мелкий круг: делает грунт гладким и не протирает его", use: panelScope ? "Пройди по грунту и по всей двери" : "Пройди по всему серому грунту", demo: "sweep", wrong: sandHintWrong(500, "primer"), radius: panelScope ? 40 : 34, outside: i => !keep[i] && primerZ[i] && T1[i * 4 + PRIMER] < 25 && (T0[i * 4 + PUTTY] > 0 || T0[i * 4 + DEPTH] > 240), onOutside: i => { keep[i] = 1; through++; }});
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) { if (T1[i * 4 + PRIMER]) T1[i * 4 + PSM] = 220; else T0[i * 4 + DEPTH] = Math.max(T0[i * 4 + DEPTH], 12); T3[i * 4 + RISK] = 50; T3[i * 4 + DRIP] = 0; } };
-    await waitZone(.85, p => sub(R.dripsMade ? `Гладко: ${Math.floor(p * 100)}% · подтёки срежь заодно` : `Гладко: ${Math.floor(p * 100)}%`));
+    await waitZone(.97, p => sub(R.dripsMade ? `Гладко: ${Math.floor(p * 100)}% · подтёки срежь заодно` : `Гладко: ${Math.floor(p * 100)}%`));
     R.showMiss = false; el.miss.innerHTML = "";
     if (through > 1500) penal("through", 4, "Протёр грунт до шпаклёвки — пятно проступит");
     res();
@@ -1647,7 +1647,7 @@ async function flowRepair(kind) {
     R.showMiss = true;
     sprayStep({layer: "base", radius: panelScope ? 50 : 40, rate: 470});
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) T1[i * 4 + BASE] = 190; };
-    await waitZone(.85, p => sub(`Цвет: ${Math.floor(p * 100)}% · ${p < .5 ? "первый проход" : "второй проход"}`));
+    await waitZone(.97, p => sub(`Цвет: ${Math.floor(p * 100)}% · ${p < .5 ? "первый проход" : "второй проход"}`));
     R.showMiss = false; el.miss.innerHTML = "";
     res();
   }));
@@ -1664,7 +1664,7 @@ async function flowRepair(kind) {
     R.showMiss = true;
     sprayStep({layer: "clear", radius: panelScope ? 50 : 42, rate: 470});
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) { T1[i * 4 + CLEAR] = 190; T2[i * 4 + GLOSS] = 0; T2[i * 4 + WET] = 255; } };
-    await waitZone(.85, p => sub(`Лак: ${Math.floor(p * 100)}%`));
+    await waitZone(.97, p => sub(`Лак: ${Math.floor(p * 100)}%`));
     R.showMiss = false; el.miss.innerHTML = "";
     res();
   }));
@@ -1675,7 +1675,7 @@ async function flowRepair(kind) {
     if (panelScope) guideRect(...win); else guideCircle(10);
     lampStep(panelScope ? 92 : 74);
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) { flag[i] = 255; T2[i * 4 + WET] = 0; } };
-    await waitZone(.85, p => sub(`Высохло: ${Math.floor(p * 100)}%`));
+    await waitZone(.97, p => sub(`Высохло: ${Math.floor(p * 100)}%`));
     R.heat = 0; el.tool.innerHTML = ""; R.down = R.up = R.tick = null;
     for (let i = 0; i < N; i++) T2[i * 4 + WET] = 0;
     sub("Снимаю скотч и бумагу…"); await unmask();
@@ -1695,7 +1695,7 @@ async function flowRepair(kind) {
     R.showMiss = true;
     polishStep({radius: panelScope ? 42 : 34});
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) { const o = i * 4; T2[o + GLOSS] = 255; T3[o + DRIP] = 0; T3[o + RISK] = Math.min(T3[o + RISK], 30); T2[o + WET] = 0; } };
-    await waitZone(.85, p => sub(`Блеск: ${Math.floor(p * 100)}%`));
+    await waitZone(.97, p => sub(`Блеск: ${Math.floor(p * 100)}%`));
     R.showMiss = false; el.miss.innerHTML = "";
     let dr = 0; for (let i = 0; i < N; i += 3) if (T3[i * 4 + DRIP] > 30) dr++;
     if (dr > 20) penal("drip", 6, "Остался подтёк лака");
@@ -1717,14 +1717,14 @@ async function flowPolish() {
     R.showMiss = true;
     polishStep({radius: 40, want: "abr"});
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) { T3[i * 4 + RISK] = 0; T2[i * 4 + GLOSS] = 190; T0[i * 4 + DEPTH] = 0; } };
-    await waitZone(.85, p => sub(`Царапин убрано: ${Math.floor(p * 100)}%`));
+    await waitZone(.97, p => sub(`Царапин убрано: ${Math.floor(p * 100)}%`));
     res();
   })});
   steps.push({t: "Финишная полировка", s: "Мягкий чёрный круг и финишная паста — до зеркального блеска", fn: () => new Promise(async res => {
     setZone(i => dz[i] <= 3 * SS || T2[i * 4 + GLOSS] < 240, i => T2[i * 4 + GLOSS] >= 236 && T3[i * 4 + RISK] <= 25);
     polishStep({radius: 40, want: "fin"});
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) { T2[i * 4 + GLOSS] = 255; T2[i * 4 + WET] = 0; } };
-    await waitZone(.85, p => sub(`Блеск: ${Math.floor(p * 100)}%`));
+    await waitZone(.97, p => sub(`Блеск: ${Math.floor(p * 100)}%`));
     R.showMiss = false; el.miss.innerHTML = ""; R.paste = false; R.wetDecay = 300;
     res();
   })});
@@ -1739,7 +1739,7 @@ async function flowNewPart() {
     setZone(all, i => T1[i * 4 + PSM] >= 190); R.showMiss = true;
     sandStep({want: 500, tip: "P500 — заматуй весь транспортный грунт, чтобы краска схватилась", use: "Пройди по всей детали", demo: "sweep", wrong: sandHintWrong(500, "primer"), radius: 46, rate: 1.4});
     R.autoDone = () => { for (let i = 0; i < N; i++) { T1[i * 4 + PSM] = 220; T3[i * 4 + RISK] = 50; } };
-    await waitZone(.85, p => sub(`Заматовано: ${Math.floor(p * 100)}%`));
+    await waitZone(.97, p => sub(`Заматовано: ${Math.floor(p * 100)}%`));
     R.showMiss = false; el.miss.innerHTML = ""; res();
   })});
   steps.push({t: "Обезжирь", s: "Антисиликон на салфетку — протри всю деталь", fn: () => new Promise(async res => {
@@ -1747,26 +1747,26 @@ async function flowNewPart() {
     tray([{id: "cloth", label: "Антисиликон", icon: ICON.cloth, on: true}], "Обезжириватель");
     wipeTool("cloth", 52, (i, w) => { if (w > .1) { flag[i] = 1; T2[i * 4 + WET] = Math.max(T2[i * 4 + WET], 230); } });
     R.autoDone = () => flag.fill(1);
-    await waitZone(.85, p => sub(`Протёрто: ${Math.floor(p * 100)}%`)); res();
+    await waitZone(.97, p => sub(`Протёрто: ${Math.floor(p * 100)}%`)); res();
   })});
   steps.push({t: "Подбери цвет", s: "Код краски — на табличке. Сравни выкрасы", fn: async () => { el.tool.innerHTML = ""; R.down = R.up = R.tick = null; await colorPick(); }});
   steps.push({t: "Покрась базой", s: "Всю деталь, в два прохода", fn: () => new Promise(async res => {
     flag.fill(0); R.wetDecay = 90; setZone(all, i => T1[i * 4 + BASE] >= 160); R.showMiss = true;
     sprayStep({layer: "base", radius: 56, rate: 520});
     R.autoDone = () => { for (let i = 0; i < N; i++) T1[i * 4 + BASE] = 190; };
-    await waitZone(.85, p => sub(`Цвет: ${Math.floor(p * 100)}%`)); R.showMiss = false; el.miss.innerHTML = ""; res();
+    await waitZone(.97, p => sub(`Цвет: ${Math.floor(p * 100)}%`)); R.showMiss = false; el.miss.innerHTML = ""; res();
   })});
   steps.push({t: "Покрой лаком", s: "Ровно и без остановок", fn: () => new Promise(async res => {
     flag.fill(0); R.wetDecay = 0; setZone(all, i => T1[i * 4 + CLEAR] >= 150); R.showMiss = true;
     sprayStep({layer: "clear", radius: 56, rate: 520});
     R.autoDone = () => { for (let i = 0; i < N; i++) { T1[i * 4 + CLEAR] = 190; T2[i * 4 + GLOSS] = 0; T2[i * 4 + WET] = 255; } };
-    await waitZone(.85, p => sub(`Лак: ${Math.floor(p * 100)}%`)); R.showMiss = false; el.miss.innerHTML = ""; res();
+    await waitZone(.97, p => sub(`Лак: ${Math.floor(p * 100)}%`)); R.showMiss = false; el.miss.innerHTML = ""; res();
   })});
   steps.push({t: "Высуши ИК-лампой", s: "Води лампой по всей детали", fn: () => new Promise(async res => {
     flag.fill(0); setZone(all, i => flag[i] >= 250);
     lampStep(100);
     R.autoDone = () => { flag.fill(255); for (let i = 0; i < N; i++) T2[i * 4 + WET] = 0; };
-    await waitZone(.85, p => sub(`Высохло: ${Math.floor(p * 100)}%`));
+    await waitZone(.97, p => sub(`Высохло: ${Math.floor(p * 100)}%`));
     R.heat = 0; el.tool.innerHTML = ""; R.down = R.up = R.tick = null;
     for (let i = 0; i < N; i++) { T2[i * 4 + GLOSS] = 230; T2[i * 4 + WET] = 0; }
     markAll(); res();
@@ -1829,7 +1829,8 @@ async function run(flowId, opts = {}) {
       R.hints = !seenSteps().has(s.t);
       const run = s.fn();
       // проверка прогресса
-      const chk = setInterval(() => { if (!R) { clearInterval(chk); return; } R.check && R.check(); R.watch && R.watch(); }, 140);
+      let missN = 0;
+      const chk = setInterval(() => { if (!R) { clearInterval(chk); return; } R.check && R.check(); R.watch && R.watch(); if (++missN % 4 === 0) { try { updateMiss(performance.now()); } catch (e) {} } }, 140);
       await run;
       clearInterval(chk);
       stopToolSound(); stopDemo();
