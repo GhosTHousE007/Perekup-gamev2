@@ -1450,7 +1450,7 @@ async function loadGarage() {
                     <div>
                         <h3>${safe(car.name)}</h3>
                         <p>${safe(car.year)} год · ${km(car.mileage)}</p>
-                        ${car.city && w.home_city ? `<p class="car-city">${car.on_tow ? `🚛 Едет в ${safe(car.city)} · прибудет ${safe(car.arrive_label)} <button class="tow-skip" onclick="event.stopPropagation(); World.towSkip(${Number(car.id)})">⏩ Пригнать сейчас</button>` : `📍 ${safe(car.city)}${car.city === w.city ? "" : " · не в твоём городе"}`}</p>` : ""}
+                        ${car.city && w.home_city ? `<p class="car-city">${car.on_tow ? `🚛 Едет в ${safe(car.city)} · прибудет ${safe(car.arrive_label)} <button class="tow-skip" onclick="event.stopPropagation(); World.towSkip(${Number(car.id)})">⏩ Пригнать сейчас</button>` : `📍 ${safe(car.city)}${car.city === w.city ? ` · ${({ workshop: "в мастерской", home: "у дома", station: "у вокзала" })[car.spot] || "в гараже"}` : " · не в твоём городе"}`}</p>` : ""}
                     </div>
                     <span class="listing-status ${car.is_listed ? "" : "neutral"}">
                         ${car.is_listed ? "На продаже" : "В гараже"}
@@ -3613,16 +3613,26 @@ async function loadWorkshop() {
             if (c && !c.workshop) banner = `<div class="ws-banner">🔧 В городе ${safe(c.name)} у тебя нет мастерской.<button class="primary-button small-button" onclick="showScreen('map'); setTimeout(() => World.place('workshop'), 300)">Открыть — ${money(c.workshop_price)}</button></div>`;
             else if (c && wd.place !== "workshop") banner = `<div class="ws-banner">📍 Ты сейчас не в мастерской — ремонт только там.<button class="primary-button small-button" onclick="showScreen('map'); setTimeout(() => World.place('workshop'), 300)">Доехать</button></div>`;
         }
+        const SPOT = { garage: "🅿️ в гараже", workshop: "🔧 в мастерской", home: "🏠 у дома", station: "🚉 у вокзала" };
+        const worldOn = !!state.world?.home_city;
+        const here = state.world?.city;
+        const inWs = car => !worldOn || (car.spot || "garage") === "workshop";
+        // сначала те, что уже стоят в мастерской
+        cars.sort((a, b) => inWs(b) - inWs(a));
         container.innerHTML = banner + cars.map(car => `
-            <article class="car-card">
+            <article class="car-card${inWs(car) ? "" : " ws-away"}">
                 ${carImageHTML(car, "small")}
                 <div class="car-card-top">
                     <div>
                         <h3>${safe(car.name)}</h3>
-                        <p>${safe(car.year)} год · ${km(car.mileage)}${car.city && state.world?.home_city ? ` · 📍 ${safe(car.city)}` : ""}</p>
+                        <p>${safe(car.year)} год · ${km(car.mileage)}${car.city && worldOn ? ` · 📍 ${safe(car.city)}` : ""}</p>
+                        ${worldOn && !car.on_tow && car.city === here ? `<span class="ws-spot ${inWs(car) ? "in" : ""}">${SPOT[car.spot || "garage"] || "🅿️ в гараже"}</span>` : ""}
                     </div>
                 </div>
-                <button class="primary-button full" onclick="openWorkshopCar(${Number(car.id)})">🔧 Загнать в мастерскую</button>
+                ${inWs(car) ? `<button class="primary-button full" onclick="openWorkshopCar(${Number(car.id)})">🔧 Загнать на подъёмник</button>`
+                    : car.city === here && !car.on_tow
+                    ? `<button class="secondary-button full" onclick="showScreen('map'); setTimeout(() => World.place('${safe(car.spot || "garage")}'), 300)">🚗 Стоит не здесь — съездить за ней</button>`
+                    : `<button class="secondary-button full" disabled>${car.on_tow ? "🚛 Едет на эвакуаторе" : `📍 Машина в городе ${safe(car.city || "")}`}</button>`}
             </article>
         `).join("");
     } catch (error) {

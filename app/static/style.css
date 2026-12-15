@@ -4366,3 +4366,8 @@ body.maint-on{overflow:hidden}
 .tk-kind b{font-size:14px}.tk-kind em{font-style:normal;font-weight:900;color:#ffb454}
 .tk-kind span{grid-column:2/4;font-size:11.5px;color:var(--muted);line-height:1.35}
 .tk-kind.on{border-color:#ff9f32;background:rgba(255,159,50,.1)}
+/* где в городе стоит машина */
+.ws-spot{display:inline-block;margin-top:4px;padding:3px 9px;border-radius:9px;font-size:12px;font-weight:800;background:rgba(140,150,170,.16);color:var(--muted)}
+.ws-spot.in{background:rgba(60,207,122,.16);color:#1f9d55}
+.car-card.ws-away .car-photo,.car-card.ws-away img,.car-card.ws-away svg{opacity:.72}
+.wm-parked{margin:6px 0 10px;padding:9px 12px;border-radius:12px;background:rgba(255,159,50,.1);font-size:13px}

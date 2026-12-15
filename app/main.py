@@ -414,8 +414,8 @@ def resolve_travel(conn, pid):
         conn.execute("UPDATE players SET city=%s, place=%s, travel=NULL WHERE id=%s",
                      (tr["to"], tr["to_place"], pid))
         if tr.get("car_id"):
-            conn.execute("UPDATE cars SET city=%s, mileage=mileage+%s WHERE id=%s AND owner_id=%s",
-                         (tr["to"], int(tr.get("km") or 0), tr["car_id"], pid))
+            conn.execute("UPDATE cars SET city=%s, spot=%s, mileage=mileage+%s WHERE id=%s AND owner_id=%s",
+                         (tr["to"], tr["to_place"], int(tr.get("km") or 0), tr["car_id"], pid))
         if tr["kind"] == "city":
             add_notification(conn, pid, f"🏁 Ты приехал: {tr['to']}")
         row = {**row, "city": tr["to"], "place": tr["to_place"], "travel": None}
@@ -465,6 +465,13 @@ def require_presence(conn, pid, city, what="Это"):
     return row
 
 
+SPOT_WHERE = {"garage": "в гараже", "home": "у дома", "station": "у вокзала", "workshop": "в мастерской"}
+
+
+def car_spot(car):
+    return (car.get("spot") if hasattr(car, "get") else None) or "garage"
+
+
 def require_workshop(conn, pid, car):
     """Ремонт — в своей мастерской того города, где стоит машина, и самому надо быть там."""
     row, tr = resolve_travel(conn, pid)
@@ -484,6 +491,11 @@ def require_workshop(conn, pid, car):
     if row["place"] != "workshop":
         raise WorldError("go_place", "Ты не в мастерской — сначала доберись до неё", city=city, place="workshop",
                          here_place=row["place"])
+    if "spot" not in car and car.get("id"):
+        car = {**dict(car), "spot": conn.execute("SELECT spot FROM cars WHERE id=%s", (car["id"],)).fetchone()["spot"]}
+    if car_spot(car) != "workshop":
+        raise WorldError("car_place", f"{car.get('name') or 'Машина'} стоит {SPOT_WHERE.get(car_spot(car), 'не здесь')} — "
+                                      f"съезди за ней и пригони в мастерскую", city=city, place=car_spot(car), car_id=car.get("id"))
 
 
 def garage_count(conn, pid):
@@ -1308,7 +1320,8 @@ def init_db():
         add_column(conn, "cars", "arrive_at", "TIMESTAMPTZ")
         add_column(conn, "cars", "tow_from", "TEXT")            # эвакуатор: откуда везут
         add_column(conn, "cars", "tow_depart", "TIMESTAMPTZ")
-        add_column(conn, "cars", "tow_group", "TEXT")        # один эвакуатор/автовоз — одна группа
+        add_column(conn, "cars", "tow_group", "TEXT")
+        add_column(conn, "cars", "spot", "TEXT")             # где в городе стоит: garage (NULL) / workshop / station / home        # один эвакуатор/автовоз — одна группа
         add_column(conn, "cars", "tow_kind", "TEXT")   # и когда погрузили — чтобы рисовать его на карте
         conn.execute("""
             CREATE TABLE IF NOT EXISTS player_property (
@@ -2920,7 +2933,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
         garage = conn.execute("""
             SELECT c.id, c.name, c.year, c.mileage, c.condition,
                    c.description, c.status, c.purchase_price,
-                   c.hidden_defects, c.known_defects, c.city, c.arrive_at,
+                   c.hidden_defects, c.known_defects, c.city, c.arrive_at, COALESCE(c.spot, 'garage') AS spot,
                    CASE WHEN sl.id IS NULL THEN 0 ELSE 1 END AS is_listed,
                    sl.price AS listing_price
             FROM cars c
@@ -5165,7 +5178,7 @@ def do_deal(conn, pid, chat_id):
         raise HTTPException(400, "Некорректная цена сделки")
 
     updated = conn.execute("""
-        UPDATE cars SET owner_id=NULL, status='sold'
+        UPDATE cars SET owner_id=NULL, status='sold', spot=NULL
         WHERE id=%s AND owner_id=%s
         RETURNING id
     """, (chat["car_id"], pid)).fetchone()
@@ -5689,7 +5702,7 @@ def do_buy(conn, pid, car_id):
 
     conn.execute("""
         UPDATE cars
-        SET owner_id=%s, status='owned', purchase_price=%s, known_defects=%s
+        SET owner_id=%s, status='owned', spot=NULL, purchase_price=%s, known_defects=%s
         WHERE id=%s
     """, (pid, final_price, negotiation["found_defects"], car_id))
 
@@ -6140,7 +6153,7 @@ def do_exchange(conn, pid, car_id):
     total_v = sum(values)
     for r, v in zip(rows, values):
         share = round_price(appraisal * v / total_v)
-        conn.execute("UPDATE cars SET owner_id=NULL, status='sold' WHERE id=%s", (r["id"],))
+        conn.execute("UPDATE cars SET owner_id=NULL, status='sold', spot=NULL WHERE id=%s", (r["id"],))
         listing = conn.execute("SELECT id FROM sale_listings WHERE car_id=%s AND active=1", (r["id"],)).fetchone()
         if listing:
             conn.execute("UPDATE sale_listings SET active=0 WHERE id=%s", (listing["id"],))
@@ -6153,7 +6166,7 @@ def do_exchange(conn, pid, car_id):
         if profit and profit > 0:
             progress.track(conn, pid, "profit", profit)
 
-    conn.execute("UPDATE cars SET owner_id=%s, status='owned', purchase_price=%s, known_defects=%s WHERE id=%s",
+    conn.execute("UPDATE cars SET owner_id=%s, status='owned', spot=NULL, purchase_price=%s, known_defects=%s WHERE id=%s",
                  (pid, price, neg["found_defects"], car_id))
     conn.execute("""UPDATE appointments SET status='cancelled'
                     WHERE kind='buy' AND car_id=%s AND status IN ('scheduled','arrived','inspecting')""", (car_id,))
@@ -7037,7 +7050,7 @@ def api_world(x_telegram_init_data: str | None = Header(default=None)):
             SELECT city, COUNT(*) AS n FROM cars WHERE status='market' AND owner_id IS NULL GROUP BY city
         """).fetchall()}
         my_cars = conn.execute("""
-            SELECT c.id, c.name, c.city, c.brand, c.model, c.gearbox, c.arrive_at, c.tow_from, c.tow_depart, c.tow_group, c.tow_kind, c.color_hex, c.body,
+            SELECT c.id, c.name, c.city, c.brand, c.model, c.gearbox, c.arrive_at, c.tow_from, c.tow_depart, c.tow_group, c.tow_kind, c.color_hex, c.body, COALESCE(c.spot, 'garage') AS spot,
                    EXISTS(SELECT 1 FROM sale_listings sl WHERE sl.car_id=c.id AND sl.active=1) AS listed
             FROM cars c WHERE c.owner_id=%s AND c.status IN ('owned','listed') ORDER BY c.id DESC
         """, (pid,)).fetchall()
@@ -7045,7 +7058,7 @@ def api_world(x_telegram_init_data: str | None = Header(default=None)):
         for c in my_cars:
             item = {"id": c["id"], "name": c["name"], "city": c["city"] or me["home_city"], "listed": bool(c["listed"]),
                     "arrive_at": c["arrive_at"].isoformat() if c["arrive_at"] else None,
-                    "color_hex": c["color_hex"], "body": c["body"],
+                    "color_hex": c["color_hex"], "body": c["body"], "spot": c["spot"],
                     "on_tow": not car_arrived(c), **car_spec_info(c)}
             if item["on_tow"]:
                 item["arrive_label"] = game_label(parse_datetime(c["arrive_at"]))
@@ -7072,11 +7085,12 @@ def api_world(x_telegram_init_data: str | None = Header(default=None)):
         for key in world.city_places(here, me["home_city"]):
             pl = world.PLACES[key]
             places.append({"id": key, **pl})
-        car_here = next((c for c in cars if c["city"] == here and not c["on_tow"] and not c["listed"]), None)
+        # уехать на машине можно только на той, что стоит рядом с тобой
+        cars_here = [c for c in cars if c["city"] == here and not c["on_tow"] and not c["listed"] and c["spot"] == me["place"]]
         moves = {}
         if me["city"]:
             for key in world.city_places(here, me["home_city"]):
-                moves[key] = world.move_options(here, me["place"], key, car_here)
+                moves[key] = world.move_options(here, me["place"], key, cars_here)
         return {
             **me, "cities": cities, "places": places, "moves": moves, "cars": cars,
             "slots": slots_for(conn, pid) if me["home_city"] else 0, "used": garage_count(conn, pid),
@@ -7183,7 +7197,7 @@ def dispatch_tow(conn, pid, tcars, frm, to, depart, kind="single"):
         what = "Автовоз" if trip["seats"] > 1 else "Эвакуатор"
         charge(conn, pid, trip["price"], f"{what} {frm} → {to}: {names}")
         for c in load:
-            conn.execute("UPDATE cars SET city=%s, arrive_at=%s, tow_from=%s, tow_depart=%s, tow_group=%s, tow_kind=%s WHERE id=%s",
+            conn.execute("UPDATE cars SET city=%s, arrive_at=%s, tow_from=%s, tow_depart=%s, tow_group=%s, tow_kind=%s, spot=NULL WHERE id=%s",
                          (to, arrive, frm, dep, group, "carrier" if trip["seats"] > 1 else "single", c["id"]))
             out.append({"id": c["id"], "name": c["name"], "arrive_label": game_label(arrive), "depart_label": game_label(dep),
                         "price": trip["price"] if trip["seats"] == 1 else round(trip["price"] / trip["seats"]), "group": group})
@@ -7293,6 +7307,7 @@ def api_tow_skip(car_id: int, x_telegram_init_data: str | None = Header(default=
 class MoveInput(BaseModel):
     place: str
     mode: str
+    car_id: int | None = None
 
 
 @app.post("/api/city/move")
@@ -7312,12 +7327,15 @@ def api_city_move(data: MoveInput, x_telegram_init_data: str | None = Header(def
         if data.mode == "car":
             cars = conn.execute("SELECT * FROM cars WHERE owner_id=%s AND status IN ('owned','listed') AND city=%s ORDER BY id DESC",
                                 (pid, here)).fetchall()
-            car = next((c for c in cars if car_arrived(c) and not conn.execute(
-                "SELECT 1 FROM sale_listings WHERE car_id=%s AND active=1", (c["id"],)).fetchone()), None)
+            at = row["place"] or "home"
+            free = [c for c in cars if car_arrived(c) and car_spot(c) == at and not conn.execute(
+                "SELECT 1 FROM sale_listings WHERE car_id=%s AND active=1", (c["id"],)).fetchone()]
+            car = next((c for c in free if data.car_id is None or c["id"] == data.car_id), None)
             if not car:
-                raise HTTPException(400, "Свободной машины в этом городе нет")
+                raise HTTPException(400, f"Здесь ({world.PLACES.get(at, {}).get('title', at)}) нет твоей машины — "
+                                         f"доберись до неё пешком, на такси или автобусе")
             car = {**dict(car), **car_spec_info(car)}
-        opt = next((o for o in world.move_options(here, row["place"] or "home", data.place, car) if o["mode"] == data.mode), None)
+        opt = next((o for o in world.move_options(here, row["place"] or "home", data.place, [car] if car else None) if o["mode"] == data.mode), None)
         if not opt:
             raise HTTPException(400, "Так не доехать")
         balance = charge(conn, pid, opt["price"], f"{opt['title']}: {world.PLACES[data.place]['title']}")
@@ -7398,7 +7416,7 @@ def api_tow(data: TowInput, x_telegram_init_data: str | None = Header(default=No
         q = world.tow_quote(frm, data.to)
         balance = charge(conn, pid, q["price"], f"Эвакуатор {frm} → {data.to}: {car['name']}")
         arrive = game_now() + timedelta(hours=q["hours"])
-        conn.execute("UPDATE cars SET city=%s, arrive_at=%s, tow_from=%s, tow_depart=%s, tow_group=%s, tow_kind='single' WHERE id=%s",
+        conn.execute("UPDATE cars SET city=%s, arrive_at=%s, tow_from=%s, tow_depart=%s, tow_group=%s, tow_kind='single', spot=NULL WHERE id=%s",
                      (data.to, arrive, frm, game_now(), uuid.uuid4().hex[:12], data.car_id))
         add_notification(conn, pid, f"🚛 {car['name']} едет на эвакуаторе в {data.to} — прибудет {game_label(arrive)}")
         return {"ok": True, "balance": balance, "arrive_label": game_label(arrive), "price": q["price"]}

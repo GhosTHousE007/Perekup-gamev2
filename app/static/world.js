@@ -229,10 +229,12 @@
             else if (here) acts += `<button class="primary-button full" onclick="closeSheet(); showScreen('workshop')">Войти в мастерскую</button>`;
         }
         if (id === "station") acts += `<button class="${here ? "primary" : "secondary"}-button full" onclick="closeSheet(); World.tickets()">🎟️ Билеты в другие города</button>`;
+        const parked = (W.cars || []).filter(c => c.city === W.city && !c.on_tow && (c.spot || "garage") === id);
         sheet(`${p.icon} ${p.title}`, `
             <p class="wm-note">${esc(placeState(p).line)}</p>
+            ${parked.length ? `<div class="wm-parked">🚗 Здесь стоит: ${parked.map(c => `<b>${esc(c.name)}</b>`).join(", ")}</div>` : ""}
             ${here ? `<div class="wm-here">📍 Ты здесь</div>` : opts.length ? `<div class="wm-sub">Как доехать</div>
-                <div class="wm-opts">${opts.map(o => `<button class="wm-opt" onclick="World.move('${id}','${o.mode}')">
+                <div class="wm-opts">${opts.map(o => `<button class="wm-opt" onclick="World.move('${id}','${o.mode}'${o.car_id ? `, ${o.car_id}` : ""})">
                     <i>${o.icon}</i><b>${esc(o.title)}</b><span>${o.minutes} мин</span><em>${o.price ? rub(o.price) : "бесплатно"}</em></button>`).join("")}</div>` : ""}
             ${acts}`);
     }
@@ -255,11 +257,11 @@
     }
 
     // ---------- действия ----------
-    async function move(placeId, mode) {
+    async function move(placeId, mode, carId) {
         const from = W.place;
-        const opt = (W.moves?.[placeId] || []).find(o => o.mode === mode);
+        const opt = (W.moves?.[placeId] || []).find(o => o.mode === mode && (!carId || o.car_id === carId));
         try {
-            const r = await api("/api/city/move", { method: "POST", body: JSON.stringify({ place: placeId, mode }) });
+            const r = await api("/api/city/move", { method: "POST", body: JSON.stringify({ place: placeId, mode, car_id: carId || null }) });
             closeSheet(); haptic("success");
             // заставка как при поездке на осмотр: машина едет по улицам, камера следом
             if (window.Ride && Ride.move && window.IsoCity && !document.getElementById("ride")) {
@@ -526,6 +528,10 @@
             sheet("Ты не в том городе", `<p class="wm-note">${esc(info.message)}</p>
                 <button class="primary-button full" onclick="closeSheet(); World.tickets('${esc(c)}')">🎟️ Как добраться в ${esc(c)}</button>
                 <button class="secondary-button full" onclick="closeSheet(); showScreen('map'); World.open('russia')">🗺️ Карта России</button>`);
+        } else if (info.code === "car_place") {
+            sheet("🚗 Машины нет в мастерской", `<p class="wm-note">${esc(info.message)}</p>
+                <p class="wm-note">Доберись до неё (пешком, на автобусе или такси), сядь за руль и приезжай обратно в мастерскую.</p>
+                <button class="primary-button full" onclick="closeSheet(); World.load().then(() => World.place('${esc(info.place || "garage")}'))">Поехать за ней</button>`);
         } else if (info.code === "go_place") {
             load().then(() => { closeSheet(); place(info.place); }).catch(() => {});
         } else if (info.code === "no_workshop") {

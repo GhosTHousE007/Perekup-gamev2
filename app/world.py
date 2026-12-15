@@ -74,7 +74,7 @@ def place_dist(a, b):
     return math.hypot(A["x"] - B["x"], A["y"] - B["y"])
 
 
-def move_options(city, a, b, car=None):
+def move_options(city, a, b, cars=None):
     """Как добраться между местами одного города: [{mode, title, minutes, price}]."""
     if a == b:
         return []
@@ -85,7 +85,9 @@ def move_options(city, a, b, car=None):
         out.append(dict(mode="walk", title="Пешком", icon="🚶", minutes=int(3 + d * 0.6), price=0))
     out.append(dict(mode="bus", title="Автобус", icon="🚌", minutes=int(14 + d * 0.45), price=int(round(55 * prop / 5) * 5)))
     out.append(dict(mode="taxi", title="Такси", icon="🚕", minutes=int(6 + d * 0.18), price=int(round((180 + d * 7) * prop / 10) * 10)))
-    if car:
+    if isinstance(cars, dict):
+        cars = [cars]
+    for car in cars or []:
         fuel = car_trip(car, max(2, d * 0.25))["fuel"]
         out.append(dict(mode="car", title=f"На {car['name']}", icon="🚗", minutes=int(5 + d * 0.16), price=fuel, car_id=car["id"]))
     return out

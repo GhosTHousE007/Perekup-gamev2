@@ -1047,10 +1047,15 @@ SCENES.fender = async (rig, o) => {
     <g>${under}</g>
     <g class="fender"><g clip-path="url(#r-fclip)">${sideBody(front)}</g>${bad(FENDER)}</g>
     <g>${wheelArt("wf" + pos, "ok", mir)}</g></g>`);
-  rig.plan(4);
+  rig.plan(o.removed ? 2 : 4);
   const fender = rig.q(".fender");
   T(fender, {cx: 170, cy: 200});
   const bl = [[72, 82], [168, 70], [262, 60], [48, 300], [304, 300]].map(([x, y]) => ({x: mx(x), y, size: 10, r: 7.5, hit: 17}));
+  if (o.removed) {
+    T(fender, {x: -380, y: 120, r: -12}); fender.style.opacity = 0;
+    fender.querySelector(".r-bad").remove();
+    fender.insertAdjacentHTML("beforeend", tag(170, 160, -4));
+  } else {
   rig.addBolts(bl);
   await rig.step("Открути 5 болтов крыла", "Головка 10 мм · зажми болт и держи");
   rig.tools(true); await rig.bolts(bl, "out", {center: [mx(170), 190]}); rig.tools(false);
@@ -1060,16 +1065,19 @@ SCENES.fender = async (rig, o) => {
   await rig.toss(fender, -380, 120, -12);
   fender.querySelector(".r-bad").remove();
   fender.insertAdjacentHTML("beforeend", tag(170, 160, -4));
-  await rig.step("Поставь новое крыло", "Подтащи его на место");
+  }
+  fender.style.opacity = "";
+  await rig.step("Поставь новое крыло", o.removed ? "Крыла нет — подтащи новое на место" : "Подтащи его на место");
   const fParent = fender.parentNode, fNext = fender.nextSibling;
   fParent.appendChild(fender);
   await rig.arrive(fender, {x: -380, y: 140, s: .9, r: -10}, {x: -60, y: 70, s: .95, r: -3}, 650);
   await rig.drag(fender, {mode: "place", center: {x: 170, y: 200}, target: {x: 170, y: 200}, snap: 40, guide: [mx(60), 150, mx(120), 80]});
   T(fender, {s: 1, r: 0}); fender.querySelector(".tag").remove(); SFX.place(); hap("medium");
   fParent.insertBefore(fender, fNext);
+  if (o.removed) rig.addBolts(bl);
   await rig.step("Закрути 5 болтов", "Головка 10 мм");
   rig.tools(true); await rig.bolts(bl, "in", {center: [mx(170), 190]}); rig.tools(false);
-  return {title: "Крыло заменено", sub: "Новое крыло в цвет кузова — без шпаклёвки и перекраса"};
+  return {title: o.removed ? "Крыло установлено" : "Крыло заменено", sub: "Новое крыло в цвет кузова — без шпаклёвки и перекраса"};
 };
 
 // =====================================================================
@@ -1156,7 +1164,7 @@ SCENES.door = async (rig, o) => {
   const mir = o.pos[1] === "l";
   const mx = x => mir ? 420 - x : x;
   rig.mount(doorBase(mir), {layers: DOOR_CSS + doorLayer("d1", false) + doorLayer("d2", true), mirror: mir});
-  rig.plan(8);
+  rig.plan(o.removed ? 4 : 8);
   const d1 = rig.q(".d1"), d2 = rig.q(".d2"), plug = rig.q(".plug");
   const D1 = {x: 0, y: 0, a: 0, o: 1}, D2 = {x: 0, y: 120, a: 100, o: 0};
   const ap = (el, D) => { const k = rig.ui.stage.clientWidth / 420; el.style.transform = `translate(${f1(D.x * k)}px,${f1(D.y * k)}px) rotateY(${f1(D.a)}deg)`; el.style.opacity = D.o; };
@@ -1165,6 +1173,11 @@ SCENES.door = async (rig, o) => {
   T(plug, {cx: 331, cy: 303}); plug.setAttribute("opacity", 0);
   const hinge = [[323, 201], [323, 231], [323, 373], [323, 403]].map(([x, y]) => ({x: mx(x), y, size: 13, ang: mir ? 0 : 180, r: 8, hit: 15}));
 
+  if (o.removed) {
+    // двери нет — только пустой проём и висящий разъём
+    d1.style.display = "none";
+    T(plug, {x: 10, y: 16, r: 32}); plug.setAttribute("opacity", 1);
+  } else {
   await rig.step("Открой дверь", "Нажми на ручку двери");
   await rig.tapAt(mx(117), 184, 34);
   SFX.doorOpen(); hap("light");
@@ -1187,13 +1200,15 @@ SCENES.door = async (rig, o) => {
   await rig.dragHTML(d1, D1, () => ap(d1, D1), {mode: "away", axis: "y", min: 55, guide: [mx(368), 250, mx(368), 330]});
   { const y0 = D1.y; await tween(520, k => { D1.y = lerp(y0, y0 + 260, k); D1.o = 1 - k; ap(d1, D1); plug.setAttribute("opacity", f1(1 - k)); }, E.in); d1.style.display = "none"; }
   SFX.place(); hap("heavy");
+  }
 
-  await rig.step("Поставь новую дверь", "Подведи её к петлям");
+  await rig.step(o.removed ? "Повесь новую дверь" : "Поставь новую дверь", o.removed ? "Двери нет — подведи новую к петлям" : "Подведи её к петлям");
   d2.style.pointerEvents = "";
   await tween(700, k => { D2.y = lerp(320, 70, k); D2.o = Math.min(1, k * 2); ap(d2, D2); });
   await rig.dragHTML(d2, D2, () => ap(d2, D2), {mode: "place", axis: "y", target: {x: 0, y: 0}, snap: 26, guide: [mx(370), 330, mx(370), 262]});
   SFX.doorLift(); hap("heavy"); rig.shake(2);
   plug.setAttribute("opacity", 1);
+  if (o.removed) rig.addBolts(hinge);
 
   await rig.step("Закрути 4 болта", "Головка 13 мм");
   rig.tools(true);
@@ -1212,7 +1227,7 @@ SCENES.door = async (rig, o) => {
   SFX.doorClose(); hap("heavy"); rig.shake(4);
   const sh = d2.querySelector(".shine");
   await tween(700, k => { sh.setAttribute("opacity", f1(Math.sin(k * Math.PI))); sh.setAttribute("transform", `translate(${f1(60 + 300 * k)} 0)`); }, E.io);
-  return {title: "Дверь заменена", sub: "Новая дверь в цвет кузова — толщиномер покажет заводскую краску"};
+  return {title: o.removed ? "Дверь установлена" : "Дверь заменена", sub: "Новая дверь в цвет кузова — толщиномер покажет заводскую краску"};
 };
 
 // =====================================================================
@@ -1564,53 +1579,60 @@ SCENES.front = async (rig, o) => {
   drawHood(hood, phi, hopt);
   T(hood);
   if (v === "headlight") {
-    rig.plan(4);
+    rig.plan(o.removed ? 2 : 4);
     const el = q(".hl-" + o.side), [a, b] = HL(o.side), cx = (a + b) / 2;
     T(el, {cx, cy: 442});
     const bl = [{x: a - 2, y: 432 + SH}, {x: b + 2, y: 432 + SH}, {x: cx, y: 418 + SH}].map(p => ({...p, size: 10, r: 7, hit: 16}));
-    rig.addBolts(bl);
     rig.pin("ФАРА", cx, 378 + SH, 1);
+    if (o.removed) { T(el, {x: 0, y: 200}); el.style.opacity = 0; } else {
+    rig.addBolts(bl);
     await rig.step("Открути 3 болта фары", "Головка 10 мм");
     rig.tools(true); await rig.bolts(bl, "out", {center: [cx, 470 + SH]}); rig.tools(false);
     await rig.step("Вытащи битую фару", "Потяни фару на себя");
     await rig.drag(el, {mode: "away", min: 40, onMove: t => T(el, {s: 1 + Math.min(.15, Math.hypot(t.x, t.y) / 300)}), guide: [cx, 442 + SH, cx, 520 + SH]});
     SFX.lift(); hap("medium");
     await rig.toss(el, 0, 200, 15, 420);
+    }
     el.innerHTML = headlightArt(a, b, o.rear, false) + tag(cx, 414, 0);
-    el.parentNode.appendChild(el);
+    el.parentNode.appendChild(el); el.style.opacity = "";
     await rig.step("Поставь новую фару", "Вставь фару на место");
     await rig.arrive(el, {x: 0, y: 160, s: 1.1}, {x: 0, y: 70, s: 1.1}, 500);
     await rig.drag(el, {mode: "place", center: {x: cx, y: 442}, target: {x: cx, y: 442}, snap: 26, onMove: t => T(el, {s: 1 + Math.min(.1, Math.hypot(t.x, t.y) / 600)}), guide: [cx, 512 + SH, cx, 446 + SH]});
     T(el, {s: 1}); el.querySelector(".tag").remove(); SFX.place(); hap("medium");
+    if (o.removed) rig.addBolts(bl);
     await rig.step("Закрути 3 болта", "Головка 10 мм");
     rig.tools(true); await rig.bolts(bl, "in", {center: [cx, 470 + SH]}); rig.tools(false);
-    return {title: "Фара заменена", sub: "Новая фара — светит ровно, без трещин"};
+    return {title: o.removed ? "Фара установлена" : "Фара заменена", sub: "Новая фара — светит ровно, без трещин"};
   }
   if (v === "bumper") {
-    rig.plan(4);
+    rig.plan(o.removed ? 2 : 4);
     const el = q(".bumper");
     T(el);
     const bl = [[34, 470], [386, 470], [96, 524], [324, 524]].map(([x, y]) => ({x, y: y + SH, size: 10, r: 7.5, hit: 17, ang: y < 500 ? -90 : 90}));
-    rig.addBolts(bl);
     rig.pin(o.rear ? "ЗАДНИЙ БАМПЕР" : "ПЕРЕДНИЙ БАМПЕР", 210, 452 + SH, 1);
+    if (o.removed) { T(el, {x: 0, y: 160}); el.style.opacity = 0; } else {
+    rig.addBolts(bl);
     await rig.step("Открути 4 болта бампера", "Головка 10 мм");
     rig.tools(true); await rig.bolts(bl, "out"); rig.tools(false);
     await rig.step("Сними бампер", "Потяни бампер вниз");
     await rig.drag(el, {mode: "away", axis: "y", min: 35, guide: [210, 498 + SH, 210, 556 + SH]});
     SFX.lift(); hap("medium");
     await rig.toss(el, 0, 160, 0, 420);
-    el.innerHTML = bumperArt(o.rear, true, false);
+    }
+    el.innerHTML = bumperArt(o.rear, true, false); el.style.opacity = "";
     await rig.step("Поставь новый бампер", "Подними его на место");
     await rig.arrive(el, {x: 0, y: 160}, {x: 0, y: 60}, 520);
     await rig.drag(el, {mode: "place", axis: "y", center: {x: 0, y: 0}, target: {x: 0, y: 0}, snap: 20, guide: [210, 556 + SH, 210, 500 + SH]});
     el.querySelector(".tag").remove(); SFX.place(); hap("medium");
+    if (o.removed) rig.addBolts(bl);
     await rig.step("Закрути 4 болта", "Головка 10 мм");
     rig.tools(true); await rig.bolts(bl, "in"); rig.tools(false);
-    return {title: "Бампер заменён", sub: "Новый бампер в цвет кузова"};
+    return {title: o.removed ? "Бампер установлен" : "Бампер заменён", sub: "Новый бампер в цвет кузова"};
   }
   // капот целиком: откручиваем петли у лобового стекла, снимаем, ставим новый
-  rig.plan(4);
+  rig.plan(o.removed ? 2 : 4);
   const bl = [[60, 110], [92, 106], [328, 106], [360, 110]].map(([x, y]) => ({x, y, size: 10, r: 7.5, hit: 15, ang: 90}));
+  if (o.removed) { T(hood, {x: 0, y: -560}); } else {
   rig.addBolts(bl);
   await rig.step("Открути 4 болта петель капота", "Головка 10 мм — петли у лобового стекла");
   rig.tools(true); await rig.bolts(bl, "out"); rig.tools(false);
@@ -1618,15 +1640,17 @@ SCENES.front = async (rig, o) => {
   await rig.drag(hood, {mode: "away", axis: "y", min: 40, guide: [210, 260, 210, 120]});
   SFX.lift(); hap("heavy");
   await rig.toss(hood, 0, -560, 0, 480);
+  }
   hopt.bad = false;
   drawHood(hood, phi, hopt);
   await rig.step("Поставь новый капот", "Опусти капот на место");
   await rig.arrive(hood, {x: 0, y: -560}, {x: 0, y: -150}, 600);
   await rig.drag(hood, {mode: "place", axis: "y", center: {x: 0, y: 0}, target: {x: 0, y: 0}, snap: 30, guide: [210, 150, 210, 280]});
   SFX.place(); hap("heavy"); rig.shake(3);
+  if (o.removed) rig.addBolts(bl);
   await rig.step("Закрути 4 болта", "Головка 10 мм");
   rig.tools(true); await rig.bolts(bl, "in"); rig.tools(false);
-  return {title: "Капот заменён", sub: "Новый капот в цвет кузова — без шпаклёвки"};
+  return {title: o.removed ? "Капот установлен" : "Капот заменён", sub: "Новый капот в цвет кузова — без шпаклёвки"};
 };
 
 // =====================================================================
@@ -1702,7 +1726,8 @@ SCENES.uni = async (rig, o) => {
         <path d="M150,372 L340,334 M250,376 L405,318" stroke="#1a1c20" stroke-width="6" stroke-linecap="round"/><text x="210" y="472" text-anchor="middle" font-size="13" font-weight="800" fill="#ffb347">ДВОРНИКИ</text></g>
       <g class="seal"><path d="M86,150 L334,150 L362,372 L58,372 Z" fill="none" stroke="#0a0b0c" stroke-width="10" stroke-linejoin="round"/></g>` : ""}`,
     {defs: ENGINE_DEFS + (glass ? `<mask id="r-cutmask" maskUnits="userSpaceOnUse" x="-20" y="-20" width="460" height="600"><rect x="-20" y="-20" width="460" height="600" fill="#fff"/><g class="cutholes"></g></mask>` : "")});
-  rig.plan(4 + (under ? 2 : 0) + (glass ? 1 : 0));
+  const gone = o.removed && !under && !glass;
+  rig.plan(gone ? 2 : 4 + (under ? 2 : 0) + (glass ? 1 : 0));
   const part = rig.q(".part");
   T(part, {cx: UC[0], cy: UC[1]});
   const bl = uniBolts(u.art, u.n).map(b => ({...b, size: u.size, r: 8, hit: 18}));
@@ -1718,8 +1743,9 @@ SCENES.uni = async (rig, o) => {
     }
     rig.setLift(-32);
   }
-  rig.addBolts(bl);
-  if (glass) {
+  if (gone) { T(part, {x: -420, y: 160, r: -20}); part.style.opacity = 0; }
+  else rig.addBolts(bl);
+  if (gone) {} else if (glass) {
     await rig.step("Открути гайки дворников", `Головка ${u.size} мм`);
     rig.tools(true); await rig.bolts(bl, "out", {center: [210, 300]}); rig.tools(false);
     const wp = rig.q(".wipers"); await tween(300, k => wp.setAttribute("opacity", f1(1 - k)));
@@ -1734,11 +1760,13 @@ SCENES.uni = async (rig, o) => {
     await rig.step(`Открути ${bl.length} болт${bl.length < 5 ? "а" : "ов"}`, `Головка ${u.size} мм`);
     rig.tools(true); await rig.bolts(bl, "out", {center}); rig.tools(false);
   }
+  if (!gone) {
   await rig.step(glass ? "Сними старое стекло" : "Сними старую деталь", "Потяни деталь на себя");
   await rig.drag(part, {mode: "away", min: 50, onMove: t => T(part, {s: 1 + Math.min(.1, Math.hypot(t.x, t.y) / 600)}), guide: [210, 262, 150, 380]});
   SFX.lift(); hap("medium");
   await rig.toss(part, -420, 160, -20);
-  part.innerHTML = uniPart(u.art, true);
+  }
+  part.innerHTML = uniPart(u.art, true); part.style.opacity = "";
   await rig.step(glass ? "Поставь новое стекло" : "Поставь новую деталь", "Подтащи её на место");
   await rig.arrive(part, {x: 420, y: 120, s: .8, r: 15}, {x: 60, y: 90, s: .85, r: 4}, 600);
   await rig.drag(part, {mode: "place", center: {x: UC[0], y: UC[1]}, target: {x: UC[0], y: UC[1]}, snap: 40,
@@ -1746,6 +1774,7 @@ SCENES.uni = async (rig, o) => {
   T(part, {s: 1, r: 0}); const tg = part.querySelector(".tag"); tg && tg.remove();
   SFX.place(); hap("medium");
   if (glass) { const wp = rig.q(".wipers"); await tween(300, k => wp.setAttribute("opacity", f1(k))); }
+  if (gone) rig.addBolts(bl);
   await rig.step(glass ? "Закрути гайки дворников" : "Закрути болты", `Головка ${u.size} мм`);
   rig.tools(true); await rig.bolts(bl, "in", {center: glass ? [210, 300] : center}); rig.tools(false);
   if (under) {
@@ -2038,19 +2067,23 @@ const NEW_SCENES = {
     await screwIn(rig, bl, 10, "Закрути 6 креплений", [210, 284]);
     return {title: "Крыша заменена", sub: "Новая крыша без вмятин и перекраса"};
   },
-  async trunk(rig) {
+  async trunk(rig, o = {}) {
     rig.mount(`${TRUNK.car}<g class="lid">${TRUNK.lid(false)}${bad(TRUNK.outline)}</g>${label(210, 300, "КРЫШКА БАГАЖНИКА")}`, {defs: ENGINE_DEFS});
-    rig.plan(4);
+    rig.plan(o.removed ? 2 : 4);
     const lid = rig.q(".lid"), lb = rig.q(".lbl"); T(lid, {cx: 210, cy: 188});
     const bl = TRUNK.bolts.map(([x, y]) => ({x, y, size: 10, r: 7, hit: 15, ang: 90}));
-    rig.addBolts(bl);
     lb.style.display = "none";
-    await unscrew(rig, bl, 10, "Открути 4 болта петель", [210, 188]);
-    await takeOff(rig, lid, "Сними крышку багажника", "Потяни её вверх", [210, 190, 210, 60], [0, -360, 0]);
+    if (o.removed) lid.style.display = "none";   // крышки нет — сразу ставим новую
+    else {
+      rig.addBolts(bl);
+      await unscrew(rig, bl, 10, "Открути 4 болта петель", [210, 188]);
+      await takeOff(rig, lid, "Сними крышку багажника", "Потяни её вверх", [210, 190, 210, 60], [0, -360, 0]);
+    }
     lid.innerHTML = TRUNK.lid(true) + tag(210, 118, 0);
-    await putOn(rig, lid, "Поставь новую крышку", "Опусти её на петли", [210, 188], {x: 0, y: -280}, [210, 40, 210, 180]);
+    await putOn(rig, lid, "Поставь новую крышку", o.removed ? "Крышки нет — опусти новую на петли" : "Опусти её на петли", [210, 188], {x: 0, y: -280}, [210, 40, 210, 180]);
+    if (o.removed) rig.addBolts(bl);
     await screwIn(rig, bl, 10, "Закрути 4 болта", [210, 188]);
-    return {title: "Крышка багажника заменена", sub: "Новая крышка в цвет кузова"};
+    return {title: o.removed ? "Крышка багажника установлена" : "Крышка багажника заменена", sub: "Новая крышка в цвет кузова"};
   },
 };
 
@@ -2068,17 +2101,18 @@ function sceneFor(job) {
   if (p === "brake_pads") return ["wheel", {variant: "pads", pos: "fl", title: t, zone: "wheel_fl"}];
   if (p === "arm_l" || p === "arm_r") { const pos = p === "arm_l" ? "fl" : "fr"; return ["wheel", {variant: "arm", pos, title: t, zone: "wheel_" + pos}]; }
   if (p === "strut_l" || p === "strut_r") { const pos = p === "strut_l" ? "fl" : "fr"; return ["wheel", {variant: "strut", pos, title: t, zone: "wheel_" + pos}]; }
-  if (/_door$/.test(p)) return ["door", {pos: p.slice(0, 2), title: t, zone: p}];
-  if (/_fender$/.test(p)) return ["fender", {pos: p.slice(0, 2), title: t, zone: p}];
+  const removed = !!job.removed;
+  if (/_door$/.test(p)) return ["door", {pos: p.slice(0, 2), title: t, zone: p, removed}];
+  if (/_fender$/.test(p)) return ["fender", {pos: p.slice(0, 2), title: t, zone: p, removed}];
   if (p === "sill_l" || p === "sill_r") return ["sill", {side: p.slice(-1), title: t, zone: p}];
   if (p === "valve_gasket") return ["engine", {variant: "valve", title: t, zone: "hood"}];
   if (p === "spark_plugs") return ["engine", {variant: "plugs", title: t, zone: "hood"}];
   if (p === "ignition_coil") return ["engine", {variant: "coil", title: t, zone: "hood"}];
-  if (p === "headlight_l" || p === "headlight_r") return ["front", {variant: "headlight", side: p.slice(-1), title: t, zone: "front"}];
-  if (p === "fbumper") return ["front", {variant: "bumper", title: t, zone: "front"}];
-  if (p === "rbumper") return ["front", {variant: "bumper", rear: true, title: t, zone: "rear"}];
-  if (p === "hood") return ["front", {variant: "hood", title: t, zone: "hood"}];
-  if (UNI[p]) return ["uni", {part: p, title: t, zone: {roof: "roof", trunk: "rear", windshield: "hood", ac_compressor: "hood"}[p] || "under"}];
+  if (p === "headlight_l" || p === "headlight_r") return ["front", {variant: "headlight", side: p.slice(-1), title: t, zone: "front", removed}];
+  if (p === "fbumper") return ["front", {variant: "bumper", title: t, zone: "front", removed}];
+  if (p === "rbumper") return ["front", {variant: "bumper", rear: true, title: t, zone: "rear", removed}];
+  if (p === "hood") return ["front", {variant: "hood", title: t, zone: "hood", removed}];
+  if (UNI[p]) return ["uni", {part: p, removed, title: t, zone: {roof: "roof", trunk: "rear", windshield: "hood", ac_compressor: "hood"}[p] || "under"}];
   return ["uni", {part: "oil_pan_gasket", title: t, zone: "under"}];
 }
 
