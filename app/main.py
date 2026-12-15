@@ -7035,7 +7035,7 @@ def api_world(x_telegram_init_data: str | None = Header(default=None)):
             SELECT city, COUNT(*) AS n FROM cars WHERE status='market' AND owner_id IS NULL GROUP BY city
         """).fetchall()}
         my_cars = conn.execute("""
-            SELECT c.id, c.name, c.city, c.brand, c.model, c.gearbox, c.arrive_at, c.tow_from, c.tow_depart,
+            SELECT c.id, c.name, c.city, c.brand, c.model, c.gearbox, c.arrive_at, c.tow_from, c.tow_depart, c.color_hex, c.body,
                    EXISTS(SELECT 1 FROM sale_listings sl WHERE sl.car_id=c.id AND sl.active=1) AS listed
             FROM cars c WHERE c.owner_id=%s AND c.status IN ('owned','listed') ORDER BY c.id DESC
         """, (pid,)).fetchall()
@@ -7043,6 +7043,7 @@ def api_world(x_telegram_init_data: str | None = Header(default=None)):
         for c in my_cars:
             item = {"id": c["id"], "name": c["name"], "city": c["city"] or me["home_city"], "listed": bool(c["listed"]),
                     "arrive_at": c["arrive_at"].isoformat() if c["arrive_at"] else None,
+                    "color_hex": c["color_hex"], "body": c["body"],
                     "on_tow": not car_arrived(c), **car_spec_info(c)}
             if item["on_tow"]:
                 item["arrive_label"] = game_label(parse_datetime(c["arrive_at"]))
@@ -7289,7 +7290,7 @@ def api_city_move(data: MoveInput, x_telegram_init_data: str | None = Header(def
             raise HTTPException(400, "Сюда не доехать")
         car = None
         if data.mode == "car":
-            cars = conn.execute("SELECT * FROM cars WHERE owner_id=%s AND status IN ('owned','listed') AND city=%s",
+            cars = conn.execute("SELECT * FROM cars WHERE owner_id=%s AND status IN ('owned','listed') AND city=%s ORDER BY id DESC",
                                 (pid, here)).fetchall()
             car = next((c for c in cars if car_arrived(c) and not conn.execute(
                 "SELECT 1 FROM sale_listings WHERE car_id=%s AND active=1", (c["id"],)).fetchone()), None)
@@ -7303,7 +7304,8 @@ def api_city_move(data: MoveInput, x_telegram_init_data: str | None = Header(def
         now_ = game_now()
         tr = {"kind": "move", "mode": data.mode, "title": opt["title"], "from": here, "to": here, "km": 0,
               "from_place": row["place"], "to_place": data.place, "depart_at": now_.isoformat(),
-              "arrive_at": (now_ + timedelta(minutes=opt["minutes"])).isoformat(), "price": opt["price"]}
+              "arrive_at": (now_ + timedelta(minutes=opt["minutes"])).isoformat(), "price": opt["price"],
+              "car_id": car["id"] if car else None}
         conn.execute("UPDATE players SET travel=%s WHERE id=%s", (json.dumps(tr, ensure_ascii=False), pid))
         return {"ok": True, "balance": balance, "travel": travel_view(tr)}
 

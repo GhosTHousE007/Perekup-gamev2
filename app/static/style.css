@@ -4342,3 +4342,20 @@ body.maint-on{overflow:hidden}
 .wm-tow{grid-template-columns:auto 1fr auto}.wm-tow i{grid-row:span 2}
 .wm-tow button{grid-row:1/span 2;grid-column:3;border:0;border-radius:10px;padding:8px 10px;background:#ff9f32;color:#1a1a1a;font-weight:900}
 .tow-skip{margin-left:6px;border:0;border-radius:8px;padding:3px 8px;background:#ff9f32;color:#1a1a1a;font-weight:800;font-size:12px}
+/* поездки по городу: пешеход в заставке и карточка места */
+.walking .w-leg{transform-box:fill-box;transform-origin:50% 0;animation:wStep .38s ease-in-out infinite alternate}
+.walking .w-leg.r{animation-delay:-.38s}
+.walking .w-body{animation:wBob .19s ease-in-out infinite alternate}
+@keyframes wStep{from{transform:rotate(-22deg)}to{transform:rotate(22deg)}}
+@keyframes wBob{from{transform:translateY(0)}to{transform:translateY(-.8px)}}
+.ride-place{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.ride-pico{width:50px;height:50px;border-radius:16px;display:grid;place-items:center;font-size:26px;background:linear-gradient(135deg,#ffb454,#ff7a18);flex:none;box-shadow:0 8px 20px rgba(255,122,24,.35);animation:rpPop .7s .1s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes rpPop{from{opacity:0;transform:scale(.3) rotate(-12deg)}to{opacity:1;transform:none}}
+.ride-place b{display:block;font-size:18px;color:#fff}
+.ride-place small{display:block;color:#aeb4c2;font-size:12.5px;margin-top:2px}
+.ride-card .ride-go + .ride-later{margin-top:6px}
+.cine-hero .hero-glow{opacity:.95;animation:heroGlow 1.6s ease-in-out infinite alternate}
+.ic-day .cine-hero .hero-glow{opacity:.45}
+@keyframes heroGlow{from{transform:scale(.85)}to{transform:scale(1.1)}}
+.cine-hero .hero-glow{transform-box:fill-box;transform-origin:center}
+.ride.arrived .cine-ghost{opacity:.65;transition:opacity .6s}

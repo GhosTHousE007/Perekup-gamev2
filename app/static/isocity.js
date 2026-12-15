@@ -370,6 +370,23 @@
             <ellipse class="hl-beam" cx="18" cy="0" rx="12" ry="5"/></g>`;
     }
 
+    function taxiSvg() {
+        return carSvg(tint("#f5c518")).replace('class="car-glass"/>', 'class="car-glass"/><rect x="-0.9" y="-2.2" width="1.8" height="4.4" rx=".5" fill="#1b1f27"/><rect x="-0.9" y="-2.2" width=".9" height="1.1" fill="#fff"/><rect x="0" y="-1.1" width=".9" height="1.1" fill="#fff"/><rect x="-0.9" y="0" width=".9" height="1.1" fill="#fff"/><rect x="0" y="1.1" width=".9" height="1.1" fill="#fff"/>');
+    }
+    function busSvg() {
+        return `<g class="car bus"><rect x="-14" y="-4.2" width="28" height="8.4" rx="2.2" fill="${tint("#e8742a")}"/><rect x="-12.5" y="-3" width="24" height="6" rx="1.4" fill="${tint("#f6f1e7")}"/>
+            <rect x="-9" y="-1.4" width="4" height="2.8" rx=".6" fill="${tint("#9aa6b8")}"/><rect x="1" y="-1.4" width="4" height="2.8" rx=".6" fill="${tint("#9aa6b8")}"/>
+            <circle class="hl" cx="14.2" cy="-2.6" r="1.3"/><circle class="hl" cx="14.2" cy="2.6" r="1.3"/><circle class="tl" cx="-14" cy="-2.6" r="1.1"/><circle class="tl" cx="-14" cy="2.6" r="1.1"/>
+            <ellipse class="hl-beam" cx="24" cy="0" rx="12" ry="5"/></g>`;
+    }
+    function walkerSvg(color) {
+        return `<g class="walker"><ellipse rx="5" ry="2" fill="#000" fill-opacity=".25"/><g class="w-body">
+            <line class="w-leg l" x1="-1" y1="-5" x2="-1.6" y2="0" stroke="#2b3242" stroke-width="1.9" stroke-linecap="round"/>
+            <line class="w-leg r" x1="1" y1="-5" x2="1.6" y2="0" stroke="#2b3242" stroke-width="1.9" stroke-linecap="round"/>
+            <rect x="-2.6" y="-11.5" width="5.2" height="7.2" rx="2.2" fill="${color}"/>
+            <circle cy="-14" r="2.6" fill="#f1c7a3"/><path d="M-2.6,-14.6 a2.6,2.6 0 0 1 5.2,0 z" fill="#3b2a20"/></g></g>`;
+    }
+
     // ---------- монтирование ----------
     let cur = null;
     function mount(box, o) {
@@ -610,8 +627,12 @@
                 pts = [startDoor, startNode, ...roadPath(startNode, appr).slice(1), park];
             } else {
                 const to = PLACES[opt.toPlace] ? opt.toPlace : "garage";
-                const door = PLACES[to].door, node = [door[0] - 0.9, roadYOf(to)];
-                park = [door[0], door[1] + (roadYOf(to) === 4 ? 0.42 : -0.42)];
+                const door = PLACES[to].door, ry = roadYOf(to);
+                const p0 = roadPath(startNode, [door[0], ry]);
+                s = Math.sign(door[0] - p0[p0.length - 2][0]) || 1;
+                const node = [door[0] - 0.9 * s, ry];
+                park = [door[0], door[1] + (ry === 4 ? 0.42 : -0.42)];
+                if (opt.vehicle === "walk") park = [door[0], door[1] + (ry === 4 ? 0.2 : -0.2)];
                 pts = [startDoor, startNode, ...roadPath(startNode, node).slice(1), park];
             }
             pts = pts.filter((p, i) => !i || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 0.01);
@@ -641,16 +662,18 @@
                 pg.setAttribute("transform", `translate(${f(goal[0] + minX)},${f(goal[1] + minY - 3)}) rotate(${f(s > 0 ? angX : angX + 180)}) scale(1.6,0.95)`);
             }
             // наша машина + «призрак» поверх домов, чтобы не терялась за ними
-            const hero = mk(world.querySelector(".traffic"), `<ellipse class="hero-sh" rx="18" ry="7" cy="4"/><g class="hero-car">${carSvg(tint(opt.color || "#ff9f32"))}</g>`, "cine-hero");
-            const ghost = mk(top, `<g class="hero-car">${carSvg(opt.color || "#ff9f32")}</g>`, "cine-ghost");
+            const walk = opt.vehicle === "walk";
+            const body = c => walk ? walkerSvg(c) : opt.vehicle === "taxi" ? taxiSvg() : opt.vehicle === "bus" ? busSvg() : carSvg(c);
+            const hero = mk(world.querySelector(".traffic"), `<ellipse class="hero-glow" rx="${walk ? 20 : 34}" ry="${walk ? 10 : 16}" cy="2" fill="url(#icGlow)"/>${walk ? "" : `<ellipse class="hero-sh" rx="${opt.vehicle === "bus" ? 26 : 18}" ry="7" cy="4"/>`}<g class="hero-car">${body(tint(opt.color || "#ff9f32"))}</g>`, `cine-hero${walk ? " walking" : ""}`);
+            const ghost = mk(top, `<g class="hero-car">${body(opt.color || "#ff9f32")}</g>`, `cine-ghost${walk ? " walking" : ""}`);
             // метки: над машиной — «ты», над целью — флажок с адресом
             const tag = (html, cls, pos) => { const el = document.createElement("div"); el.className = cls; el.innerHTML = html; over.appendChild(el); const c = { el, at: pos }; cine.push(c); return c; };
             const meTag = tag(`<span>${opt.icon || "🚗"}</span>`, "cine-me", [0, 0]);
             const flag = tag(`<span class="cine-flag"><i>📍</i><b>${esc(opt.label || (spot ? spot.street : "Гараж"))}</b></span>`, "cine-dest", [goal[0], goal[1] - 34]);
 
             const vw = () => box.clientWidth, vh = () => box.clientHeight;
-            const kDrive = opt.k || pzObj.state.minK * 2.7;
-            const dur = opt.duration || Math.max(4300, Math.min(6500, L * 9));
+            const kDrive = opt.k || pzObj.state.minK * (walk ? 3.2 : 2.7);
+            const dur = opt.duration || (walk ? Math.max(5200, Math.min(7500, L * 12)) : Math.max(4300, Math.min(6500, L * 9)));
             const delay = opt.delay ?? 650;
             let t0 = null, ang = at(0).ang, done = false, resolveFn;
             const finished = new Promise(r => { resolveFn = r; });
@@ -676,10 +699,12 @@
                 ang += da * lerp(11);
                 const tr = `translate(${f(pos.p[0] + minX)},${f(pos.p[1] + minY - 3)})`;
                 hero.setAttribute("transform", tr);
-                hero.querySelector(".hero-car").setAttribute("transform", `rotate(${f(ang)}) scale(1.6,0.95)`);
+                // человек не поворачивается «боком к земле» — только смотрит влево/вправо
+                const ht = walk ? `scale(${Math.cos(ang * Math.PI / 180) < 0 ? -1.5 : 1.5},1.5)` : `rotate(${f(ang)}) scale(1.6,0.95)`;
+                hero.querySelector(".hero-car").setAttribute("transform", ht);
                 ghost.setAttribute("transform", tr);
-                ghost.querySelector(".hero-car").setAttribute("transform", `rotate(${f(ang)}) scale(1.6,0.95)`);
-                meTag.at = [pos.p[0], pos.p[1] - 18];
+                ghost.querySelector(".hero-car").setAttribute("transform", ht);
+                meTag.at = [pos.p[0], pos.p[1] - (walk ? 26 : 18)];
                 // камера — следом, с мягким отставанием; на месте — плавный наезд на сцену
                 // (без clamp: на высоком экране он прижимает карту к центру и сцена уезжает)
                 const pz = pzObj.state;
@@ -697,6 +722,7 @@
                 if (u >= 1 && !done) {
                     done = true;
                     hero.classList.add("hazard"); ghost.classList.add("hazard");
+                    hero.classList.remove("walking"); ghost.classList.remove("walking");
                     flag.el.classList.add("hide");
                     ring.classList.add("hit");
                     camGoal = spot ? [(pos.p[0] + goal[0]) / 2, (pos.p[1] + goal[1]) / 2] : pos.p;

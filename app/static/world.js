@@ -247,9 +247,19 @@
 
     // ---------- действия ----------
     async function move(placeId, mode) {
+        const from = W.place;
+        const opt = (W.moves?.[placeId] || []).find(o => o.mode === mode);
         try {
             const r = await api("/api/city/move", { method: "POST", body: JSON.stringify({ place: placeId, mode }) });
             closeSheet(); haptic("success");
+            // заставка как при поездке на осмотр: машина едет по улицам, камера следом
+            if (window.Ride && Ride.move && window.IsoCity && !document.getElementById("ride")) {
+                const cid = r.travel?.car_id || opt?.car_id;
+                const car = cid ? (W.cars || []).find(c => c.id === cid) : null;
+                await load().catch(() => {});
+                await Ride.move({ from, to: placeId, mode, travel: r.travel, car });
+                return;
+            }
             toast(`${r.travel.title}: в пути ${Math.round(r.travel.real_seconds_left)} сек`, "info");
             await load(); render(); if (window.loadState) loadState().catch(() => {});
         } catch (e) { toast(e.message, "error"); }
@@ -450,7 +460,7 @@
             el.textContent = (waiting ? "до отправления " : "") + (left > 60 ? `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}` : `${Math.ceil(left)} с`);
         });
         const t = W?.travel;
-        if (t && now >= new Date(t.arrive_at).getTime() && !arriving) {
+        if (t && now >= new Date(t.arrive_at).getTime() && !arriving && !(window.Ride && Ride.moving && Ride.moving())) {
             arriving = true;
             load().then(() => {
                 toast(t.kind === "move" ? `📍 ${placeTitle(t.to_place)}` : `🏁 Приехал: ${t.to}`, "success");

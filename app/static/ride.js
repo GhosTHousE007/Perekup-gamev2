@@ -24,7 +24,7 @@
         const person = item.person || (buy ? "Продавец" : "Покупатель");
         const car = item.car || {};
         const gs = typeof gameState !== "undefined" ? gameState : null;
-        const mine = (gs?.garage || []).find(c => c.city === W.city && !c.on_tow);
+        const mine = (W.cars || []).find(c => c.city === W.city && !c.on_tow && !c.listed) || (gs?.garage || []).find(c => c.city === W.city && !c.on_tow);
         const icon = buy ? (mine ? "🚗" : "🚕") : "🚙";
         const color = buy ? (mine?.color_hex || "#ff9f32") : BUYER_COLORS[hash(person) % BUYER_COLORS.length];
         const title = buy ? "Едешь на осмотр" : "Покупатель едет к тебе";
@@ -112,5 +112,119 @@
         });
     }
 
-    window.Ride = { should, play, forget: id => played.delete(id) };
+    // ---------- поездки по городу: дом / гараж / мастерская / вокзал ----------
+    const PLACE = {
+        home: { icon: "🏠", title: "Дом", to: "домой", at: "Ты дома" },
+        garage: { icon: "🅿️", title: "Гараж", to: "в гараж", at: "Ты в гараже" },
+        workshop: { icon: "🔧", title: "Мастерская", to: "в мастерскую", at: "Ты в мастерской" },
+        station: { icon: "🚉", title: "Вокзал", to: "на вокзал", at: "Ты на вокзале" },
+    };
+    const MODE = {
+        car: { icon: "🚗", verb: "Едешь" },
+        taxi: { icon: "🚕", verb: "Такси везёт тебя" },
+        bus: { icon: "🚌", verb: "Едешь на автобусе" },
+        walk: { icon: "🚶", verb: "Идёшь пешком" },
+    };
+    let moving = false;
+
+    function move(o) {
+        const W = World.data();
+        const P = PLACE[o.to] || { icon: "📍", title: o.to, to: "", at: "Ты на месте" };
+        const M = MODE[o.mode] || MODE.car;
+        const tr = o.travel || {};
+        const minutes = Math.max(1, Math.round((new Date(tr.arrive_at) - new Date(tr.depart_at)) / 60000) || 10);
+        const price = Number(tr.price || 0);
+        const car = o.car;
+        const sub = o.mode === "car" && car ? `На своей ${safe(car.name)}` : o.mode === "taxi" ? `Такси · ${money(price)}` : o.mode === "bus" ? `Автобус · ${money(price)}` : "Пешком · бесплатно";
+        moving = true;
+
+        const el = document.createElement("div");
+        el.id = "ride";
+        el.className = "ride";
+        el.innerHTML = `
+            <div id="ride-map"></div>
+            <div class="ride-bars"><i></i><i></i></div>
+            <div class="ride-top">
+                <div class="ride-pill"><span class="ride-ico">${M.icon}</span><div><b>${M.verb} ${P.to}</b><small>${sub}</small></div></div>
+                <button class="ride-skip" type="button">Пропустить<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5l9 7-9 7zM14 5l9 7-9 7z"/></svg></button>
+            </div>
+            <div class="ride-eta"><span>⏱ <b id="ride-min">${minutes}</b> мин</span><div class="ride-bar"><i id="ride-bar"></i></div><em>${P.icon} ${P.title}</em></div>
+            <div class="ride-stamp" id="ride-stamp">${P.icon} ${P.at}</div>
+            <div class="ride-card" id="ride-card"></div>`;
+        document.body.appendChild(el);
+        document.body.classList.add("locked");
+        requestAnimationFrame(() => el.classList.add("on"));
+
+        const box = $("ride-map");
+        const iso = IsoCity.mount(box, { city: W.city, cinematic: true });
+        box.style.pointerEvents = "none";
+        const ctrl = iso.ride({
+            from: o.from, toPlace: o.to, vehicle: o.mode,
+            color: car?.color_hex || "#ff9f32", icon: M.icon, label: P.title,
+            onProgress: (u, e) => {
+                $("ride-min").textContent = Math.max(0, Math.ceil(minutes * (1 - e)));
+                $("ride-bar").style.width = `${(e * 100).toFixed(1)}%`;
+            },
+        });
+        el.querySelector(".ride-skip").addEventListener("click", () => ctrl.skip());
+
+        // на финише заставки — ты на месте: доматываем время поездки (как ⏩)
+        let arrived = null;
+        const arrive = () => arrived || (arrived = api("/api/travel/skip", { method: "POST" })
+            .then(r => { if (window.syncClock) syncClock(r); })
+            .catch(() => {})
+            .then(() => World.load())
+            .then(() => { if (window.loadState) loadState().catch(() => {}); })
+            .catch(() => {}));
+
+        return new Promise(resolve => {
+            ctrl.finished.then(() => {
+                haptic("success");
+                el.classList.add("arrived");
+                arrive();
+                setTimeout(() => { showCard(); box.style.pointerEvents = ""; }, 950);
+            });
+
+            function action() {
+                const c = (World.data().cities || []).find(x => x.name === W.city) || {};
+                if (o.to === "workshop") return c.workshop
+                    ? { label: "🔧 Войти в мастерскую", run: () => showScreen("workshop") }
+                    : { label: "🔧 Открыть мастерскую", run: () => World.place("workshop"), map: true };
+                if (o.to === "garage") return c.garage
+                    ? { label: "🅿️ Открыть гараж", run: () => showScreen("garage") }
+                    : { label: "🅿️ Купить гараж", run: () => World.place("garage"), map: true };
+                if (o.to === "station") return { label: "🎟️ Билеты в другие города", run: () => World.tickets() };
+                return null;
+            }
+
+            function showCard() {
+                const a = action();
+                const line = o.mode === "car" && car
+                    ? `${safe(car.name)} у ${o.to === "home" ? "дома" : "ворот"} · ${minutes} мин в пути`
+                    : `${minutes} мин в пути${price ? ` · ${money(price)}` : ""}`;
+                $("ride-card").innerHTML = `
+                    <div class="ride-place"><span class="ride-pico">${P.icon}</span><div><b>${P.title}</b><small>📍 ${line}</small></div></div>
+                    ${a ? `<button class="primary-button full big ride-go" type="button">${a.label}</button>` : ""}
+                    <button class="${a ? "ride-later" : "primary-button full big ride-go"}" type="button">${a ? "На карту" : "Готово"}</button>`;
+                $("ride-card").classList.add("on");
+                const btns = $("ride-card").querySelectorAll("button");
+                if (a) btns[0].addEventListener("click", () => close(a));
+                btns[btns.length - 1].addEventListener("click", () => close(null));
+            }
+
+            async function close(a) {
+                el.classList.add(a && !a.map ? "leave-go" : "leave");
+                await Promise.all([arrive(), new Promise(r => setTimeout(r, a && !a.map ? 520 : 380))]);
+                iso.destroy();
+                el.remove();
+                document.body.classList.remove("locked");
+                moving = false;
+                if (typeof currentScreen !== "undefined" && currentScreen === "map") World.render();
+                if (a) a.run();
+                resolve(a ? "go" : "later");
+            }
+        });
+    }
+
+    window.Ride = { should, play, move, moving: () => moving, forget: id => played.delete(id) };
 })();
