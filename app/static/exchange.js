@@ -293,7 +293,7 @@
         dir: d => { dir = d; drawSheet(); },
         amount: v => { amount = Number(String(v).replace(/[^\d]/g, "")) || 0; },
         quick: v => { amount = v; if (dir === 0) dir = 1; drawSheet(); },
-        flagChip: f => { const x = FLAG[f]; return f && x ? `<span class="${x[0]}">${x[1]}</span>` : ""; },
+        flagChip: f => { const x = FLAG[f]; return f && f !== "none" && x ? `<span class="${x[0]}">${x[1]}</span>` : ""; },
         flagText: f => f === "yes" ? "Рассмотрю" : f === "no" ? "Не интересует" : "Не указано",
     };
 })();

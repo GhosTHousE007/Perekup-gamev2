@@ -156,6 +156,27 @@ def add_column(conn, table, name, definition):
     raise last_error
 
 
+def backfill_exchange(conn):
+    """Старым объявлениям проставляем отметку об обмене — отдельной короткой транзакцией.
+    Внутри общей миграции это держало блокировки на всех машинах и при деплое ловило deadlock
+    со старым сервером. Не получилось сейчас — не страшно, попробуем при следующем запуске."""
+    conn.commit()
+    for attempt in range(5):
+        try:
+            conn.execute("SET LOCAL lock_timeout = '2s'")
+            conn.execute("""
+                UPDATE cars SET exchange = CASE WHEN random() < 0.3 THEN 'yes'
+                                                WHEN random() < 0.36 THEN 'no' ELSE 'none' END
+                WHERE status='market' AND exchange IS NULL
+            """)
+            conn.commit()
+            return
+        except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected) as error:
+            conn.rollback()
+            print(f"[DB] обмен в объявлениях: таблица занята, повтор {attempt + 1} ({type(error).__name__})")
+            time.sleep(1 + attempt)
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -1231,12 +1252,8 @@ def init_db():
         conn.execute("CREATE INDEX IF NOT EXISTS transactions_player ON transactions (player_id, id DESC)")
         reviews.ensure_tables(conn, add_column)
         add_column(conn, "cars", "gone_reason", "TEXT")
-        add_column(conn, "cars", "exchange", "TEXT")   # 'yes' — обмен уместен, 'no' — без обмена, NULL — не указано
-        conn.execute("""
-            UPDATE cars SET exchange = CASE WHEN random() < 0.3 THEN 'yes' WHEN random() < 0.36 THEN 'no' ELSE 'none' END
-            WHERE status='market' AND exchange IS NULL
-        """)
-        conn.execute("UPDATE cars SET exchange=NULL WHERE exchange='none'")
+        add_column(conn, "cars", "exchange", "TEXT")   # 'yes' — обмен уместен, 'no' — без обмена, 'none' — не указано
+        backfill_exchange(conn)
         # Машинам, выставленным до системы рейтингов, назначаем продавцов.
         for row in conn.execute("""
             SELECT id, seller_name FROM cars
@@ -1341,7 +1358,15 @@ def init_db():
         ]:
             add_column(conn, "cars", name, definition)
 
-        conn.execute("CREATE INDEX IF NOT EXISTS cars_market_idx ON cars (status, owner_id)")
+        # Индекс тоже отдельной короткой транзакцией: он ждёт блокировку всей таблицы cars.
+        conn.commit()
+        try:
+            conn.execute("SET LOCAL lock_timeout = '3s'")
+            conn.execute("CREATE INDEX IF NOT EXISTS cars_market_idx ON cars (status, owner_id)")
+            conn.commit()
+        except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected) as error:
+            conn.rollback()
+            print(f"[DB] индекс cars_market_idx отложен: {type(error).__name__}")
         # Старые объявления были «подмосковными» — разносим их по городам с местными ценами.
         legacy = conn.execute("""
             SELECT id, price, min_price, market_price, wreck FROM cars
@@ -5705,7 +5730,7 @@ EXCHANGE_CHANCE = {"yes": 0.8, None: 0.5, "no": 0.0}
 
 def pick_exchange_flag():
     r = random.random()
-    return "yes" if r < 0.3 else "no" if r < 0.55 else None
+    return "yes" if r < 0.3 else "no" if r < 0.55 else "none"
 
 
 def exchange_limit(price):
