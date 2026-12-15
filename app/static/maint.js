@@ -123,15 +123,17 @@
             fill.style.width = e + "%";
             num.textContent = Math.round(e) + "%";
             if (pct < 100) requestAnimationFrame(step);
+            else if (restart) setTimeout(() => {
+                // Плашку НЕ убираем: она остаётся на экране, пока страница не заменится новой версией.
+                // Иначе на секунду мелькает старая игра, и только потом перезапуск.
+                el.querySelector(".mt-tip").textContent = "Перезапускаем…";
+                const url = new URL(location.href);
+                url.searchParams.set("b", newBuild);
+                location.replace(url.toString());   // хеш с данными Telegram сохраняется
+            }, 350);
             else setTimeout(() => {
                 el.classList.add("leaving");
                 setTimeout(() => {
-                    if (restart) {
-                        const url = new URL(location.href);
-                        url.searchParams.set("b", newBuild);
-                        location.replace(url.toString());   // хеш с данными Telegram сохраняется
-                        return;
-                    }
                     // техработы сняли без новой версии — плашка улетает, игра снова доступна
                     const old = el;
                     el = null; mode = null; reloading = false;
