@@ -41,6 +41,8 @@ window.Auction = (() => {
             crowd() { noise(1.6, 1400, 0.16, 0.1, 0.4); noise(1.2, 2600, 0.08, 0.3, 0.5); },
             win() { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.32, 0.14, "triangle", null, i * 0.11)); },
             engine() { tone(55, 1.6, 0.18, "sawtooth", 95); tone(82, 1.4, 0.06, "square", 130, 0.1); },
+            fanfare() { [[392, 0], [523, 0.13], [659, 0.26], [784, 0.39]].forEach(([f, d]) => { tone(f, 0.5, 0.09, "sawtooth", null, d); tone(f * 2, 0.4, 0.03, "triangle", null, d); }); },
+            swoosh() { noise(1.1, 500, 0.22, 0, 0.6); noise(0.9, 1200, 0.08, 0.15, 0.7); },
         };
     })();
 
@@ -203,7 +205,12 @@ window.Auction = (() => {
             <div class="auc-stage" id="auc-stage">
                 <canvas id="auc-cv"></canvas>
                 <div class="auc-2d" id="auc-2d"></div>
-                <div class="auc-curtain" id="auc-curtain"><span></span><span></span></div>
+                <div class="auc-key"></div>
+                <div class="auc-curtain" id="auc-curtain">
+                    <span class="cl"><i class="tie"></i></span><span class="cr"><i class="tie"></i></span>
+                    <div class="auc-tease" id="auc-tease"></div>
+                </div>
+                <div class="auc-valance"><i></i></div>
                 <div class="auc-plate" id="auc-plate"></div>
                 <div class="auc-stamp" id="auc-stamp"></div>
                 <div class="auc-gavel" id="auc-gavel"><svg viewBox="0 0 120 120"><g class="g-head"><rect x="18" y="22" width="62" height="30" rx="8" fill="#8a4b22"/><rect x="18" y="22" width="12" height="30" rx="4" fill="#d9a441"/><rect x="68" y="22" width="12" height="30" rx="4" fill="#d9a441"/><rect x="45" y="50" width="9" height="62" rx="4" fill="#6d3a1a"/></g><ellipse cx="62" cy="114" rx="34" ry="5" fill="rgba(0,0,0,.35)"/></svg></div>
@@ -219,7 +226,8 @@ window.Auction = (() => {
         document.body.appendChild(el);
         document.body.classList.add("locked");
         requestAnimationFrame(() => el.classList.add("on"));
-        hall = { el, car: null, cur: -1, seenBids: 0, mode: "empty", t0: 0, lastLotStatus: {}, say: "", sayAt: 0, phase: "", countBeat: 0, local: 0, perf: 0 };
+        hall = { el, car: null, presented: -1, curtain: "closed", pendingClose: null, seenBids: 0, mode: "hidden", t0: 0, lot: null,
+                 lastLotStatus: {}, say: "", sayAt: 0, countBeat: 0, perf: 0 };
         setup3D();
         apply(d);
         schedule();
@@ -235,32 +243,46 @@ window.Auction = (() => {
             car.ctl.x = -40;
             car.ctl.frame = frame;
             car.start();
-            if (H) syncLot(true);
+            // машина уже должна стоять на подиуме (зашли посреди лота) — ставим её
+            if (hall.presented >= 0 && hall.lot) { car.setColor(hall.lot.color_hex); if (hall.mode === "hidden") { hall.mode = "show"; hall.t0 = performance.now(); hall.yawAt = BASE_YAW; } }
         } catch (e) { console.warn(e); fallback2D(); }
     }
-    function fallback2D() { if (hall) hall.flat = true; $("auc-stage")?.classList.add("flat"); if (H) syncLot(true); }
+    function fallback2D() {
+        if (!hall) return;
+        hall.flat = true;
+        $("auc-stage")?.classList.add("flat");
+        if (hall.presented >= 0 && hall.lot) $("auc-2d").innerHTML = `<div class="auc-flat-car">${photo(hall.lot)}</div>`;
+    }
 
-    const easeOut = k => 1 - Math.pow(1 - k, 3), easeIn = k => k * k * k;
-    const BASE_YAW = 0.55;
+    const easeOut = k => 1 - Math.pow(1 - k, 3);
+    const easeInOut = k => k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    const BASE_YAW = 0.55, DRIVE = 2.4, SPIN = 4.2;
     function frame(now, c) {
         if (!hall) return;
         const m = hall.mode, k = (now - hall.t0) / 1000;
-        if (m === "empty") { c.x = -40; c.yaw = BASE_YAW + now * 0.00012; c.roll = 0; }
+        if (m === "hidden") { c.x = -40; c.yaw = BASE_YAW; c.roll = 0; }
         else if (m === "in") {
-            const e = easeOut(Math.min(1, k / 2.3));
-            c.x = -11 * (1 - e); c.yaw = BASE_YAW; c.roll = 0;
-            if (k >= 2.3) { hall.mode = "show"; hall.t0 = now; hall.yawAt = BASE_YAW; flashPodium(); }
+            // выезжает из-за кулис и тормозит на подиуме
+            const e = easeOut(Math.min(1, k / DRIVE));
+            c.x = -11 * (1 - e); c.yaw = BASE_YAW;
+            c.roll = 0.008 * Math.sin(k * 23) * (1 - e);
+            if (k >= DRIVE) { hall.mode = "spin"; hall.t0 = now; arrived(); }
+        } else if (m === "spin") {
+            // полный оборот на 360° — показать машину со всех сторон
+            const kk = Math.min(1, k / SPIN);
+            c.x = 0; c.yaw = BASE_YAW + easeInOut(kk) * Math.PI * 2;
+            c.roll = -0.05 * Math.exp(-k * 4) * Math.sin(k * 15);   // клюёт носом после остановки
+            if (kk >= 1) { hall.mode = "show"; hall.t0 = now; hall.yawAt = BASE_YAW + Math.PI * 2; }
         } else if (m === "show") {
-            c.x = 0;
-            c.roll = -0.045 * Math.exp(-k * 4) * Math.sin(k * 15);   // клюёт носом после остановки
-            c.yaw = (hall.yawAt || BASE_YAW) + k * 0.32;
-        } else if (m === "out") {
-            const yaw0 = hall.outYaw0, target = BASE_YAW + Math.round((yaw0 - BASE_YAW) / (Math.PI * 2)) * Math.PI * 2;
-            if (k < 0.7) { c.yaw = yaw0 + (target - yaw0) * easeOut(k / 0.7); c.x = 0; }
-            else { c.yaw = target; c.x = 13 * easeIn(Math.min(1, (k - 0.7) / 1.5)); }
-            c.roll = 0;
-            if (k > 2.3) hall.mode = "empty";
+            c.x = 0; c.roll = 0;
+            c.yaw = (hall.yawAt ?? BASE_YAW) + k * 0.22;      // подиум медленно вращается
         }
+    }
+    function arrived() {
+        flashPodium();
+        S.crowd();
+        hapt("medium");
+        plate(hall.lot);
     }
     function flashPodium() {
         const st = $("auc-stage"); if (!st) return;
@@ -293,70 +315,115 @@ window.Auction = (() => {
         hall.perf = performance.now();
         if (d.balance != null && typeof gameState !== "undefined" && gameState) gameState.balance = d.balance;
         renderLots();
-        syncLot(false);
+        syncLot();
         renderBoard();
         if (!hall.ticker) hall.ticker = setInterval(tick, 200);
     }
 
     function curLot() { return H && H.live ? H.lots[H.live.i] : null; }
 
-    // смена лота: машина выезжает / уезжает
-    function syncLot(force) {
+    // Ход лота на сцене: кулисы закрыты (анонс) → открываются, машина выезжает и делает оборот 360° →
+    // торги → «продано!» → кулисы закрываются, за ними меняют машину → следующий лот.
+    function syncLot() {
         if (!H || !hall) return;
-        // итоги закрытых лотов, которые мы видели живыми — «продано!»
+        // лоты, которые закрылись у нас на глазах — «продано!»
         H.lots.forEach((l, i) => {
             const prev = hall.lastLotStatus[i];
             if (prev && prev !== l.status && (l.status === "sold" || l.status === "unsold") && (prev === "live" || prev === "intro")) sold(l);
             hall.lastLotStatus[i] = l.status;
         });
         const live = H.live;
-        if (!live) {
-            if (hall.cur !== -2) { hall.cur = -2; setTimeout(() => { if (hall && hall.mode === "show") outCar(); }, 1800); }
+        if (!live) {                                   // торги окончены
+            tease(null);
+            if (hall.curtain === "open" && !hall.pendingClose) closeCurtain();
             return;
         }
         const lot = H.lots[live.i];
-        const showing = live.status === "intro" || live.status === "live";
-        if (hall.cur !== live.i || force) {
-            if (!showing) {
-                if (hall.cur !== live.i) { hall.cur = live.i; hall.seenBids = live.n; }
-                if (hall.mode === "show") setTimeout(() => { if (hall && hall.mode === "show" && H.live?.status === "wait") outCar(); }, 1300);
-                plate(null);
-                return;
-            }
-            hall.cur = live.i;
+        if (live.status === "wait") {                  // до начала или пауза между лотами: занавес закрыт
+            tease(lot);
+            if (hall.curtain === "open" && !hall.pendingClose) closeCurtain();
+            return;
+        }
+        if (hall.presented !== live.i) {              // новый лот выходит на сцену
+            hall.presented = live.i;
+            hall.lot = lot;
             hall.seenBids = live.n;
             hall.introSaid = false;
-            inCar(lot, live.status === "intro" && !force);
+            present(lot, live.status === "intro");
         }
     }
 
-    function inCar(lot, animate) {
-        $("auc-curtain")?.classList.add("open");
-        plate(lot);
-        if (hall.flat) {
-            $("auc-2d").innerHTML = `<div class="auc-flat-car ${animate ? "drive" : ""}">${photo(lot)}</div>`;
-            return;
-        }
-        if (!hall.car) return;
-        hall.car.setColor(lot.color_hex);
-        if (animate) { hall.mode = "in"; hall.t0 = performance.now(); S.engine(); }
-        else { hall.mode = "show"; hall.t0 = performance.now() - 2000; hall.yawAt = BASE_YAW; }
-    }
-    function outCar() {
-        if (hall.flat) { const c = $("auc-2d").firstElementChild; if (c) c.classList.add("away"); return; }
-        if (!hall.car || hall.mode !== "show") return;
-        hall.outYaw0 = hall.car.ctl.yaw;
-        hall.mode = "out"; hall.t0 = performance.now();
-        S.engine();
+    function present(lot, animate) {
+        clearTimeout(hall.pendingClose); hall.pendingClose = null;
+        clearTimeout(hall.hideTimer);
         plate(null);
+        if (hall.car) hall.car.setColor(lot.color_hex);
+        if (animate) {
+            hall.mode = "hidden";
+            openCurtain(true);
+            S.fanfare();
+            setTimeout(() => {
+                if (!hall || hall.presented !== lot.i) return;
+                if (hall.flat) {
+                    $("auc-2d").innerHTML = `<div class="auc-flat-car drive">${photo(lot)}</div>`;
+                    setTimeout(() => hall && hall.presented === lot.i && arrived(), DRIVE * 1000);
+                } else { hall.mode = "in"; hall.t0 = performance.now(); }
+                S.engine();
+            }, 650);
+        } else {
+            openCurtain(false);
+            if (hall.flat) $("auc-2d").innerHTML = `<div class="auc-flat-car">${photo(lot)}</div>`;
+            hall.mode = "show"; hall.t0 = performance.now(); hall.yawAt = BASE_YAW;
+            plate(lot);
+        }
+    }
+
+    function openCurtain(animate) {
+        const c = $("auc-curtain"), st = $("auc-stage");
+        if (!c) return;
+        c.classList.toggle("instant", !animate);
+        c.classList.add("open");
+        st?.classList.add("lit");
+        hall.curtain = "open";
+        if (!animate) requestAnimationFrame(() => c.classList.remove("instant"));
+    }
+    function closeCurtain() {
+        clearTimeout(hall.pendingClose); hall.pendingClose = null;
+        const c = $("auc-curtain");
+        if (!c || hall.curtain === "closed") return;
+        c.classList.remove("instant", "open");
+        $("auc-stage")?.classList.remove("lit");
+        hall.curtain = "closed";
+        S.swoosh();
+        plate(null);
+        // когда кулисы сомкнулись — за ними уводят машину
+        hall.hideTimer = setTimeout(() => {
+            if (!hall || hall.curtain !== "closed") return;
+            hall.mode = "hidden";
+            hall.presented = -1;
+            if (hall.flat) $("auc-2d").innerHTML = "";
+        }, 1400);
+    }
+
+    // анонс на занавесе, пока он закрыт
+    function tease(lot) {
+        const el = $("auc-tease"); if (!el) return;
+        const key = lot ? `l${lot.i}:${H.status}` : "done";
+        if (el.dataset.key === key) return;
+        el.dataset.key = key;
+        el.innerHTML = !lot
+            ? `<small>Аукцион</small><b>Торги окончены</b><span>Спасибо всем участникам!</span>`
+            : `<small>${H.status === "waiting" ? "Первым выйдет" : "Следующий лот"} · ${lot.i + 1} из ${H.lots.length}</small><b>${esc(lot.name)}</b>
+               <span>${lot.year} · ${esc(lot.segment)} · старт ${rub(lot.start)}</span>`;
+        el.classList.remove("on"); void el.offsetWidth; el.classList.add("on");
     }
 
     function plate(lot) {
         const p = $("auc-plate"); if (!p) return;
         if (!lot) { p.classList.remove("on"); return; }
         p.innerHTML = `<span class="ap-seg ${SEG_CLS[lot.i]}">Лот ${lot.i + 1} · ${esc(lot.segment)}</span>
-            <b>${esc(lot.name)}</b><small>${lot.year} · ${kms(lot.mileage)} · ${esc(lot.condition)} · ${esc(lot.color || "")}</small>
-            <small class="pl-est">Оценка ${short(lot.est[0])} – ${short(lot.est[1])} · ${esc(lot.source)}</small>`;
+            <b>${esc(lot.name)}</b><small>${lot.year} · ${kms(lot.mileage)} · ${esc(lot.condition)}</small>
+            <small class="pl-est">Оценка ${short(lot.est[0])} – ${short(lot.est[1])}</small>`;
         p.classList.remove("on"); void p.offsetWidth; p.classList.add("on");
     }
 
@@ -383,7 +450,8 @@ window.Auction = (() => {
             hapt("heavy");
             say(`Продано! Табличка №${l.winner?.paddle} за ${rub(l.price)}!`, true);
         } else say(l.failed ? "Покупатель не смог оплатить…" : "Ставок нет — лот снимается с торгов.", true);
-        setTimeout(() => { if (hall && hall.mode === "show") outCar(); }, 1700);
+        clearTimeout(hall.pendingClose);
+        hall.pendingClose = setTimeout(() => { if (hall) closeCurtain(); }, 2300);
     }
 
     function confetti() {
@@ -423,7 +491,6 @@ window.Auction = (() => {
             ppl.innerHTML = `<div class="ab-cat">${H.lots.map((l, i) => `<div><span class="ap-seg ${SEG_CLS[i]}">${i + 1}</span><b>${esc(l.name)}</b><em>от ${short(l.start)}</em></div>`).join("")}</div>`;
             ctrl.innerHTML = `<button class="auc-bid" disabled><span>Ставки откроются в 12:00</span></button>`;
             say("Добрый день, дамы и господа! Скоро начинаем.");
-            $("auc-curtain")?.classList.remove("open");
             return;
         }
         if (H.status === "done" || !H.live) {

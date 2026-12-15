@@ -4529,7 +4529,7 @@ body.maint-on{overflow:hidden}
 .auc-brand b{display:block;font-size:15px;letter-spacing:2px;color:#ffd77a}.auc-brand small{color:#c9b8a6;font-size:11.5px}
 .auc-mypad{padding:4px 10px;border-radius:12px;background:#fff;color:#1b1208;text-align:center;box-shadow:0 4px 12px rgba(0,0,0,.4)}
 .auc-mypad small{display:block;font-size:9px;font-weight:800;text-transform:uppercase;opacity:.6;line-height:1}.auc-mypad b{font-size:16px;font-weight:950}
-.auc-lots{position:relative;z-index:2;display:grid;grid-template-columns:repeat(5,1fr);gap:5px;padding:6px 12px 0}
+.auc-lots{position:relative;z-index:5;display:grid;grid-template-columns:repeat(5,1fr);gap:5px;padding:6px 12px 16px}
 .al{position:relative;padding:5px 2px;border-radius:10px;background:rgba(255,255,255,.06);text-align:center;border:1px solid transparent;transition:all .3s}
 .al small{display:block;font-size:9.5px;color:#b9a998;text-transform:uppercase;font-weight:800}.al b{font-size:11.5px}
 .al.now{border-color:#ffd77a;background:rgba(255,215,122,.14);box-shadow:0 0 14px rgba(255,215,122,.25)}
@@ -4537,7 +4537,7 @@ body.maint-on{overflow:hidden}
 .al.un{opacity:.4}
 .al.mine{border-color:#39c98a;background:rgba(57,201,138,.16)}
 .al em{position:absolute;right:-3px;top:-7px;font-style:normal;font-size:8.5px;font-weight:900;padding:1px 4px;border-radius:5px;background:#39c98a;color:#04120b}
-.auc-stage{position:relative;z-index:1;flex:1;min-height:170px}
+.auc-stage{position:relative;z-index:1;flex:1;min-height:190px;margin:0 6px;border-radius:18px 18px 0 0;overflow:hidden;box-shadow:0 -1px 0 rgba(255,215,122,.25),0 0 0 1px rgba(255,215,122,.08)}
 .auc-stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .auc-stage::after{content:"";position:absolute;left:10%;right:10%;bottom:4%;height:26%;border-radius:50%;background:radial-gradient(50% 50% at 50% 50%,rgba(255,159,50,.22),transparent 70%);pointer-events:none;opacity:.6;transition:opacity .4s}
 .auc-stage.flash::after{animation:aucFlash 1.2s ease-out}
@@ -4551,21 +4551,53 @@ body.maint-on{overflow:hidden}
 .auc-flat-car.drive{animation:aucFlatIn 2.2s cubic-bezier(.2,.8,.25,1) both}
 .auc-flat-car.away{transform:translateX(130%);opacity:0}
 @keyframes aucFlatIn{from{transform:translateX(-130%)}to{transform:none}}
-.auc-curtain{position:absolute;inset:0 0 18%;display:grid;grid-template-columns:1fr 1fr;pointer-events:none;z-index:2}
-.auc-curtain span{background:repeating-linear-gradient(90deg,#6e1424 0 14px,#8c1c30 14px 22px,#5a0f1d 22px 30px);box-shadow:inset 0 -20px 30px rgba(0,0,0,.5);transition:transform 1.4s cubic-bezier(.6,0,.2,1)}
-.auc-curtain span:first-child{border-radius:0 0 40px 0;transform-origin:left}.auc-curtain span:last-child{border-radius:0 0 0 40px;transform-origin:right}
-.auc-curtain.open span:first-child{transform:translateX(-102%)}.auc-curtain.open span:last-child{transform:translateX(102%)}
-.auc-plate{position:absolute;left:12px;right:12px;bottom:6px;z-index:3;padding:8px 12px;border-radius:14px;background:rgba(10,8,12,.72);backdrop-filter:blur(6px);border:1px solid rgba(255,215,122,.25);opacity:0;transform:translateY(10px);transition:opacity .5s,transform .5s}
+/* кулисы: бархат со складками, бахрома, подхваты; сверху — ламбрекен */
+.auc-curtain{position:absolute;inset:0;z-index:2;pointer-events:none;overflow:hidden}
+.auc-curtain .cl,.auc-curtain .cr{position:absolute;top:0;bottom:0;width:51%;
+  background:linear-gradient(180deg,rgba(0,0,0,.35),transparent 16%,transparent 78%,rgba(0,0,0,.45)),
+    repeating-linear-gradient(90deg,#4f0915 0,#7d1527 3%,#a8253b 5.2%,#c2384f 6%,#a8253b 6.8%,#7d1527 9.5%,#4f0915 12.5%);
+  box-shadow:0 0 50px rgba(0,0,0,.65);
+  transition:transform 1.4s cubic-bezier(.66,0,.24,1),filter 1.4s ease}
+.auc-curtain .cl{left:0;transform-origin:0 50%}
+.auc-curtain .cr{right:0;transform-origin:100% 50%}
+.auc-curtain .cl::after,.auc-curtain .cr::after{content:"";position:absolute;left:0;right:0;bottom:0;height:12px;
+  background:repeating-linear-gradient(90deg,#f3cc6a 0 2px,#b8862e 2px 4px,transparent 4px 5px);
+  -webkit-mask:linear-gradient(180deg,#000,rgba(0,0,0,.6));mask:linear-gradient(180deg,#000,rgba(0,0,0,.6))}
+.auc-curtain .tie{position:absolute;top:58%;width:100%;height:9px;border-radius:5px;opacity:0;transition:opacity .5s .9s;
+  background:linear-gradient(180deg,#ffe08a,#c08a2a);box-shadow:0 3px 6px rgba(0,0,0,.5)}
+.auc-curtain.open .cl{transform:scaleX(.17);filter:brightness(.8)}
+.auc-curtain.open .cr{transform:scaleX(.17);filter:brightness(.8)}
+.auc-curtain.open .tie{opacity:1}
+.auc-curtain.instant .cl,.auc-curtain.instant .cr,.auc-curtain.instant .tie,.auc-curtain.instant .auc-tease{transition:none!important}
+.auc-tease{position:absolute;left:50%;top:44%;z-index:3;width:84%;transform:translate(-50%,-50%);text-align:center;padding:18px 14px;transition:opacity .45s ease}
+.auc-tease::before{content:"";position:absolute;inset:-30% -12%;z-index:-1;border-radius:50%;background:radial-gradient(closest-side,rgba(255,226,154,.28),rgba(255,226,154,.08) 60%,transparent)}
+.auc-tease small{display:block;font-size:11.5px;font-weight:900;letter-spacing:2px;text-transform:uppercase;color:#ffd77a;opacity:.85}
+.auc-tease b{display:block;margin:6px 0 4px;font-size:24px;font-weight:950;line-height:1.1;color:#fff4dc;text-shadow:0 2px 12px rgba(0,0,0,.6)}
+.auc-tease span{display:block;font-size:13px;color:#f1d9b4}
+.auc-tease.on>*{animation:aucTease .7s cubic-bezier(.2,1.3,.4,1) both}
+.auc-tease.on>:nth-child(2){animation-delay:.12s}.auc-tease.on>:nth-child(3){animation-delay:.24s}
+@keyframes aucTease{from{opacity:0;transform:translateY(10px) scale(.94)}to{opacity:1;transform:none}}
+.auc-curtain.open .auc-tease{opacity:0}
+.auc-valance{position:absolute;left:-2%;right:-2%;top:0;height:34px;z-index:4;pointer-events:none;
+  background:radial-gradient(52% 100% at 50% 0,#8f1d31 0 68%,#f0c45c 70% 76%,transparent 78%) 0 9px/12.5% 25px repeat-x,
+    linear-gradient(180deg,#5a0d1a,#8f1d31) 0 0/100% 14px no-repeat;
+  filter:drop-shadow(0 6px 8px rgba(0,0,0,.55))}
+.auc-valance i{position:absolute;left:0;right:0;top:12px;height:3px;background:linear-gradient(90deg,#b8862e,#ffe08a,#b8862e)}
+/* свет на подиум, когда машина на сцене */
+.auc-key{position:absolute;inset:0;z-index:1;pointer-events:none;opacity:0;transition:opacity 1.2s ease .3s;mix-blend-mode:screen;
+  background:conic-gradient(from 164deg at 50% -6%,transparent 0deg,rgba(255,236,190,.18) 10deg,rgba(255,236,190,.07) 22deg,transparent 32deg)}
+.auc-stage.lit .auc-key{opacity:1}
+.auc-plate{position:absolute;left:10px;max-width:74%;bottom:10px;z-index:3;padding:6px 11px;border-radius:13px;background:rgba(10,8,12,.72);backdrop-filter:blur(6px);border:1px solid rgba(255,215,122,.25);opacity:0;transform:translateY(10px);transition:opacity .5s,transform .5s}
 .auc-plate.on{opacity:1;transform:none}
 .auc-plate .ap-seg{position:static;display:inline-block;margin-bottom:3px}
-.auc-plate b{display:block;font-size:16px}.auc-plate small{display:block;color:#cbbfb2;font-size:11.5px;margin-top:1px}
+.auc-plate b{display:block;font-size:14px;line-height:1.2}.auc-plate small{display:block;color:#cbbfb2;font-size:10.5px;margin-top:1px}
 .auc-plate .pl-est{color:#ffd77a}
 .auc-stamp{position:absolute;left:50%;top:40%;z-index:5;padding:10px 20px;border:4px solid #ff4d5e;border-radius:14px;color:#ff4d5e;text-align:center;transform:translate(-50%,-50%) rotate(-10deg) scale(2.6);opacity:0;pointer-events:none;background:rgba(10,4,6,.55);backdrop-filter:blur(2px)}
 .auc-stamp b{display:block;font-size:30px;font-weight:950;letter-spacing:3px}.auc-stamp span{display:block;font-size:13px;font-weight:800;color:#fff}
 .auc-stamp.on{animation:aucStamp .5s cubic-bezier(.3,1.6,.5,1) forwards}
 .auc-stamp.mine{border-color:#39c98a;color:#39c98a}.auc-stamp.un{border-color:#9299a8;color:#c4c9d3}
 @keyframes aucStamp{to{transform:translate(-50%,-50%) rotate(-10deg) scale(1);opacity:1}}
-.auc-gavel{position:absolute;right:8%;top:6%;z-index:4;width:84px;opacity:0;pointer-events:none}
+.auc-gavel{position:absolute;right:8%;top:16%;z-index:4;width:84px;opacity:0;pointer-events:none}
 .auc-gavel .g-head{transform-origin:50px 108px}
 .auc-gavel.hit{animation:gvIn 1.6s ease both}.auc-gavel.hit .g-head{animation:gvHit 1.6s cubic-bezier(.5,0,.3,1) both}
 @keyframes gvIn{0%{opacity:0}10%,80%{opacity:1}100%{opacity:0}}
