@@ -7348,6 +7348,76 @@ def api_city_move(data: MoveInput, x_telegram_init_data: str | None = Header(def
         return {"ok": True, "balance": balance, "travel": travel_view(tr)}
 
 
+class FetchInput(BaseModel):
+    car_id: int
+    mode: str          # как добраться до машины: walk | bus | taxi
+    to: str            # куда её перегнать
+
+
+def fetch_plan(conn, pid, row, car_id, mode, to):
+    """Перегон: добираешься до машины (пешком/автобус/такси) и едешь на ней куда нужно."""
+    here = row["city"]
+    car = conn.execute("SELECT * FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned','listed') AND city=%s",
+                       (car_id, pid, here)).fetchone()
+    if not car or not car_arrived(car):
+        raise HTTPException(400, "Этой машины нет в городе")
+    if conn.execute("SELECT 1 FROM sale_listings WHERE car_id=%s AND active=1", (car_id,)).fetchone():
+        raise HTTPException(400, "Машина выставлена на продажу")
+    at, spot = row["place"] or "home", car_spot(car)
+    places = world.city_places(here, row["home_city"])
+    if to not in places or to == spot:
+        raise HTTPException(400, "Машина уже там")
+    car = {**dict(car), **car_spec_info(car)}
+    leg2 = next(o for o in world.move_options(here, spot, to, [car]) if o["mode"] == "car")
+    if at == spot:
+        leg1 = {"minutes": 0, "price": 0, "title": ""}
+    else:
+        leg1 = next((o for o in world.move_options(here, at, spot) if o["mode"] == mode), None)
+        if not leg1:
+            raise HTTPException(400, "Так до машины не добраться")
+    return car, spot, leg1, leg2
+
+
+@app.get("/api/city/fetch")
+def api_city_fetch_quote(car_id: int, to: str, x_telegram_init_data: str | None = Header(default=None)):
+    """Варианты перегона: как добраться до машины + сколько ехать на ней."""
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        row, tr = resolve_travel(conn, pid)
+        if tr:
+            raise HTTPException(400, "Ты уже в дороге")
+        at = row["place"] or "home"
+        car, spot, _, leg2 = fetch_plan(conn, pid, row, car_id, "taxi", to)
+        legs = [{"mode": "here", "icon": "🔑", "title": "Ты рядом с ней", "minutes": 0, "price": 0}] if at == spot \
+            else world.move_options(row["city"], at, spot)
+        return {"car": car["name"], "spot": spot, "to": to, "drive": leg2["minutes"], "fuel": leg2["price"],
+                "options": [{"mode": o["mode"], "icon": o["icon"], "title": o["title"], "minutes": o["minutes"] + leg2["minutes"],
+                             "price": o["price"] + leg2["price"], "leg1": o["minutes"]} for o in legs]}
+
+
+@app.post("/api/city/fetch")
+def api_city_fetch(data: FetchInput, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        conn.execute("SELECT id FROM players WHERE id=%s FOR UPDATE", (pid,))
+        row, tr = resolve_travel(conn, pid)
+        if not row["home_city"]:
+            raise HTTPException(400, "Сначала выбери свой город")
+        if tr:
+            raise HTTPException(400, "Ты уже в дороге")
+        car, spot, leg1, leg2 = fetch_plan(conn, pid, row, data.car_id, data.mode, data.to)
+        price, minutes = leg1["price"] + leg2["price"], leg1["minutes"] + leg2["minutes"]
+        to_title = world.PLACES[data.to]["title"]
+        balance = charge(conn, pid, price, f"Перегон {car['name']}: {world.PLACES[spot]['title']} → {to_title}")
+        now_ = game_now()
+        tr = {"kind": "move", "mode": "car", "title": f"Перегон {car['name']}", "from": row["city"], "to": row["city"], "km": 0,
+              "from_place": spot, "real_from": row["place"], "via_mode": data.mode, "to_place": data.to,
+              "depart_at": now_.isoformat(), "arrive_at": (now_ + timedelta(minutes=minutes)).isoformat(),
+              "price": price, "car_id": car["id"]}
+        conn.execute("UPDATE players SET travel=%s WHERE id=%s", (json.dumps(tr, ensure_ascii=False), pid))
+        return {"ok": True, "balance": balance, "travel": travel_view(tr), "leg1": leg1["minutes"], "leg2": leg2["minutes"]}
+
+
 class PropertyInput(BaseModel):
     city: str
     kind: str   # garage | expand | workshop

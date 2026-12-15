@@ -3631,7 +3631,7 @@ async function loadWorkshop() {
                 </div>
                 ${inWs(car) ? `<button class="primary-button full" onclick="openWorkshopCar(${Number(car.id)})">🔧 Загнать на подъёмник</button>`
                     : car.city === here && !car.on_tow
-                    ? `<button class="secondary-button full" onclick="showScreen('map'); setTimeout(() => World.place('${safe(car.spot || "garage")}'), 300)">🚗 Стоит не здесь — съездить за ней</button>`
+                    ? `<button class="secondary-button full" onclick="World.load().then(() => World.fetchCar(${Number(car.id)}, 'workshop'))">🚗 Перегнать в мастерскую</button>`
                     : `<button class="secondary-button full" disabled>${car.on_tow ? "🚛 Едет на эвакуаторе" : `📍 Машина в городе ${safe(car.city || "")}`}</button>`}
             </article>
         `).join("");

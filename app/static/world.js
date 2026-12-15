@@ -233,6 +233,13 @@
         sheet(`${p.icon} ${p.title}`, `
             <p class="wm-note">${esc(placeState(p).line)}</p>
             ${parked.length ? `<div class="wm-parked">🚗 Здесь стоит: ${parked.map(c => `<b>${esc(c.name)}</b>`).join(", ")}</div>` : ""}
+            ${(() => {
+                // перегнать машину отсюда: в мастерскую (или обратно в гараж)
+                const go = parked.filter(x => !x.listed).map(x => ({ car: x, to: id === "workshop" ? "garage" : c.workshop ? "workshop" : null })).filter(x => x.to);
+                if (!go.length) return "";
+                return `<div class="wm-sub">Перегнать машину</div><div class="wm-opts">${go.map(g => `<button class="wm-opt wide" onclick="World.fetchCar(${g.car.id}, '${g.to}')">
+                    <i>${g.to === "workshop" ? "🔧" : "🅿️"}</i><b>${esc(g.car.name)}</b><span>${g.to === "workshop" ? "в мастерскую" : "в гараж"}</span><em>›</em></button>`).join("")}</div>`;
+            })()}
             ${here ? `<div class="wm-here">📍 Ты здесь</div>` : opts.length ? `<div class="wm-sub">Как доехать</div>
                 <div class="wm-opts">${opts.map(o => `<button class="wm-opt" onclick="World.move('${id}','${o.mode}'${o.car_id ? `, ${o.car_id}` : ""})">
                     <i>${o.icon}</i><b>${esc(o.title)}</b><span>${o.minutes} мин</span><em>${o.price ? rub(o.price) : "бесплатно"}</em></button>`).join("")}</div>` : ""}
@@ -254,6 +261,36 @@
             ${cars.map(car => { const t = carTrip(car, c.dist); return `<button class="wm-opt wide" onclick="World.drive('${name}', ${car.id})">
                 <i>🚗</i><b>${esc(car.name)}</b><span>${hrs(t.hours)} · ${car.hp || "?"} л.с.</span><em>бензин ~${rub(t.price)}</em></button>`; }).join("")}
             <button class="secondary-button full" onclick="closeSheet(); showScreen('market'); setTimeout(() => Market.onlyCity('${name}'), 50)">🚘 Объявления: ${esc(name)}</button>`);
+    }
+
+    // ---------- перегон: добраться до машины и приехать на ней ----------
+    async function fetchCar(carId, to) {
+        try {
+            const q = await api(`/api/city/fetch?car_id=${carId}&to=${to}`);
+            const P = { garage: "гаража", workshop: "мастерской", home: "дома", station: "вокзала" };
+            const T = { garage: "в гараж", workshop: "в мастерскую", home: "домой", station: "на вокзал" };
+            sheet(`🚗 ${esc(q.car)} → ${T[to] || to}`, `
+                <p class="wm-note">${q.options[0]?.mode === "here" ? `Машина рядом с тобой — садись и езжай ${T[to]}.` : `Машина стоит у ${P[q.spot] || q.spot}. Добираешься до неё, садишься за руль и едешь ${T[to]} (${q.drive} мин за рулём, бензин ${rub(q.fuel)}).`}</p>
+                <div class="wm-sub">Как добраться до машины</div>
+                <div class="wm-opts">${q.options.map(o => `<button class="wm-opt" onclick="World._fetchGo(${carId}, '${to}', '${o.mode}')">
+                    <i>${o.icon}</i><b>${esc(o.title)}${o.mode === "here" ? "" : " + за рулём"}</b><span>${o.minutes} мин</span><em>${o.price ? rub(o.price) : "бесплатно"}</em></button>`).join("")}</div>`);
+        } catch (e) { toast(e.message, "error"); }
+    }
+    async function fetchGo(carId, to, mode) {
+        const car = (W.cars || []).find(c => c.id === carId);
+        const from = car?.spot || "garage";
+        try {
+            const r = await api("/api/city/fetch", { method: "POST", body: JSON.stringify({ car_id: carId, to, mode: mode === "here" ? "walk" : mode }) });
+            closeSheet(); haptic("success");
+            await load().catch(() => {});
+            if (window.Ride && Ride.move && window.IsoCity && !document.getElementById("ride")) {
+                await Ride.move({ from, to, mode: "car", travel: r.travel, car });
+                return;
+            }
+            toast(`🚗 ${car?.name || "Машина"} едет`, "success");
+            render();
+            if (window.loadState) loadState().catch(() => {});
+        } catch (e) { toast(e.message, "error"); }
     }
 
     // ---------- действия ----------
@@ -531,7 +568,7 @@
         } else if (info.code === "car_place") {
             sheet("🚗 Машины нет в мастерской", `<p class="wm-note">${esc(info.message)}</p>
                 <p class="wm-note">Доберись до неё (пешком, на автобусе или такси), сядь за руль и приезжай обратно в мастерскую.</p>
-                <button class="primary-button full" onclick="closeSheet(); World.load().then(() => World.place('${esc(info.place || "garage")}'))">Поехать за ней</button>`);
+                <button class="primary-button full" onclick="closeSheet(); World.load().then(() => World.fetchCar(${Number(info.car_id)}, 'workshop'))">🚗 Перегнать в мастерскую</button>`);
         } else if (info.code === "go_place") {
             load().then(() => { closeSheet(); place(info.place); }).catch(() => {});
         } else if (info.code === "no_workshop") {
@@ -560,7 +597,7 @@
     }
 
     window.World = {
-        load, open, render, needCity, openPicker, choose, city, place, move, buy, drive, skip, towSkip, _towKind: setTowKind, cancel, tickets, buyTicket,
+        load, open, render, needCity, openPicker, choose, city, place, move, buy, drive, skip, towSkip, fetchCar, _fetchGo: fetchGo, _towKind: setTowKind, cancel, tickets, buyTicket,
         towSheet, tow, _askToggle: askToggle, _askGo: askGo, towPick: togglePick, onError, silenced, cityTag, adCity, renderPill,
         pick: name => {
             const first = !pickCity;
