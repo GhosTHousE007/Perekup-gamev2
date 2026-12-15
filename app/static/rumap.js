@@ -35,6 +35,7 @@
                 <path class="rm-rivers" d="${G.rivers}"/>
                 <path class="rm-borders" d="${G.borders}"/>
                 <path class="rm-coast" d="${G.coast || G.land}"/>
+                <g class="rm-tows"></g>
                 <path class="rm-route-bg hidden" d=""/>
                 <path class="rm-route hidden" d=""/>
             </g>
@@ -190,7 +191,42 @@
             const dep = new Date(tr.depart_at).getTime(), arr = new Date(tr.arrive_at).getTime();
             return Math.max(0, Math.min(1, (now - dep) / Math.max(1, arr - dep)));
         }
+        // Свои машины на эвакуаторе: пунктир по карте и грузовик, который едет по времени.
+        let tows = [];
+        const towLayer = box.querySelector(".rm-tows");
+        function bez(a, b, side) {
+            const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, dx = b[0] - a[0], dy = b[1] - a[1];
+            const len = Math.hypot(dx, dy) || 1, bend = Math.min(60, len * 0.28) * side;
+            return [a, [mx + dy / len * bend * (dx > 0 ? -1 : 1), my - Math.abs(dx / len) * bend], b];
+        }
+        function setTows(list) {
+            towLayer.innerHTML = "";
+            tows.forEach(t => t.el.remove());
+            tows = [];
+            (list || []).forEach(t => {
+                const a = G.cities[t.from], b = G.cities[t.to];
+                if (!a || !b) return;
+                const cv = bez(a, b, -0.7);
+                towLayer.insertAdjacentHTML("beforeend",
+                    `<path class="rm-tow" d="M${a[0]},${a[1]} Q${cv[1][0].toFixed(1)},${cv[1][1].toFixed(1)} ${b[0]},${b[1]}"/>`);
+                const el = document.createElement("div");
+                el.className = "rm-tveh";
+                el.innerHTML = `<span>🚛</span><b>${esc(t.name || "")}</b>`;
+                over.appendChild(el);
+                tows.push({ cv, el, dep: new Date(t.depart_at).getTime(), arr: new Date(t.arrive_at).getTime() });
+            });
+        }
+        function moveTows(pz) {
+            const now = window.gameNowDate ? gameNowDate().getTime() : Date.now();
+            tows.forEach(t => {
+                const p = Math.max(0, Math.min(1, (now - t.dep) / Math.max(1, t.arr - t.dep))), u = 1 - p, [a, c, b] = t.cv;
+                const x = u * u * a[0] + 2 * u * p * c[0] + p * p * b[0], y = u * u * a[1] + 2 * u * p * c[1] + p * p * b[1];
+                t.el.style.transform = `translate(${(x * pz.k + pz.x).toFixed(1)}px,${(y * pz.k + pz.y).toFixed(1)}px)`;
+                t.el.classList.toggle("wait", p <= 0);
+            });
+        }
         function moveVehicle(pz) {
+            moveTows(pz);
             if (!curve) return;
             const t = progress(), [a, c, b] = curve, u = 1 - t;
             const x = u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], y = u * u * a[1] + 2 * u * t * c[1] + t * t * b[1];
@@ -239,10 +275,11 @@
         }
 
         setRoute(o.travel);
+        setTows(o.tows);
         let raf = 0;
         const loop = () => {
             if (!box.isConnected) { cancelAnimationFrame(raf); return; }
-            if (curve) moveVehicle(pzObj.state);
+            if (curve || tows.length) moveVehicle(pzObj.state);
             raf = requestAnimationFrame(loop);
         };
         raf = requestAnimationFrame(loop);

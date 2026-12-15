@@ -140,7 +140,7 @@
             });
         }
         if (tab === "russia" && window.RuMap) {
-            rmap = RuMap.mount($("rm-box"), { cities: ruCities(), here: W.city, home: W.home_city, travel: W.travel, intro, view,
+            rmap = RuMap.mount($("rm-box"), { cities: ruCities(), here: W.city, home: W.home_city, travel: W.travel, intro, view, tows: towsOnRoad(),
                 onCity: name => city(name) });
         }
     }
@@ -184,9 +184,13 @@
         <div class="wm-cityinfo"><b>${esc(c.name)}</b> · 👥 ${popTxt(c.pop)} · машины ${pct(c.k)} · ${c.market} объявл.<br><small>${esc(c.perk)}</small></div>`;
     }
 
+    const towsOnRoad = () => (W?.cars || []).filter(c => c.on_tow && c.tow_from && c.tow_depart && c.arrive_at)
+        .map(c => ({ from: c.tow_from, to: c.city, depart_at: c.tow_depart, arrive_at: c.arrive_at, name: c.name, label: c.arrive_label }));
     function russiaView() {
         const others = W.cities.filter(c => c.name !== W.city).sort((a, b) => a.dist - b.dist);
+        const tw = towsOnRoad();
         return `<div id="rm-box" class="rm"></div>
+            ${tw.length ? `<div class="wm-tows">${tw.map(t => `<div class="wm-tow"><i>🚛</i><b>${esc(t.name)}</b><span>${esc(t.from)} → ${esc(t.to)} · прибудет ${esc(t.label || "")}</span></div>`).join("")}</div>` : ""}
             <div class="wm-legend"><span><i class="d here"></i>ты здесь</span><span>🏠 родной</span><span><i class="d own"></i>есть гараж</span></div>
             <div class="wm-list">${others.map((c, i) => `<button class="wm-row" style="animation-delay:${0.05 + i * 0.04}s" onclick="World.city('${c.name}')">
                 <b>${esc(c.name)}</b><span>${KM(c.dist)} · машины ${pct(c.k)}</span><em>${c.garage ? "🅿️" : ""}${c.workshop ? "🔧" : ""} ›</em></button>`).join("")}</div>`;
@@ -257,10 +261,44 @@
             await load(); render(); if (window.loadState) loadState().catch(() => {});
         } catch (e) { toast(e.message, "error"); }
     }
-    async function drive(to, carId) {
+    // Перед отъездом: если в городе остаются твои машины — предлагаем забрать их на эвакуаторе.
+    let towAsked = false;
+    function askTow(to, exceptId, go) {
+        const left = (W.cars || []).filter(x => x.city === W.city && !x.on_tow && !x.listed && x.id !== exceptId);
+        if (!left.length || towAsked || towPick.size) { towAsked = false; return go(); }
+        const km = dist(W.city, to), q = (lastTickets && lastTickets.km === km && lastTickets.tow) || towQuote(km);
+        const chosen = new Set();
+        const draw = () => sheet(`🚛 Забрать машины с собой в ${to}?`, `
+            <p class="wm-note">В городе ${esc(W.city)} остаются твои машины. Эвакуатор погрузит их, когда ты выедешь, и привезёт в ${esc(to)} — в пути ~${hrs(q.hours)}.</p>
+            <div class="tk-tow">${left.map(car => `<button class="tk-tw ${chosen.has(car.id) ? "on" : ""}" onclick="World._askToggle(${car.id})">
+                <span class="tk-ck">${chosen.has(car.id) ? "✓" : ""}</span><b>${esc(car.name)}</b><em>${rub(q.price)}</em></button>`).join("")}</div>
+            <button class="primary-button full" ${chosen.size ? "" : "disabled"} onclick="World._askGo(true)">🚛 Ехать и забрать${chosen.size ? ` (${chosen.size}) · +${rub(q.price * chosen.size)}` : ""}</button>
+            <button class="secondary-button full" onclick="World._askGo(false)">Ехать без них</button>`);
+        askState = { chosen, draw, go };
+        draw();
+    }
+    let askState = null;
+    function askToggle(id) {
+        if (!askState) return;
+        askState.chosen.has(id) ? askState.chosen.delete(id) : askState.chosen.add(id);
+        askState.draw();
+    }
+    function askGo(take) {
+        if (!askState) return;
+        if (take) askState.chosen.forEach(id => towPick.add(id));
+        const go = askState.go;
+        askState = null;
+        closeSheet();
+        towAsked = true;
+        go();
+    }
+
+    async function drive(to, carId, asked) {
+        if (!asked) return askTow(to, carId, () => drive(to, carId, true));
+        towAsked = false;
         try {
-            const r = await api("/api/travel", { method: "POST", body: JSON.stringify({ to, mode: "car", car_id: carId }) });
-            closeSheet(); haptic("success"); toast(`🚗 Выехал в ${to}. Прибытие ${r.travel.arrive_label}`, "success");
+            const r = await api("/api/travel", { method: "POST", body: JSON.stringify({ to, mode: "car", car_id: carId, tow_ids: towIds(carId) }) });
+            closeSheet(); haptic("success"); toast(`🚗 Выехал в ${to}. Прибытие ${r.travel.arrive_label}`, "success"); towToast(r);
             await load(); render(); if (window.loadState) loadState().catch(() => {});
         } catch (e) { toast(e.message, "error"); }
     }
@@ -322,13 +360,40 @@
                 </div>`).join("")}
                 ${cars.length ? `<div class="wm-sub">Или на своей машине</div>` + cars.map(car => { const t = carTrip(car, r.km); return `<button class="wm-opt wide" onclick="World.drive('${ticketsTo}', ${car.id})" ${W.travel ? "disabled" : ""}>
                     <i>🚗</i><b>${esc(car.name)}</b><span>${hrs(t.hours)} · ~${t.liters} л</span><em>${rub(t.price)}</em></button>`; }).join("") : ""}
-                <p class="wm-note">Мощная машина доедет быстрее, но и топлива сожжёт больше. Машина приедет вместе с тобой — на ней можно и обратно.</p>`;
+                <p class="wm-note">Мощная машина доедет быстрее, но и топлива сожжёт больше. Машина приедет вместе с тобой — на ней можно и обратно.</p>
+                ${cars.length && r.tow ? `<div class="wm-sub">🚛 Забрать с собой на эвакуаторе</div>
+                <div class="tk-tow">${cars.map(car => `<button class="tk-tw ${towPick.has(car.id) ? "on" : ""}" onclick="World.towPick(${car.id})">
+                    <span class="tk-ck">${towPick.has(car.id) ? "✓" : ""}</span><b>${esc(car.name)}</b><em>${rub(r.tow.price)}</em></button>`).join("")}</div>
+                <p class="wm-note" id="tk-tow-note">${towNote(r)}</p>` : ""}`;
+            lastTickets = r;
         } catch (e) { $("tk-list").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
     }
-    async function buyTicket(mode, depart) {
+    // Какие свои машины везём следом на эвакуаторе.
+    const towPick = new Set();
+    let lastTickets = null;
+    function towNote(r) {
+        if (!towPick.size) return "Отметь машины из этого города — эвакуатор погрузит их, когда ты выедешь, и привезёт в город назначения.";
+        return `Поедут на эвакуаторе: ${towPick.size} шт. · ${rub(r.tow.price * towPick.size)} · в пути ~${hrs(r.tow.hours)}. Оплата — вместе с билетом.`;
+    }
+    function togglePick(id) {
+        if (towPick.has(id)) towPick.delete(id); else towPick.add(id);
+        document.querySelectorAll(".tk-tw").forEach(b => {
+            const on = towPick.has(Number(b.getAttribute("onclick").match(/\d+/)[0]));
+            b.classList.toggle("on", on); b.querySelector(".tk-ck").textContent = on ? "✓" : "";
+        });
+        const n = $("tk-tow-note"); if (n && lastTickets) n.textContent = towNote(lastTickets);
+    }
+    const towIds = drivenId => [...towPick].filter(id => id !== drivenId);
+    function towToast(r) {
+        if (r.tow && r.tow.length) toast(`🚛 На эвакуаторе: ${r.tow.map(t => t.name).join(", ")} — прибудут ${r.tow[r.tow.length - 1].arrive_label}`, "success", 5000);
+        towPick.clear();
+    }
+    async function buyTicket(mode, depart, asked) {
+        if (!asked) return askTow(ticketsTo, null, () => buyTicket(mode, depart, true));
+        towAsked = false;
         try {
-            const r = await api("/api/travel", { method: "POST", body: JSON.stringify({ to: ticketsTo, mode, depart }) });
-            haptic("success"); toast(`🎟️ Билет куплен: отправление ${r.travel.depart_label}`, "success");
+            const r = await api("/api/travel", { method: "POST", body: JSON.stringify({ to: ticketsTo, mode, depart, tow_ids: towIds() }) });
+            haptic("success"); toast(`🎟️ Билет куплен: отправление ${r.travel.depart_label}`, "success"); towToast(r);
             await load(); renderTickets(); if (window.loadState) loadState().catch(() => {});
         } catch (e) { toast(e.message, "error"); }
     }
@@ -423,7 +488,7 @@
 
     window.World = {
         load, open, render, needCity, openPicker, choose, city, place, move, buy, drive, skip, cancel, tickets, buyTicket,
-        towSheet, tow, onError, silenced, cityTag, adCity, renderPill,
+        towSheet, tow, _askToggle: askToggle, _askGo: askGo, towPick: togglePick, onError, silenced, cityTag, adCity, renderPill,
         pick: name => {
             const first = !pickCity;
             pickCity = name; renderPicker();
