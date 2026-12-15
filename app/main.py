@@ -926,9 +926,9 @@ def generate_market_car(conn, listed_at=None):
         (owner_id, name, year, mileage, condition, price, min_price,
          status, seller_name, seller_id, description, hidden_defects,
          brand, model, body, gearbox, color, color_hex, city, owners, photos,
-         tag, market_price, views, listed_at, expires_at, wreck, repairs_removed, price_city)
+         tag, market_price, views, listed_at, expires_at, wreck, repairs_removed, price_city, exchange)
         VALUES (NULL, %s, %s, %s, %s, %s, %s, 'market', %s, %s, %s, %s,
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     """, (
         car["name"], car["year"], car["mileage"], condition,
         car["price"], car["min_price"],
@@ -941,6 +941,7 @@ def generate_market_car(conn, listed_at=None):
         int(random.uniform(0, 40) * max(0.0, (datetime.now(timezone.utc) - listed_at).total_seconds() / 3600 + 0.2)),
         listed_at, expires_at,
         json.dumps(wreck, ensure_ascii=False) if wreck else None, json.dumps(removed), car["city"],
+        pick_exchange_flag(),
     ))
 
 
@@ -1230,6 +1231,12 @@ def init_db():
         conn.execute("CREATE INDEX IF NOT EXISTS transactions_player ON transactions (player_id, id DESC)")
         reviews.ensure_tables(conn, add_column)
         add_column(conn, "cars", "gone_reason", "TEXT")
+        add_column(conn, "cars", "exchange", "TEXT")   # 'yes' — обмен уместен, 'no' — без обмена, NULL — не указано
+        conn.execute("""
+            UPDATE cars SET exchange = CASE WHEN random() < 0.3 THEN 'yes' WHEN random() < 0.36 THEN 'no' ELSE 'none' END
+            WHERE status='market' AND exchange IS NULL
+        """)
+        conn.execute("UPDATE cars SET exchange=NULL WHERE exchange='none'")
         # Машинам, выставленным до системы рейтингов, назначаем продавцов.
         for row in conn.execute("""
             SELECT id, seller_name FROM cars
@@ -1401,6 +1408,13 @@ def init_db():
             ("used_args", "TEXT NOT NULL DEFAULT '[]'"),
             ("weak_pushes", "INTEGER NOT NULL DEFAULT 0"),
             ("blocked", "INTEGER NOT NULL DEFAULT 0"),
+            ("exchange_cars", "TEXT"),
+            ("exchange_state", "TEXT"),
+            ("exchange_wish", "BIGINT"),
+            ("exchange_appraisal", "BIGINT"),
+            ("exchange_appraisal_max", "BIGINT"),
+            ("exchange_found", "TEXT"),
+            ("exchange_rounds", "INTEGER NOT NULL DEFAULT 0"),
         ]:
             add_column(conn, "car_negotiations", name, definition)
 
@@ -2941,7 +2955,7 @@ PUBLIC_CAR_FIELDS = """
     id, id AS car_id, name, year, mileage, condition,
     price, description, seller_name, seller_id, status,
     brand, model, body, gearbox, color, color_hex, city, owners, photos,
-    tag, views, listed_at, wreck
+    tag, views, listed_at, wreck, exchange
 """
 
 MARKET_SORTS = {
@@ -5306,6 +5320,7 @@ def api_chat_open(
             ) if negotiation["inspected"] else [],
             "messages": [dict(item) for item in messages],
             "appointment": active_appointment(conn, pid, "buy", data.car_id),
+            "exchange": exchange_view(conn, pid, car, negotiation) if not closed else None,
         }
 
 
@@ -5427,6 +5442,9 @@ def api_chat_send(
             f"Описание: {car['description'] or 'нет'}. "
             + haggle.char(character)["style"] + haggle.gender_hint(car["seller_name"]) + " "
             + ("Ты сейчас раздражён этим покупателем. " if mood_now < 0 else "")
+            + ("В объявлении ты написал: обмен уместен. " if car.get("exchange") == "yes" else
+               "В объявлении ты написал: без обменов. " if car.get("exchange") == "no" else "")
+            + exchange_seller_note(negotiation)
             + defects_text
             + SELLER_INSTRUCTIONS[result].format(price=new_price, reason=reason)
             + " Не называй других сумм и не говори, что машина уже продана. "
@@ -5671,6 +5689,468 @@ def api_buy(
 
     with db() as conn:
         return do_buy(conn, pid, data.car_id)
+
+
+# ---------------------------------------------------------
+# ОБМЕН АВТО
+# ---------------------------------------------------------
+# В объявлении продавец пишет: «рассмотрю обмен», «без обменов» или ничего.
+# Игрок прикрепляет к переписке свою машину (на дорогие — несколько) и называет доплату.
+# Продавец решает, смотреть ли вообще: «обмен уместен» — 80%, не указано — 50%, «без обмена» — никогда.
+# Если согласен — встреча на осмотр: игрок смотрит его машину, он — машину игрока (её надо пригнать
+# в город продавца). Продавец оценивает её ниже рынка, дальше торг уже за доплату.
+
+EXCHANGE_CHANCE = {"yes": 0.8, None: 0.5, "no": 0.0}
+
+
+def pick_exchange_flag():
+    r = random.random()
+    return "yes" if r < 0.3 else "no" if r < 0.55 else None
+
+
+def exchange_limit(price):
+    """Сколько машин можно отдать в зачёт: на дорогие — несколько."""
+    price = int(price or 0)
+    return 1 if price < 700_000 else 2 if price < 2_000_000 else 3
+
+
+def exchange_cash_cap(price):
+    """Больше этого продавец сам доплатить не может — у частника нет лишних миллионов."""
+    return max(30_000, round_price(int(price) * 0.35, 5000))
+
+
+def surcharge_phrase(d, who="seller"):
+    d = int(d)
+    if abs(d) < 1000:
+        return "меняемся без доплаты"
+    if who == "seller":
+        return f"с вас доплата {money_text(d)} ₽" if d > 0 else f"я вам доплачиваю {money_text(-d)} ₽"
+    return f"моя доплата {money_text(d)} ₽" if d > 0 else f"с вас доплата мне {money_text(-d)} ₽"
+
+
+def exchange_car_row(conn, pid, car_id):
+    return conn.execute("SELECT * FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned','listed')",
+                        (car_id, pid)).fetchone()
+
+
+def exchange_car_brief(car, found=None):
+    item = {k: car.get(k) for k in ("id", "name", "year", "mileage", "condition", "body", "color", "color_hex",
+                                    "brand", "model", "city")}
+    item["value"] = car_value(dict(car))
+    if found is not None:
+        item["found"] = found
+    return item
+
+
+def neg_exchange_ids(neg):
+    try:
+        return [int(x) for x in json.loads(neg.get("exchange_cars") or "[]")]
+    except (TypeError, ValueError):
+        return []
+
+
+def exchange_view(conn, pid, car, neg):
+    """Что видит игрок в переписке: какие машины предложены, что решил продавец, итоговая доплата."""
+    if not neg:
+        return {"flag": car.get("exchange"), "state": None, "limit": exchange_limit(car["price"])}
+    ids = neg_exchange_ids(neg)
+    found = json.loads(neg.get("exchange_found") or "{}")
+    cars = []
+    for cid in ids:
+        row = conn.execute("SELECT * FROM cars WHERE id=%s", (cid,)).fetchone()
+        if row:
+            brief = exchange_car_brief(row, found.get(str(cid)) if found else None)
+            brief["mine"] = row["owner_id"] == pid
+            brief["here"] = row["city"] == car.get("city") and car_arrived(row)
+            cars.append(brief)
+    state = neg.get("exchange_state")
+    price = int(neg["current_price"])
+    view = {
+        "flag": car.get("exchange"), "state": state, "limit": exchange_limit(car["price"]),
+        "cars": cars, "wish": neg.get("exchange_wish"), "price": price, "city": car.get("city"),
+    }
+    if state == "appraised" and neg.get("exchange_appraisal") is not None:
+        view["appraisal"] = int(neg["exchange_appraisal"])
+        view["surcharge"] = price - int(neg["exchange_appraisal"])
+    elif state == "offered" and cars:
+        view["estimate"] = price - round_price(sum(c["value"] for c in cars) * 0.82, 5000)
+    return view
+
+
+def exchange_seller_note(neg):
+    """Подсказка ИИ-продавцу, чтобы в переписке он не противоречил обмену."""
+    state = neg.get("exchange_state") if neg else None
+    if state == "refused":
+        return "Покупатель предлагал обмен — ты отказался, тебе нужны только деньги. "
+    if state == "offered":
+        return ("Покупатель предложил обмен на свою машину с доплатой; ты согласился посмотреть его машину "
+                "на осмотре, точную доплату назовёшь после осмотра. ")
+    if state == "appraised":
+        d = int(neg["current_price"]) - int(neg.get("exchange_appraisal") or 0)
+        return (f"Вы договариваетесь об обмене: ты уже осмотрел машину покупателя и оценил её в "
+                f"{money_text(neg.get('exchange_appraisal') or 0)} рублей; сейчас {surcharge_phrase(d)}. ")
+    return ""
+
+
+@app.get("/api/exchange/options")
+def api_exchange_options(car_id: int, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        car = get_car(conn, car_id)
+        check_market_car(car)
+        neg = ensure_negotiation(conn, pid, car)
+        chosen = set(neg_exchange_ids(neg))
+        rows = conn.execute("SELECT * FROM cars WHERE owner_id=%s AND status IN ('owned','listed') ORDER BY id DESC",
+                            (pid,)).fetchall()
+        cars = []
+        for row in rows:
+            item = exchange_car_brief(row)
+            reason = None
+            if not car_arrived(row):
+                reason = "Сейчас в пути"
+            item["far"] = row["city"] != car.get("city")
+            item["listed"] = row["status"] == "listed"
+            item["ok"] = reason is None
+            item["reason"] = reason
+            item["chosen"] = row["id"] in chosen
+            cars.append(item)
+        return {"limit": exchange_limit(car["price"]), "flag": car.get("exchange"), "price": int(neg["current_price"]),
+                "city": car.get("city"), "cars": cars, "state": neg.get("exchange_state"),
+                "wish": neg.get("exchange_wish")}
+
+
+class ExchangeOfferInput(BaseModel):
+    car_ids: list[int]
+    surcharge: int = 0      # + игрок доплачивает, − доплачивают игроку
+
+
+@app.post("/api/exchange/{car_id}/offer")
+def api_exchange_offer(car_id: int, data: ExchangeOfferInput, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    ids = list(dict.fromkeys(int(x) for x in data.car_ids))
+    if not ids:
+        raise HTTPException(400, "Выбери машину для обмена")
+    with busy(("seller", pid, car_id)):
+        with db() as conn:
+            car = get_car(conn, car_id)
+            check_market_car(car)
+            neg = ensure_negotiation(conn, pid, car)
+            if neg["blocked"]:
+                raise HTTPException(403, f"{car['seller_name']} не хочет с тобой разговаривать")
+            if neg.get("exchange_state") == "appraised":
+                raise HTTPException(400, "Продавец уже оценил твою машину — торгуйтесь за доплату на осмотре")
+            limit = exchange_limit(car["price"])
+            if len(ids) > limit:
+                raise HTTPException(400, f"За эту машину можно предложить не больше {limit} "
+                                         f"{'машины' if limit == 1 else 'машин'}")
+            mine = []
+            for cid in ids:
+                row = exchange_car_row(conn, pid, cid)
+                if not row:
+                    raise HTTPException(404, "Этой машины уже нет в твоём гараже")
+                mine.append(row)
+            names = ", ".join(f"{c['name']} {c['year']}" for c in mine)
+            wish = int(data.surcharge)
+            player_text = f"🔁 Предлагаю обмен на мою {names}" + (
+                "" if abs(wish) < 1000 else f" — {surcharge_phrase(wish, 'player')}") + ". Рассмотрите?"
+
+            flag = car.get("exchange")
+            state = neg.get("exchange_state")
+            total = sum(car_value(dict(c)) for c in mine)
+            price = int(neg["current_price"])
+            if state == "refused":
+                reply = random.choice(["Я же говорил — обмен не рассматриваю. Только деньги.",
+                                       "Нет, обмен не интересен, я уже сказал."])
+            elif flag == "no":
+                state = "refused"
+                reply = random.choice(["В объявлении же написано — без обменов. Только продажа.",
+                                       "Нет, обмен не интересует. Мне нужны деньги.",
+                                       "Без обменов, извините. Только за деньги."])
+            elif state != "offered" and random.random() >= EXCHANGE_CHANCE.get(flag, 0.5):
+                state = "refused"
+                reply = random.choice(["Не, обмен не рассматриваю — мне вторая машина ни к чему.",
+                                       "Спасибо, но мне нужны именно деньги. Обмен не интересен.",
+                                       f"Честно, {mine[0]['name']} мне не нужна. Только продажа.",
+                                       "Нет, на обмен не пойду. Если за деньги — пожалуйста."])
+            else:
+                state = "offered"
+                estimate = price - round_price(total * 0.82, 5000)
+                cap = exchange_cash_cap(price)
+                if -estimate > cap:
+                    reply = (f"Ваша машина дороже моей, а доплатить я смогу максимум {money_text(cap)} ₽. "
+                             f"Если устраивает — приезжайте, посмотрю.")
+                else:
+                    pre = ("ровный обмен" if abs(estimate) < 10_000 else
+                           f"с вас доплата где-то {money_text(estimate)} ₽" if estimate > 0 else
+                           f"доплачу вам где-то {money_text(-estimate)} ₽")
+                    reply = random.choice([
+                        f"Можно рассмотреть. Приезжайте на ней — я посмотрю вашу, вы мою. Предварительно {pre}, "
+                        f"точно скажу после осмотра.",
+                        f"Давайте посмотрим. Пригоните машину на осмотр — оценю на месте. На глаз {pre}.",
+                        f"Обмен можно. Только машину надо смотреть вживую: приезжайте на ней. Пока прикидываю — {pre}.",
+                    ])
+                    if len(mine) > 1:
+                        reply += " Обе привозите." if len(mine) == 2 else " Все привозите."
+            conn.execute("""
+                UPDATE car_negotiations SET exchange_cars=%s, exchange_state=%s, exchange_wish=%s, updated_at=%s
+                WHERE player_id=%s AND car_id=%s
+            """, (json.dumps(ids), state, wish, now(), pid, car_id))
+            for sender, text in (("player", player_text), ("seller", reply)):
+                conn.execute("""
+                    INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
+                    VALUES (%s, %s, %s, %s, %s)
+                """, (pid, car_id, sender, text, now()))
+            neg = ensure_negotiation(conn, pid, car)
+            return {"ok": True, "state": state, "reply": reply, "player_text": player_text,
+                    "exchange": exchange_view(conn, pid, car, neg)}
+
+
+@app.post("/api/exchange/{car_id}/cancel")
+def api_exchange_cancel(car_id: int, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        car = get_car(conn, car_id)
+        check_market_car(car)
+        neg = ensure_negotiation(conn, pid, car)
+        refused = neg.get("exchange_state") == "refused"
+        conn.execute("""
+            UPDATE car_negotiations SET exchange_cars=NULL, exchange_state=%s, exchange_appraisal=NULL,
+                   exchange_appraisal_max=NULL, exchange_found=NULL, exchange_wish=NULL
+            WHERE player_id=%s AND car_id=%s
+        """, ("refused" if refused else None, pid, car_id))
+        if neg.get("exchange_state") in ("offered", "appraised"):
+            for sender, text in (("player", "Давайте без обмена — просто куплю за деньги."),
+                                 ("seller", "Хорошо, без обмена так без обмена.")):
+                conn.execute("""
+                    INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
+                    VALUES (%s, %s, %s, %s, %s)
+                """, (pid, car_id, sender, text, now()))
+        return {"ok": True, "exchange": exchange_view(conn, pid, car, ensure_negotiation(conn, pid, car))}
+
+
+def exchange_appraise(conn, pid, car):
+    """Продавец осматривает машину(ы) игрока на встрече. Повторный вызов возвращает ту же оценку."""
+    neg = ensure_negotiation(conn, pid, car)
+    state = neg.get("exchange_state")
+    if state not in ("offered", "appraised"):
+        return None
+    ids = neg_exchange_ids(neg)
+    rows = [exchange_car_row(conn, pid, cid) for cid in ids]
+    gone = [cid for cid, r in zip(ids, rows) if not r]
+    rows = [r for r in rows if r]
+    far = [r for r in rows if r["city"] != car.get("city") or not car_arrived(r)]
+    if gone or not rows or far:
+        names = ", ".join(r["name"] for r in far) or "машину"
+        where = f"{far[0]['city']}" if far else ""
+        text = (f"А машину на обмен вы не привезли? {names.capitalize() if far else 'Машины'} тут нет"
+                + (f" — она в городе {where}" if where and far[0]["city"] != car.get("city") else "")
+                + ". Без неё обмен не получится — могу продать только за деньги.")
+        last = conn.execute("SELECT message FROM chat_messages WHERE player_id=%s AND car_id=%s ORDER BY id DESC LIMIT 1",
+                            (pid, car["id"])).fetchone()
+        if not last or last["message"] != text:
+            conn.execute("INSERT INTO chat_messages (player_id, car_id, sender, message, created_at) VALUES (%s,%s,'seller',%s,%s)",
+                         (pid, car["id"], text, now()))
+        return {"missing": True, "message": text, "city": car.get("city"),
+                "cars": [exchange_car_brief(r) for r in far]}
+
+    price = int(neg["current_price"])
+    if state == "appraised" and neg.get("exchange_appraisal") is not None:
+        found = json.loads(neg.get("exchange_found") or "{}")
+        appraisal = int(neg["exchange_appraisal"])
+        fresh = False
+    else:
+        found, appraisal, amax = {}, 0, 0
+        rng = random.Random(f"ex:{pid}:{car['id']}:{','.join(map(str, ids))}")
+        k0, kmax = rng.uniform(0.81, 0.87), rng.uniform(0.92, 0.96)
+        for r in rows:
+            seen = visible_defects(parse_defects(r["hidden_defects"]), set())   # частник смотрит «на глаз»
+            found[str(r["id"])] = seen
+            v = car_value(dict(r))
+            appraisal += v * k0
+            amax += v * kmax
+        appraisal, amax = round_price(appraisal, 5000), round_price(amax, 5000)
+        minimum = int(neg["min_price"] or car["min_price"])
+        cap = exchange_cash_cap(price)
+        amax = min(amax, minimum + cap)          # сверх этого продавцу доплачивать нечем
+        appraisal = min(appraisal, amax, price + cap)
+        conn.execute("""
+            UPDATE car_negotiations SET exchange_state='appraised', exchange_appraisal=%s, exchange_appraisal_max=%s,
+                   exchange_found=%s, exchange_rounds=0 WHERE player_id=%s AND car_id=%s
+        """, (appraisal, amax, json.dumps(found, ensure_ascii=False), pid, car["id"]))
+        fresh = True
+
+    d = price - appraisal
+    parts = []
+    for r in rows:
+        seen = found.get(str(r["id"])) or []
+        parts.append(f"{r['name']} — " + (", ".join(lower_first(x) for x in seen) if seen else "по ней вопросов нет"))
+    message = (("Посмотрел вашу: " if len(rows) == 1 else "Посмотрел ваши: ") + "; ".join(parts)
+               + f". В зачёт беру за {money_text(appraisal)} ₽. Итого {surcharge_phrase(d)}.")
+    if fresh:
+        conn.execute("INSERT INTO chat_messages (player_id, car_id, sender, message, created_at) VALUES (%s,%s,'seller',%s,%s)",
+                     (pid, car["id"], message, now()))
+        conn.execute("INSERT INTO chat_messages (player_id, car_id, sender, message, created_at) VALUES (%s,%s,'system',%s,%s)",
+                     (pid, car["id"], f"🔁 Продавец оценил твою машину в {money_text(appraisal)} ₽ · {surcharge_phrase(d)}", now()))
+    return {
+        "cars": [{**exchange_car_brief(r, found.get(str(r["id"])) or []),
+                  "stages": build_stages(found.get(str(r["id"])) or [])} for r in rows],
+        "appraisal": appraisal, "price": price, "surcharge": d, "message": message, "fresh": fresh,
+    }
+
+
+EXCHANGE_PHRASES = {
+    "high": "Договорились: {d}.",
+    "accepted": "Ладно, по рукам: {d}.",
+    "counter": "Давайте так: {d}.",
+    "insult": "Нет, это несерьёзно. {D}.",
+    "final": "Больше не уступлю: {d}.",
+    "none": "{D}.",
+}
+
+
+def exchange_bargain(conn, pid, car, surcharge):
+    neg = ensure_negotiation(conn, pid, car)
+    if neg.get("exchange_state") != "appraised":
+        raise HTTPException(400, "Сначала продавец должен осмотреть твою машину")
+    price, a = int(neg["current_price"]), int(neg["exchange_appraisal"])
+    amax = max(a, int(neg.get("exchange_appraisal_max") or a))
+    minimum = int(neg["min_price"] or car["min_price"])
+    cap = exchange_cash_cap(price)
+    # Торг за доплату сводим к обычному торгу за «цену»: E = доплата + максимальная оценка.
+    cur_e = price - a + amax
+    min_e = max(minimum, amax - cap, 1000)
+    min_e = min(min_e, cur_e)
+    new_e, result, rounds = negotiate_price(str(int(surcharge) + amax), cur_e, min_e,
+                                            int(neg.get("exchange_rounds") or 0), int(neg["patience"]) + 1)
+    delta = max(0, cur_e - new_e)
+    da = min(delta, amax - a)
+    a += da
+    price -= delta - da
+    conn.execute("""
+        UPDATE car_negotiations SET current_price=%s, exchange_appraisal=%s, exchange_rounds=%s, updated_at=%s
+        WHERE player_id=%s AND car_id=%s
+    """, (price, a, rounds, now(), pid, car["id"]))
+    d = price - a
+    phrase = surcharge_phrase(d)
+    reply = EXCHANGE_PHRASES.get(result, "{D}.").format(d=phrase, D=phrase[0].upper() + phrase[1:])
+    for sender, text in (("player", f"Давайте так: {surcharge_phrase(int(surcharge), 'player')}?"), ("seller", reply)):
+        conn.execute("INSERT INTO chat_messages (player_id, car_id, sender, message, created_at) VALUES (%s,%s,%s,%s,%s)",
+                     (pid, car["id"], sender, text, now()))
+    return {"ok": True, "decision": result, "price": price, "appraisal": a, "surcharge": d,
+            "accepted": result in ("accepted", "high"), "finished": False, "reply": reply}
+
+
+def do_exchange(conn, pid, car_id):
+    car = get_car(conn, car_id, lock=True)
+    if not car or car["status"] != "market" or car["owner_id"] is not None:
+        raise HTTPException(404, "Автомобиль уже недоступен")
+    require_presence(conn, pid, car.get("city"), "Обмен")
+    neg = conn.execute("SELECT * FROM car_negotiations WHERE player_id=%s AND car_id=%s FOR UPDATE",
+                       (pid, car_id)).fetchone()
+    if not neg or neg.get("exchange_state") != "appraised" or not neg["inspected"]:
+        raise HTTPException(400, "Обмен возможен после обоюдного осмотра")
+    if neg["blocked"]:
+        raise HTTPException(403, "Продавец отказался иметь с тобой дело")
+    cap = progress.price_cap(player_level(conn, pid))
+    if cap is not None and int(car["price"]) >= cap:
+        raise HTTPException(403, f"🔒 Машины за {money_text(car['price'])} ₽ откроются на "
+                                 f"{progress.level_for_price(int(car['price']))} уровне")
+    ids = neg_exchange_ids(neg)
+    rows = []
+    for cid in ids:
+        r = conn.execute("SELECT * FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned','listed') FOR UPDATE",
+                         (cid, pid)).fetchone()
+        if not r:
+            raise HTTPException(409, "Одной из машин для обмена уже нет в гараже")
+        if r["city"] != car.get("city") or not car_arrived(r):
+            raise HTTPException(400, f"{r['name']} должна стоять в городе {car.get('city')} — обмен только вживую")
+        rows.append(r)
+    price, appraisal = int(neg["current_price"]), int(neg["exchange_appraisal"])
+    d = price - appraisal
+    if d > 0:
+        paid = conn.execute("UPDATE players SET balance=balance-%s WHERE id=%s AND balance>=%s RETURNING balance",
+                            (d, pid, d)).fetchone()
+        if not paid:
+            raise HTTPException(400, f"Не хватает денег на доплату {money_text(d)} ₽")
+    elif d < 0:
+        conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (-d, pid))
+
+    # Отдаём свои машины: снимаем с продажи, закрываем переписки с покупателями.
+    values = [max(1, car_value(dict(r))) for r in rows]
+    total_v = sum(values)
+    for r, v in zip(rows, values):
+        share = round_price(appraisal * v / total_v)
+        conn.execute("UPDATE cars SET owner_id=NULL, status='sold' WHERE id=%s", (r["id"],))
+        listing = conn.execute("SELECT id FROM sale_listings WHERE car_id=%s AND active=1", (r["id"],)).fetchone()
+        if listing:
+            conn.execute("UPDATE sale_listings SET active=0 WHERE id=%s", (listing["id"],))
+            conn.execute("UPDATE buyer_chats SET status='closed', pending_offer=NULL WHERE listing_id=%s", (listing["id"],))
+            conn.execute("""UPDATE appointments SET status='cancelled' WHERE kind='sell' AND status IN ('scheduled','arrived','inspecting')
+                            AND chat_id IN (SELECT id FROM buyer_chats WHERE listing_id=%s)""", (listing["id"],))
+        profit = share - int(r["purchase_price"]) if r.get("purchase_price") is not None else None
+        log_transaction(conn, pid, "sell", f"Обмен: отдал {r['name']}", share, car_id=r["id"], profit=profit)
+        progress.track(conn, pid, "sell")
+        if profit and profit > 0:
+            progress.track(conn, pid, "profit", profit)
+
+    conn.execute("UPDATE cars SET owner_id=%s, status='owned', purchase_price=%s, known_defects=%s WHERE id=%s",
+                 (pid, price, neg["found_defects"], car_id))
+    conn.execute("""UPDATE appointments SET status='cancelled'
+                    WHERE kind='buy' AND car_id=%s AND status IN ('scheduled','arrived','inspecting')""", (car_id,))
+    conn.execute("UPDATE car_negotiations SET exchange_state='done' WHERE player_id=%s AND car_id=%s", (pid, car_id))
+    log_transaction(conn, pid, "buy", f"Обмен: получил {car['name']}", -price, car_id=car_id)
+    progress.track(conn, pid, "buy")
+    progress.track(conn, pid, "buy_price", price, mode="max")
+    xp_reward(conn, pid, 60)
+    given = ", ".join(r["name"] for r in rows)
+    cash = ("без доплаты" if abs(d) < 1000 else
+            f"с твоей доплатой {money_text(d)} ₽" if d > 0 else f"с доплатой тебе {money_text(-d)} ₽")
+    add_notification(conn, pid, f"🔁 Обмен состоялся: {given} → {car['name']} {cash}")
+    conn.execute("INSERT INTO chat_messages (player_id, car_id, sender, message, created_at) VALUES (%s,%s,'system',%s,%s)",
+                 (pid, car_id, f"🔁 Обмен оформлен: {given} → {car['name']}, {cash}.", now()))
+
+    original = int(neg["original_price"] or car["price"] or price)
+    stars, rtags, rtext = reviews.review_after_buy(car.get("seller_name") or "Продавец", car["name"],
+                                                   int(neg["mood"] or 0), 1 - price / max(1, original),
+                                                   int(neg.get("weak_pushes") or 0))
+    reviews.add_player_review(conn, pid, car.get("seller_name") or "Продавец", "seller", stars, rtags, rtext,
+                              f"Обменялся с ним на {car['name']}", car_id, random.uniform(1, 3))
+    seller_row = conn.execute("SELECT id, name, rating FROM sellers WHERE id=%s", (car.get("seller_id"),)).fetchone() \
+        if car.get("seller_id") else None
+    ensure_market(conn)
+    return {
+        "ok": True, "price": price, "surcharge": d,
+        "message": f"Обмен состоялся: {given} → {car['name']} {cash}",
+        "review_seller": {"car_id": car_id, "car_name": car["name"], "seller_id": seller_row["id"],
+                          "name": seller_row["name"], "rating": round(float(seller_row["rating"]), 1)} if seller_row else None,
+    }
+
+
+class SurchargeInput(BaseModel):
+    surcharge: int
+
+
+@app.post("/api/appointments/{appointment_id}/exchange-bargain")
+def api_appointment_exchange_bargain(appointment_id: int, data: SurchargeInput,
+                                     x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        row = get_appointment(conn, pid, appointment_id)
+        if row["status"] != "inspecting" or row["kind"] != "buy":
+            raise HTTPException(400, "Сначала проведите осмотр")
+        car = get_car(conn, row["car_id"])
+        check_market_car(car)
+        return exchange_bargain(conn, pid, car, data.surcharge)
+
+
+@app.post("/api/exchange/{car_id}/deal")
+def api_exchange_deal(car_id: int, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        result = do_exchange(conn, pid, car_id)
+        conn.execute("""UPDATE appointments SET status='done' WHERE player_id=%s AND kind='buy' AND car_id=%s
+                        AND status IN ('arrived','inspecting')""", (pid, car_id))
+        return result
 
 
 # ---------------------------------------------------------
@@ -5991,9 +6471,12 @@ def api_appointment_create(
                     VALUES (%s, %s, %s, %s)
                 """, (data.target_id, sender, text, now()))
         else:
+            neg_x = ensure_negotiation(conn, pid, get_car(conn, data.target_id))
+            swap = neg_x.get("exchange_state") in ("offered", "appraised")
             for sender, text in (
-                ("player", f"Можно подъехать посмотреть машину в {label}?"),
-                ("seller", f"Да, жду вас в {label}. Адрес скину перед выездом."),
+                ("player", f"Можно подъехать посмотреть машину в {label}?" + (" Приеду на своей — заодно оцените для обмена." if swap else "")),
+                ("seller", f"Да, жду вас в {label}. Адрес скину перед выездом."
+                           + (" Машину на обмен не забудьте — посмотрю обе." if swap else "")),
             ):
                 conn.execute("""
                     INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
@@ -6030,6 +6513,10 @@ def api_appointment_inspect(
             car = get_car(conn, row["car_id"])
             check_market_car(car)
             result = do_seller_inspection(conn, pid, car)
+            # Обоюдный осмотр: продавец смотрит машину, которую игрок привёз на обмен.
+            swap = exchange_appraise(conn, pid, car)
+            if swap:
+                result["exchange"] = swap
             price = result["price"]
             finished = False
 

@@ -419,7 +419,7 @@
             <div class="mk-dbody">
                 <div class="mk-dprice">${rub(c.price)}</div>
                 <div class="mk-dname">${title(c)}</div>
-                <div class="mk-tags">${b ? `<span class="${b[0]}">● ${b[1]}</span>` : ""}<span>${esc(c.condition)} состояние</span>${c.owners ? `<span>${c.owners} ${plural(c.owners, "владелец", "владельца", "владельцев")}</span>` : ""}</div>
+                <div class="mk-tags">${b ? `<span class="${b[0]}">● ${b[1]}</span>` : ""}<span>${esc(c.condition)} состояние</span>${c.owners ? `<span>${c.owners} ${plural(c.owners, "владелец", "владельца", "владельцев")}</span>` : ""}${!c.mine && window.Exchange ? Exchange.flagChip(c.exchange) : ""}</div>
                 <div class="mk-addr">${window.World ? World.adCity(c.city) : esc(c.city || "Москва")}</div>
                 ${c.wreck && !c.wreck.fixed ? wreckHTML(c.wreck) : ""}
                 ${c.mine && window.Rating ? Rating.myBlock(c) : c.seller && window.Rating ? Rating.sellerBlock(c) : `<div class="mk-seller"><span class="mk-ava" style="background:${avaC}">${esc(String(c.seller_name || "П")[0])}</span><div><b>${esc(c.seller_name || "Продавец")}</b><span>${rating} </span><span class="mk-stars">★★★★★</span> <span class="mk-rev">${reviews} ${plural(reviews, "отзыв", "отзыва", "отзывов")}</span><small>Частное лицо · отвечает за несколько минут</small></div></div>`}
@@ -429,6 +429,7 @@
                     <div><span>Пробег:</span>${kms(c.mileage)}</div>${c.body ? `<div><span>Кузов:</span>${BODY_RU[c.body] || ""}</div>` : ""}
                     ${c.color ? `<div><span>Цвет:</span>${esc(c.color)}</div>` : ""}${c.gearbox ? `<div><span>Коробка:</span>${esc(c.gearbox)}</div>` : ""}
                     ${c.owners ? `<div><span>Владельцев по ПТС:</span>${c.owners}</div>` : ""}<div><span>Состояние:</span>${esc(c.condition)}</div>
+                    ${!c.mine && window.Exchange ? `<div><span>Обмен:</span>${Exchange.flagText(c.exchange)}</div>` : ""}
                 </div>
                 ${c.specs ? `<div class="mk-dh">Технические характеристики</div>
                 <div class="mk-params">

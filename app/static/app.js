@@ -1717,6 +1717,7 @@ async function openSellerChat(carId, from) {
         document.getElementById("chat-car-info").innerHTML = `
             <div id="chat-inspection"></div>
             <div id="chat-appointment" class="chat-appointment hidden"></div>
+            <div id="chat-exchange" class="hidden"></div>
         `;
 
         renderSellerInspection(result.inspected, result.defects);
@@ -1728,6 +1729,7 @@ async function openSellerChat(carId, from) {
 
         renderChatAppointment("buy", carId);
         document.getElementById("chat-buy").disabled = !result.inspected;
+        if (window.Exchange) Exchange.render(result.closed ? null : result.exchange, carId);
 
         const closedBox = document.getElementById("chat-closed");
         closedBox.textContent = result.closed_text || "";
@@ -2796,6 +2798,7 @@ function openInspection(item) {
     document.getElementById("insp-progress-block").classList.add("hidden");
     document.getElementById("insp-deal-block").classList.add("hidden");
     document.getElementById("insp-closed-block").classList.add("hidden");
+    if (window.Exchange) Exchange.resetInspection();
 
     modal.classList.remove("hidden");
     document.body.classList.add("locked");
@@ -2878,6 +2881,9 @@ async function startInspection(skipAnimation = false) {
 
         if (result.message) inspectionSay(result.message);
 
+        // Обмен: продавец в ответ осматривает машину игрока.
+        const swap = item.kind === "buy" && result.exchange && window.Exchange ? await Exchange.inspectMine(result) : null;
+
         if (result.finished) {
             document.getElementById("insp-closed-text").textContent =
                 item.kind === "sell" ? "Покупатель отказался от покупки и уехал." : "Осмотр завершён.";
@@ -2892,6 +2898,7 @@ async function startInspection(skipAnimation = false) {
             item.kind === "sell" ? "Предложение покупателя" : "Цена продавца";
         document.getElementById("insp-decline").textContent =
             item.kind === "sell" ? "Не продавать" : "Уехать без покупки";
+        if (swap) Exchange.dealBlock(swap);
         document.getElementById("insp-deal-block").classList.remove("hidden");
     } catch (error) {
         toast(error.message, "error");
@@ -2908,6 +2915,7 @@ async function inspectionBargain() {
     const input = document.getElementById("insp-offer-input");
     const raw = String(input.value).trim();
     if (!raw || inspSending) return;
+    if (inspection.exchange && window.Exchange && Exchange.parse(raw) !== null) { Exchange.bargain(raw); return; }
 
     // Просто число — это цена. Любой другой текст — разговор с человеком.
     const onlyPrice = /^[\d\s.,]+(к|тыс\.?|₽|р\.?|руб\.?)?$/i.test(raw);
@@ -2977,6 +2985,7 @@ async function inspectionTalk(text) {
 }
 
 async function inspectionAccept() {
+    if (inspection.exchange && window.Exchange) return Exchange.accept();
     const item = inspection.item;
     const question = item.kind === "sell"
         ? `Продать ${item.car?.name || "машину"} за ${money(inspection.price)}?`
