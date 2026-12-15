@@ -156,16 +156,45 @@
         requestAnimationFrame(() => el.classList.add("on"));
 
         const box = $("ride-map");
-        const iso = IsoCity.mount(box, { city: W.city, cinematic: true });
+        let iso = IsoCity.mount(box, { city: W.city, cinematic: true });
         box.style.pointerEvents = "none";
-        const ctrl = iso.ride({
-            from: o.from, toPlace: o.to, vehicle: o.mode,
-            color: car?.color_hex || "#ff9f32", icon: M.icon, label: P.title,
-            onProgress: (u, e) => {
-                $("ride-min").textContent = Math.max(0, Math.ceil(minutes * (1 - e)));
-                $("ride-bar").style.width = `${(e * 100).toFixed(1)}%`;
-            },
-        });
+        // перегон: сначала добираешься до машины (автобус/такси/пешком), потом за руль
+        const pre = o.pre && o.pre.mode && o.pre.mode !== "here" && o.pre.from !== o.from ? o.pre : null;
+        const f1 = pre ? Math.min(.8, Math.max(.2, (pre.minutes || 1) / minutes)) : 0;
+        let skipAll = false;
+        const leg = (opt, a, b) => iso.ride({ ...opt, onProgress: (u, e) => {
+            const k = a + (b - a) * e;
+            $("ride-min").textContent = Math.max(0, Math.ceil(minutes * (1 - k)));
+            $("ride-bar").style.width = `${(k * 100).toFixed(1)}%`;
+        } });
+        const carLeg = () => leg({ from: o.from, toPlace: o.to, vehicle: o.mode, color: car?.color_hex || "#ff9f32", icon: M.icon, label: P.title }, f1, 1);
+        let ctrl;
+        if (pre) {
+            const PM = MODE[pre.mode] || MODE.bus, PP = PLACE[o.from] || P;
+            const pill = el.querySelector(".ride-pill");
+            pill.innerHTML = `<span class="ride-ico">${PM.icon}</span><div><b>${PM.verb} ${PP.to}</b><small>За ${safe(car?.name || "машиной")}</small></div>`;
+            const c1 = leg({ from: pre.from, toPlace: o.from, vehicle: pre.mode, icon: PM.icon, label: PP.title }, 0, f1);
+            ctrl = {
+                skip: () => { skipAll = true; c1.skip(); },
+                finished: c1.finished.then(async () => {
+                    // пересел за руль — новая сцена: твоя машина выезжает от гаража
+                    const st = $("ride-stamp");
+                    st.textContent = `🔑 Сел за руль ${car?.name || ""}`;
+                    el.classList.add("swap");
+                    haptic("light");
+                    await new Promise(r => setTimeout(r, skipAll ? 350 : 1100));
+                    el.classList.remove("swap");
+                    st.textContent = `${P.icon} ${P.at}`;
+                    pill.innerHTML = `<span class="ride-ico">${M.icon}</span><div><b>${M.verb} ${P.to}</b><small>${sub}</small></div>`;
+                    iso.destroy();
+                    iso = IsoCity.mount(box, { city: W.city, cinematic: true });
+                    const c2 = carLeg();
+                    ctrl.skip = () => c2.skip();
+                    if (skipAll) c2.skip();
+                    return c2.finished;
+                }),
+            };
+        } else ctrl = carLeg();
         el.querySelector(".ride-skip").addEventListener("click", () => ctrl.skip());
 
         // на финише заставки — ты на месте: доматываем время поездки (как ⏩)

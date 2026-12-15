@@ -279,12 +279,14 @@
     async function fetchGo(carId, to, mode) {
         const car = (W.cars || []).find(c => c.id === carId);
         const from = car?.spot || "garage";
+        const startPlace = W.place;
         try {
             const r = await api("/api/city/fetch", { method: "POST", body: JSON.stringify({ car_id: carId, to, mode: mode === "here" ? "walk" : mode }) });
             closeSheet(); haptic("success");
             await load().catch(() => {});
             if (window.Ride && Ride.move && window.IsoCity && !document.getElementById("ride")) {
-                await Ride.move({ from, to, mode: "car", travel: r.travel, car });
+                await Ride.move({ from, to, mode: "car", travel: r.travel, car,
+                    pre: { mode, from: startPlace, minutes: r.leg1 } });
                 return;
             }
             toast(`🚗 ${car?.name || "Машина"} едет`, "success");

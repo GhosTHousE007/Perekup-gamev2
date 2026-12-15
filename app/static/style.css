@@ -4371,3 +4371,6 @@ body.maint-on{overflow:hidden}
 .ws-spot.in{background:rgba(60,207,122,.16);color:#1f9d55}
 .car-card.ws-away .car-photo,.car-card.ws-away img,.car-card.ws-away svg{opacity:.72}
 .wm-parked{margin:6px 0 10px;padding:9px 12px;border-radius:12px;background:rgba(255,159,50,.1);font-size:13px}
+.ride.swap .ride-stamp{animation:rideStamp 1.1s cubic-bezier(.2,1.5,.4,1) forwards}
+.ride.swap #ride-map{animation:rideSwap 1.1s ease-in-out}
+@keyframes rideSwap{0%,40%{opacity:1}80%{opacity:0}100%{opacity:1}}
