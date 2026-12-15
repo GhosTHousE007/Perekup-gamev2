@@ -6,13 +6,15 @@
 
     // пояса рельефа по широте: льды → тундра → тайга → лесостепь → степь (как на физической карте)
     const BANDS = [[84, "#a9b8c6"], [78, "#9aabb9"], [74, "#7f9089"], [70, "#5f7a69"], [66, "#46684f"], [62, "#3b6047"],
-                   [58, "#3d6346"], [54, "#456b45"], [50, "#5f7445"], [46, "#7a7849"], [42, "#857750"], [36, "#8a7a55"]];
+                   [58, "#3d6346"], [54, "#456b45"], [50, "#5f7445"], [46, "#7a7849"], [42, "#857750"], [36, "#8a7a55"],
+                   [30, "#8b7a55"], [24, "#7d7a50"], [18, "#62794a"], [10, "#4e7346"], [4, "#47703f"]];
     function relief(G) {
         const R = G.relief;
         if (!R) return `<linearGradient id="rmRelief"><stop offset="0" stop-color="#3b6047"/></linearGradient>`;
-        const max = R.r["36"];
+        const bands = BANDS.filter(([lat]) => R.r[String(lat)]);
+        const max = R.r[String(bands[bands.length - 1][0])];
         return `<radialGradient id="rmRelief" gradientUnits="userSpaceOnUse" cx="${R.cx}" cy="${R.cy}" r="${max}">
-            ${BANDS.map(([lat, c]) => `<stop offset="${(R.r[String(lat)] / max).toFixed(3)}" stop-color="${c}"/>`).join("")}</radialGradient>`;
+            ${bands.map(([lat, c]) => `<stop offset="${(R.r[String(lat)] / max).toFixed(3)}" stop-color="${c}"/>`).join("")}</radialGradient>`;
     }
     function svgBase(G) {
         return `
@@ -26,14 +28,13 @@
             <rect width="100%" height="100%" fill="url(#rmSea)"/>
             <g class="rm-vp">
                 <path class="rm-grat" d="${G.grat}"/>
-                <path class="rm-shelf" d="${G.coast}"/>
+                <path class="rm-shelf" d="${G.coast || G.land}"/>
                 <path class="rm-shadow" d="${G.land}" transform="translate(1.2,1.8)"/>
                 <path class="rm-land" d="${G.land}"/>
-                <path class="rm-hl" d="${G.land}"/>
                 <path class="rm-lakes" d="${G.lakes}"/>
                 <path class="rm-rivers" d="${G.rivers}"/>
                 <path class="rm-borders" d="${G.borders}"/>
-                <path class="rm-coast" d="${G.coast}"/>
+                <path class="rm-coast" d="${G.coast || G.land}"/>
                 <path class="rm-route-bg hidden" d=""/>
                 <path class="rm-route hidden" d=""/>
             </g>
@@ -46,7 +47,7 @@
         if (window.GEO_RU) return Promise.resolve();
         if (!loadGeo.p) loadGeo.p = new Promise((res, rej) => {
             const sc = document.createElement("script");
-            sc.src = "/static/geo_ru.js?v=2";
+            sc.src = "/static/geo_ru.js?v=3";
             sc.onload = res;
             sc.onerror = () => { loadGeo.p = null; rej(new Error("geo")); };
             document.head.appendChild(sc);
@@ -96,7 +97,7 @@
             const el = document.createElement("div");
             el.className = "rm-c";
             el.innerHTML = `<i class="rm-dot"></i><b class="rm-ring"></b>${c.home ? `<em class="rm-home">🏠</em>` : ""}<span class="rm-l">${esc(c.name)}${c.sub ? `<small>${esc(c.sub)}</small>` : ""}</span>`;
-            el.style.setProperty("--pd", `${0.35 + i * 0.06}s`);
+            el.style.setProperty("--pd", `${0.05 + i * 0.035}s`);
             over.appendChild(el);
             return { ...c, x: xy[0], y: xy[1], el, lab: el.querySelector(".rm-l") };
         });
@@ -201,7 +202,7 @@
         }
 
         const pzObj = MapKit.PanZoom(box, vp, {
-            w: G.w, h: G.h, maxZoom: 14, slack: 0.25,
+            w: G.w, h: G.h, maxZoom: 14, slack: 0.15,
             onChange: layout,
         });
         // тап по городу — ищем ближайший к пальцу
@@ -253,12 +254,13 @@
         if (o.view && o.view.k) {
             Object.assign(pzObj.state, { k: Math.max(pzObj.state.minK, Math.min(pzObj.state.maxK, o.view.k)), x: o.view.x, y: o.view.y });
             pzObj.apply();
-        } else if (intro) setTimeout(() => {
+        } else if (intro) {
+            // влёт начинается сразу, без паузы: со всей страны — к своим городам
             if (o.travel?.kind === "city" && G.cities[o.travel.from] && G.cities[o.travel.to]) {
                 const a = G.cities[o.travel.from], b = G.cities[o.travel.to];
-                pzObj.fitBox(Math.min(a[0], b[0]) - 30, Math.min(a[1], b[1]) - 40, Math.max(a[0], b[0]) + 30, Math.max(a[1], b[1]) + 30, 1500, 30);
-            } else pzObj.fitBox(x0, y0, x1, y1, 1500, 18);
-        }, 380);
+                pzObj.fitBox(Math.min(a[0], b[0]) - 30, Math.min(a[1], b[1]) - 40, Math.max(a[0], b[0]) + 30, Math.max(a[1], b[1]) + 30, 1100, 30);
+            } else pzObj.fitBox(x0, y0, x1, y1, 1100, 18);
+        }
         else pzObj.fitBox(x0, y0, x1, y1, 1, 18);
 
         const api = {

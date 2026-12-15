@@ -17,10 +17,13 @@
         sub: c.name === W.city ? "ты здесь" : (c.dist ? `${c.dist} км` : "") }));
 
     // ---------- загрузка ----------
+    let geoPrefetch = false;
     async function load() {
         W = await api("/api/world");
         if (window.syncClock) syncClock(W);
         renderPill();
+        // контуры карты подтягиваем заранее, в фоне — к открытию карты они уже будут
+        if (!geoPrefetch && window.RuMap) { geoPrefetch = true; setTimeout(() => RuMap.loadGeo().catch(() => { geoPrefetch = false; }), 1200); }
         return W;
     }
     const cityOf = name => (W?.cities || []).find(c => c.name === name);
@@ -100,9 +103,20 @@
     }
 
     // ---------- экран карты ----------
+    // «подпись» данных: если после свежей загрузки она та же — карту не перерисовываем (анимация не сбивается)
+    const sigOf = w => JSON.stringify([w.city, w.place, w.home_city, w.need_city,
+        w.travel && [w.travel.kind, w.travel.from, w.travel.to, w.travel.from_place, w.travel.to_place, w.travel.depart_at, w.travel.arrive_at, w.travel.status],
+        (w.cities || []).map(c => [c.name, c.garage, c.workshop]), (w.places || []).map(p => p.id)]);   // число объявлений не в счёт — оно меняется постоянно
     async function open(which) {
         if (which) tab = which;
         lastTab = null;   // заново открыли экран — снова красивое «влетание»
+        if (W && !W.need_city) {
+            // карта появляется сразу из того, что уже знаем, а свежие данные догружаются следом
+            render();
+            const sig = sigOf(W);
+            load().then(() => { if (currentScreen === "map" && sigOf(W) !== sig) render(); }).catch(() => {});
+            return;
+        }
         try { await load(); } catch (e) { toast(e.message, "error"); return; }
         if (W.need_city) return openPicker();
         render();

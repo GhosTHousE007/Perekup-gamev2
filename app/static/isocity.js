@@ -141,7 +141,7 @@
     // ---------- особые здания ----------
     function house(R, lit) {
         const [x0, y0, x1, y1] = PLACES.home.box, h = 1.4, ym = (y0 + y1) / 2, rh = 0.95;
-        let s = `<g class="bld place-home" style="--d:.15s">`;
+        let s = `<g class="bld place-home" style="--d:0.04s">`;
         s += poly(quad(x0 - 0.5, y0 - 0.45, x1 + 0.35, y1 + 0.25), "yard");
         for (let i = 0; i <= 8; i++) { const xx = x0 - 0.5 + i * (x1 - x0 + 0.85) / 8; s += line(P(xx, y1 + 0.25, 0), P(xx, y1 + 0.25, 0.25), "fence"); }
         s += line(P(x0 - 0.5, y1 + 0.25, 0.2), P(x1 + 0.35, y1 + 0.25, 0.2), "fence");
@@ -159,7 +159,7 @@
     }
     function garage(R, open) {
         const [x0, y0, x1, y1] = PLACES.garage.box, h = 0.85;
-        let s = `<g class="bld place-garage" style="--d:.25s">`;
+        let s = `<g class="bld place-garage" style="--d:0.08s">`;
         s += poly(quad(x0 - 0.2, y0 - 0.2, x1 + 0.15, y1 + 0.15), "lot");
         const n = 3, w = (x1 - x0) / n;
         for (let i = 0; i < n; i++) {
@@ -178,7 +178,7 @@
     }
     function workshop(R, lit) {
         const [x0, y0, x1, y1] = PLACES.workshop.box, h = 1.65;
-        let s = `<g class="bld place-workshop" style="--d:.35s">`;
+        let s = `<g class="bld place-workshop" style="--d:0.12s">`;
         s += poly(quad(x0 - 0.3, y0 - 0.2, x1 + 0.3, y1 + 0.15), "lot");
         s += prism(x0, y0, x1, y1, h, "ws-wall");
         s += poly([P(x0, y1, h - 0.22), P(x1, y1, h - 0.22), P(x1, y1, h - 0.08), P(x0, y1, h - 0.08)], "ws-band");
@@ -199,7 +199,7 @@
     }
     function station(R, lit, hhmm) {
         const [x0, y0, x1, y1] = PLACES.station.box, h = 1.3;
-        let s = `<g class="bld place-station" style="--d:.45s">`;
+        let s = `<g class="bld place-station" style="--d:0.16s">`;
         s += poly(quad(x0 - 0.2, y0 - 0.5, x1 + 0.2, y1 + 0.05), "lot");
         s += prism(x0, y0, x1, y1, h, "st-wall");
         s += windows(x0, y0, x1, y1, h, R, lit ? 0.8 : 0.2);
@@ -228,7 +228,7 @@
     function landmark(city, R) {
         const x0 = 12.35, y0 = 5.0, x1 = 13.2, y1 = 5.85;
         const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-        let s = `<g class="bld landmark" style="--d:.55s">`;
+        let s = `<g class="bld landmark" style="--d:0.20s">`;
         s += poly(quad(x0 - 0.3, y0 - 0.3, x1 + 0.3, y1 + 0.15), "plaza lot");
         if (city === "Москва") {
             s += prism(x0, y0, x1, y1, 2.6, "kreml");
@@ -317,7 +317,7 @@
         // объекты по глубине
         const objs = [];
         FILL.forEach(([x0, y0, x1, y1, h], i) => {
-            objs.push([x1 + y1, `<g class="bld" style="--d:${(0.2 + (x1 + y1) * 0.03).toFixed(2)}s">${poly(quad(x0 - 0.15, y0 - 0.15, x1 + 0.15, y1 + 0.15), "lot")}${prism(x0, y0, x1, y1, h, `tone${i % 3}`)}${windows(x0, y0, x1, y1, h, R, lit ? 0.55 : 0.12)}${h > 2 && R() < 0.6 ? prism(x0 + 0.2, y0 + 0.2, x0 + 0.55, y0 + 0.5, h + 0.25, "roofbox", h) : ""}</g>`]);
+            objs.push([x1 + y1, `<g class="bld" style="--d:${((x1 + y1) * 0.012).toFixed(2)}s">${poly(quad(x0 - 0.15, y0 - 0.15, x1 + 0.15, y1 + 0.15), "lot")}${prism(x0, y0, x1, y1, h, `tone${i % 3}`)}${windows(x0, y0, x1, y1, h, R, lit ? 0.55 : 0.12)}${h > 2 && R() < 0.6 ? prism(x0 + 0.2, y0 + 0.2, x0 + 0.55, y0 + 0.5, h + 0.25, "roofbox", h) : ""}</g>`]);
         });
         objs.push([PLACES.home.box[2] + PLACES.home.box[3], house(R, lit)]);
         objs.push([PLACES.garage.box[2] + PLACES.garage.box[3], garage(R, o.place === "garage")]);
@@ -390,7 +390,7 @@
             const [x0, y0, x1, y1] = d.box;
             const el = document.createElement("div");
             el.className = `ic-pin pin-${pl.id}${pl.id === o.place && !(o.travel && o.travel.kind === "move") ? " here" : ""}`;
-            el.style.setProperty("--pd", `${o.intro === false ? 0 : 0.7 + i * 0.12}s`);
+            el.style.setProperty("--pd", `${o.intro === false ? 0 : 0.15 + i * 0.06}s`);
             el.innerHTML = `<span class="ic-bub"><i>${pl.icon}</i><b>${esc(pl.title)}</b>${pl.tag ? `<em>${esc(pl.tag)}</em>` : ""}</span><span class="ic-stem"></span>`;
             over.appendChild(el);
             return { id: pl.id, el, bub: el.querySelector(".ic-bub"), at: toMap((x0 + x1) / 2, (y0 + y1) / 2, d.top + 0.3) };
@@ -565,10 +565,11 @@
             Object.assign(pzObj.state, { k: Math.max(pzObj.state.minK, Math.min(pzObj.state.maxK, o.view.k)), x: o.view.x, y: o.view.y });
             pzObj.apply();
             if (o.travel?.kind === "move" && o.travel.status === "road" && !o.view.trip) setTimeout(() => fitRoute(800), 120);
-        } else if (o.intro !== false) setTimeout(() => {
-            if (o.travel?.kind === "move" && rpts) fitRoute(1300);
+        } else if (o.intro !== false) {
+            // камера подлетает сразу, пока дома «вырастают»
+            if (o.travel?.kind === "move" && rpts) fitRoute(1000);
             else focus(o.place, pzObj.state.minK * 1.45);
-        }, 900);
+        }
         const api = { box, focus, setTrip, fitRoute, destroy: () => { cancelAnimationFrame(raf); pzObj.destroy(); }, pz: pzObj,
             view: () => ({ k: pzObj.state.k, x: pzObj.state.x, y: pzObj.state.y, trip: !!(o.travel && o.travel.kind === "move") }) };
         cur = api;

@@ -87,7 +87,7 @@
             flyTo(mx, my, k, 520, [sx, sy]);
         }
         // Перелёт камеры: точка (mx, my) карты окажется в центре (или в at) при зуме k.
-        function flyTo(mx, my, k, ms = 900, at = null) {
+        function flyTo(mx, my, k, ms = 900, at = null, arc = true) {
             stop();
             k = Math.max(pz.minK, Math.min(pz.maxK, k));
             const ax = at ? at[0] : vw() / 2, ay = at ? at[1] : vh() / 2;
@@ -95,7 +95,7 @@
             const tx = ax - mx * k, ty = ay - my * k;
             const t0 = performance.now();
             // лёгкий «отлёт» на длинных перелётах — как в картах
-            const far = Math.hypot((from.x - tx) / vw(), (from.y - ty) / vh()) > 0.8 && ms > 600;
+            const far = arc && Math.hypot((from.x - tx) / vw(), (from.y - ty) / vh()) > 0.8 && ms > 600;
             return new Promise(res => {
                 const step = now => {
                     const t = Math.min(1, (now - t0) / ms), e = ease(t);
@@ -116,7 +116,7 @@
         }
         function fitBox(x0, y0, x1, y1, ms = 900, padPx = 40) {
             const k = Math.min((vw() - padPx * 2) / Math.max(1, x1 - x0), (vh() - padPx * 2) / Math.max(1, y1 - y0));
-            return flyTo((x0 + x1) / 2, (y0 + y1) / 2, k, ms);
+            return flyTo((x0 + x1) / 2, (y0 + y1) / 2, k, ms, null, false);
         }
         function reset() {
             pz.minK = fitK() * (opts.minFit ?? 1);
