@@ -2482,7 +2482,12 @@ function updateAppointmentCountdowns() {
 // --------------------------------------------------
 
 let appointments = [];
-const promptedArrivals = new Set();
+// Всплывашку «Пора на осмотр» показываем один раз на запись — даже после перезапуска игры.
+const promptedArrivals = new Set((() => { try { return JSON.parse(localStorage.getItem("prompted_arrivals") || "[]"); } catch { return []; } })());
+const rememberPrompt = id => {
+    promptedArrivals.add(id);
+    try { localStorage.setItem("prompted_arrivals", JSON.stringify([...promptedArrivals].slice(-50))); } catch { /* приватный режим */ }
+};
 
 function handleAppointments(list, arrived) {
     appointments = list || [];
@@ -2495,9 +2500,10 @@ function handleAppointments(list, arrived) {
     if (currentScreen === "buyerChat") renderChatAppointment("sell", currentBuyerChatId);
 
     for (const item of arrived || []) {
-        if (promptedArrivals.has(item.id) || inspection.open) continue;
+        if (promptedArrivals.has(item.id) || inspection.open || item.status !== "arrived" || item.inspected) continue;
+        if (document.getElementById("ride")) continue;
 
-        promptedArrivals.add(item.id);
+        rememberPrompt(item.id);
         haptic("success");
         showArrivalPrompt(item);
         break;
@@ -2509,6 +2515,21 @@ function showArrivalPrompt(item) {
     const box = document.getElementById("arrival");
     if (!box) return openInspection(item);
     const sell = item.kind === "sell";
+    if (awayFrom(item)) {
+        // Время пришло, а ты в другом городе — напоминаем, куда и до скольки успеть.
+        box.innerHTML = `
+            <div class="arr-card">
+                <div class="arr-icon">⏰</div>
+                <div class="arr-title">Тебя ждут в г. ${safe(item.city)}</div>
+                <div class="arr-sub">${safe(item.car?.name || "")}${item.car?.year ? ` · ${safe(item.car.year)}` : ""}</div>
+                <p class="arr-text">${safe(item.person || "")} ждёт до <b>${safe(item.deadline)}</b>. Ты сейчас в г. ${safe(item.player_city || "")} — опоздаешь больше чем на час, осмотр отменят.</p>
+                <button class="primary-button full" onclick="document.getElementById('arrival').classList.add('hidden'); World.tickets('${safe(item.city)}')">🎟️ Как добраться в ${safe(item.city)}</button>
+                <button class="arr-no" onclick="arrivalAnswer(${Number(item.id)}, 'no')">Отменить осмотр</button>
+                <button class="arr-later" onclick="arrivalAnswer(${Number(item.id)}, 'later')">Закрыть</button>
+            </div>`;
+        box.classList.remove("hidden");
+        return;
+    }
     box.innerHTML = `
         <div class="arr-card">
             <div class="arr-icon">${sell ? "🙋" : "🚗"}</div>
@@ -2701,9 +2722,16 @@ async function openSlotPicker(kind, targetId) {
         const result = await api(`/api/slots?kind=${kind}&target_id=${Number(targetId)}`);
         syncClock(result);
         const tr = result.travel;
-        const note = tr ? `<div class="slot-travel">🚆 Машина в г. <b>${safe(tr.city)}</b>, а ты в г. ${safe(tr.from || "")}.
-                ${tr.ticket ? `По твоему билету ты будешь там <b>${safe(tr.arrive_label)}</b>.` : `Быстрее всего — ${safe(tr.how || "")}: будешь там <b>${safe(tr.arrive_label)}</b>.`}
-                <small>Поэтому показываем только время, к которому ты успеешь. Опоздаешь больше чем на час — осмотр отменят.</small></div>` : "";
+        const hrs = h => h == null ? "" : h < 1 ? `${Math.round(h * 60)} мин` : `${Math.floor(h)} ч${Math.round((h % 1) * 60) ? " " + Math.round((h % 1) * 60) + " мин" : ""}`;
+        const note = tr ? `<div class="slot-travel">🚆 Машина в г. <b>${safe(tr.city)}</b>, а ты в г. ${safe(tr.from || "")}. Как можно добраться:
+                <div class="slot-ways">${(tr.options || []).map(o => `
+                    <div class="slot-way ${o.fastest ? "fast" : ""}">
+                        <span class="sw-ic">${o.icon}</span>
+                        <span class="sw-t"><b>${safe(o.title)}</b>${o.fastest ? `<i class="sw-b f">⚡ быстрее всего</i>` : ""}${o.cheapest ? `<i class="sw-b c">💰 дешевле всего</i>` : ""}
+                            <small>${o.hours != null ? `в пути ${hrs(o.hours)} · ` : ""}${o.depart_label && !o.car && !o.ticket ? `рейс ${safe(o.depart_label)} · ` : ""}приедешь ${safe(o.arrive_label)}</small></span>
+                        <span class="sw-p">${o.ticket ? "куплен" : (o.car ? "⛽ ≈ " : "≈ ") + money(o.price)}</span>
+                    </div>`).join("")}</div>
+                <small>Время осмотра — не раньше, чем успеешь самым быстрым способом. Билет покупаешь сам, когда решишь, чем ехать. Опоздаешь больше чем на час — осмотр отменят.</small></div>` : "";
 
         body.innerHTML = note + `
             <div class="slot-grid">

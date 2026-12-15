@@ -2893,7 +2893,8 @@ def api_heartbeat(x_telegram_init_data: str | None = Header(default=None)):
         "ok": True,
         "online": True,
         "online_until": online_until.isoformat(),
-        "arrived": [item for item in appointments if item["status"] in ("arrived", "inspecting")],
+        # всплывашка «Пора на осмотр» — только когда осмотр ещё не начинали
+        "arrived": [item for item in appointments if item["status"] == "arrived" and not item.get("inspected")],
         "appointments": appointments,
         **game_clock_info(),
     }
@@ -6449,6 +6450,53 @@ def player_where(conn, pid):
     return row.get("city"), on_the_way(tr) and tr.get("kind") == "city", tr, row
 
 
+def travel_options(conn, pid, city):
+    """Все способы добраться в город встречи: каждый вид транспорта (ближайший рейс) и свои машины.
+    [{icon, title, hours, price, arrive (utc), arrive_label, depart_label}] — по времени приезда."""
+    here, road, tr, row = player_where(conn, pid)
+    if not row.get("home_city") or not city or not world.is_city(city):
+        return [], None
+    current = game_now()
+    if tr and tr.get("kind") == "city":
+        if tr["to"] == city:
+            arr = parse_datetime(tr["arrive_at"])
+            return [{"icon": "🎫", "title": "Твой билет", "hours": None, "price": 0, "arrive": arr,
+                     "arrive_label": game_label(arr), "ticket": True}], tr.get("from")
+        start, frm = max(current, parse_datetime(tr["arrive_at"])), tr["to"]
+    else:
+        if here == city:
+            return [], here
+        start, frm = current, here
+    opts, seen = [], set()
+    for d in world.departures(frm, city, start.astimezone(GAME_TZ), days=2):
+        if d["mode"] in seen:
+            continue
+        seen.add(d["mode"])
+        opts.append({"icon": d["icon"], "title": d["title"], "hours": d["hours"], "price": d["price"],
+                     "arrive": d["arrive"].astimezone(timezone.utc), "arrive_label": game_label(d["arrive"]),
+                     "depart_label": game_label(d["depart"])})
+    if not (tr and tr.get("kind") == "city"):
+        km = world.distance(frm, city)
+        for c in conn.execute("SELECT * FROM cars WHERE owner_id=%s AND status IN ('owned','listed') AND city=%s",
+                              (pid, frm)).fetchall():
+            if not car_arrived(c):
+                continue
+            try:
+                trip = world.car_trip({**dict(c), **car_spec_info(dict(c))}, km)
+            except Exception:
+                continue
+            arr = start + timedelta(hours=trip["hours"] + 0.25)
+            opts.append({"icon": "🚗", "title": f"На своей {c['name']}", "hours": trip["hours"], "price": trip["fuel"],
+                         "arrive": arr, "arrive_label": game_label(arr), "depart_label": "когда захочешь", "car": True})
+    opts.sort(key=lambda o: o["arrive"])
+    if opts:
+        opts[0]["fastest"] = True
+        cheap = min(opts, key=lambda o: o["price"])
+        if cheap is not opts[0]:
+            cheap["cheapest"] = True
+    return opts, frm
+
+
 def earliest_arrival(conn, pid, city):
     """Когда игрок сможет быть в городе: по уже купленному билету, ближайшим рейсом или на своей машине.
     Возвращает (время, как, откуда) или (None, None, None), если он уже там."""
@@ -6495,12 +6543,15 @@ def api_slots(kind: str | None = None, target_id: int | None = None,
         with db() as conn:
             city = appointment_city(conn, kind, target_id)
             here = player_where(conn, pid)[0]
-            arrive, how, frm = earliest_arrival(conn, pid, city)
-        if arrive:
+            opts, frm = travel_options(conn, pid, city)
+        if opts:
             # +1 час: доехать от вокзала до продавца
-            earliest = arrive + timedelta(hours=1)
-            note = {"city": city, "from": frm, "how": how, "arrive_label": game_label(arrive),
-                    "ticket": how == "ticket"}
+            earliest = opts[0]["arrive"] + timedelta(hours=1)
+            for o in opts:
+                o["slot_from"] = game_label(o["arrive"] + timedelta(hours=1))
+                o.pop("arrive", None)
+            note = {"city": city, "from": frm, "options": opts, "ticket": bool(opts[0].get("ticket")),
+                    "how": opts[0]["title"].lower(), "arrive_label": opts[0]["arrive_label"]}
     return {"slots": available_slots(earliest), "travel": note, "city": city, "here": here, **game_clock_info()}
 
 
