@@ -25,6 +25,7 @@ from psycopg_pool import ConnectionPool
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
 
 from . import telegram_admin
@@ -396,6 +397,11 @@ def resolve_travel(conn, pid):
             add_notification(conn, pid, f"🏁 Ты приехал: {tr['to']}")
         row = {**row, "city": tr["to"], "place": tr["to_place"], "travel": None}
         tr = None
+    # «Центра» больше нет — кто там стоял, оказывается на вокзале.
+    if row and row.get("city") and row.get("place") not in world.city_places(row["city"], row["home_city"]):
+        fix = "home" if row["city"] == row["home_city"] else "station"
+        conn.execute("UPDATE players SET place=%s WHERE id=%s", (fix, pid))
+        row = {**row, "place": fix}
     return row, tr
 
 
@@ -2663,6 +2669,7 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="ПЕРЕКУП", lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=800)  # карта и скрипты уходят сжатыми
 
 
 class MessageInput(BaseModel):
@@ -6422,7 +6429,7 @@ def api_travel(data: TravelInput, x_telegram_init_data: str | None = Header(defa
             balance = charge(conn, pid, trip["fuel"], f"Бензин: {here} → {data.to}")
             tr = {"kind": "city", "mode": "car", "title": car["name"], "from": here, "to": data.to, "km": km,
                   "depart_at": now_.isoformat(), "arrive_at": (now_ + timedelta(hours=trip["hours"])).isoformat(),
-                  "to_place": "garage" if has_garage else "center", "price": trip["fuel"], "car_id": car["id"]}
+                  "to_place": "garage" if has_garage else "station", "price": trip["fuel"], "car_id": car["id"]}
         else:
             want = parse_datetime(data.depart) if data.depart else None
             local = now_.astimezone(GAME_TZ)

@@ -58,11 +58,10 @@ def distance(a, b):
 # ---------------- места в городе ----------------
 # x, y — положение на схеме города (0..100)
 PLACES = {
-    "home": dict(title="Дом", icon="🏠", x=24, y=26),
-    "garage": dict(title="Гараж", icon="🅿️", x=34, y=44),
-    "workshop": dict(title="Мастерская", icon="🔧", x=74, y=24),
-    "center": dict(title="Центр", icon="🏙️", x=52, y=58),
-    "station": dict(title="Вокзал", icon="🚉", x=76, y=80),
+    "home": dict(title="Дом", icon="🏠", x=15, y=17),
+    "garage": dict(title="Гараж", icon="🅿️", x=38, y=21),
+    "workshop": dict(title="Мастерская", icon="🔧", x=69, y=16),
+    "station": dict(title="Вокзал", icon="🚉", x=69, y=82),
 }
 
 
@@ -82,7 +81,7 @@ def move_options(city, a, b, car=None):
     d = place_dist(a, b)
     prop = CITIES[city]["prop"]
     out = []
-    if d < 22:
+    if d < 30:
         out.append(dict(mode="walk", title="Пешком", icon="🚶", minutes=int(3 + d * 0.6), price=0))
     out.append(dict(mode="bus", title="Автобус", icon="🚌", minutes=int(14 + d * 0.45), price=int(round(55 * prop / 5) * 5)))
     out.append(dict(mode="taxi", title="Такси", icon="🚕", minutes=int(6 + d * 0.18), price=int(round((180 + d * 7) * prop / 10) * 10)))

@@ -12,49 +12,9 @@
     let lastErr = { msg: "", at: 0 };
     let tick = null;
 
-    // ---------- карта России ----------
-    const OUTLINE = [[28.0,60.5],[29.6,61.2],[31.2,62.4],[30.0,63.8],[30.6,65.5],[29.8,66.5],[66,66.5],[66,55.2],[63,54.5],[61.5,54.0],[61.0,53.3],[61.6,52.5],[60.0,51.9],[59.0,51.3],[57.2,51.1],[55.7,50.6],[54.6,51.0],[53.4,51.5],[52.3,51.7],[50.8,51.6],[49.4,51.0],[48.6,50.5],[48.8,49.9],[47.4,50.4],[46.6,49.2],[46.9,48.2],[47.6,47.4],[48.5,46.6],[49.2,46.3],[48.3,45.6],[47.5,45.2],[47.2,44.3],[47.6,43.3],[48.0,42.6],[48.6,41.9],[47.6,41.2],[46.6,41.9],[45.6,42.6],[44.4,42.7],[43.6,42.8],[42.4,43.2],[40.9,43.4],[40.0,43.4],[39.4,43.9],[38.6,44.4],[37.6,44.7],[37.0,45.1],[36.6,45.3],[37.6,46.0],[38.3,46.6],[38.9,47.1],[39.4,47.3],[39.8,47.8],[40.1,48.6],[39.7,49.6],[38.3,50.1],[36.7,50.3],[35.4,50.6],[35.2,51.3],[34.2,51.3],[34.4,51.9],[33.4,52.4],[32.2,52.1],[31.8,52.3],[31.6,53.1],[32.6,53.6],[31.1,54.6],[31.0,55.6],[30.2,55.9],[28.9,56.0],[28.0,56.6],[27.6,57.3],[27.4,57.9],[27.8,58.5],[28.1,59.3],[27.9,59.5]];
-    const RIVERS = [[[34.5,56.9],[36.0,56.8],[38.5,57.4],[40.0,57.6],[42.5,56.6],[44.0,56.3],[46.5,56.1],[48.5,55.8],[49.4,55.2],[48.6,53.6],[49.6,53.2],[48.0,51.6],[46.0,50.0],[44.6,48.7],[46.4,48.0],[47.8,46.5]],
-                    [[38.5,54.0],[39.2,52.2],[39.8,51.0],[41.0,49.6],[41.2,48.4],[39.5,47.3]]];
-    const proj = (lon, lat) => [(lon - 26) * Math.cos(53 * Math.PI / 180) * 14, (66.5 - lat) * 14];
-    const path = pts => "M" + pts.map(p => proj(p[0], p[1]).map(v => v.toFixed(1)).join(",")).join("L");
-    const LABEL = {
-        "Москва": [7, -5, "start"], "Санкт-Петербург": [7, -3, "start"], "Нижний Новгород": [6, -6, "start"],
-        "Казань": [6, 9, "start"], "Екатеринбург": [-7, -6, "end"], "Воронеж": [7, 3, "start"],
-        "Ростов-на-Дону": [7, -3, "start"], "Краснодар": [-7, -3, "end"], "Ставрополь": [7, 5, "start"], "Сочи": [-7, 7, "end"],
-    };
-
-    function russiaSVG(opts = {}) {
-        const cities = (W?.cities || opts.cities || []);
-        const here = W?.city, home = W?.home_city;
-        const sel = opts.selected;
-        const tr = W?.travel?.kind === "city" ? W.travel : null;
-        let line = "";
-        if (tr) {
-            const a = cities.find(c => c.name === tr.from), b = cities.find(c => c.name === tr.to);
-            if (a && b) line = `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" class="wm-route"/>`;
-        }
-        return `<svg class="wm-ru" viewBox="0 0 346 364">
-            <defs><radialGradient id="wmg" cx="50%" cy="40%" r="70%"><stop offset="0" stop-color="#232a36"/><stop offset="1" stop-color="#181c25"/></radialGradient></defs>
-            <rect width="346" height="364" rx="18" class="wm-sea"/>
-            <path d="${path(OUTLINE)}Z" fill="url(#wmg)" class="wm-land"/>
-            ${RIVERS.map(r => `<path d="${path(r)}" class="wm-river"/>`).join("")}
-            <text x="${proj(34.5, 42.6)[0]}" y="${proj(34.5, 42.6)[1]}" class="wm-sea-t">Чёрное море</text>
-            <text x="${proj(50.3, 43.4)[0]}" y="${proj(50.3, 43.4)[1]}" class="wm-sea-t">Каспий</text>
-            ${line}
-            ${cities.map(c => {
-                const [dx, dy, an] = LABEL[c.name] || [6, -4, "start"];
-                const cls = ["wm-city", c.name === here ? "here" : "", c.name === home ? "home" : "", c.name === sel ? "sel" : "", c.garage ? "own" : ""].join(" ");
-                return `<g class="${cls}" onclick="World.${opts.pick ? "pick" : "city"}('${c.name}')">
-                    <circle cx="${c.x}" cy="${c.y}" r="14" class="wm-hit"/>
-                    <circle cx="${c.x}" cy="${c.y}" r="${c.name === sel || c.name === here ? 6 : 4.2}" class="wm-dot"/>
-                    ${c.name === home ? `<text x="${c.x}" y="${c.y - 8}" class="wm-ico">🏠</text>` : ""}
-                    <text x="${c.x + dx}" y="${c.y + dy}" text-anchor="${an}" class="wm-lbl">${esc(c.name)}</text>
-                </g>`;
-            }).join("")}
-            ${here && !tr ? (() => { const c = cities.find(x => x.name === here); return c ? `<circle cx="${c.x}" cy="${c.y}" r="10" class="wm-pulse"/>` : ""; })() : ""}
-        </svg>`;
-    }
+    let rmap = null, iso = null, rmPick = null, lastTab = null;
+    const ruCities = () => (W?.cities || []).map(c => ({ name: c.name, pop: c.pop, home: c.name === W.home_city, own: c.garage > 0,
+        sub: c.name === W.city ? "ты здесь" : (c.dist ? `${c.dist} км` : "") }));
 
     // ---------- загрузка ----------
     async function load() {
@@ -96,28 +56,42 @@
         $("world-pick").classList.remove("hidden");
         renderPicker();
     }
-    function renderPicker() {
-        const list = (W?.cities || []).slice().sort((a, b) => a.k - b.k);
+    function pickerCard() {
         const c = cityOf(pickCity);
-        $("world-pick").innerHTML = `
-            <div class="wp-wrap">
-                <div class="wp-head"><b>Где начнёшь своё дело?</b><span>Здесь будут дом и гараж на одно место. Машины продают по всей стране — ездить можно на поезде, электричке или своей машине.</span></div>
-                <div class="wp-map">${russiaSVG({ pick: true, selected: pickCity })}</div>
-                ${c ? `<div class="wp-card">
+        return c ? `<div class="wp-card">
                     <div class="wp-ct"><b>${esc(c.name)}</b><em class="${c.k < 1 ? "g" : c.k > 1 ? "r" : ""}">Машины: ${pct(c.k)}</em></div>
                     <p>${esc(c.perk)}</p>
                     <div class="wp-facts"><span>👥 ${popTxt(c.pop)}</span><span>🚘 ${c.market} объявл.</span><span>🔧 Мастерская ${rub(50000)}</span><span>🅿️ Расширение от ${rub(Math.round(40 * c.prop) * 1000)}</span></div>
                     <button class="primary-button full" onclick="World.choose()">Начать в городе ${esc(c.name)}</button>
-                </div>` : `<div class="wp-hint">Нажми на город на карте или выбери из списка</div>`}
-                <div class="wp-list">${list.map(x => `<button class="wp-row ${x.name === pickCity ? "on" : ""}" onclick="World.pick('${x.name}')">
-                    <b>${esc(x.name)}</b><small>${esc(x.perk)}</small><em class="${x.k < 1 ? "g" : x.k > 1 ? "r" : ""}">${pct(x.k)}</em></button>`).join("")}</div>
+                </div>` : `<div class="wp-hint">Нажми на город на карте или выбери из списка</div>`;
+    }
+    function pickerList() {
+        return (W?.cities || []).slice().sort((a, b) => b.pop - a.pop).map(x => `<button class="wp-row ${x.name === pickCity ? "on" : ""}" onclick="World.pick('${x.name}')">
+                    <b>${esc(x.name)}</b><small>${esc(x.perk)}</small><em class="${x.k < 1 ? "g" : x.k > 1 ? "r" : ""}">${pct(x.k)}</em></button>`).join("");
+    }
+    function renderPicker() {
+        const box = $("world-pick");
+        if (!box.querySelector("#wp-map")) {
+            box.innerHTML = `
+            <div class="wp-wrap">
+                <div class="wp-head"><b>Где начнёшь своё дело?</b><span>Здесь будут дом и гараж на одно место. Машины продают по всей стране — ездить можно на поезде, электричке или своей машине.</span></div>
+                <div class="wp-map" id="wp-map"></div>
+                <div id="wp-card"></div>
+                <div class="wp-list" id="wp-list"></div>
             </div>`;
+            rmPick = window.RuMap ? RuMap.mount($("wp-map"), { cities: (W?.cities || []).map(c => ({ name: c.name, pop: c.pop })), selected: pickCity,
+                onCity: name => World.pick(name) }) : null;
+        }
+        $("wp-card").innerHTML = pickerCard();
+        $("wp-list").innerHTML = pickerList();
+        if (rmPick) rmPick.select(pickCity);
     }
     async function choose() {
         if (!pickCity) return;
         try {
             await api("/api/world/home", { method: "POST", body: JSON.stringify({ city: pickCity }) });
             $("world-pick").classList.add("hidden");
+            $("world-pick").innerHTML = ""; rmPick = null;
             haptic("success");
             toast(`🏠 Добро пожаловать в ${pickCity}!`, "success");
             await load();
@@ -128,6 +102,7 @@
     // ---------- экран карты ----------
     async function open(which) {
         if (which) tab = which;
+        lastTab = null;   // заново открыли экран — снова красивое «влетание»
         try { await load(); } catch (e) { toast(e.message, "error"); return; }
         if (W.need_city) return openPicker();
         render();
@@ -139,7 +114,21 @@
         $("world-sub").textContent = W.travel?.kind === "city" && W.travel.status === "road" ? `В пути: ${W.travel.from} → ${W.travel.to}` :
             `${W.city}${W.city === W.home_city ? " · родной город" : " · в гостях"}`;
         document.querySelectorAll(".wm-tab").forEach(b => b.classList.toggle("on", b.dataset.t === tab));
+        const intro = lastTab !== tab;
+        const view = intro ? null : (tab === "city" ? iso?.view?.() : rmap?.view?.());
+        lastTab = tab;
         box.innerHTML = (travelCard() || "") + (tab === "city" ? cityView(here) : russiaView());
+        if (tab === "city" && window.IsoCity) {
+            iso = IsoCity.mount($("ic-box"), {
+                city: W.city, place: W.place, travel: W.travel, intro, view,
+                places: W.places.map(p => ({ id: p.id, icon: p.icon, title: p.title, tag: placeState(p).tag })),
+                onPlace: id => place(id),
+            });
+        }
+        if (tab === "russia" && window.RuMap) {
+            rmap = RuMap.mount($("rm-box"), { cities: ruCities(), here: W.city, home: W.home_city, travel: W.travel, intro, view,
+                onCity: name => city(name) });
+        }
     }
 
     function travelCard() {
@@ -158,7 +147,7 @@
             </div></div>`;
     }
 
-    const placeTitle = id => (W?.places || []).find(p => p.id === id)?.title || { home: "Дом", garage: "Гараж", workshop: "Мастерская", center: "Центр", station: "Вокзал" }[id] || id;
+    const placeTitle = id => (W?.places || []).find(p => p.id === id)?.title || { home: "Дом", garage: "Гараж", workshop: "Мастерская", station: "Вокзал" }[id] || id;
 
     function placeState(p) {
         const c = cityOf(W.city);
@@ -167,42 +156,25 @@
                                               : { line: `Купить гараж — ${rub(c.garage_price)}`, tag: "" };
         if (p.id === "workshop") return c.workshop ? { line: "Твоя мастерская: ремонт и покраска", tag: "✓" }
                                                   : { line: `Открыть мастерскую — ${rub(c.workshop_price)}`, tag: "" };
-        if (p.id === "station") return { line: "Поезда и электрички в другие города", tag: "" };
-        return { line: "Магазины, автобусы, такси", tag: "" };
+        return { line: "Поезда и электрички в другие города", tag: "" };
     }
 
     function cityView(c) {
         const pin = W.place;
-        const moving = W.travel?.kind === "move" ? W.travel.to_place : null;
-        return `<div class="wm-town">
-            <svg class="wm-city-bg" viewBox="0 0 100 100" preserveAspectRatio="none">
-                <rect width="100" height="100" fill="#15181f"/>
-                ${[14, 38, 62, 86].map(x => `<rect x="${x}" y="0" width="2.2" height="100" fill="#232834"/>`).join("")}
-                ${[18, 42, 68, 90].map(y => `<rect x="0" y="${y}" width="100" height="2.2" fill="#232834"/>`).join("")}
-                <rect x="48" y="0" width="3" height="100" fill="#2b313e"/><rect x="0" y="52" width="100" height="3" fill="#2b313e"/>
-                <path d="M0,70 C20,64 35,78 55,72 S85,62 100,68 L100,76 C85,70 70,84 55,80 S20,72 0,78Z" fill="#163049" opacity=".9"/>
-                <circle cx="62" cy="34" r="7" fill="#1b3326"/><circle cx="20" cy="86" r="6" fill="#1b3326"/><circle cx="88" cy="46" r="5" fill="#1b3326"/>
-                ${[[4,4,10,10],[18,22,16,14],[66,4,16,10],[70,46,12,12],[6,46,12,16],[56,84,24,12]].map(r => `<rect x="${r[0]}" y="${r[1]}" width="${r[2]}" height="${r[3]}" rx="2" fill="#1c2029"/>`).join("")}
-            </svg>
-            ${W.places.map(p => {
-                const st = placeState(p);
-                return `<button class="wm-pin pin-${p.id} ${p.id === pin ? "here" : ""} ${p.id === moving ? "target" : ""}" style="left:${p.x}%;top:${p.y}%" onclick="World.place('${p.id}')">
-                    ${p.id === pin ? `<span class="wm-me">🧍</span>` : ""}
-                    <i>${p.icon}</i><b>${esc(p.title)}</b>${st.tag ? `<em>${st.tag}</em>` : ""}</button>`;
-            }).join("")}
-        </div>
-        <div class="wm-grid">${W.places.map(p => {
+        return `<div id="ic-box" class="ic"></div>
+        <div class="wm-hint">Щипком — приблизить, пальцем — двигать. Нажми на здание.</div>
+        <div class="wm-grid">${W.places.map((p, i) => {
             const st = placeState(p);
-            return `<button class="wm-card ${p.id === pin ? "here" : ""}" onclick="World.place('${p.id}')"><i>${p.icon}</i><b>${esc(p.title)}</b><small>${p.id === pin ? "📍 Ты здесь · " : ""}${esc(st.line)}</small></button>`;
+            return `<button class="wm-card ${p.id === pin ? "here" : ""}" style="animation-delay:${0.1 + i * 0.06}s" onclick="World.place('${p.id}')"><i>${p.icon}</i><b>${esc(p.title)}</b><small>${p.id === pin ? "📍 Ты здесь · " : ""}${esc(st.line)}</small></button>`;
         }).join("")}</div>
-        <div class="wm-cityinfo"><b>${esc(c.name)}</b> · машины ${pct(c.k)} · ${c.market} объявл.<br><small>${esc(c.perk)}</small></div>`;
+        <div class="wm-cityinfo"><b>${esc(c.name)}</b> · 👥 ${popTxt(c.pop)} · машины ${pct(c.k)} · ${c.market} объявл.<br><small>${esc(c.perk)}</small></div>`;
     }
 
     function russiaView() {
         const others = W.cities.filter(c => c.name !== W.city).sort((a, b) => a.dist - b.dist);
-        return `<div class="wm-rubox">${russiaSVG()}</div>
+        return `<div id="rm-box" class="rm"></div>
             <div class="wm-legend"><span><i class="d here"></i>ты здесь</span><span>🏠 родной</span><span><i class="d own"></i>есть гараж</span></div>
-            <div class="wm-list">${others.map(c => `<button class="wm-row" onclick="World.city('${c.name}')">
+            <div class="wm-list">${others.map((c, i) => `<button class="wm-row" style="animation-delay:${0.05 + i * 0.04}s" onclick="World.city('${c.name}')">
                 <b>${esc(c.name)}</b><span>${KM(c.dist)} · машины ${pct(c.k)}</span><em>${c.garage ? "🅿️" : ""}${c.workshop ? "🔧" : ""} ›</em></button>`).join("")}</div>`;
     }
 
@@ -242,6 +214,7 @@
         const c = cityOf(name);
         if (!c) return;
         if (name === W.city) { tab = "city"; closeSheet(); render(); return; }
+        if (rmap && currentScreen === "map" && tab === "russia") { rmap.select(name); rmap.focus(name, rmap.pz.state.minK * 6); }
         const cars = (W.cars || []).filter(x => x.city === W.city && !x.on_tow && !x.listed);
         sheet(name, `
             <div class="wm-cfacts"><span>${KM(c.dist)}</span><span>👥 ${popTxt(c.pop)}</span><span class="${c.k < 1 ? "g" : c.k > 1 ? "r" : ""}">машины ${pct(c.k)}</span><span>${c.market} объявл.</span></div>
@@ -437,7 +410,12 @@
     window.World = {
         load, open, render, needCity, openPicker, choose, city, place, move, buy, drive, skip, cancel, tickets, buyTicket,
         towSheet, tow, onError, silenced, cityTag, adCity, renderPill,
-        pick: name => { pickCity = name; renderPicker(); },
+        pick: name => {
+            const first = !pickCity;
+            pickCity = name; renderPicker();
+            if (rmPick) rmPick.focus(name, rmPick.pz.state.minK * 5);
+            const card = $("wp-card"); if (card && !first) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        },
         tab: t => { tab = t; render(); },
         cities: () => W?.cities || [],
         data: () => W,
