@@ -599,8 +599,9 @@ function build3D(T) {
   }
   function updateLabels() {
     for (const el0 of Object.values(labelEls)) el0.style.display = "none";
-    if (focusBox) { for (const el0 of Object.values(wearEls)) el0.style.display = "none"; return; }
+    // Цифры на машине не показываем вообще — они только в окошке детали слева сверху.
     for (const el0 of Object.values(wearEls)) el0.style.display = "none";
+    return;
     for (const [key, w] of Object.entries(wearMap)) {
       if (!ANCH[key]) continue;
       let el = wearEls[key];

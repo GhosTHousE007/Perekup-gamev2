@@ -4332,3 +4332,10 @@ body.maint-on{overflow:hidden}
 .wm-tow{display:grid;grid-template-columns:auto 1fr;gap:0 10px;align-items:center;padding:10px 12px;border-radius:14px;background:rgba(124,196,255,.1);border:1px solid rgba(124,196,255,.25);animation:wmUp .4s both}
 .wm-tow i{font-style:normal;font-size:20px;grid-row:span 2}
 .wm-tow b{font-size:13.5px}.wm-tow span{color:var(--muted);font-size:12px}
+/* подбор цвета: сравнение «машина | выкрас» */
+.pt-testcard{display:flex;overflow:hidden;background:none!important;height:26%;width:42%;left:29%}
+.pt-tc-half{flex:1;position:relative;background:linear-gradient(160deg,rgba(255,255,255,.3),rgba(255,255,255,0) 40%,rgba(0,0,0,.15))}
+.pt-tc-half.car{background-color:var(--car)}.pt-tc-half.new{background-color:var(--c)}
+.pt-tc-half small{position:absolute;left:6px;top:5px;font-size:10px;font-weight:900;color:#fff;text-shadow:0 1px 2px #000}
+.pt-testcard em{position:absolute;left:0;right:0;bottom:0;font-style:normal;text-align:center;font-size:11px;font-weight:900;padding:4px;color:#fff}
+.pt-testcard em.ok{background:rgba(22,163,74,.92)}.pt-testcard em.bad{background:rgba(220,38,38,.92)}
