@@ -97,20 +97,23 @@
         schedule(15000);
     }
 
+    // Финал: зелёный экран, полоса до 100%. newBuild — перезапуск на новую версию, без него — просто открываем игру.
     function ready(newBuild) {
         if (reloading) return;
         reloading = true;
+        const restart = !!newBuild;
         if (!el) build();
         el.classList.remove("leaving");
         el.classList.add("ready");
         el.dataset.mode = "ready";
         document.body.classList.add("maint-on");
         title("ГОТОВО");
-        el.querySelector(".mt-tag").textContent = "Новая версия уже здесь";
-        el.querySelector(".mt-text").textContent = "Обновление установлено. Перезапускаем игру…";
+        el.querySelector(".mt-done").textContent = restart ? "🚀" : "✅";
+        el.querySelector(".mt-tag").textContent = restart ? "Новая версия уже здесь" : "Техработы завершены";
+        el.querySelector(".mt-text").textContent = restart ? "Обновление установлено. Перезапускаем игру…" : "Всё починили и проверили. Открываем игру — приятной перекупки!";
         el.querySelector(".mt-skip").classList.add("hidden");
         clearInterval(tipTimer);
-        el.querySelector(".mt-tip").textContent = "Запускаем новую версию…";
+        el.querySelector(".mt-tip").textContent = restart ? "Запускаем новую версию…" : "Открываем игру…";
         requestAnimationFrame(() => el.querySelector(".mt-panel").classList.add("visible"));
         const fill = el.querySelector(".mt-fill"), num = el.querySelector(".mt-pct");
         const t0 = performance.now();
@@ -123,9 +126,22 @@
             else setTimeout(() => {
                 el.classList.add("leaving");
                 setTimeout(() => {
-                    const url = new URL(location.href);
-                    url.searchParams.set("b", newBuild);
-                    location.replace(url.toString());   // хеш с данными Telegram сохраняется
+                    if (restart) {
+                        const url = new URL(location.href);
+                        url.searchParams.set("b", newBuild);
+                        location.replace(url.toString());   // хеш с данными Telegram сохраняется
+                        return;
+                    }
+                    // техработы сняли без новой версии — плашка улетает, игра снова доступна
+                    const old = el;
+                    el = null; mode = null; reloading = false;
+                    document.body.classList.remove("maint-on");
+                    // игра «выезжает» так же, как после загрузочного экрана
+                    document.body.classList.remove("entering"); void document.body.offsetWidth;
+                    document.body.classList.add("entering");
+                    setTimeout(() => document.body.classList.remove("entering"), 1800);
+                    setTimeout(() => old && old.remove(), 800);
+                    schedule(15000);
                 }, 450);
             }, 350);
         };
@@ -146,6 +162,7 @@
         const fresh = KNOWN && r.build && r.build !== BUILD;
         if (fresh && !r.on) return ready(r.build);
         if (r.on && !skipped) show(r);
+        else if (!r.on && el && !el.classList.contains("leaving")) { skipped = false; ready(null); }   // красивое «Готово»
         else { if (!r.on) skipped = false; hide(); schedule(15000); }
     }
 
