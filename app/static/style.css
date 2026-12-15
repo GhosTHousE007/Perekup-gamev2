@@ -4103,3 +4103,46 @@ body.on-home #status-bar { background: transparent; backdrop-filter: none; -webk
 .rm-loading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#8fb3d6;font-size:13px;font-weight:700}
 .rm-loading i{width:34px;height:34px;border-radius:50%;border:3px solid rgba(143,179,214,.25);border-top-color:var(--accent);animation:rmSpin .8s linear infinite}
 @keyframes rmSpin{to{transform:rotate(360deg)}}
+
+/* ===== Технические работы (в стиле загрузочного экрана) ===== */
+.splash.maint{z-index:1000001;animation:mtIn .6s cubic-bezier(.2,.8,.2,1) both}
+@keyframes mtIn{from{opacity:0;transform:scale(1.08);filter:blur(8px)}to{opacity:1;transform:none;filter:none}}
+.splash.maint.leaving{animation:none}
+body.maint-on{overflow:hidden}
+.maint .splash-glow-1{background:radial-gradient(circle,rgba(255,140,30,.6),transparent 70%)}
+.maint[data-mode=deploy] .splash-glow-2{background:radial-gradient(circle,rgba(60,170,255,.5),transparent 70%)}
+.maint[data-mode=ready] .splash-glow-2{background:radial-gradient(circle,rgba(60,220,140,.5),transparent 70%)}
+.mt-logo{position:relative;overflow:visible;animation:logo-in .9s .1s cubic-bezier(.2,1.4,.4,1) forwards,mtBob 3s 1s ease-in-out infinite}
+@keyframes mtBob{50%{transform:translateY(-6px)}}
+.mt-gears{width:78px;height:78px;overflow:visible}
+.mt-gears g circle,.mt-gears g rect{fill:#2a1704}
+.mt-gears .mt-hole{fill:#f19a2c}
+.mt-g1{animation:mtSpin 4s linear infinite}
+.mt-g2{animation:mtSpin 2.7s linear infinite reverse}
+@keyframes mtSpin{to{transform:rotate(360deg)}}
+.mt-done{position:absolute;inset:0;display:grid;place-items:center;font-size:48px;opacity:0;transform:scale(.3) rotate(-30deg);transition:opacity .35s,transform .5s cubic-bezier(.2,1.6,.4,1)}
+.maint.ready .mt-gears{opacity:0;transform:scale(.4);transition:opacity .3s,transform .4s}
+.maint.ready .mt-done{opacity:1;transform:none}
+.maint.ready .mt-logo{background:linear-gradient(135deg,#5fe3a1,#1fa865);box-shadow:0 18px 50px rgba(40,200,120,.4),inset 0 1px 0 rgba(255,255,255,.35)}
+.mt-title{font-size:clamp(34px,10.5vw,54px);letter-spacing:4px}
+.mt-tag{animation-delay:.7s}
+.mt-panel{padding:16px 18px 18px;border:1px solid rgba(255,255,255,.08);border-radius:22px;background:rgba(24,26,33,.82);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.mt-text{margin:0 0 14px;color:#c3c7d2;font-size:14px;line-height:1.5;text-align:center}
+.mt-tip{color:#d5d8e0;transition:opacity .18s ease,transform .18s ease}
+.mt-tip.swap{opacity:0;transform:translateY(-4px)}
+/* пока ждём — полоса «бежит» полосками, а когда обнова готова — заполняется до 100% */
+.maint:not(.ready) .mt-fill{width:100%!important;background:repeating-linear-gradient(-45deg,#ff8a1e 0 14px,#ffb347 14px 28px);background-size:40px 40px;animation:mtStripes .9s linear infinite;opacity:.9}
+.maint[data-mode=deploy]:not(.ready) .mt-fill{background:repeating-linear-gradient(-45deg,#3aa0ff 0 14px,#7cc4ff 14px 28px);background-size:40px 40px;box-shadow:0 0 14px rgba(60,160,255,.6)}
+.maint.ready .mt-fill{background:linear-gradient(90deg,#1fa865,#7bf0b4);box-shadow:0 0 16px rgba(60,220,140,.7);transition:none}
+@keyframes mtStripes{to{background-position:40px 0}}
+.mt-skip{display:block;width:100%;margin-top:14px;padding:11px;border-radius:14px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#c3c7d2;font-weight:700;font-size:13px}
+.mt-skip.hidden{display:none}
+.mt-sparks{position:absolute;left:50%;top:44%;width:0;height:0;pointer-events:none}
+.mt-sparks i{position:absolute;width:4px;height:4px;border-radius:50%;background:#ffd27a;box-shadow:0 0 8px #ffb454;opacity:0;animation:mtSpark 2.4s ease-out infinite}
+.mt-sparks i:nth-child(1){--x:-120px;--y:-90px;animation-delay:.1s}.mt-sparks i:nth-child(2){--x:110px;--y:-110px;animation-delay:.5s}
+.mt-sparks i:nth-child(3){--x:-150px;--y:20px;animation-delay:.9s}.mt-sparks i:nth-child(4){--x:140px;--y:30px;animation-delay:1.3s}
+.mt-sparks i:nth-child(5){--x:-60px;--y:-150px;animation-delay:1.7s}.mt-sparks i:nth-child(6){--x:70px;--y:-160px;animation-delay:2.1s}
+.mt-sparks i:nth-child(7){--x:-170px;--y:-50px;animation-delay:.3s}.mt-sparks i:nth-child(8){--x:165px;--y:-40px;animation-delay:1.1s}
+.mt-sparks i:nth-child(9){--x:-30px;--y:-180px;animation-delay:1.5s}.mt-sparks i:nth-child(10){--x:30px;--y:-175px;animation-delay:1.9s}
+@keyframes mtSpark{0%{opacity:0;transform:translate(0,0) scale(.4)}15%{opacity:1}100%{opacity:0;transform:translate(var(--x),var(--y)) scale(1)}}
+.maint[data-mode=ready] .mt-sparks i{background:#9bf5c6;box-shadow:0 0 8px #3fdc8f}

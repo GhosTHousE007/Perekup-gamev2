@@ -126,6 +126,30 @@ def build_dispatcher(bot):
         drafts.pop(ADMIN_ID, None)
         await message.answer("❌ Создание поста отменено.")
 
+    @dp.message(Command("tex"))
+    async def tech_works(message: Message):
+        # /tex — включить техработы у всех; ещё раз /tex — выключить.
+        # После /tex можно написать текст для игроков: /tex Обновляем рынок, 10 минут
+        if not is_admin(message.from_user.id):
+            await message.answer("⛔ Эта команда доступна только администратору.")
+            return
+        from . import maintenance
+        st = maintenance.state()
+        if st["on"]:
+            maintenance.set_manual(None)
+            maintenance.skip_deploy()
+            await message.answer("✅ Техработы выключены — игра снова открыта для всех.")
+            return
+        text = (message.text or "").split(maxsplit=1)
+        note = text[1].strip()[:200] if len(text) > 1 else ""
+        maintenance.set_manual(note)
+        await message.answer(
+            "🛠 Техработы включены у всех игроков."
+            + (f"\n📝 Текст: {html.escape(note)}" if note else "")
+            + "\n\nВыключить — снова /tex.\nЕсли выйдет обновление, игра у всех сама перезагрузится.",
+            parse_mode="HTML",
+        )
+
     @dp.message(F.chat.type == "private")
     async def receive_post(message: Message):
         if not is_admin(message.from_user.id):
@@ -248,6 +272,20 @@ def build_dispatcher(bot):
             print(f"[CHANNEL JOIN NOTIFY ERROR] {type(error).__name__}: {error}")
 
     return dp
+
+
+def notify_admin_threadsafe(loop, text):
+    """Сообщение админу из любого потока (например, из слежения за обновлениями)."""
+    if _bot is None or ADMIN_ID is None or loop is None:
+        return
+
+    async def send():
+        try:
+            await _bot.send_message(ADMIN_ID, text, parse_mode="HTML")
+        except Exception as error:
+            print(f"[ADMIN NOTIFY ERROR] {type(error).__name__}: {error}")
+
+    asyncio.run_coroutine_threadsafe(send(), loop)
 
 
 def _on_polling_done(task):

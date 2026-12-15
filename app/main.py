@@ -1,4 +1,5 @@
 import os
+import asyncio
 import re
 import math
 import json
@@ -23,12 +24,13 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
 
 from . import telegram_admin
+from . import maintenance
 from . import reviews
 from . import car_specs
 from . import body as bodywork
@@ -2656,7 +2658,16 @@ async def lifespan(_app):
         # Бот не должен ронять игру.
         print(f"[TELEGRAM BOT ERROR] {type(error).__name__}: {error}")
 
+    try:
+        loop = asyncio.get_running_loop()
+        maintenance.setup(db, os.path.join(BASE_DIR, "static"),
+                          notify=lambda text: telegram_admin.notify_admin_threadsafe(loop, text))
+    except Exception as error:
+        print(f"[MAINTENANCE ERROR] {type(error).__name__}: {error}")
+
     yield
+
+    maintenance.stop()
 
     try:
         await telegram_admin.stop_bot()
@@ -2752,12 +2763,43 @@ async def no_cache_static(request: Request, call_next):
     return response
 
 
+_INDEX = {"mtime": None, "html": ""}
+
+
 @app.get("/")
 def index():
-    return FileResponse(
-        os.path.join(BASE_DIR, "static", "index.html"),
-        headers=NO_CACHE
-    )
+    # В страницу вшиваем номер сборки: по нему игра понимает, что вышла обнова, и перезагружается.
+    path = os.path.join(BASE_DIR, "static", "index.html")
+    mtime = os.path.getmtime(path)
+    if _INDEX["mtime"] != mtime:
+        with open(path, encoding="utf-8") as f:
+            _INDEX.update(mtime=mtime, html=f.read())
+    return HTMLResponse(_INDEX["html"].replace("__BUILD__", maintenance.build_id()), headers=NO_CACHE)
+
+
+# ---------------------------------------------------------
+# ТЕХРАБОТЫ
+# ---------------------------------------------------------
+
+@app.get("/api/maintenance")
+def api_maintenance(x_telegram_init_data: str | None = Header(default=None)):
+    st = maintenance.state()
+    admin = False
+    if st["on"]:
+        try:
+            admin = (not BOT_TOKEN) or telegram_admin.is_admin(get_player_id(x_telegram_init_data))
+        except Exception:
+            admin = False
+    return {**st, "admin": admin}
+
+
+@app.post("/api/maintenance/dev")
+def api_maintenance_dev(text: str | None = Query(default=None), off: bool = False):
+    # Только для локальной проверки (без BOT_TOKEN). На проде — команда /tex у бота.
+    if BOT_TOKEN:
+        raise HTTPException(404, "Not found")
+    maintenance.set_manual(None if off else (text or ""))
+    return maintenance.state()
 
 
 app.mount(
