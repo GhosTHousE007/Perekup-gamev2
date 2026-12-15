@@ -6216,9 +6216,11 @@ WORK_HOURS = range(9, 21)  # осмотры с 9:00 до 20:00 по игрово
 SLOT_COUNT = 8
 
 
-def available_slots():
+def available_slots(earliest=None):
+    """earliest — раньше этого времени игрок до города продавца не доберётся."""
     current = game_now()
-    start = (current + timedelta(hours=1)).astimezone(GAME_TZ)
+    base = max(current + timedelta(hours=1), earliest) if earliest else current + timedelta(hours=1)
+    start = base.astimezone(GAME_TZ)
     start = start.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
 
     slots = []
@@ -6265,8 +6267,18 @@ SELLER_PHRASES = {
 }
 
 
-def appointment_view(conn, row):
+def appointment_view(conn, row, where=None):
+    city = appointment_city(conn, row["kind"], row["chat_id"] if row["kind"] == "sell" else row["car_id"])
+    if where is None:
+        w = player_where(conn, row["player_id"])
+        where = (w[0], w[1])
+    deadline = parse_datetime(row["scheduled_at"]) + LATE_GRACE
     item = {
+        "city": city,
+        "player_city": where[0],
+        "here": bool(city) and where[0] == city and not where[1],
+        "deadline": game_label(deadline),
+        "deadline_at": deadline.isoformat(),
         "id": row["id"],
         "kind": row["kind"],
         "status": row["status"],
@@ -6326,6 +6338,8 @@ def refresh_appointments(conn, pid):
     """, (pid,)).fetchall()
 
     result = []
+    w = player_where(conn, pid)
+    where = (w[0], w[1])
 
     for row in rows:
         valid = True
@@ -6342,19 +6356,46 @@ def refresh_appointments(conn, pid):
 
         row = dict(row)
 
+        # Опоздал больше чем на час и тебя всё ещё нет в городе — человек уехал.
+        city = appointment_city(conn, row["kind"], row["chat_id"] if row["kind"] == "sell" else row["car_id"])
+        if (row["status"] in ("scheduled", "arrived") and not row["inspected"] and city
+                and parse_datetime(row["scheduled_at"]) + LATE_GRACE <= current
+                and (where[0] != city or where[1])):
+            conn.execute("UPDATE appointments SET status='cancelled' WHERE id=%s", (row["id"],))
+            view = appointment_view(conn, row, where)
+            name = view.get("person", "")
+            car_name = view.get("car", {}).get("name", "")
+            if row["kind"] == "sell":
+                text = random.choice(["Я приехал, а вас нет. Прождал час — уезжаю. Видимо, не судьба.",
+                                      "Час простоял у гаража, вас так и не было. Ищу другую машину."])
+                conn.execute("INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at) VALUES (%s,'buyer',%s,%s)",
+                             (row["chat_id"], text, now()))
+                conn.execute("UPDATE buyer_chats SET status='refused' WHERE id=%s AND status='active'", (row["chat_id"],))
+            else:
+                text = random.choice([f"Я вас час ждал в {city} — так и не приехали. Осмотр отменяю.",
+                                      "Прождал больше часа, вы не приехали и не предупредили. Ищите другую машину."])
+                conn.execute("INSERT INTO chat_messages (player_id, car_id, sender, message, created_at) VALUES (%s,%s,'seller',%s,%s)",
+                             (pid, row["car_id"], text, now()))
+            add_notification(conn, pid, f"⌛ Ты опоздал на осмотр в городе {city}: {name} не дождался ({car_name})",
+                             chat_id=row["chat_id"] if row["kind"] == "sell" else None)
+            continue
+
         if row["status"] == "scheduled" and parse_datetime(row["scheduled_at"]) <= current:
             conn.execute("UPDATE appointments SET status='arrived' WHERE id=%s", (row["id"],))
             row["status"] = "arrived"
 
-            view = appointment_view(conn, row)
+            view = appointment_view(conn, row, where)
             text = (
                 f"{view.get('person', 'Покупатель')} приехал на осмотр {view.get('car', {}).get('name', '')}"
                 if row["kind"] == "sell" else
                 f"Пора на осмотр: {view.get('car', {}).get('name', '')} у продавца {view.get('person', '')}"
             )
+            if not view.get("here") and view.get("city"):
+                text = (f"⏰ {view.get('person', '')} ждёт тебя на осмотре в городе {view['city']} до {view['deadline']}. "
+                        f"Ты сейчас: {view.get('player_city') or '—'} — опоздаешь больше чем на час, осмотр отменят")
             add_notification(conn, pid, text, chat_id=row["chat_id"] if row["kind"] == "sell" else None)
 
-        result.append(appointment_view(conn, row))
+        result.append(appointment_view(conn, row, where))
 
     return result
 
@@ -6389,10 +6430,78 @@ def api_time():
     return game_clock_info()
 
 
+LATE_GRACE = timedelta(hours=1)   # опоздал больше чем на час — продавец/покупатель уезжает
+
+
+def appointment_city(conn, kind, target_id):
+    """В каком городе встреча: машина продавца или твоя выставленная машина."""
+    if kind == "sell":
+        row = conn.execute("""SELECT c.city FROM buyer_chats bc JOIN sale_listings sl ON sl.id=bc.listing_id
+                              JOIN cars c ON c.id=sl.car_id WHERE bc.id=%s""", (target_id,)).fetchone()
+    else:
+        row = conn.execute("SELECT city FROM cars WHERE id=%s", (target_id,)).fetchone()
+    return row["city"] if row else None
+
+
+def player_where(conn, pid):
+    """(город, в дороге ли, поездка) — где игрок прямо сейчас."""
+    row, tr = resolve_travel(conn, pid)
+    return row.get("city"), on_the_way(tr) and tr.get("kind") == "city", tr, row
+
+
+def earliest_arrival(conn, pid, city):
+    """Когда игрок сможет быть в городе: по уже купленному билету, ближайшим рейсом или на своей машине.
+    Возвращает (время, как, откуда) или (None, None, None), если он уже там."""
+    here, road, tr, row = player_where(conn, pid)
+    if not row.get("home_city") or not city or not world.is_city(city):
+        return None, None, None
+    current = game_now()
+    if tr and tr.get("kind") == "city":
+        if tr["to"] == city:
+            return parse_datetime(tr["arrive_at"]), "ticket", tr.get("from")
+        start, frm = max(current, parse_datetime(tr["arrive_at"])), tr["to"]
+    else:
+        if here == city:
+            return None, None, None
+        start, frm = current, here
+    best, how = None, None
+    for d in world.departures(frm, city, start.astimezone(GAME_TZ), days=2):
+        arr = d["arrive"]
+        if best is None or arr < best:
+            best, how = arr, d["title"].lower()
+    if not (tr and tr.get("kind") == "city"):
+        mine = conn.execute("SELECT * FROM cars WHERE owner_id=%s AND status IN ('owned','listed') AND city=%s",
+                            (pid, frm)).fetchall()
+        for c in mine:
+            if not car_arrived(c):
+                continue
+            try:
+                trip = world.car_trip({**dict(c), **car_spec_info(dict(c))}, world.distance(frm, city))
+            except Exception:
+                continue
+            arr = start + timedelta(hours=trip["hours"] + 0.25)
+            if best is None or arr < best:
+                best, how = arr, f"на своей {c['name']}"
+    return (best.astimezone(timezone.utc) if best else None), how, frm
+
+
 @app.get("/api/slots")
-def api_slots(x_telegram_init_data: str | None = Header(default=None)):
-    player_id_from_header(x_telegram_init_data)
-    return {"slots": available_slots(), **game_clock_info()}
+def api_slots(kind: str | None = None, target_id: int | None = None,
+              x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    note, city, here = None, None, None
+    earliest = None
+    if kind in ("buy", "sell") and target_id:
+        with db() as conn:
+            city = appointment_city(conn, kind, target_id)
+            here = player_where(conn, pid)[0]
+            arrive, how, frm = earliest_arrival(conn, pid, city)
+        if arrive:
+            # +1 час: доехать от вокзала до продавца
+            earliest = arrive + timedelta(hours=1)
+            note = {"city": city, "from": frm, "how": how, "arrive_label": game_label(arrive),
+                    "ticket": how == "ticket"}
+    return {"slots": available_slots(earliest), "travel": note, "city": city, "here": here, **game_clock_info()}
 
 
 NIGHT_START = 21
@@ -6469,10 +6578,13 @@ def api_appointment_create(
     if data.kind not in ("sell", "buy"):
         raise HTTPException(400, "Неизвестный тип осмотра")
 
-    slot = next((item for item in available_slots() if item["at"] == data.at), None)
+    with db() as conn:
+        arrive = earliest_arrival(conn, pid, appointment_city(conn, data.kind, data.target_id))[0]
+    slot = next((item for item in available_slots(arrive + timedelta(hours=1) if arrive else None)
+                 if item["at"] == data.at), None)
 
     if not slot:
-        raise HTTPException(400, "Это время уже недоступно, выбери другое")
+        raise HTTPException(400, "К этому времени ты не успеешь доехать — выбери время позже")
 
     with db() as conn:
         if data.kind == "sell":
@@ -6531,8 +6643,11 @@ def api_appointment_create(
         else:
             neg_x = ensure_negotiation(conn, pid, get_car(conn, data.target_id))
             swap = neg_x.get("exchange_state") in ("offered", "appraised")
+            from_city = player_where(conn, pid)[0]
+            far_city = car.get("city") if from_city and car.get("city") and from_city != car.get("city") else None
             for sender, text in (
-                ("player", f"Можно подъехать посмотреть машину в {label}?" + (" Приеду на своей — заодно оцените для обмена." if swap else "")),
+                ("player", f"Можно подъехать посмотреть машину в {label}?" + (f" Я из города {from_city}, успею добраться." if far_city else "")
+                 + (" Приеду на своей — заодно оцените для обмена." if swap else "")),
                 ("seller", f"Да, жду вас в {label}. Адрес скину перед выездом."
                            + (" Машину на обмен не забудьте — посмотрю обе." if swap else "")),
             ):

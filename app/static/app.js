@@ -2567,7 +2567,16 @@ async function loadAppointments() {
     }
 }
 
+// Встреча в другом городе: чего не хватает, чтобы на неё попасть.
+const awayFrom = item => item && item.here === false && item.city;
+const travelBtn = item => `<button class="primary-button small-button" onclick="World.tickets('${safe(item.city)}')">🎟️ В ${safe(item.city)}</button>`;
+
 function appointmentStatusText(item) {
+    if (awayFrom(item) && item.status !== "inspecting") {
+        return item.status === "scheduled"
+            ? `📅 ${item.label} в г. ${safe(item.city)} · <span data-countdown="${safe(item.at)}">${countdownText(item.at)}</span><br><span class="appt-away">📍 Ты в г. ${safe(item.player_city || "")} — успей доехать</span>`
+            : `<span class="appt-away">⏰ Ждут в г. ${safe(item.city)} до ${safe(item.deadline)} — ты в г. ${safe(item.player_city || "")}</span>`;
+    }
     if (item.status === "scheduled") {
         return `📅 ${item.label} · <span data-countdown="${safe(item.at)}">${countdownText(item.at)}</span>`;
     }
@@ -2592,7 +2601,7 @@ function appointmentCardHTML(item) {
                 <div class="appointment-time">${appointmentStatusText(item)}</div>
             </div>
             <div class="appt-btns col">
-                ${ready ? `<button class="primary-button small-button" onclick="openInspectionById(${item.id})">Осмотр</button>` : ""}
+                ${ready ? (awayFrom(item) && item.status !== "inspecting" ? travelBtn(item) : `<button class="primary-button small-button" onclick="openInspectionById(${item.id})">Осмотр</button>`) : awayFrom(item) ? travelBtn(item) : ""}
                 ${item.status !== "inspecting" ? `<button class="appt-decline" onclick="declineAppointment(${item.id})">${ready ? "Отказаться" : "Отменить"}</button>` : ""}
             </div>
         </article>
@@ -2660,7 +2669,8 @@ function renderChatAppointment(kind, targetId) {
     element.innerHTML = `
         <span>${appointmentStatusText(item)}</span>
         <span class="appt-btns">
-        ${item.status !== "scheduled"
+        ${awayFrom(item) && item.status !== "inspecting" ? travelBtn(item)
+            : item.status !== "scheduled"
             ? `<button class="primary-button small-button" onclick="openInspectionById(${item.id})">${item.status === "inspecting" ? "К осмотру" : "Начать осмотр"}</button>`
             : ""}
         ${item.status !== "inspecting" ? `<button class="appt-decline" onclick="declineAppointment(${item.id})">${item.status === "scheduled" ? "Отменить" : "Отказаться"}</button>` : ""}
@@ -2688,10 +2698,14 @@ async function openSlotPicker(kind, targetId) {
     sheet.classList.remove("hidden");
 
     try {
-        const result = await api("/api/slots");
+        const result = await api(`/api/slots?kind=${kind}&target_id=${Number(targetId)}`);
         syncClock(result);
+        const tr = result.travel;
+        const note = tr ? `<div class="slot-travel">🚆 Машина в г. <b>${safe(tr.city)}</b>, а ты в г. ${safe(tr.from || "")}.
+                ${tr.ticket ? `По твоему билету ты будешь там <b>${safe(tr.arrive_label)}</b>.` : `Быстрее всего — ${safe(tr.how || "")}: будешь там <b>${safe(tr.arrive_label)}</b>.`}
+                <small>Поэтому показываем только время, к которому ты успеешь. Опоздаешь больше чем на час — осмотр отменят.</small></div>` : "";
 
-        body.innerHTML = `
+        body.innerHTML = note + `
             <div class="slot-grid">
                 ${result.slots.map(slot => `
                     <button class="slot-button" onclick="bookSlot('${kind}', ${Number(targetId)}, '${safe(slot.at)}')">
@@ -2792,7 +2806,18 @@ function openInspection(item, opts = {}) {
         </div>
     `;
 
-    document.getElementById("insp-intro").innerHTML = isSell
+    const startBtn = document.querySelector("#insp-start-block .primary-button");
+    if (startBtn) { startBtn.disabled = false; startBtn.textContent = "🔍 Начать осмотр"; }
+    document.getElementById("insp-intro").innerHTML = awayFrom(item) && item.status !== "inspecting"
+        ? `<div class="insp-away">
+               <div class="insp-away-ic">🚆</div>
+               <b>Осмотр в городе ${safe(item.city)}</b>
+               <p>Чтобы начать осмотр, приезжай в <strong>${safe(item.city)}</strong>${item.status === "scheduled" ? ` к ${safe(item.label)}` : ""}.
+                  ${isSell ? "Покупатель" : "Продавец"} ждёт до <strong>${safe(item.deadline)}</strong> — опоздаешь больше чем на час, осмотр отменят.</p>
+               <small>Сейчас ты в городе ${safe(item.player_city || "")}.</small>
+               <button class="primary-button full" onclick="closeInspection(); World.tickets('${safe(item.city)}')">🎟️ Как добраться в ${safe(item.city)}</button>
+           </div>`
+        : isSell
         ? `<p><strong>${safe(item.person)}</strong> приехал посмотреть машину. Покажи ему автомобиль — он проверит все узлы и вынесет вердикт.</p>`
         : `<p>Ты приехал к продавцу <strong>${safe(item.person)}</strong>. Проверь машину по всем узлам перед покупкой.</p>`;
 
@@ -2808,6 +2833,10 @@ function openInspection(item, opts = {}) {
     document.getElementById("insp-closed-block").classList.add("hidden");
     if (window.Exchange) Exchange.resetInspection();
 
+    if (awayFrom(item) && item.status !== "inspecting" && startBtn) {
+        startBtn.disabled = true;
+        startBtn.textContent = `🔒 Осмотр начнётся в г. ${item.city}`;
+    }
     modal.classList.remove("hidden");
     document.body.classList.add("locked");
 
