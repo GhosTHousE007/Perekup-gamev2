@@ -288,7 +288,18 @@
         if (inp) inp.placeholder = "Напиши или назови цену…";
     }
 
-    window.Exchange = {
+    // Свежие цифры после реплики в разговоре (продавец мог уступить по цене или по оценке).
+    function sync(d) {
+        const ex = inspection.exchange;
+        if (!ex) return;
+        Object.assign(ex, d);
+        update(ex);
+    }
+    function syncChat(d) {
+        if (view && view.state === "appraised") render({ ...view, ...d });
+    }
+
+    window.Exchange = { sync, syncChat,
         render, open, toggle, send, cancel, deal, inspectMine, dealBlock, bargain, accept, buyCash, resetInspection, parse,
         dir: d => { dir = d; drawSheet(); },
         amount: v => { amount = Number(String(v).replace(/[^\d]/g, "")) || 0; },

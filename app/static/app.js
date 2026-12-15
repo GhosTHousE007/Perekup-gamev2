@@ -1775,6 +1775,7 @@ async function sendChatMessage() {
         hideTyping("chat-messages");
         container.insertAdjacentHTML("beforeend", messageHTML({ sender: "seller", message: result.reply }, currentSellerName));
         updateSellerPrice(result.current_price ?? result.price);
+        if (result.exchange && window.Exchange) Exchange.syncChat({ price: result.price, appraisal: result.appraisal, surcharge: result.surcharge });
 
         if (["accepted", "counter", "argument"].includes(result.negotiation_result)) {
             haptic("success");
@@ -2969,7 +2970,10 @@ async function inspectionTalk(text) {
         }
         inspectionSay(result.reply);
         const price = item.kind === "sell" ? result.offer : (result.price || result.current_price);
-        if (price) setInspectionPrice(price);
+        if (inspection.exchange && window.Exchange) {
+            // Обмен: в окне — доплата, а не цена его машины.
+            if (result.surcharge !== undefined) Exchange.sync({ price: result.price, appraisal: result.appraisal, surcharge: result.surcharge });
+        } else if (price) setInspectionPrice(price);
         if (result.decision === "accepted") haptic("success");
         if (item.kind === "sell" && result.status && result.status !== "active") {
             document.getElementById("insp-deal-block").classList.add("hidden");

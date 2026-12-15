@@ -5388,6 +5388,17 @@ def api_chat_send(
             negotiation = ensure_negotiation(conn, pid, car)
             if negotiation["blocked"]:
                 raise HTTPException(403, f"{car['seller_name']} не хочет с тобой разговаривать")
+            # Обмен уже оценён: любая названная сумма — это доплата, а не цена его машины.
+            if negotiation.get("exchange_state") == "appraised":
+                low = message.lower().replace("ё", "е")
+                cur_d = int(negotiation["current_price"]) - int(negotiation.get("exchange_appraisal") or 0)
+                amount = parse_price(message, abs(cur_d) or None) if (has_price_intent(message) or "доплат" in low) else None
+                if amount is not None:
+                    to_me = re.search(r"\bмне\b|доплатите|доплатишь|вы доплат|ты доплат", low) is not None
+                    res = exchange_bargain(conn, pid, car, -amount if to_me else amount, said=message)
+                    return {"reply": res["reply"], "price": res["price"], "current_price": res["price"],
+                            "negotiation_result": res["decision"], "surcharge": res["surcharge"],
+                            "appraisal": res["appraisal"], "exchange": True, "blocked": False}
 
         character = haggle.seller_character(car_id)
         found0 = (parse_defects(negotiation["found_defects"]) if negotiation["found_defects"] is not None
@@ -5460,6 +5471,11 @@ def api_chat_send(
             defects_text = "Машина без скрытых проблем. "
 
         mood_now = upd.get("mood", 0)
+        with db() as conn:
+            at_meeting = conn.execute("""
+                SELECT 1 FROM appointments WHERE player_id=%s AND kind='buy' AND car_id=%s
+                  AND status IN ('arrived', 'inspecting') LIMIT 1
+            """, (pid, car_id)).fetchone() is not None
         prompt = (
             f"Ты — {car['seller_name']}, частный продавец автомобиля "
             f"{car['name']} {car['year']} года. Пробег: {car['mileage']} км. "
@@ -5470,11 +5486,14 @@ def api_chat_send(
             + ("В объявлении ты написал: обмен уместен. " if car.get("exchange") == "yes" else
                "В объявлении ты написал: без обменов. " if car.get("exchange") == "no" else "")
             + exchange_seller_note(negotiation)
+            + ("Вы с покупателем прямо сейчас встретились вживую — идёт осмотр, он стоит рядом с машиной. "
+               "Не предлагай встретиться или посмотреть машину: вы уже на месте. " if at_meeting else "")
             + defects_text
             + SELLER_INSTRUCTIONS[result].format(price=new_price, reason=reason)
             + " Не называй других сумм и не говори, что машина уже продана. "
-            "Время встречи сам не назначай: если покупатель хочет посмотреть машину, "
-            "предложи ему выбрать время осмотра в приложении. "
+            + ("" if at_meeting else "Время встречи сам не назначай: если покупатель хочет посмотреть машину, "
+               "предложи ему выбрать время осмотра в приложении. ")
+            + 
             "Общайся как живой человек. Пиши по-русски, 1–3 коротких предложения."
         ) + nickname_hint(pid)
 
@@ -5485,11 +5504,19 @@ def api_chat_send(
             "rude": f"Давайте без грубостей. Цена — {money_text(new_price)} ₽.",
             "rude_up": f"С таким тоном — {money_text(new_price)} ₽.",
         }.get(result, f"Цена — {money_text(new_price)} ₽. Что ещё хотите узнать?")
+        if negotiation.get("exchange_state") == "appraised" and negotiation.get("exchange_appraisal") is not None \
+                and result not in ("blocked", "rude", "rude_up"):
+            ph = surcharge_phrase(new_price - int(negotiation["exchange_appraisal"]))
+            fallback = (f"Ладно, учту. Тогда {ph}." if result in ("argument", "counter", "accepted")
+                        else f"По обмену так: {ph}.")
 
         # ---------- ШАГ 2: ответ ИИ ----------
         reply = get_ai_reply(prompt, history[:-1], message, ai_sender="seller", fallback=fallback)
 
-        if reply_mentions_wrong_price(reply, [new_price, negotiation["original_price"]]):
+        allowed = [new_price, negotiation["original_price"]]
+        if negotiation.get("exchange_state") == "appraised" and negotiation.get("exchange_appraisal") is not None:
+            allowed += [int(negotiation["exchange_appraisal"]), abs(new_price - int(negotiation["exchange_appraisal"]))]
+        if reply_mentions_wrong_price(reply, allowed):
             reply = fallback
 
         # ---------- ШАГ 3: сохраняем ----------
@@ -5505,12 +5532,15 @@ def api_chat_send(
                 WHERE player_id=%s AND car_id=%s
             """, (pid, car_id, pid, car_id))
 
+    swap = negotiation.get("exchange_state") == "appraised" and negotiation.get("exchange_appraisal") is not None
     return {
         "reply": reply,
         "price": new_price,
         "current_price": new_price,
         "negotiation_result": result,
         "blocked": result == "blocked",
+        **({"exchange": True, "appraisal": int(negotiation["exchange_appraisal"]),
+            "surcharge": new_price - int(negotiation["exchange_appraisal"])} if swap else {}),
     }
 
 
@@ -6033,7 +6063,7 @@ EXCHANGE_PHRASES = {
 }
 
 
-def exchange_bargain(conn, pid, car, surcharge):
+def exchange_bargain(conn, pid, car, surcharge, said=None):
     neg = ensure_negotiation(conn, pid, car)
     if neg.get("exchange_state") != "appraised":
         raise HTTPException(400, "Сначала продавец должен осмотреть твою машину")
@@ -6058,7 +6088,7 @@ def exchange_bargain(conn, pid, car, surcharge):
     d = price - a
     phrase = surcharge_phrase(d)
     reply = EXCHANGE_PHRASES.get(result, "{D}.").format(d=phrase, D=phrase[0].upper() + phrase[1:])
-    for sender, text in (("player", f"Давайте так: {surcharge_phrase(int(surcharge), 'player')}?"), ("seller", reply)):
+    for sender, text in (("player", said or f"Давайте так: {surcharge_phrase(int(surcharge), 'player')}?"), ("seller", reply)):
         conn.execute("INSERT INTO chat_messages (player_id, car_id, sender, message, created_at) VALUES (%s,%s,%s,%s,%s)",
                      (pid, car["id"], sender, text, now()))
     return {"ok": True, "decision": result, "price": price, "appraisal": a, "surcharge": d,
