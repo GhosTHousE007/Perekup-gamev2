@@ -7253,6 +7253,22 @@ def api_travel_skip(x_telegram_init_data: str | None = Header(default=None)):
         return {"ok": True, "skipped_hours": round(max(0, left) / 3600, 1), **me, **game_clock_info()}
 
 
+@app.post("/api/tow/{car_id}/skip")
+def api_tow_skip(car_id: int, x_telegram_init_data: str | None = Header(default=None)):
+    """Промотать время до прибытия эвакуатора."""
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        conn.execute("SELECT id FROM players WHERE id=%s FOR UPDATE", (pid,))
+        car = conn.execute("SELECT id, city, arrive_at FROM cars WHERE id=%s AND owner_id=%s", (car_id, pid)).fetchone()
+        if not car:
+            raise HTTPException(404, "Машина не найдена")
+        left = (parse_datetime(car["arrive_at"]) - game_now()).total_seconds() if car["arrive_at"] else 0
+        if left <= 0:
+            raise HTTPException(400, "Машина уже на месте")
+        advance_time(conn, pid, left + 1)
+        return {"ok": True, "city": car["city"], "skipped_hours": round(left / 3600, 1), **game_clock_info()}
+
+
 class MoveInput(BaseModel):
     place: str
     mode: str

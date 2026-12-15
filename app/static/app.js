@@ -1450,7 +1450,7 @@ async function loadGarage() {
                     <div>
                         <h3>${safe(car.name)}</h3>
                         <p>${safe(car.year)} год · ${km(car.mileage)}</p>
-                        ${car.city && w.home_city ? `<p class="car-city">${car.on_tow ? `🚛 Едет в ${safe(car.city)} · прибудет ${safe(car.arrive_label)}` : `📍 ${safe(car.city)}${car.city === w.city ? "" : " · не в твоём городе"}`}</p>` : ""}
+                        ${car.city && w.home_city ? `<p class="car-city">${car.on_tow ? `🚛 Едет в ${safe(car.city)} · прибудет ${safe(car.arrive_label)} <button class="tow-skip" onclick="event.stopPropagation(); World.towSkip(${Number(car.id)})">⏩ Пригнать сейчас</button>` : `📍 ${safe(car.city)}${car.city === w.city ? "" : " · не в твоём городе"}`}</p>` : ""}
                     </div>
                     <span class="listing-status ${car.is_listed ? "" : "neutral"}">
                         ${car.is_listed ? "На продаже" : "В гараже"}
