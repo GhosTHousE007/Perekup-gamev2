@@ -211,7 +211,7 @@
                     `<path class="rm-tow" d="M${a[0]},${a[1]} Q${cv[1][0].toFixed(1)},${cv[1][1].toFixed(1)} ${b[0]},${b[1]}"/>`);
                 const el = document.createElement("div");
                 el.className = "rm-tveh";
-                el.innerHTML = `<span>🚛</span><b>${esc(t.name || "")}</b>`;
+                el.innerHTML = `<span>${t.icon || "🚛"}</span><b>${esc(t.name || "")}</b>`;
                 over.appendChild(el);
                 tows.push({ cv, el, dep: new Date(t.depart_at).getTime(), arr: new Date(t.arrive_at).getTime() });
             });

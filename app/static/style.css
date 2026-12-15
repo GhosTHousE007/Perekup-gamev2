@@ -4359,3 +4359,10 @@ body.maint-on{overflow:hidden}
 @keyframes heroGlow{from{transform:scale(.85)}to{transform:scale(1.1)}}
 .cine-hero .hero-glow{transform-box:fill-box;transform-origin:center}
 .ride.arrived .cine-ghost{opacity:.65;transition:opacity .6s}
+/* выбор: отдельные эвакуаторы или автовоз */
+.tk-kinds{display:flex;flex-direction:column;gap:8px;margin:6px 0 10px}
+.tk-kind{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;align-items:center;text-align:left;padding:11px 12px;border-radius:14px;border:2px solid rgba(255,255,255,.08);background:rgba(255,255,255,.04);color:inherit;transition:border-color .2s,background .2s}
+.tk-kind i{font-style:normal;font-size:24px;grid-row:span 2}
+.tk-kind b{font-size:14px}.tk-kind em{font-style:normal;font-weight:900;color:#ffb454}
+.tk-kind span{grid-column:2/4;font-size:11.5px;color:var(--muted);line-height:1.35}
+.tk-kind.on{border-color:#ff9f32;background:rgba(255,159,50,.1)}

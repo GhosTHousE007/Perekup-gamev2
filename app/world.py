@@ -155,6 +155,30 @@ def tow_quote(a, b):
     return dict(km=km, price=int(round((3000 + km * 35) / 100) * 100), hours=round(km / 55 + 6, 1))
 
 
+TOW_GAP_HOURS = 1.5      # следующий свободный эвакуатор выезжает позже
+CARRIER_SEATS = 4
+
+
+def tow_plan(a, b, n, kind):
+    """Как везти n машин: kind='single' — отдельные эвакуаторы (каждый следующий выезжает позже),
+    'carrier' — автовоз на несколько мест (все вместе, дешевле, чуть дольше: погрузка).
+    Возвращает список рейсов: [{seats, price, delay, hours}]."""
+    q = tow_quote(a, b)
+    if kind != "carrier" or n < 2:
+        return [dict(seats=1, price=q["price"], delay=i * TOW_GAP_HOURS, hours=q["hours"]) for i in range(n)]
+    out, left, i = [], n, 0
+    while left > 0:
+        k = min(CARRIER_SEATS, left)
+        if k == 1:
+            out.append(dict(seats=1, price=q["price"], delay=i * TOW_GAP_HOURS, hours=q["hours"]))
+        else:
+            out.append(dict(seats=k, price=int(round((2000 + q["price"] * 0.65 * k) / 100) * 100),
+                            delay=i * TOW_GAP_HOURS, hours=round(q["hours"] * 1.15 + 1, 1)))
+        left -= k
+        i += 1
+    return out
+
+
 # ---------------- недвижимость ----------------
 # Расширение гаража: (сколько мест станет, базовая цена). Цена × «дороговизна» города.
 GARAGE_STEPS = [(2, 40_000), (3, 90_000), (4, 160_000), (5, 250_000), (6, 380_000), (8, 600_000), (10, 950_000)]

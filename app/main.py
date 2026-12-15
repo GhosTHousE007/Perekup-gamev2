@@ -1307,7 +1307,9 @@ def init_db():
         add_column(conn, "cars", "price_city", "TEXT")
         add_column(conn, "cars", "arrive_at", "TIMESTAMPTZ")
         add_column(conn, "cars", "tow_from", "TEXT")            # эвакуатор: откуда везут
-        add_column(conn, "cars", "tow_depart", "TIMESTAMPTZ")   # и когда погрузили — чтобы рисовать его на карте
+        add_column(conn, "cars", "tow_depart", "TIMESTAMPTZ")
+        add_column(conn, "cars", "tow_group", "TEXT")        # один эвакуатор/автовоз — одна группа
+        add_column(conn, "cars", "tow_kind", "TEXT")   # и когда погрузили — чтобы рисовать его на карте
         conn.execute("""
             CREATE TABLE IF NOT EXISTS player_property (
                 player_id BIGINT NOT NULL,
@@ -7035,7 +7037,7 @@ def api_world(x_telegram_init_data: str | None = Header(default=None)):
             SELECT city, COUNT(*) AS n FROM cars WHERE status='market' AND owner_id IS NULL GROUP BY city
         """).fetchall()}
         my_cars = conn.execute("""
-            SELECT c.id, c.name, c.city, c.brand, c.model, c.gearbox, c.arrive_at, c.tow_from, c.tow_depart, c.color_hex, c.body,
+            SELECT c.id, c.name, c.city, c.brand, c.model, c.gearbox, c.arrive_at, c.tow_from, c.tow_depart, c.tow_group, c.tow_kind, c.color_hex, c.body,
                    EXISTS(SELECT 1 FROM sale_listings sl WHERE sl.car_id=c.id AND sl.active=1) AS listed
             FROM cars c WHERE c.owner_id=%s AND c.status IN ('owned','listed') ORDER BY c.id DESC
         """, (pid,)).fetchall()
@@ -7050,6 +7052,8 @@ def api_world(x_telegram_init_data: str | None = Header(default=None)):
                 if c["tow_from"] and c["tow_depart"]:
                     item["tow_from"] = c["tow_from"]
                     item["tow_depart"] = c["tow_depart"].isoformat()
+                    item["tow_group"] = c["tow_group"] or f"c{c['id']}"
+                    item["tow_kind"] = c["tow_kind"] or "single"
             cars.append(item)
         cities = []
         for name, c in world.CITIES.items():
@@ -7137,6 +7141,7 @@ class TravelInput(BaseModel):
     depart: str | None = None
     car_id: int | None = None
     tow_ids: list[int] = []      # другие свои машины — везём следом на эвакуаторе
+    tow_kind: str = "single"     # single — отдельные эвакуаторы, carrier — автовоз на несколько мест
 
 
 def charge(conn, pid, amount, title, kind="world"):
@@ -7162,6 +7167,29 @@ def my_free_car(conn, pid, car_id, city):
     if conn.execute("SELECT 1 FROM sale_listings WHERE car_id=%s AND active=1", (car_id,)).fetchone():
         raise HTTPException(400, "Машина выставлена на продажу — сними объявление, чтобы на ней ехать")
     return car
+
+
+def dispatch_tow(conn, pid, tcars, frm, to, depart, kind="single"):
+    """Грузим машины на эвакуаторы: отдельные (каждый следующий выезжает позже) или автовоз."""
+    plan = world.tow_plan(frm, to, len(tcars), kind)
+    out, i = [], 0
+    for trip in plan:
+        group = uuid.uuid4().hex[:12]
+        load = tcars[i:i + trip["seats"]]
+        i += trip["seats"]
+        dep = depart + timedelta(hours=trip["delay"])
+        arrive = dep + timedelta(hours=trip["hours"])
+        names = ", ".join(c["name"] for c in load)
+        what = "Автовоз" if trip["seats"] > 1 else "Эвакуатор"
+        charge(conn, pid, trip["price"], f"{what} {frm} → {to}: {names}")
+        for c in load:
+            conn.execute("UPDATE cars SET city=%s, arrive_at=%s, tow_from=%s, tow_depart=%s, tow_group=%s, tow_kind=%s WHERE id=%s",
+                         (to, arrive, frm, dep, group, "carrier" if trip["seats"] > 1 else "single", c["id"]))
+            out.append({"id": c["id"], "name": c["name"], "arrive_label": game_label(arrive), "depart_label": game_label(dep),
+                        "price": trip["price"] if trip["seats"] == 1 else round(trip["price"] / trip["seats"]), "group": group})
+        add_notification(conn, pid, f"{'🚚' if trip['seats'] > 1 else '🚛'} {names}: {what.lower()} {frm} → {to}"
+                         + (f", выезд {game_label(dep)}" if trip["delay"] else "") + f" — прибудет {game_label(arrive)}")
+    return out
 
 
 @app.post("/api/travel")
@@ -7204,20 +7232,12 @@ def api_travel(data: TravelInput, x_telegram_init_data: str | None = Header(defa
                   "to_place": "station", "price": dep["price"]}
         # Свои машины из этого города — следом на эвакуаторе (грузят, когда ты выезжаешь).
         towed = []
-        for cid in dict.fromkeys(int(x) for x in (data.tow_ids or [])):
-            if data.mode == "car" and cid == data.car_id:
-                continue
-            tcar = my_free_car(conn, pid, cid, here)
-            q = world.tow_quote(here, data.to)
-            balance = charge(conn, pid, q["price"], f"Эвакуатор {here} → {data.to}: {tcar['name']}")
-            arrive = parse_datetime(tr["depart_at"]) + timedelta(hours=q["hours"])
-            conn.execute("UPDATE cars SET city=%s, arrive_at=%s, tow_from=%s, tow_depart=%s WHERE id=%s",
-                         (data.to, arrive, here, parse_datetime(tr["depart_at"]), cid))
-            towed.append({"id": cid, "name": tcar["name"], "arrive_label": game_label(arrive), "price": q["price"]})
-        if towed:
+        tcars = [my_free_car(conn, pid, cid, here) for cid in dict.fromkeys(int(x) for x in (data.tow_ids or []))
+                 if not (data.mode == "car" and cid == data.car_id)]
+        if tcars:
+            towed = dispatch_tow(conn, pid, tcars, here, data.to, parse_datetime(tr["depart_at"]), data.tow_kind)
+            balance = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
             tr["tow"] = towed
-            add_notification(conn, pid, "🚛 " + ", ".join(t["name"] for t in towed)
-                             + f" поедут на эвакуаторе в {data.to} — прибудут {towed[-1]['arrive_label']}")
         conn.execute("UPDATE players SET travel=%s WHERE id=%s", (json.dumps(tr, ensure_ascii=False), pid))
         return {"ok": True, "balance": balance, "travel": travel_view(tr), "tow": towed}
 
@@ -7378,8 +7398,8 @@ def api_tow(data: TowInput, x_telegram_init_data: str | None = Header(default=No
         q = world.tow_quote(frm, data.to)
         balance = charge(conn, pid, q["price"], f"Эвакуатор {frm} → {data.to}: {car['name']}")
         arrive = game_now() + timedelta(hours=q["hours"])
-        conn.execute("UPDATE cars SET city=%s, arrive_at=%s, tow_from=%s, tow_depart=%s WHERE id=%s",
-                     (data.to, arrive, frm, game_now(), data.car_id))
+        conn.execute("UPDATE cars SET city=%s, arrive_at=%s, tow_from=%s, tow_depart=%s, tow_group=%s, tow_kind='single' WHERE id=%s",
+                     (data.to, arrive, frm, game_now(), uuid.uuid4().hex[:12], data.car_id))
         add_notification(conn, pid, f"🚛 {car['name']} едет на эвакуаторе в {data.to} — прибудет {game_label(arrive)}")
         return {"ok": True, "balance": balance, "arrive_label": game_label(arrive), "price": q["price"]}
 
