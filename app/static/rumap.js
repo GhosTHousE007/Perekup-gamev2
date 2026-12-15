@@ -97,7 +97,7 @@
             const xy = G.cities[c.name];
             const el = document.createElement("div");
             el.className = "rm-c";
-            el.innerHTML = `<i class="rm-dot"></i><b class="rm-ring"></b>${c.home ? `<em class="rm-home">🏠</em>` : ""}<span class="rm-l">${esc(c.name)}${c.sub ? `<small>${esc(c.sub)}</small>` : ""}</span>`;
+            el.innerHTML = `<i class="rm-dot"></i><b class="rm-ring"></b>${c.home ? `<em class="rm-home">🏠</em>` : ""}${c.auction ? `<em class="rm-auc" title="Аукцион">🔨</em>` : ""}<span class="rm-l">${esc(c.name)}${c.sub ? `<small>${esc(c.sub)}</small>` : ""}</span>`;
             el.style.setProperty("--pd", `${0.05 + i * 0.035}s`);
             over.appendChild(el);
             return { ...c, x: xy[0], y: xy[1], el, lab: el.querySelector(".rm-l") };

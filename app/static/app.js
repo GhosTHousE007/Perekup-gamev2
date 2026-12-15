@@ -1046,6 +1046,7 @@ function showScreen(name) {
     if (name === "bank") loadBank();
     if (name === "map" && window.World) World.open();
     if (name === "tickets" && window.World) World.tickets();
+    if (name === "auction" && window.Auction) Auction.open();
     if (name === "menu") {
         loadAppointments();
         loadState().catch(() => {});
@@ -1257,6 +1258,10 @@ async function loadState() {
 
         applyProgressState(gameState);
         applyWorldState(gameState);
+        renderHomeAppointments();
+        const aucBadge = document.getElementById("badge-auction");
+        const aucToday = (gameState.auction?.regs || []).filter(r => r.today && r.phase !== "early").length;
+        if (aucBadge) { aucBadge.textContent = aucToday ? "!" : ""; aucBadge.classList.toggle("hidden", !aucToday); }
 
         return gameState;
     } catch (error) {
@@ -1450,7 +1455,7 @@ async function loadGarage() {
                     <div>
                         <h3>${safe(car.name)}</h3>
                         <p>${safe(car.year)} год · ${km(car.mileage)}</p>
-                        ${car.city && w.home_city ? `<p class="car-city">${car.on_tow ? `🚛 Едет в ${safe(car.city)} · прибудет ${safe(car.arrive_label)} <button class="tow-skip" onclick="event.stopPropagation(); World.towSkip(${Number(car.id)})">⏩ Пригнать сейчас</button>` : `📍 ${safe(car.city)}${car.city === w.city ? ` · ${({ workshop: "в мастерской", home: "у дома", station: "у вокзала" })[car.spot] || "в гараже"}` : " · не в твоём городе"}`}</p>` : ""}
+                        ${car.city && w.home_city ? `<p class="car-city">${car.on_tow ? `🚛 Едет в ${safe(car.city)} · прибудет ${safe(car.arrive_label)} <button class="tow-skip" onclick="event.stopPropagation(); World.towSkip(${Number(car.id)})">⏩ Пригнать сейчас</button>` : `📍 ${safe(car.city)}${car.city === w.city ? ` · ${({ workshop: "в мастерской", home: "у дома", station: "у вокзала", auction: "на стоянке аукциона" })[car.spot] || "в гараже"}` : " · не в твоём городе"}`}</p>` : ""}
                     </div>
                     <span class="listing-status ${car.is_listed ? "" : "neutral"}">
                         ${car.is_listed ? "На продаже" : "В гараже"}
@@ -2629,12 +2634,32 @@ function appointmentCardHTML(item) {
     `;
 }
 
+function auctionCardHTML(r) {
+    const status = r.today
+        ? ({ early: "⏰ Зал откроется в 11:00", waiting: "🚪 Зал открыт — торги в 12:00", live: "🔴 Идут торги!" }[r.phase] || "")
+        : "📅 Ты записан";
+    return `
+        <article class="appointment-card auc-appt ${r.today ? "ready" : ""}">
+            <div class="appointment-icon">🔨</div>
+            <div class="appointment-body">
+                <div class="appointment-title">Аукцион · ${safe(r.city === "Санкт-Петербург" ? "Петербург" : r.city)}</div>
+                <div class="appointment-sub">${safe(r.when)}, ${safe(r.date)} в 12:00 · табличка №${Number(r.paddle)}</div>
+                <div class="appointment-time">${status}</div>
+            </div>
+            <div class="appt-btns col">
+                <button class="primary-button small-button" onclick="${r.today ? `Auction.go('${safe(r.city)}')` : "showScreen('auction')"}">${r.today ? "Поехать" : "Лоты"}</button>
+            </div>
+        </article>
+    `;
+}
+
 function renderHomeAppointments() {
     const container = document.getElementById("home-appointments");
 
     if (!container) return;
 
-    if (!appointments.length) {
+    const auc = (typeof gameState !== "undefined" && gameState?.auction?.regs || []).slice(0, 2);
+    if (!appointments.length && !auc.length) {
         container.innerHTML = "";
         container.classList.add("hidden");
         return;
@@ -2642,7 +2667,8 @@ function renderHomeAppointments() {
 
     container.classList.remove("hidden");
     container.innerHTML = `
-        <div class="widget-title">Ближайшие осмотры</div>
+        <div class="widget-title">${appointments.length ? "Ближайшие осмотры" : "Аукцион"}</div>
+        ${auc.map(auctionCardHTML).join("")}
         ${appointments.slice(0, 3).map(appointmentCardHTML).join("")}
     `;
 }
@@ -3613,7 +3639,7 @@ async function loadWorkshop() {
             if (c && !c.workshop) banner = `<div class="ws-banner">🔧 В городе ${safe(c.name)} у тебя нет мастерской.<button class="primary-button small-button" onclick="showScreen('map'); setTimeout(() => World.place('workshop'), 300)">Открыть — ${money(c.workshop_price)}</button></div>`;
             else if (c && wd.place !== "workshop") banner = `<div class="ws-banner">📍 Ты сейчас не в мастерской — ремонт только там.<button class="primary-button small-button" onclick="showScreen('map'); setTimeout(() => World.place('workshop'), 300)">Доехать</button></div>`;
         }
-        const SPOT = { garage: "🅿️ в гараже", workshop: "🔧 в мастерской", home: "🏠 у дома", station: "🚉 у вокзала" };
+        const SPOT = { garage: "🅿️ в гараже", workshop: "🔧 в мастерской", home: "🏠 у дома", station: "🚉 у вокзала", auction: "🔨 у аукциона" };
         const worldOn = !!state.world?.home_city;
         const here = state.world?.city;
         const inWs = car => !worldOn || (car.spot || "garage") === "workshop";

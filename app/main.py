@@ -38,6 +38,7 @@ from . import car_catalog
 from . import progress
 from . import haggle
 from . import world
+from . import auction
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -465,7 +466,8 @@ def require_presence(conn, pid, city, what="Это"):
     return row
 
 
-SPOT_WHERE = {"garage": "в гараже", "home": "у дома", "station": "у вокзала", "workshop": "в мастерской"}
+SPOT_WHERE = {"garage": "в гараже", "home": "у дома", "station": "у вокзала", "workshop": "в мастерской",
+              "auction": "на стоянке аукциона"}
 
 
 def car_spot(car):
@@ -1112,6 +1114,20 @@ def init_db():
                 sender TEXT NOT NULL,
                 message TEXT NOT NULL,
                 created_at TEXT
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS auction_regs (
+                player_id BIGINT NOT NULL,
+                city TEXT NOT NULL,
+                day TEXT NOT NULL,
+                paddle INTEGER NOT NULL,
+                paid BIGINT NOT NULL DEFAULT 0,
+                reminded INTEGER NOT NULL DEFAULT 0,
+                state TEXT,
+                created_at TIMESTAMPTZ DEFAULT now(),
+                PRIMARY KEY (player_id, city, day)
             )
         """)
 
@@ -2995,6 +3011,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             "deals": int(profit["deals"]),
             **game_clock_info(),
             "world": world_brief(conn, pid),
+            "auction": auction_brief(conn, pid),
             "garage": cars
         }
 
@@ -7238,7 +7255,7 @@ def api_world(x_telegram_init_data: str | None = Header(default=None)):
                 "name": name, "short": c["short"], "x": x, "y": y, "lat": c["lat"], "lon": c["lon"],
                 "k": c["k"], "prop": c["prop"], "perk": c["perk"], "pop": c["pop"],
                 "dist": world.distance(here, name), "market": counts.get(name, 0),
-                "garage": m.get("garage", 0), "workshop": bool(m.get("workshop")),
+                "garage": m.get("garage", 0), "workshop": bool(m.get("workshop")), "auction": auction.is_city(name),
                 "garage_next": world.garage_next(name, m.get("garage", 0)) if m.get("garage") else None,
                 "garage_price": None if m.get("garage") else world.prop_price(name, world.NEW_GARAGE),
                 "workshop_price": None if m.get("workshop") else world.workshop_price(name, me["home_city"] or name),
@@ -7289,6 +7306,10 @@ def api_world_home(data: HomeInput, x_telegram_init_data: str | None = Header(de
         conn.execute("""UPDATE cars SET city=%s, price_city=COALESCE(price_city, %s)
                         WHERE owner_id=%s AND status IN ('owned','listed')""", (data.city, data.city, pid))
         add_notification(conn, pid, f"🏠 Твой город — {data.city}. Здесь дом и гараж.")
+        if not auction.is_city(data.city):
+            add_notification(conn, pid, f"🔨 В г. {data.city} аукциона нет. Торги проходят в Москве, Петербурге и Сочи — каждый день "
+                                        f"в 12:00, 5 машин разного класса. Записаться можно в приложении «Аукцион» на телефоне, "
+                                        f"вход {money_text(auction.FEE)} ₽.")
         return {"ok": True, **world_brief(conn, pid)}
 
 
@@ -7578,6 +7599,293 @@ def api_city_fetch(data: FetchInput, x_telegram_init_data: str | None = Header(d
               "price": price, "car_id": car["id"]}
         conn.execute("UPDATE players SET travel=%s WHERE id=%s", (json.dumps(tr, ensure_ascii=False), pid))
         return {"ok": True, "balance": balance, "travel": travel_view(tr), "leg1": leg1["minutes"], "leg2": leg2["minutes"]}
+
+
+# ---------------------------------------------------------
+# АУКЦИОН: Москва, Петербург, Сочи — каждый день в 12:00, 5 лотов, вход по записи
+# ---------------------------------------------------------
+DAY_WORDS = ["Сегодня", "Завтра", "Послезавтра"]
+
+
+def auc_local():
+    return game_now().astimezone(GAME_TZ)
+
+
+def auc_noon(day):
+    y, m, d = map(int, day.split("-"))
+    return datetime(y, m, d, auction.HOUR, 0, tzinfo=GAME_TZ)
+
+
+def auc_t(day):
+    """Секунды торгов: одна реальная секунда = одна игровая минута, 0 — 12:00."""
+    return (game_now() - auc_noon(day)).total_seconds() / GAME_SPEED
+
+
+def auc_lots(city, day):
+    return auction.lots_for(city, day, CONDITION_FACTOR, DEFECTS)
+
+
+def auc_day_label(day):
+    d = datetime.strptime(day, "%Y-%m-%d").date()
+    k = (d - auc_local().date()).days
+    return (DAY_WORDS[k].lower() if 0 <= k < 3 else f"{d.day} {MONTHS[d.month - 1]}"), f"{d.day} {MONTHS[d.month - 1]}"
+
+
+def auc_days():
+    local = auc_local()
+    out = []
+    for k in range(3):
+        d = (local + timedelta(days=k)).date()
+        out.append({"day": d.isoformat(), "label": DAY_WORDS[k], "date": f"{d.day} {MONTHS[d.month - 1]}",
+                    "reg_open": k > 0 or local.hour < auction.DOORS})
+    return out
+
+
+def auc_paddle(pid):
+    return 10 + int(pid) % 89
+
+
+def auc_phase(reg_state, t):
+    if t < (auction.DOORS - auction.HOUR) * 60:
+        return "early"
+    if t < 0:
+        return "waiting"
+    if reg_state and json.loads(reg_state).get("done"):
+        return "done"
+    return "live"
+
+
+def auction_brief(conn, pid):
+    """Ближайшая запись — для рабочего стола и напоминаний."""
+    today = auc_local().date().isoformat()
+    rows = conn.execute("SELECT city, day, paddle, reminded, state FROM auction_regs WHERE player_id=%s AND day>=%s ORDER BY day, city",
+                        (pid, today)).fetchall()
+    items = []
+    for r in rows:
+        t = auc_t(r["day"])
+        phase = auc_phase(r["state"], t)
+        if r["day"] == today and phase == "done":
+            continue
+        when, date = auc_day_label(r["day"])
+        items.append({"city": r["city"], "day": r["day"], "when": when, "date": date, "paddle": r["paddle"], "phase": phase,
+                      "today": r["day"] == today})
+        # напоминание: в день торгов с 9:00
+        if r["day"] == today and not r["reminded"] and t >= -3 * 60:
+            add_notification(conn, pid, f"🔨 Сегодня в 12:00 аукцион в г. {r['city']} — ты записан, табличка №{r['paddle']}. "
+                                        f"Зал открывается в 11:00, не опоздай!")
+            conn.execute("UPDATE auction_regs SET reminded=1 WHERE player_id=%s AND city=%s AND day=%s", (pid, r["city"], r["day"]))
+    return {"cities": auction.CITIES, "hour": auction.HOUR, "fee": auction.FEE, "regs": items}
+
+
+@app.get("/api/auction")
+def api_auction(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        me = world_brief(conn, pid)
+        regs = {(r["city"], r["day"]): r for r in conn.execute(
+            "SELECT city, day, paddle, state FROM auction_regs WHERE player_id=%s AND day>=%s",
+            (pid, auc_local().date().isoformat())).fetchall()}
+        days = auc_days()
+        cities = []
+        for name in auction.CITIES:
+            items = []
+            for d in days:
+                reg = regs.get((name, d["day"]))
+                t = auc_t(d["day"])
+                items.append({**d, "registered": bool(reg), "paddle": reg["paddle"] if reg else None,
+                              "phase": auc_phase(reg["state"] if reg else None, t),
+                              "lots": [auction.public_lot(x) for x in auc_lots(name, d["day"])]})
+            cities.append({"name": name, "here": name == me["city"], "dist": world.distance(me["city"] or name, name),
+                           "days": items})
+        return {"fee": auction.FEE, "hour": auction.HOUR, "doors": auction.DOORS, "paddle": auc_paddle(pid),
+                "city": me["city"], "place": me["place"], "cities": cities,
+                "balance": conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"],
+                **game_clock_info()}
+
+
+class AuctionRegInput(BaseModel):
+    city: str
+    day: str
+
+
+@app.post("/api/auction/register")
+def api_auction_register(data: AuctionRegInput, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    if not auction.is_city(data.city):
+        raise HTTPException(400, "В этом городе аукциона нет")
+    day = next((d for d in auc_days() if d["day"] == data.day), None)
+    if not day:
+        raise HTTPException(400, "На эти торги записи нет")
+    if not day["reg_open"]:
+        raise HTTPException(400, f"Запись на сегодня закрыта — она идёт до {auction.DOORS}:00. Запишись на завтра")
+    with db() as conn:
+        conn.execute("SELECT id FROM players WHERE id=%s FOR UPDATE", (pid,))
+        if conn.execute("SELECT 1 FROM auction_regs WHERE player_id=%s AND city=%s AND day=%s",
+                        (pid, data.city, data.day)).fetchone():
+            raise HTTPException(400, "Ты уже записан на эти торги")
+        balance = charge(conn, pid, auction.FEE, f"Запись на аукцион: {data.city}, {day['date']}")
+        paddle = auc_paddle(pid)
+        conn.execute("INSERT INTO auction_regs (player_id, city, day, paddle, paid) VALUES (%s,%s,%s,%s,%s)",
+                     (pid, data.city, data.day, paddle, auction.FEE))
+        add_notification(conn, pid, f"🔨 Ты записан на аукцион: г. {data.city}, {day['date']} в 12:00. Табличка №{paddle}. "
+                                    f"Зал открывается в 11:00 — приезжай заранее.")
+        return {"ok": True, "balance": balance, "paddle": paddle}
+
+
+class AuctionBidInput(BaseModel):
+    jump: int = 1
+
+
+def auc_presence(conn, pid):
+    me = world_brief(conn, pid)
+    city = me["city"]
+    if not auction.is_city(city):
+        raise HTTPException(400, "В этом городе аукциона нет — торги идут в Москве, Петербурге и Сочи")
+    if me["travel"]:
+        raise HTTPException(400, "Ты в дороге")
+    if me["place"] != "auction":
+        raise WorldError("go_place", "Сначала доберись до здания аукциона", city=city, place="auction", here_place=me["place"])
+    return me, city
+
+
+def auc_win(conn, pid, city, day):
+    """Игрок выиграл лот: списываем деньги и ставим машину на стоянку аукциона."""
+    def on_win(ls, lot):
+        price = int(ls["price"])
+        if garage_count(conn, pid) >= slots_for(conn, pid):
+            add_notification(conn, pid, f"🔨 Лот «{lot['name']}» ушёл другому: в гаражах нет свободных мест")
+            return False
+        paid = conn.execute("UPDATE players SET balance=balance-%s WHERE id=%s AND balance>=%s RETURNING balance",
+                            (price, pid, price)).fetchone()
+        if not paid:
+            add_notification(conn, pid, f"🔨 Лот «{lot['name']}» ушёл другому: не хватило денег на оплату")
+            return False
+        row = conn.execute("""
+            INSERT INTO cars (owner_id, name, year, mileage, condition, price, min_price, status, seller_name, description,
+                              hidden_defects, brand, model, body, gearbox, color, color_hex, city, owners, photos, tag,
+                              market_price, purchase_price, known_defects, price_city, spot)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,'owned','Аукцион',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'',%s,%s,'[]',%s,'auction')
+            RETURNING id
+        """, (pid, lot["name"], lot["year"], lot["mileage"], lot["condition"], lot["value"], round_price(lot["value"] * 0.85, 5000),
+              f"Куплен на аукционе ({lot['source'].lower()}). Продавался как есть, без осмотра.",
+              json.dumps(lot["defects"], ensure_ascii=False), lot["brand"], lot["model"], lot["body"], lot["gearbox"],
+              lot["color"], lot["color_hex"], city, lot["owners"], 8, lot["value"], price, city)).fetchone()
+        ls["car_id"] = row["id"]
+        progress.track(conn, pid, "buy")
+        progress.track(conn, pid, "buy_price", price, mode="max")
+        xp_reward(conn, pid, 60)
+        log_transaction(conn, pid, "buy", f"Аукцион: {lot['name']}", -price, car_id=row["id"])
+        add_notification(conn, pid, f"🔨 Лот твой! {lot['name']} за {money_text(price)} ₽ — машина на стоянке аукциона в г. {city}")
+        return True
+    return on_win
+
+
+def auc_hall_view(conn, pid, city, day, reg, st, t):
+    lots = auc_lots(city, day)
+    paddle = reg["paddle"]
+
+    def who(ls, wid):
+        if wid is None:
+            return None
+        if wid == "me":
+            return {"id": "me", "me": True, "name": "Ты", "paddle": paddle, "color": "#ff9f32"}
+        b = next((x for x in ls["bidders"] if x["id"] == wid), None)
+        return {"id": wid, "name": b["name"], "paddle": b["paddle"], "color": b["color"]} if b else None
+
+    out = []
+    for ls in st["lots"]:
+        lot = lots[ls["i"]]
+        res = ls.get("result")
+        out.append({**auction.public_lot(lot), "status": ls["status"], "price": ls["price"],
+                    "winner": who(ls, res["winner"]) if res else None, "failed": bool(res and res.get("failed")),
+                    "car_id": ls.get("car_id")})
+    cur = auction.current(st)
+    live = None
+    if cur:
+        lot = lots[cur["i"]]
+        live = {"i": cur["i"], "status": cur["status"], "open": cur["open"], "deadline": cur["deadline"], "price": cur["price"],
+                "leader": who(cur, cur["leader"]), "n": len(cur["bids"]),
+                "bids": [{"t": b[0], "who": who(cur, b[1]), "price": b[2]} for b in cur["bids"][-12:]],
+                "bidders": [who(cur, b["id"]) for b in cur["bidders"]],
+                "next_price": auction.next_price(cur, lot["start"], lot["step"]), "step": lot["step"]}
+    level = player_level(conn, pid)
+    return {"status": "waiting" if t < 0 else ("done" if cur is None else "live"), "t": round(t, 2),
+            "city": city, "day": day, "paddle": paddle, "lots": out, "live": live,
+            "balance": conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"],
+            "cap": progress.price_cap(level), "counts": {"intro": auction.INTRO, "count": auction.COUNT, "after": auction.AFTER},
+            **game_clock_info()}
+
+
+def auc_load(conn, pid, city, day, t):
+    reg = conn.execute("SELECT * FROM auction_regs WHERE player_id=%s AND city=%s AND day=%s FOR UPDATE",
+                       (pid, city, day)).fetchone()
+    if not reg:
+        raise WorldError("no_reg", "Вас нет в списке участников. На торги пускают только по записи — "
+                                   "записаться нужно заранее в приложении «Аукцион» на телефоне.", city=city)
+    lots = auc_lots(city, day)
+    st = json.loads(reg["state"]) if reg["state"] else auction.new_state(city, day, pid, lots, reg["paddle"])
+    auction.advance(st, lots, t, auc_win(conn, pid, city, day))
+    if auction.current(st) is None:
+        st["done"] = True
+    return reg, st, lots
+
+
+def auc_save(conn, pid, city, day, st):
+    conn.execute("UPDATE auction_regs SET state=%s WHERE player_id=%s AND city=%s AND day=%s",
+                 (json.dumps(st, ensure_ascii=False), pid, city, day))
+
+
+@app.get("/api/auction/hall")
+def api_auction_hall(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        me, city = auc_presence(conn, pid)
+        day = auc_local().date().isoformat()
+        t = auc_t(day)
+        if t < (auction.DOORS - auction.HOUR) * 60:
+            # до 11:00 зал закрыт — но без записи всё равно не пустят
+            if not conn.execute("SELECT 1 FROM auction_regs WHERE player_id=%s AND city=%s AND day=%s", (pid, city, day)).fetchone():
+                raise WorldError("no_reg", "Вас нет в списке участников. На торги пускают только по записи — "
+                                           "записаться нужно заранее в приложении «Аукцион» на телефоне.", city=city)
+            return {"status": "early", "city": city, "day": day, "opens": f"{auction.DOORS}:00", "t": round(t, 2), **game_clock_info()}
+        reg, st, lots = auc_load(conn, pid, city, day, t)
+        auc_save(conn, pid, city, day, st)
+        return auc_hall_view(conn, pid, city, day, reg, st, t)
+
+
+@app.post("/api/auction/bid")
+def api_auction_bid(data: AuctionBidInput, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        conn.execute("SELECT id FROM players WHERE id=%s FOR UPDATE", (pid,))
+        me, city = auc_presence(conn, pid)
+        day = auc_local().date().isoformat()
+        t = auc_t(day)
+        reg, st, lots = auc_load(conn, pid, city, day, t)
+        cur = auction.current(st)
+        if not cur or cur["status"] != "live":
+            auc_save(conn, pid, city, day, st)
+            raise HTTPException(400, "Сейчас ставки не принимаются")
+        lot = lots[cur["i"]]
+        price = auction.next_price(cur, lot["start"], lot["step"], max(1, min(5, data.jump)))
+        cap = progress.price_cap(player_level(conn, pid))
+        if cap is not None and price >= cap:
+            auc_save(conn, pid, city, day, st)
+            raise HTTPException(403, f"🔒 Ставки от {money_text(cap)} ₽ откроются на {progress.level_for_price(price)} уровне")
+        bal = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
+        if bal < price:
+            auc_save(conn, pid, city, day, st)
+            raise HTTPException(400, f"Не хватит денег: на счету {money_text(bal)} ₽")
+        if garage_count(conn, pid) >= slots_for(conn, pid):
+            auc_save(conn, pid, city, day, st)
+            raise HTTPException(403, "🅿️ В гаражах нет мест — выигранную машину некуда будет поставить")
+        try:
+            auction.player_bid(st, lots, t, data.jump)
+        except ValueError as e:
+            auc_save(conn, pid, city, day, st)
+            raise HTTPException(400, str(e))
+        auc_save(conn, pid, city, day, st)
+        return auc_hall_view(conn, pid, city, day, reg, st, t)
 
 
 class PropertyInput(BaseModel):

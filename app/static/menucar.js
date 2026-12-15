@@ -12,7 +12,7 @@ function loadThree() {
   return loading;
 }
 
-function buildCar(T, stage, cv) {
+function buildCar(T, stage, cv, opts = {}) {
   let fixedOn = false;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, t) => a + (b - a) * t, smooth = t => t * t * (3 - 2 * t);
   // Размеры в метрах, ориентир — BMW E34: длина 4.72, ширина 1.75, высота 1.41, база 2.76
@@ -167,6 +167,7 @@ function buildCar(T, stage, cv) {
     uniform float uMode, uPart, uFlashId, uFlashT, uPx;
     uniform vec3 uLight, uCam, uWheel;
     uniform vec4 uTint[14];
+    uniform vec3 uBody; uniform float uBodyOn;
     varying vec3 vPos; varying vec3 vNrm; varying vec2 vPar;
     const float XA=${f(XA)}, XC=${f(XC)}, XRF=${f(XRF)}, XRR=${f(XRR)}, XF0=${f(XF0)}, XR0=${f(XR0)};
     const float FA=${f(FA)}, RA=${f(RA)}, WCY=${f(WCY)}, AR=${f(AR)}, XDF=${f(XDF)}, XB=${f(XB)}, XDR=${f(XDR)};
@@ -285,6 +286,7 @@ function buildCar(T, stage, cv) {
     }
     void pal(float b, out vec3 c0, out vec3 c1) {
       c0 = vec3(0.025, 0.028, 0.04); c1 = vec3(0.17, 0.18, 0.23);
+      if (uBodyOn > 0.5) { c0 = uBody * 0.42; c1 = min(uBody * 1.12 + 0.04, vec3(1.0)); }
       if (b == 20.0) { c0 = vec3(0.01, 0.012, 0.02); c1 = vec3(0.08, 0.09, 0.13); }
       else if (b == 21.0 || b == 22.0) { c0 = vec3(0.55, 0.45, 0.32); c1 = vec3(1.0, 0.86, 0.62); }
       else if (b == 25.0) { c0 = vec3(0.35, 0.02, 0.03); c1 = vec3(0.85, 0.08, 0.08); }
@@ -326,14 +328,23 @@ function buildCar(T, stage, cv) {
 
   const shared = {
     uMode: {value: 0}, uLight: {value: new T.Vector3()}, uCam: {value: new T.Vector3()},
-    uTint: {value: Array.from({length: 14}, () => new T.Vector4(0, 0, 0, 0))}, uFlashId: {value: -1}, uFlashT: {value: 0}, uPx: {value: 1}
+    uTint: {value: Array.from({length: 14}, () => new T.Vector4(0, 0, 0, 0))}, uFlashId: {value: -1}, uFlashT: {value: 0}, uPx: {value: 1},
+    uBody: {value: new T.Vector3(.7, .7, .72)}, uBodyOn: {value: 0}
   };
+  const setColor = hex => {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+    if (!m) { shared.uBodyOn.value = 0; return; }
+    const n = parseInt(m[1], 16), lin = v => Math.pow(v / 255, 1.25);
+    shared.uBody.value.set(lin(n >> 16 & 255), lin(n >> 8 & 255), lin(n & 255)); shared.uBodyOn.value = 1;
+  };
+  if (opts.color) setColor(opts.color);
   const mat = (part, wheel = [0, 0, 0]) => new T.ShaderMaterial({
     uniforms: {...shared, uPart: {value: part}, uWheel: {value: new T.Vector3(...wheel)}},
     vertexShader: VS, fragmentShader: FS, side: T.DoubleSide, extensions: {derivatives: true}
   });
 
   const scene = new T.Scene(), car = new T.Group(); scene.add(car);
+  let shadowMesh = null;
   const add = (g, m) => { const mesh = new T.Mesh(g, m); car.add(mesh); return mesh; };
   add(bodyGeo, mat(1)); add(frontGeo, mat(2)); add(rearGeo, mat(3)); add(ghGeo, mat(4));
   const mFB = mat(5), mRB = mat(6); fb.forEach(g => add(g, mFB)); rb.forEach(g => add(g, mRB));
@@ -374,6 +385,29 @@ function buildCar(T, stage, cv) {
     const tex = new T.CanvasTexture(sc);
     const sh = new T.Mesh(new T.PlaneGeometry(5.9, 2.9), new T.MeshBasicMaterial({map: tex, transparent: true, depthWrite: false}));
     sh.rotation.x = -Math.PI / 2; sh.position.y = .002; sh.layers.set(1); scene.add(sh);
+    shadowMesh = sh;
+  }
+  // подиум аукциона: вращающийся круг с подсветкой (только цветной проход, без контуров)
+  let podium = null;
+  if (opts.podium) {
+    const pc = document.createElement("canvas"); pc.width = pc.height = 512;
+    const px = pc.getContext("2d");
+    const g = px.createRadialGradient(256, 256, 20, 256, 256, 256);
+    g.addColorStop(0, "#3a3f4b"); g.addColorStop(.75, "#1c2029"); g.addColorStop(.93, "#0d0f14"); g.addColorStop(.955, "#ffb454"); g.addColorStop(.975, "#ff7a18"); g.addColorStop(1, "#0d0f14");
+    px.fillStyle = g; px.fillRect(0, 0, 512, 512);
+    px.strokeStyle = "rgba(255,255,255,.06)"; px.lineWidth = 2;
+    for (let r = 60; r < 230; r += 34) { px.beginPath(); px.arc(256, 256, r, 0, Math.PI * 2); px.stroke(); }
+    for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; px.beginPath(); px.moveTo(256 + Math.cos(a) * 60, 256 + Math.sin(a) * 60); px.lineTo(256 + Math.cos(a) * 228, 256 + Math.sin(a) * 228); px.stroke(); }
+    const tex = new T.CanvasTexture(pc);
+    podium = new T.Group();
+    const top = new T.Mesh(new T.CircleGeometry(3.05, 96), new T.MeshBasicMaterial({map: tex}));
+    top.rotation.x = -Math.PI / 2; top.position.y = .001; top.layers.set(1); podium.add(top);
+    const side = new T.Mesh(new T.CylinderGeometry(3.05, 3.12, .24, 96, 1, true), new T.MeshBasicMaterial({color: 0x10131a, side: T.DoubleSide}));
+    side.position.y = -.12; side.layers.set(1); podium.add(side);
+    const led = new T.Mesh(new T.TorusGeometry(3.09, .022, 8, 160), new T.MeshBasicMaterial({color: 0xff9f32}));
+    led.rotation.x = Math.PI / 2; led.position.y = -.05; led.layers.set(1); podium.add(led);
+    podium.userData.led = led;
+    scene.add(podium);
   }
 
   // ---------- рендер ----------
@@ -427,6 +461,7 @@ function buildCar(T, stage, cv) {
   for (const sg of [-1, 1]) {
     for (const [x, y, z] of [[XRF, 1.39, .62], [XRR, 1.39, .62], [-.37, 1.41, .55], [XA, .93, .8], [XC, .97, .8], [.80, 1.06, 1.035], [FA, 0, .84], [RA, 0, .84], [2.29, .82, .72], [-2.33, .97, .72]]) corners.push(new T.Vector3(x, y, sg * z));
   }
+  if (opts.podium) for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; corners.push(new T.Vector3(Math.cos(a) * 3.0, -.2, Math.sin(a) * 3.0)); }
   const tmp = new T.Vector3();
   function placeCamera() {
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
@@ -459,16 +494,31 @@ function buildCar(T, stage, cv) {
   const baseZoom = () => { const y = yaw; yaw = 0; fitZ = 0; placeCamera(); const z = fitZ * 0.9; yaw = y; return z; };
   new ResizeObserver(() => { fixedZ = 0; }).observe(stage);
   let active = false, running = false;
+  // управление снаружи (аукцион): поворот камеры, где машина на «дороге», клевок носом
+  const ctl = {yaw: null, x: 0, roll: 0, pitch: null, zoom: 1, frame: null};
   function loop(now) {
     if (!active) { running = false; return; }
-    yaw = 0.7 + (now - t0) * 0.00028;
+    if (ctl.frame) ctl.frame(now, ctl);
+    yaw = ctl.yaw != null ? ctl.yaw : 0.7 + (now - t0) * 0.00028;
+    if (ctl.pitch != null) pitch = ctl.pitch;
+    car.position.x = ctl.x; car.rotation.z = ctl.roll;
+    if (shadowMesh) { shadowMesh.position.x = ctl.x; shadowMesh.material.opacity = Math.max(0, 1 - Math.abs(ctl.x) / 7); }
+    if (podium && podium.userData.led) podium.userData.led.material.color.setHSL(.08, 1, .5 + .12 * Math.sin(now / 260));
+    zoom = ctl.zoom;
     if (!W) resize();
     if (W && !fixedZ) fixedZ = baseZoom();
     fitZ = fixedZ; render(); requestAnimationFrame(loop);
   }
   return {
+    ctl, setColor,
     start() { active = true; if (!running) { running = true; requestAnimationFrame(loop); } },
-    stop() { active = false; }
+    stop() { active = false; },
+    dispose() {
+      active = false;
+      scene.traverse(o => { o.geometry && o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose(); } });
+      idTarget.dispose(); renderer.dispose();
+      try { renderer.forceContextLoss(); } catch (e) {}
+    }
   };
 }
 
@@ -482,5 +532,10 @@ async function start() {
   } catch (e) { console.error(e); }
 }
 function stop() { wanted = false; car && car.stop(); }
-return {start, stop};
+// отдельная сцена (аукцион): свой холст, цвет кузова, подиум
+async function create(stage, cv, opts) {
+  await loadThree();
+  return buildCar(window.THREE, stage, cv, opts);
+}
+return {start, stop, create};
 })();

@@ -62,11 +62,13 @@ PLACES = {
     "garage": dict(title="Гараж", icon="🅿️", x=38, y=21),
     "workshop": dict(title="Мастерская", icon="🔧", x=69, y=16),
     "station": dict(title="Вокзал", icon="🚉", x=69, y=82),
+    "auction": dict(title="Аукцион", icon="🔨", x=64, y=57),
 }
+AUCTION_CITIES = ["Москва", "Санкт-Петербург", "Сочи"]   # торги только здесь
 
 
 def city_places(city, home_city):
-    return [p for p in PLACES if p != "home" or city == home_city]
+    return [p for p in PLACES if (p != "home" or city == home_city) and (p != "auction" or city in AUCTION_CITIES)]
 
 
 def place_dist(a, b):

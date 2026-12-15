@@ -17,9 +17,11 @@
         mosque: "#eef3f6", "mina-top": "#33a7cd", "mina-top2": "#2383a5", glass: "#78b0de", "tv-ball": "#e2513f",
         loco: "#cf4a3a", wagon: "#a5aebb", twin: "#2b3242", win: "#7f9cc2",
         "t-crown": "#55a65c", "t-hi": "#79c477", "t-pine": "#327f4e", water1: "#62c3ff", water2: "#2f86de",
+        "au-wall": "#f3e4c8", "au-col": "#fffaf0", "au-ent": "#e6d2ad", "au-ped": "#efdcbb", "au-roof": "#8b2f3c", "au-roof2": "#6e2430",
+        "au-sign": "#232634", "au-carpet": "#c62839", "au-door": "#3a2a1c",
     };
     const SPAL = { shimmer: "#e4f5ff", sleeper: "#6e5640", rail: "#d0d5dd", lane: "#f3efdf", railing: "#e1e5ea",
-        zebra: "#f3efdf", fence: "#fbf6ea", "gdoor-ln": "#7b8595", "t-trunk": "#7c5b3b", "t-frond": "#3f9a4a", "lamp-pole": "#4c525e",
+        zebra: "#f3efdf", "au-post": "#d9b24a", fence: "#fbf6ea", "gdoor-ln": "#7b8595", "t-trunk": "#7c5b3b", "t-frond": "#3f9a4a", "lamp-pole": "#4c525e",
         "canopy-pole": "#3d4552", antenna: "#d9dde3", "tv-mast": "#eef1f4", "tv-leg": "#cdd2d9", edge: "#c9ecab", path: "#eadfc2" };
     const SH = [1, 0.86, 0.71];
     function tint(hex, shade = 0) {
@@ -55,10 +57,13 @@
         garage: { box: [4.0, 2.4, 6.3, 3.3], top: 1.2, door: [5.3, 3.4], node: [5.3, 4] },
         workshop: { box: [8.3, 1.0, 11.0, 3.3], top: 2.2, door: [9.65, 3.35], node: [9.65, 4] },
         station: { box: [8.0, 11.0, 11.2, 12.15], top: 3.3, door: [9.6, 10.95], node: [9.6, 10] },
+        auction: { box: [7.9, 8.15, 10.8, 9.3], top: 2.95, door: [9.0, 9.42], node: [9.0, 10] },
     };
-    const NODES = { H: [2.1, 4], G: [5.3, 4], AB: [7, 4], W: [9.65, 4], BD: [11.5, 4], AC: [7, 10], S: [9.6, 10], CD: [11.5, 10] };
-    const EDGES = [["H", "G"], ["G", "AB"], ["AB", "W"], ["W", "BD"], ["AB", "AC"], ["AC", "S"], ["S", "CD"], ["BD", "CD"]];
-    const PLACE_NODE = { home: "H", garage: "G", workshop: "W", station: "S" };
+    // аукцион есть только в трёх городах — там вместо обычного дома стоит его здание
+    const AUCTION_CITIES = ["Москва", "Санкт-Петербург", "Сочи"];
+    const NODES = { H: [2.1, 4], G: [5.3, 4], AB: [7, 4], W: [9.65, 4], BD: [11.5, 4], AC: [7, 10], AU: [9.0, 10], S: [9.6, 10], CD: [11.5, 10] };
+    const EDGES = [["H", "G"], ["G", "AB"], ["AB", "W"], ["W", "BD"], ["AB", "AC"], ["AC", "AU"], ["AU", "S"], ["S", "CD"], ["BD", "CD"]];
+    const PLACE_NODE = { home: "H", garage: "G", workshop: "W", station: "S", auction: "AU" };
     const FILL = [
         [0.4, 5.0, 2.2, 6.0, 1.3], [3.2, 5.0, 6.1, 5.9, 2.3], [7.9, 4.9, 9.4, 6.0, 3.4], [9.8, 4.9, 10.8, 6.0, 2.6],
         [0.5, 8.1, 2.6, 9.3, 1.7], [3.4, 8.2, 6.2, 9.3, 2.9], [7.9, 8.2, 10.8, 9.3, 2.0], [12.3, 8.1, 13.7, 9.3, 3.8],
@@ -74,7 +79,7 @@
         { car: [0.95, 10.32], roadY: 10, pin: [0.75, 10.68], street: "Набережная, 17" },
         { car: [3.2, 9.68], roadY: 10, pin: [2.95, 9.36], street: "ул. Гагарина, 3" },
     ];
-    const roadYOf = id => id === "station" ? 10 : 4;
+    const roadYOf = id => id === "station" || id === "auction" ? 10 : 4;
     // Дороги — две улицы (y=4 и y=10) и две поперечные (x=7 и x=11.5, по мостам).
     function roadPath(p, q) {
         if (Math.abs(p[1] - q[1]) < 0.01) return [p, q];
@@ -214,6 +219,43 @@
         s += `<g class="gear" transform="translate(${f(g[0])},${f(g[1])})"><g class="gear-r" fill="${C("ws-band")}"><circle r="7.5"/>${[...Array(8)].map((_, i) => `<rect x="-1.6" y="-10" width="3.2" height="4" transform="rotate(${i * 45})"/>`).join("")}<circle r="2.6" fill="${C("ws-wall", 2)}"/></g></g>`;
         return s + "</g>";
     }
+    function auctionHall(R, lit) {
+        const [x0, y0, x1, y1] = PLACES.auction.box, h = 1.7, xm = PLACES.auction.door[0], xc = (x0 + x1) / 2;
+        let s = `<g class="bld place-auction" style="--d:0.18s">`;
+        s += poly(quad(x0 - 0.3, y0 - 0.2, x1 + 0.3, y1 + 0.2), "plaza lot");
+        // ковровая дорожка и столбики с канатом
+        s += poly(quad(xm - 0.2, y1, xm + 0.2, y1 + 0.2), "au-carpet");
+        [-0.26, 0.26].forEach(dx => { s += line(P(xm + dx, y1 + 0.18, 0), P(xm + dx, y1 + 0.18, 0.22), "au-post"); });
+        s += prism(x0, y0, x1, y1, h, "au-wall");
+        s += windows(x0, y0, x1, y1, h, R, lit ? 0.97 : 0.3);
+        s += poly([P(xm - 0.17, y1, 0), P(xm + 0.17, y1, 0), P(xm + 0.17, y1, 0.78), P(xm - 0.17, y1, 0.78)], "au-door");
+        // колонны
+        for (let i = 0; i < 7; i++) {
+            const cx = x0 + 0.16 + i * (x1 - x0 - 0.32) / 6;
+            if (Math.abs(cx - xm) < 0.24) continue;
+            s += prism(cx - 0.05, y1 + 0.04, cx + 0.05, y1 + 0.14, h, "au-col");
+        }
+        // карниз, фронтон, двускатная крыша
+        s += prism(x0 - 0.06, y0 - 0.06, x1 + 0.06, y1 + 0.18, h + 0.17, "au-ent", h);
+        const rz = h + 0.17, ry = y1 + 0.18, top = rz + 0.62;
+        s += poly([P(xc, ry, top), P(xc, y0 - 0.06, top), P(x0 - 0.06, y0 - 0.06, rz), P(x0 - 0.06, ry, rz)], "au-roof2");
+        s += poly([P(xc, ry, top), P(x1 + 0.06, ry, rz), P(x1 + 0.06, y0 - 0.06, rz), P(xc, y0 - 0.06, top)], "au-roof");
+        s += poly([P(x0 - 0.06, ry, rz), P(x1 + 0.06, ry, rz), P(xc, ry, top)], "au-ped");
+        const gv = P(xc, ry, rz + 0.25);
+        s += `<circle class="au-medal" cx="${f(gv[0])}" cy="${f(gv[1])}" r="4.2"/>`;
+        // световое табло «АУКЦИОН» на крыше
+        const bx0 = xc - 0.95, bx1 = xc + 0.95, by = y0 + 0.45, bz = top - 0.05;
+        [bx0 + 0.25, bx1 - 0.25].forEach(x => { s += line(P(x, by, rz + 0.2), P(x, by, bz), "au-post"); });
+        s += prism(bx0, by - 0.12, bx1, by, bz + 0.55, "au-sign", bz);
+        const o = P(xc, by, bz + 0.13), k = Math.hypot(TW / 2, TH / 2);
+        s += `<text class="au-txt" transform="matrix(${(TW / 2 / k).toFixed(3)},${(TH / 2 / k).toFixed(3)},0,1,${f(o[0])},${f(o[1])})" text-anchor="middle">АУКЦИОН</text>`;
+        // прожекторы
+        [[x0 + 0.35, -1], [x1 - 0.35, 1]].forEach(([x, d], i) => {
+            const b = P(x, y0 + 0.4, rz);
+            s += `<g transform="translate(${f(b[0])},${f(b[1])})"><polygon class="au-beam" style="--d:${d};animation-delay:${-i * 2.1}s" points="0,0 -16,-190 16,-190" fill="url(#auBeam)"/></g>`;
+        });
+        return s + "</g>";
+    }
     function station(R, lit, hhmm) {
         const [x0, y0, x1, y1] = PLACES.station.box, h = 1.3;
         let s = `<g class="bld place-station" style="--d:0.16s">`;
@@ -333,13 +375,16 @@
         let lampsSvg = lamps.map(([x, y]) => lamp(x, y)).join("");
         // объекты по глубине
         const objs = [];
+        const hasAuc = AUCTION_CITIES.includes(o.city);
         FILL.forEach(([x0, y0, x1, y1, h], i) => {
+            if (hasAuc && x0 === 7.9 && y0 === 8.2) return;   // на этом месте — аукцион
             objs.push([x1 + y1, `<g class="bld" style="--d:${((x1 + y1) * 0.012).toFixed(2)}s">${poly(quad(x0 - 0.15, y0 - 0.15, x1 + 0.15, y1 + 0.15), "lot")}${prism(x0, y0, x1, y1, h, `tone${i % 3}`)}${windows(x0, y0, x1, y1, h, R, lit ? 0.55 : 0.12)}${h > 2 && R() < 0.6 ? prism(x0 + 0.2, y0 + 0.2, x0 + 0.55, y0 + 0.5, h + 0.25, "roofbox", h) : ""}</g>`]);
         });
         objs.push([PLACES.home.box[2] + PLACES.home.box[3], house(R, lit)]);
         objs.push([PLACES.garage.box[2] + PLACES.garage.box[3], garage(R, o.place === "garage")]);
         objs.push([PLACES.workshop.box[2] + PLACES.workshop.box[3], workshop(R, lit)]);
         objs.push([PLACES.station.box[2] + PLACES.station.box[3], station(R, lit, o.hhmm)]);
+        if (hasAuc) objs.push([PLACES.auction.box[2] + PLACES.auction.box[3], auctionHall(R, lit)]);
         objs.push([13.2 + 5.85, landmark(o.city, R)]);
         const trees = [[0.8, 11.2], [1.6, 11.5], [2.3, 11.1], [1.0, 12.0], [2.1, 11.9], [0.45, 3.2], [3.4, 0.7], [6.0, 7.9], [6.0, 6.0], [13.6, 7.9], [12.2, 12.55], [3.6, 6.2], [10.6, 6.25], [3.0, 7.85], [13.9, 3.35], [4.8, 12.5], [6.0, 12.5]];
         trees.forEach(([x, y]) => objs.push([x + y, tree(x, y, R, south ? (R() < 0.7 ? "palm" : "round") : (R() < 0.4 ? "pine" : "round"))]));
@@ -411,6 +456,7 @@
                 <radialGradient id="icGlow"><stop offset="0" stop-color="#ffd27a" stop-opacity=".6"/><stop offset="1" stop-color="#ffd27a" stop-opacity="0"/></radialGradient>
                 <radialGradient id="icBeam"><stop offset="0" stop-color="#fff3c4" stop-opacity=".55"/><stop offset="1" stop-color="#fff3c4" stop-opacity="0"/></radialGradient>
                 <radialGradient id="icShadow"><stop offset="0" stop-color="#000" stop-opacity="${MODE === "day" ? ".22" : ".4"}"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+                <linearGradient id="auBeam" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#fff2c2" stop-opacity=".7"/><stop offset="1" stop-color="#fff2c2" stop-opacity="0"/></linearGradient>
                 <linearGradient id="icWater" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${C("water1")}"/><stop offset="1" stop-color="${C("water2")}"/></linearGradient>
             </defs><rect class="ic-sky" width="100%" height="100%" fill="url(#icSky)"/><g class="ic-clouds">${clouds}</g>
             <g class="ic-vp"><g transform="translate(${f(-minX)},${f(-minY)})"><g class="ic-world">${scene(o)}</g></g></g></svg>
@@ -631,8 +677,9 @@
                 const p0 = roadPath(startNode, [door[0], ry]);
                 s = Math.sign(door[0] - p0[p0.length - 2][0]) || 1;
                 const node = [door[0] - 0.9 * s, ry];
-                park = [door[0], door[1] + (ry === 4 ? 0.42 : -0.42)];
-                if (opt.vehicle === "walk") park = [door[0], door[1] + (ry === 4 ? 0.2 : -0.2)];
+                const sg = Math.sign(ry - door[1]) || 1;
+                park = [door[0], door[1] + sg * (to === "auction" ? 0.3 : 0.42)];
+                if (opt.vehicle === "walk") park = [door[0], door[1] + sg * 0.2];
                 pts = [startDoor, startNode, ...roadPath(startNode, node).slice(1), park];
             }
             pts = pts.filter((p, i) => !i || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 0.01);

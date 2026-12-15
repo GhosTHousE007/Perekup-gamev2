@@ -13,7 +13,7 @@
     let tick = null;
 
     let rmap = null, iso = null, rmPick = null, lastTab = null;
-    const ruCities = () => (W?.cities || []).map(c => ({ name: c.name, pop: c.pop, home: c.name === W.home_city, own: c.garage > 0,
+    const ruCities = () => (W?.cities || []).map(c => ({ name: c.name, pop: c.pop, home: c.name === W.home_city, own: c.garage > 0, auction: !!c.auction,
         sub: c.name === W.city ? "ты здесь" : (c.dist ? `${c.dist} км` : "") }));
 
     // ---------- загрузка ----------
@@ -59,18 +59,26 @@
         $("world-pick").classList.remove("hidden");
         renderPicker();
     }
+    function nearestAuc(name) {
+        const a = cityOf(name);
+        if (!a) return null;
+        const km = (p, q) => { const R = 6371, r = Math.PI / 180, dLat = (q.lat - p.lat) * r, dLon = (q.lon - p.lon) * r;
+            const h = Math.sin(dLat / 2) ** 2 + Math.cos(p.lat * r) * Math.cos(q.lat * r) * Math.sin(dLon / 2) ** 2; return Math.round(2 * R * Math.asin(Math.sqrt(h)) * 1.2 / 10) * 10; };
+        return (W?.cities || []).filter(c => c.auction).map(c => ({ name: c.name, km: km(a, c) })).sort((x, y) => x.km - y.km)[0] || null;
+    }
     function pickerCard() {
         const c = cityOf(pickCity);
         return c ? `<div class="wp-card">
                     <div class="wp-ct"><b>${esc(c.name)}</b><em class="${c.k < 1 ? "g" : c.k > 1 ? "r" : ""}">Машины: ${pct(c.k)}</em></div>
                     <p>${esc(c.perk)}</p>
                     <div class="wp-facts"><span>👥 ${popTxt(c.pop)}</span><span>🚘 ${c.market} объявл.</span><span>🔧 Мастерская ${rub(50000)}</span><span>🅿️ Расширение от ${rub(Math.round(40 * c.prop) * 1000)}</span></div>
+                    <div class="wp-auc ${c.auction ? "on" : ""}">${c.auction ? "🔨 <b>Здесь есть аукцион</b> — каждый день в 12:00, 5 машин. Можно покупать дешевле рынка" : `🔨 Аукциона здесь нет — торги только в Москве, Петербурге и Сочи${(() => { const n = nearestAuc(c.name); return n ? ` (ближайший — ${esc(n.name)}, ${n.km} км)` : ""; })()}`}</div>
                     <button class="primary-button full" onclick="World.choose()">Начать в городе ${esc(c.name)}</button>
                 </div>` : `<div class="wp-hint">Нажми на город на карте или выбери из списка</div>`;
     }
     function pickerList() {
         return (W?.cities || []).slice().sort((a, b) => b.pop - a.pop).map(x => `<button class="wp-row ${x.name === pickCity ? "on" : ""}" onclick="World.pick('${x.name}')">
-                    <b>${esc(x.name)}</b><small>${esc(x.perk)}</small><em class="${x.k < 1 ? "g" : x.k > 1 ? "r" : ""}">${pct(x.k)}</em></button>`).join("");
+                    <b>${esc(x.name)}${x.auction ? ` <span class="wp-hammer">🔨 аукцион</span>` : ""}</b><small>${esc(x.perk)}</small><em class="${x.k < 1 ? "g" : x.k > 1 ? "r" : ""}">${pct(x.k)}</em></button>`).join("");
     }
     function renderPicker() {
         const box = $("world-pick");
@@ -78,11 +86,12 @@
             box.innerHTML = `
             <div class="wp-wrap">
                 <div class="wp-head"><b>Где начнёшь своё дело?</b><span>Здесь будут дом и гараж на одно место. Машины продают по всей стране — ездить можно на поезде, электричке или своей машине.</span></div>
+                <div class="wp-aucbar"><i>🔨</i><span><b>Аукционы есть только в трёх городах: Москва, Петербург и Сочи.</b> Торги каждый день в 12:00 по игровому времени — 5 машин разного класса. Вход по записи, 25 000 ₽.</span></div>
                 <div class="wp-map" id="wp-map"></div>
                 <div id="wp-card"></div>
                 <div class="wp-list" id="wp-list"></div>
             </div>`;
-            rmPick = window.RuMap ? RuMap.mount($("wp-map"), { cities: (W?.cities || []).map(c => ({ name: c.name, pop: c.pop })), selected: pickCity,
+            rmPick = window.RuMap ? RuMap.mount($("wp-map"), { cities: (W?.cities || []).map(c => ({ name: c.name, pop: c.pop, auction: !!c.auction })), selected: pickCity,
                 onCity: name => World.pick(name) }) : null;
         }
         $("wp-card").innerHTML = pickerCard();
@@ -97,6 +106,8 @@
             $("world-pick").innerHTML = ""; rmPick = null;
             haptic("success");
             toast(`🏠 Добро пожаловать в ${pickCity}!`, "success");
+            const chosen = cityOf(pickCity);
+            if (chosen && !chosen.auction) setTimeout(() => toast("🔨 Аукционы — в Москве, Петербурге и Сочи, каждый день в 12:00. Запись — в приложении «Аукцион»", "info", 6500), 2600);
             await load();
             if (window.loadState) loadState().catch(() => {});
         } catch (e) { toast(e.message, "error"); }
@@ -161,7 +172,7 @@
             </div></div>`;
     }
 
-    const placeTitle = id => (W?.places || []).find(p => p.id === id)?.title || { home: "Дом", garage: "Гараж", workshop: "Мастерская", station: "Вокзал" }[id] || id;
+    const placeTitle = id => (W?.places || []).find(p => p.id === id)?.title || { home: "Дом", garage: "Гараж", workshop: "Мастерская", station: "Вокзал", auction: "Аукцион" }[id] || id;
 
     function placeState(p) {
         const c = cityOf(W.city);
@@ -170,13 +181,31 @@
                                               : { line: `Купить гараж — ${rub(c.garage_price)}`, tag: "" };
         if (p.id === "workshop") return c.workshop ? { line: "Твоя мастерская: ремонт и покраска", tag: "✓" }
                                                   : { line: `Открыть мастерскую — ${rub(c.workshop_price)}`, tag: "" };
+        if (p.id === "auction") {
+            const reg = aucReg(W.city);
+            return { line: reg ? `Ты записан на сегодня · табличка №${reg.paddle} · торги в 12:00` : "Торги каждый день в 12:00 · вход только по записи", tag: reg ? "✓ 12:00" : "12:00" };
+        }
         return { line: "Поезда и электрички в другие города", tag: "" };
+    }
+    // запись на сегодняшние торги в этом городе (из /api/state)
+    const aucReg = city => (typeof gameState !== "undefined" && gameState?.auction?.regs || []).find(r => r.today && r.city === city);
+    const AUC_CITIES = ["Москва", "Санкт-Петербург", "Сочи"];
+    function aucHint(c) {
+        if (!c) return "";
+        if (c.auction) {
+            const reg = aucReg(c.name);
+            return `<button class="wm-auc here" onclick="showScreen('auction')"><i>🔨</i><span><b>${reg ? "Сегодня ты на торгах" : "В этом городе есть аукцион"}</b>
+                <small>${reg ? `Торги в 12:00, зал открывается в 11:00 · табличка №${reg.paddle}` : "Каждый день в 12:00 — 5 машин разных классов. Вход по записи"}</small></span><em>›</em></button>`;
+        }
+        return `<button class="wm-auc" onclick="showScreen('auction')"><i>🔨</i><span><b>Аукционы — в Москве, Петербурге и Сочи</b>
+            <small>Каждый день в 12:00 — 5 машин от эконома до топ-лота. Запись заранее в приложении «Аукцион», вход 25 000 ₽</small></span><em>›</em></button>`;
     }
 
     function cityView(c) {
         const pin = W.place;
         return `<div id="ic-box" class="ic"></div>
         <div class="wm-hint">Щипком — приблизить, пальцем — двигать. Нажми на здание.</div>
+        ${aucHint(c)}
         <div class="wm-grid">${W.places.map((p, i) => {
             const st = placeState(p);
             return `<button class="wm-card ${p.id === pin ? "here" : ""}" style="animation-delay:${0.1 + i * 0.06}s" onclick="World.place('${p.id}')"><i>${p.icon}</i><b>${esc(p.title)}</b><small>${p.id === pin ? "📍 Ты здесь · " : ""}${esc(st.line)}</small></button>`;
@@ -200,7 +229,7 @@
         const tw = towsOnRoad();
         return `<div id="rm-box" class="rm"></div>
             ${tw.length ? `<div class="wm-tows">${tw.map(t => `<div class="wm-tow"><i>${t.icon}</i><b>${esc(t.name)}</b><span>${t.carrier ? `Автовоз · ${t.names.length} маш. · ` : ""}${esc(t.from)} → ${esc(t.to)} · ${towWaiting(t) ? "ждёт погрузки · " : ""}прибудет ${esc(t.label || "")}</span><button onclick="World.towSkip(${t.id})">⏩</button></div>`).join("")}</div>` : ""}
-            <div class="wm-legend"><span><i class="d here"></i>ты здесь</span><span>🏠 родной</span><span><i class="d own"></i>есть гараж</span></div>
+            <div class="wm-legend"><span><i class="d here"></i>ты здесь</span><span>🏠 родной</span><span><i class="d own"></i>есть гараж</span><span>🔨 аукцион</span></div>
             <div class="wm-list">${others.map((c, i) => `<button class="wm-row" style="animation-delay:${0.05 + i * 0.04}s" onclick="World.city('${c.name}')">
                 <b>${esc(c.name)}</b><span>${KM(c.dist)} · машины ${pct(c.k)}</span><em>${c.garage ? "🅿️" : ""}${c.workshop ? "🔧" : ""} ›</em></button>`).join("")}</div>`;
     }
@@ -229,13 +258,19 @@
             else if (here) acts += `<button class="primary-button full" onclick="closeSheet(); showScreen('workshop')">Войти в мастерскую</button>`;
         }
         if (id === "station") acts += `<button class="${here ? "primary" : "secondary"}-button full" onclick="closeSheet(); World.tickets()">🎟️ Билеты в другие города</button>`;
+        if (id === "auction") {
+            if (here) acts += `<button class="primary-button full" onclick="closeSheet(); Auction.enter()">🔨 Войти в зал</button>`;
+            acts += `<button class="secondary-button full" onclick="closeSheet(); showScreen('auction')">📱 Расписание и запись</button>
+                <p class="wm-note">Торги каждый день в 12:00, зал открывается в 11:00. Без записи не пустят — записаться нужно заранее в приложении «Аукцион».</p>`;
+        }
         const parked = (W.cars || []).filter(c => c.city === W.city && !c.on_tow && (c.spot || "garage") === id);
         sheet(`${p.icon} ${p.title}`, `
             <p class="wm-note">${esc(placeState(p).line)}</p>
             ${parked.length ? `<div class="wm-parked">🚗 Здесь стоит: ${parked.map(c => `<b>${esc(c.name)}</b>`).join(", ")}</div>` : ""}
             ${(() => {
                 // перегнать машину отсюда: в мастерскую (или обратно в гараж)
-                const go = parked.filter(x => !x.listed).map(x => ({ car: x, to: id === "workshop" ? "garage" : c.workshop ? "workshop" : null })).filter(x => x.to);
+                const go = parked.filter(x => !x.listed).flatMap(x => id === "workshop" ? [{ car: x, to: "garage" }]
+                    : [c.workshop ? { car: x, to: "workshop" } : null, id !== "garage" && c.garage ? { car: x, to: "garage" } : null].filter(Boolean));
                 if (!go.length) return "";
                 return `<div class="wm-sub">Перегнать машину</div><div class="wm-opts">${go.map(g => `<button class="wm-opt wide" onclick="World.fetchCar(${g.car.id}, '${g.to}')">
                     <i>${g.to === "workshop" ? "🔧" : "🅿️"}</i><b>${esc(g.car.name)}</b><span>${g.to === "workshop" ? "в мастерскую" : "в гараж"}</span><em>›</em></button>`).join("")}</div>`;
@@ -256,6 +291,7 @@
             <div class="wm-cfacts"><span>${KM(c.dist)}</span><span>👥 ${popTxt(c.pop)}</span><span class="${c.k < 1 ? "g" : c.k > 1 ? "r" : ""}">машины ${pct(c.k)}</span><span>${c.market} объявл.</span></div>
             <p class="wm-note">${esc(c.perk)}</p>
             ${c.garage || c.workshop ? `<div class="wm-own">${c.garage ? `🅿️ Гараж: ${c.garage} мест` : ""}${c.workshop ? " · 🔧 мастерская" : ""}</div>` : ""}
+            ${c.auction ? `<button class="wm-auc here" onclick="closeSheet(); showScreen('auction')"><i>🔨</i><span><b>Здесь есть аукцион</b><small>Каждый день в 12:00 — 5 машин. Запись заранее, вход 25 000 ₽</small></span><em>›</em></button>` : ""}
             <div class="wm-sub">Как доехать</div>
             <button class="primary-button full" onclick="closeSheet(); World.tickets('${name}')">🎟️ Билеты: поезд${c.dist <= 320 ? ", электричка" : ""}${c.dist >= 800 ? ", самолёт" : ""}</button>
             ${cars.map(car => { const t = carTrip(car, c.dist); return `<button class="wm-opt wide" onclick="World.drive('${name}', ${car.id})">

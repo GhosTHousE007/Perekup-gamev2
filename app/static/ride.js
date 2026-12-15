@@ -118,6 +118,7 @@
         garage: { icon: "🅿️", title: "Гараж", to: "в гараж", at: "Ты в гараже" },
         workshop: { icon: "🔧", title: "Мастерская", to: "в мастерскую", at: "Ты в мастерской" },
         station: { icon: "🚉", title: "Вокзал", to: "на вокзал", at: "Ты на вокзале" },
+        auction: { icon: "🔨", title: "Аукцион", to: "на аукцион", at: "Ты у аукциона" },
     };
     const MODE = {
         car: { icon: "🚗", verb: "Едешь" },
@@ -223,6 +224,7 @@
                     ? { label: "🅿️ Открыть гараж", run: () => showScreen("garage") }
                     : { label: "🅿️ Купить гараж", run: () => World.place("garage"), map: true };
                 if (o.to === "station") return { label: "🎟️ Билеты в другие города", run: () => World.tickets() };
+                if (o.to === "auction") return { label: "🔨 Войти в зал", run: () => window.Auction && Auction.enter() };
                 return null;
             }
 
