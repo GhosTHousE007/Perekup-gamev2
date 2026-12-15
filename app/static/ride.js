@@ -1,0 +1,116 @@
+// Заставка «приезд на осмотр»: карта города, машина едет по улицам к продавцу
+// (или покупатель подъезжает к твоему гаражу), камера летит следом, а на месте —
+// карточка «Перейти к осмотру».
+(() => {
+    const played = new Set();
+    const $ = id => document.getElementById(id);
+    const hash = s => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
+    const AVA = ["#5b8def", "#3ccf7a", "#e0703d", "#a66cf0", "#e04b6b", "#2bb6b0"];
+    const BUYER_COLORS = ["#2f5fb3", "#e8eef7", "#1f2329", "#8a96a8", "#2e7d4f", "#c43a31"];
+
+    function should(item) {
+        if (!item || !window.IsoCity || !window.World) return false;
+        if (item.status !== "arrived" || item.inspected || played.has(item.id)) return false;
+        const W = World.data && World.data();
+        if (!W || !W.city || !item.car || item.car.city !== W.city) return false;
+        if (W.travel && W.travel.status !== "done") return false;
+        return true;
+    }
+
+    function play(item) {
+        played.add(item.id);
+        const W = World.data();
+        const buy = item.kind !== "sell";
+        const person = item.person || (buy ? "Продавец" : "Покупатель");
+        const car = item.car || {};
+        const gs = typeof gameState !== "undefined" ? gameState : null;
+        const mine = (gs?.garage || []).find(c => c.city === W.city && !c.on_tow);
+        const icon = buy ? (mine ? "🚗" : "🚕") : "🚙";
+        const color = buy ? (mine?.color_hex || "#ff9f32") : BUYER_COLORS[hash(person) % BUYER_COLORS.length];
+        const title = buy ? "Едешь на осмотр" : "Покупатель едет к тебе";
+        const sub = buy
+            ? `${mine ? `На своей ${safe(mine.name)}` : "На такси"} · к продавцу ${safe(person)}`
+            : `${safe(person)} хочет посмотреть ${safe(car.name || "машину")}`;
+
+        const el = document.createElement("div");
+        el.id = "ride";
+        el.className = "ride";
+        el.innerHTML = `
+            <div id="ride-map"></div>
+            <div class="ride-bars"><i></i><i></i></div>
+            <div class="ride-top">
+                <div class="ride-pill"><span class="ride-ico">${icon}</span><div><b>${title}</b><small>${sub}</small></div></div>
+                <button class="ride-skip" type="button">Пропустить<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5l9 7-9 7zM14 5l9 7-9 7z"/></svg></button>
+            </div>
+            <div class="ride-eta"><span>⏱ <b id="ride-min">–</b> мин</span><div class="ride-bar"><i id="ride-bar"></i></div><em id="ride-addr"></em></div>
+            <div class="ride-stamp" id="ride-stamp">${buy ? "📍 Ты на месте" : "🚙 Покупатель приехал"}</div>
+            <div class="ride-card" id="ride-card"></div>`;
+        document.body.appendChild(el);
+        document.body.classList.add("locked");
+        requestAnimationFrame(() => el.classList.add("on"));
+
+        const box = $("ride-map");
+        const iso = IsoCity.mount(box, { city: W.city, cinematic: true });
+        box.style.pointerEvents = "none";
+        const ctrl = iso.ride({
+            from: buy ? W.place : "edge",
+            spot: buy ? hash(item.car_id || car.id || person) : null,
+            toPlace: buy ? null : (["garage", "home"].includes(W.place) ? W.place : "garage"),
+            color, icon,
+            parkedColor: car.color_hex || "#c43a31",
+            label: buy ? null : (W.place === "home" ? "Дом" : "Гараж"),
+            pin: { name: person, color: AVA[hash(person) % AVA.length] },
+            onProgress: (u, e) => {
+                $("ride-min").textContent = Math.max(0, Math.ceil(ctrl ? ctrl.minutes * (1 - e) : 0));
+                $("ride-bar").style.width = `${(e * 100).toFixed(1)}%`;
+            },
+        });
+        $("ride-min").textContent = ctrl.minutes;
+        $("ride-addr").textContent = buy ? `${ctrl.street || ""}` : (W.place === "home" ? "к тебе домой" : "к твоему гаражу");
+        el.querySelector(".ride-skip").addEventListener("click", () => ctrl.skip());
+
+        return new Promise(resolve => {
+            ctrl.finished.then(() => {
+                haptic("success");
+                el.classList.add("arrived");
+                setTimeout(() => {
+                    showCard();
+                    box.style.pointerEvents = "";
+                }, 950);
+            });
+
+            function showCard() {
+                const photo = window.marketCarPhoto ? marketCarPhoto(car) : carImageHTML(car, "small");
+                const ava = AVA[hash(person) % AVA.length];
+                $("ride-card").innerHTML = `
+                    <div class="ride-person">
+                        <span class="ride-ava" style="background:${ava}">${safe(String(person)[0] || "?")}<i></i></span>
+                        <div><b>${safe(person)}</b><small>${buy ? `ждёт у машины${ctrl.street ? " · " + safe(ctrl.street) : ""}` : "приехал и ждёт у ворот"}</small></div>
+                    </div>
+                    <div class="ride-car">
+                        <span class="ride-ph">${photo}</span>
+                        <div><b>${safe(car.name || "")}</b><small>${safe(car.year || "")} · ${km(car.mileage)}</small>
+                            <em>${buy ? "Цена сейчас" : "Предлагает"} <strong>${money(item.price || 0)}</strong></em></div>
+                    </div>
+                    <button class="primary-button full big ride-go" type="button">${buy ? "🔍 Перейти к осмотру" : "🔑 Показать машину"}</button>
+                    <button class="ride-later" type="button">Позже</button>`;
+                $("ride-card").classList.add("on");
+                $("ride-card").querySelector(".ride-go").addEventListener("click", () => close("go"));
+                $("ride-card").querySelector(".ride-later").addEventListener("click", () => close("later"));
+            }
+
+            function close(result) {
+                el.classList.add(result === "go" ? "leave-go" : "leave");
+                setTimeout(() => {
+                    iso.destroy();
+                    el.remove();
+                    document.body.classList.remove("locked");
+                    if (typeof currentScreen !== "undefined" && currentScreen === "map") World.render();
+                    resolve(result);
+                }, result === "go" ? 520 : 380);
+            }
+        });
+    }
+
+    window.Ride = { should, play, forget: id => played.delete(id) };
+})();

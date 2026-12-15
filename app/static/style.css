@@ -4217,3 +4217,74 @@ body.maint-on{overflow:hidden}
 .ex-insp-car{display:flex;align-items:center;gap:10px;margin:4px 0 6px;animation:exIn .4s both}
 .ex-insp-car b{font-size:13.5px}.ex-insp-car small{color:var(--muted);font-size:12px}
 .mk-tags span.g{color:#5fe3a1}
+
+/* ===== Заставка «приезд на осмотр» ===== */
+.ride{position:fixed;inset:0;z-index:960;background:#05070c;opacity:0;transition:opacity .35s ease;overflow:hidden}
+.ride.on{opacity:1}
+#ride-map.ic{position:absolute;inset:0;height:auto;border-radius:0;margin:0;border:0;box-shadow:none;animation:none}
+.ic-cine .rm-ctrl,.ic-cine .ic-time{display:none}
+.ride.leave{opacity:0;transition:opacity .35s ease}
+.ride.leave-go{animation:rideGo .52s cubic-bezier(.6,0,.4,1) forwards}
+@keyframes rideGo{to{opacity:0;transform:scale(1.12);filter:blur(6px)}}
+/* киношные полосы: во время поездки есть, на месте уезжают */
+.ride-bars i{position:absolute;left:0;right:0;height:9vh;background:#000;z-index:2;transition:transform .7s cubic-bezier(.2,.8,.2,1)}
+.ride-bars i:first-child{top:0;transform:translateY(-100%)}
+.ride-bars i:last-child{bottom:0;transform:translateY(100%)}
+.ride.on .ride-bars i{transform:none}
+.ride.arrived .ride-bars i:first-child{transform:translateY(-100%)}
+.ride.arrived .ride-bars i:last-child{transform:translateY(100%)}
+.ride-top{position:absolute;left:12px;right:12px;top:calc(var(--top-safe,0px) + 64px);z-index:3;display:flex;align-items:center;gap:10px;animation:rideDrop .6s .15s cubic-bezier(.2,1.3,.4,1) both}
+@keyframes rideDrop{from{opacity:0;transform:translateY(-24px)}to{opacity:1;transform:none}}
+.ride-pill{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:9px 12px 9px 9px;border-radius:18px;background:rgba(14,18,27,.82);border:1px solid rgba(255,255,255,.08);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.ride-pill b{display:block;font-size:15px;color:#fff}
+.ride-pill small{display:block;color:#aeb4c2;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ride-ico{width:40px;height:40px;border-radius:13px;display:grid;place-items:center;font-size:22px;background:linear-gradient(135deg,#ffb454,#ff7a18);flex:none;animation:rideBob 1s ease-in-out infinite}
+@keyframes rideBob{50%{transform:translateY(-2px) rotate(-3deg)}}
+.ride-skip{display:flex;align-items:center;gap:5px;padding:10px 12px;border-radius:14px;background:rgba(14,18,27,.82);border:1px solid rgba(255,255,255,.1);color:#d5d8e0;font-weight:800;font-size:12.5px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);transition:opacity .3s}
+.ride.arrived .ride-skip{opacity:0;pointer-events:none}
+.ride-eta{position:absolute;left:12px;right:12px;bottom:calc(var(--bottom-safe,0px) + 11vh);z-index:3;padding:11px 14px;border-radius:16px;background:rgba(14,18,27,.82);border:1px solid rgba(255,255,255,.08);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);display:grid;grid-template-columns:auto 1fr;align-items:center;gap:4px 12px;color:#fff;font-size:13px;animation:rideRise .6s .3s cubic-bezier(.2,1.2,.4,1) both;transition:opacity .35s,transform .35s}
+.ride-eta b{font-size:18px;color:#ffb454;font-variant-numeric:tabular-nums}
+.ride-eta em{grid-column:1/-1;font-style:normal;color:#aeb4c2;font-size:12px}
+.ride-bar{height:6px;border-radius:3px;background:rgba(255,255,255,.1);overflow:hidden}
+.ride-bar i{display:block;height:100%;width:0;border-radius:3px;background:linear-gradient(90deg,#ff7a18,#ffd27a);box-shadow:0 0 10px rgba(255,159,50,.7)}
+.ride.arrived .ride-eta{opacity:0;transform:translateY(20px)}
+@keyframes rideRise{from{opacity:0;transform:translateY(30px)}to{opacity:1;transform:none}}
+.ride-stamp{position:absolute;left:50%;top:34%;z-index:4;padding:12px 20px;border-radius:18px;background:linear-gradient(135deg,#ffb454,#ff7a18);color:#1d1003;font-weight:900;font-size:19px;letter-spacing:.3px;box-shadow:0 16px 40px rgba(255,122,24,.45);transform:translate(-50%,-50%) scale(0) rotate(-8deg);opacity:0;pointer-events:none;white-space:nowrap}
+.ride.arrived .ride-stamp{animation:rideStamp 1.6s cubic-bezier(.2,1.5,.4,1) forwards}
+@keyframes rideStamp{0%{opacity:0;transform:translate(-50%,-50%) scale(.2) rotate(-12deg)}18%{opacity:1;transform:translate(-50%,-50%) scale(1.08) rotate(2deg)}30%{transform:translate(-50%,-50%) scale(1) rotate(0)}75%{opacity:1;transform:translate(-50%,-50%) scale(1)}100%{opacity:0;transform:translate(-50%,-90%) scale(.9)}}
+.ride-card{position:absolute;left:10px;right:10px;bottom:calc(var(--bottom-safe,0px) + 14px);z-index:5;padding:16px;border-radius:26px;background:rgba(17,21,31,.94);border:1px solid rgba(255,255,255,.08);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 -10px 40px rgba(0,0,0,.45);transform:translateY(120%);transition:transform .55s cubic-bezier(.2,1.15,.35,1)}
+.ride-card.on{transform:none}
+.ride-person{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.ride-person b{display:block;font-size:17px}
+.ride-person small{color:#aeb4c2;font-size:12.5px}
+.ride-ava{position:relative;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:900;font-size:19px;flex:none;box-shadow:0 0 0 3px rgba(255,255,255,.08)}
+.ride-ava i{position:absolute;right:-1px;bottom:-1px;width:13px;height:13px;border-radius:50%;background:#3ccf7a;border:2.5px solid #11151f;animation:ridePulse 1.6s ease-out infinite}
+@keyframes ridePulse{0%{box-shadow:0 0 0 0 rgba(60,207,122,.7)}100%{box-shadow:0 0 0 10px rgba(60,207,122,0)}}
+.ride-car{display:flex;align-items:center;gap:12px;padding:10px;border-radius:18px;background:rgba(255,255,255,.04);margin-bottom:14px}
+.ride-ph{width:96px;height:62px;border-radius:13px;overflow:hidden;flex:none;display:block}
+.ride-ph .mk-ph{display:block;width:100%;height:100%}.ride-ph svg{width:100%;height:100%}
+.ride-car b{display:block;font-size:14.5px}
+.ride-car small{display:block;color:#aeb4c2;font-size:12px;margin:2px 0 4px}
+.ride-car em{font-style:normal;color:#aeb4c2;font-size:12px}.ride-car em strong{color:#ffb454;font-size:14px}
+.ride-go{animation:rideGlow 2s ease-in-out infinite}
+@keyframes rideGlow{50%{box-shadow:0 0 0 6px rgba(255,159,50,.18),0 10px 30px rgba(255,140,30,.35)}}
+.ride-later{display:block;width:100%;margin-top:6px;padding:10px;background:none;border:0;color:#aeb4c2;font-weight:700;font-size:14px}
+/* машина-герой, цель и метки на карте */
+.cine-ghost{opacity:.33;pointer-events:none}
+.cine-hero .hero-sh{fill:#000;opacity:.25}
+.hazard .tl,.hazard .hl{animation:rideHaz .5s steps(2) 4}
+@keyframes rideHaz{50%{fill:#ffb020;opacity:.2}}
+.cine-goal ellipse{fill:rgba(255,159,50,.18);stroke:#ff9f32;stroke-width:2.5}
+.cine-goal .r2{fill:none;animation:icRing 1.4s ease-out infinite;transform-box:fill-box;transform-origin:center}
+.cine-goal.hit ellipse:first-child{fill:rgba(60,207,122,.22);stroke:#3ccf7a}
+.cine-goal.hit .r2{stroke:#3ccf7a}
+.cine-me,.cine-dest{position:absolute;left:0;top:0;width:0;height:0;z-index:3}
+.cine-me span{position:absolute;left:-17px;top:-46px;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:18px;background:#fff;box-shadow:0 0 0 3px #ff9f32,0 8px 16px rgba(0,0,0,.4)}
+.cine-me span::after{content:"";position:absolute;left:50%;bottom:-7px;margin-left:-6px;border:6px solid transparent;border-top-color:#ff9f32;border-bottom:0}
+.ride.arrived .cine-me{opacity:0;transition:opacity .4s}
+.cine-flag,.cine-who{position:absolute;bottom:0;left:0;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:6px 11px 6px 7px;border-radius:14px;background:rgba(255,255,255,.96);color:#1b2130;font-size:12.5px;font-weight:900;white-space:nowrap;box-shadow:0 8px 20px rgba(10,20,40,.3);transition:opacity .3s,transform .3s}
+.cine-flag i{font-style:normal;font-size:15px;animation:rideBob 1.2s ease-in-out infinite}
+.cine-dest .cine-flag.hide,.cine-dest.hide .cine-flag{opacity:0;transform:translateX(-50%) translateY(-10px)}
+.cine-who i{font-style:normal;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:12px}
+.cine-dest.pop .cine-who{animation:ridePop .7s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes ridePop{from{opacity:0;transform:translateX(-50%) translateY(16px) scale(.4)}to{opacity:1;transform:translateX(-50%)}}

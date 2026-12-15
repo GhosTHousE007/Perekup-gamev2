@@ -2765,7 +2765,14 @@ function inspectionSay(text, who = "them") {
     log.scrollTop = log.scrollHeight;
 }
 
-function openInspection(item) {
+function openInspection(item, opts = {}) {
+    // Приехали на осмотр: сначала заставка на карте города, потом — сам осмотр.
+    if (!opts.noRide && window.Ride && Ride.should(item)) {
+        Ride.play(item).then(result => {
+            if (result === "go") openInspection(item, { noRide: true, autoStart: true });
+        });
+        return;
+    }
     inspection.open = true;
     inspection.item = item;
     inspection.running = false;
@@ -2806,6 +2813,7 @@ function openInspection(item) {
 
     // Повторное открытие после осмотра — сразу к торгу.
     if (item.status === "inspecting") startInspection(true);
+    else if (opts.autoStart) startInspection();
 }
 
 function closeInspection() {

@@ -6280,7 +6280,8 @@ def appointment_view(conn, row):
     if row["kind"] == "sell":
         chat = conn.execute("""
             SELECT bc.buyer_name, bc.offer, bc.status AS chat_status,
-                   bc.buyer_accepted, c.id AS car_id, c.name, c.year, c.mileage
+                   bc.buyer_accepted, c.id AS car_id, c.name, c.year, c.mileage,
+                   c.city, c.body, c.color, c.color_hex, c.brand, c.model
             FROM buyer_chats bc
             JOIN sale_listings sl ON sl.id=bc.listing_id
             JOIN cars c ON c.id=sl.car_id
@@ -6290,7 +6291,8 @@ def appointment_view(conn, row):
         if chat:
             item.update({
                 "person": chat["buyer_name"],
-                "car": {"id": chat["car_id"], "name": chat["name"], "year": chat["year"], "mileage": chat["mileage"]},
+                "car": {"id": chat["car_id"], "name": chat["name"], "year": chat["year"], "mileage": chat["mileage"],
+                        **{k: chat[k] for k in ("city", "body", "color", "color_hex", "brand", "model")}},
                 "price": int(chat["offer"]),
                 "accepted": bool(chat["buyer_accepted"]),
                 "chat_status": chat["chat_status"],
@@ -6305,7 +6307,8 @@ def appointment_view(conn, row):
         if car:
             item.update({
                 "person": car["seller_name"],
-                "car": {"id": car["id"], "name": car["name"], "year": car["year"], "mileage": car["mileage"]},
+                "car": {"id": car["id"], "name": car["name"], "year": car["year"], "mileage": car["mileage"],
+                        **{k: car.get(k) for k in ("city", "body", "color", "color_hex", "brand", "model")}},
                 "price": int(negotiation["current_price"]) if negotiation else int(car["price"]),
             })
 

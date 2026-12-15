@@ -66,6 +66,23 @@
         [0.4, 12.9, 6.3, 12.3, 0],
     ].filter(b => b[4] > 0);
 
+    // Где продавцы ждут покупателя: у тротуара перед домами (машина продавца — car, сам он — pin).
+    const SPOTS = [
+        { car: [2.3, 9.68], roadY: 10, pin: [2.05, 9.36], street: "ул. Садовая, 14" },
+        { car: [4.0, 9.68], roadY: 10, pin: [3.75, 9.36], street: "ул. Победы, 40" },
+        { car: [13.9, 3.68], roadY: 4, pin: [13.65, 3.36], street: "ул. Ленина, 8" },
+        { car: [0.95, 10.32], roadY: 10, pin: [0.75, 10.68], street: "Набережная, 17" },
+        { car: [3.2, 9.68], roadY: 10, pin: [2.95, 9.36], street: "ул. Гагарина, 3" },
+    ];
+    const roadYOf = id => id === "station" ? 10 : 4;
+    // Дороги — две улицы (y=4 и y=10) и две поперечные (x=7 и x=11.5, по мостам).
+    function roadPath(p, q) {
+        if (Math.abs(p[1] - q[1]) < 0.01) return [p, q];
+        const cost = c => Math.abs(p[0] - c) + Math.abs(q[0] - c);
+        const cx = cost(7) <= cost(11.5) ? 7 : 11.5;
+        return [p, [cx, p[1]], [cx, q[1]], q];
+    }
+
     function route(from, to) {
         const a = PLACE_NODE[from], b = PLACE_NODE[to];
         if (!a || !b) return null;
@@ -365,7 +382,8 @@
         const SKY = { day: ["#7cc4ff", "#d4ecff"], dusk: ["#4b3d7a", "#ff9a6b"], night: ["#060b1a", "#1b2747"] }[MODE];
         const minX = P(-0.6, 14.6)[0] - 30, maxX = P(14.6, -0.6)[0] + 30, minY = P(-0.6, -0.6, 6)[1] - 20, maxY = P(14.6, 14.6, -0.9)[1] + 30;
         const W = maxX - minX, H = maxY - minY;
-        box.className = `ic ic-${o.mode}${o.intro === false ? " ic-still" : ""}`;
+        if (o.cinematic) { o.places = []; o.intro = false; o.place = null; }
+        box.className = `ic ic-${o.mode}${o.intro === false ? " ic-still" : ""}${o.cinematic ? " ic-cine" : ""}`;
         const SR = rng("sky" + (o.city || ""));
         const clouds = MODE === "night"
             ? [...Array(46)].map(() => `<circle class="star" cx="${(SR() * 100).toFixed(1)}%" cy="${(SR() * 70).toFixed(1)}%" r="${(0.6 + SR() * 1.1).toFixed(1)}" style="animation-delay:${(SR() * 4).toFixed(1)}s"/>`).join("")
@@ -495,7 +513,9 @@
             if (me) me.el.style.transform = `translate(${(me.at[0] * pz.k + pz.x).toFixed(1)}px,${(me.at[1] * pz.k + pz.y).toFixed(1)}px) scale(${Math.max(0.7, Math.min(1.25, pz.k / 0.5)).toFixed(2)})`;
             const vp2 = tripPos();
             if (vp2) veh.style.transform = `translate(${((vp2[0] - minX) * pz.k + pz.x).toFixed(1)}px,${((vp2[1] - minY) * pz.k + pz.y).toFixed(1)}px)`;
+            cine.forEach(c => { c.el.style.transform = `translate(${(c.at[0] * pz.k + pz.x).toFixed(1)}px,${(c.at[1] * pz.k + pz.y).toFixed(1)}px)`; });
         }
+        const cine = [];   // HTML-метки заставки: двигаются вместе с картой
         const pzObj = MapKit.PanZoom(box, vp, { w: W, h: H, maxZoom: 3.4, slack: 0.12, minFit: 0.92, onChange: layout });
         box.addEventListener("click", e => {   // по click, а не pointerup: иначе «призрачный» клик с пальца сразу закрывает открытую шторку
             if (e.target.closest(".rm-ctrl")) return;
@@ -570,11 +590,140 @@
             if (o.travel?.kind === "move" && rpts) fitRoute(1000);
             else focus(o.place, pzObj.state.minK * 1.45);
         }
-        const api = { box, focus, setTrip, fitRoute, destroy: () => { cancelAnimationFrame(raf); pzObj.destroy(); }, pz: pzObj,
+        // ---------- заставка «поездка»: машина едет по улицам, камера летит следом ----------
+        function ride(opt) {
+            const angOf = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI;
+            const from = opt.from === "edge" ? null : PLACES[opt.from] ? opt.from : "station";
+            const startDoor = from ? PLACES[from].door : [-0.5, 4];
+            const startNode = from ? [startDoor[0], roadYOf(from)] : [-0.5, 4];
+            let pts, park = null, spot = null, s = 1;
+            if (opt.spot != null) {
+                // продавец живёт не за углом: выбираем точку подальше, чтобы поездка была поездкой
+                const far = SPOTS.filter(sp => Math.abs(sp.car[0] - startNode[0]) + Math.abs(sp.roadY - startNode[1]) >= 5);
+                const list = far.length ? far : SPOTS;
+                spot = list[((opt.spot % list.length) + list.length) % list.length];
+                const a0 = [spot.car[0], spot.roadY];
+                const p0 = roadPath(startNode, a0);
+                s = Math.sign(a0[0] - p0[p0.length - 2][0]) || 1;
+                park = [spot.car[0] - 1.05 * s, spot.car[1]];
+                const appr = [park[0] - 0.9 * s, spot.roadY];
+                pts = [startDoor, startNode, ...roadPath(startNode, appr).slice(1), park];
+            } else {
+                const to = PLACES[opt.toPlace] ? opt.toPlace : "garage";
+                const door = PLACES[to].door, node = [door[0] - 0.9, roadYOf(to)];
+                park = [door[0], door[1] + (roadYOf(to) === 4 ? 0.42 : -0.42)];
+                pts = [startDoor, startNode, ...roadPath(startNode, node).slice(1), park];
+            }
+            pts = pts.filter((p, i) => !i || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 0.01);
+            const mp = pts.map(p => toMap(p[0], p[1]));
+            const segs = [];
+            let L = 0;
+            for (let i = 1; i < mp.length; i++) { const l = Math.hypot(mp[i][0] - mp[i - 1][0], mp[i][1] - mp[i - 1][1]); segs.push(l); L += l; }
+            const at = d => {
+                for (let i = 0; i < segs.length; i++) {
+                    if (d <= segs[i] || i === segs.length - 1) {
+                        const u = segs[i] ? Math.min(1, d / segs[i]) : 1;
+                        return { p: [mp[i][0] + (mp[i + 1][0] - mp[i][0]) * u, mp[i][1] + (mp[i + 1][1] - mp[i][1]) * u], ang: angOf(mp[i], mp[i + 1]) };
+                    }
+                    d -= segs[i];
+                }
+                return { p: mp[mp.length - 1], ang: 0 };
+            };
+            const NS = "http://www.w3.org/2000/svg";
+            const mk = (parent, html, cls) => { const g = document.createElementNS(NS, "g"); g.setAttribute("class", cls); g.innerHTML = html; parent.appendChild(g); return g; };
+            const top = mk(world, "", "cine-top");
+            // машина продавца у тротуара и кольцо-цель
+            const goal = spot ? toMap(spot.car[0], spot.car[1]) : toMap(park[0], park[1]);
+            const ring = mk(world.querySelector(".traffic"), `<ellipse rx="26" ry="13"/><ellipse class="r2" rx="26" ry="13"/>`, "cine-goal");
+            ring.setAttribute("transform", `translate(${f(goal[0] + minX)},${f(goal[1] + minY)})`);
+            if (spot) {
+                const pg = mk(world.querySelector(".traffic"), carSvg(tint(opt.parkedColor || "#c43a31")), "cine-parked");
+                pg.setAttribute("transform", `translate(${f(goal[0] + minX)},${f(goal[1] + minY - 3)}) rotate(${f(s > 0 ? angX : angX + 180)}) scale(1.6,0.95)`);
+            }
+            // наша машина + «призрак» поверх домов, чтобы не терялась за ними
+            const hero = mk(world.querySelector(".traffic"), `<ellipse class="hero-sh" rx="18" ry="7" cy="4"/><g class="hero-car">${carSvg(tint(opt.color || "#ff9f32"))}</g>`, "cine-hero");
+            const ghost = mk(top, `<g class="hero-car">${carSvg(opt.color || "#ff9f32")}</g>`, "cine-ghost");
+            // метки: над машиной — «ты», над целью — флажок с адресом
+            const tag = (html, cls, pos) => { const el = document.createElement("div"); el.className = cls; el.innerHTML = html; over.appendChild(el); const c = { el, at: pos }; cine.push(c); return c; };
+            const meTag = tag(`<span>${opt.icon || "🚗"}</span>`, "cine-me", [0, 0]);
+            const flag = tag(`<span class="cine-flag"><i>📍</i><b>${esc(opt.label || (spot ? spot.street : "Гараж"))}</b></span>`, "cine-dest", [goal[0], goal[1] - 34]);
+
+            const vw = () => box.clientWidth, vh = () => box.clientHeight;
+            const kDrive = opt.k || pzObj.state.minK * 2.7;
+            const dur = opt.duration || Math.max(4300, Math.min(6500, L * 9));
+            const delay = opt.delay ?? 650;
+            let t0 = null, ang = at(0).ang, done = false, resolveFn;
+            const finished = new Promise(r => { resolveFn = r; });
+            const start = at(0).p;
+            Object.assign(pzObj.state, { k: pzObj.state.minK * 1.25 });
+            pzObj.state.x = vw() / 2 - start[0] * pzObj.state.k;
+            pzObj.state.y = vh() * 0.55 - start[1] * pzObj.state.k;
+            pzObj.apply();
+            const ease = x => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+            let skipTo = null, prevNow = null, camGoal = null, doneAt = 0;
+            const step = now => {
+                if (!box.isConnected) return;
+                if (t0 === null) t0 = now;
+                const dt = Math.min(0.1, prevNow === null ? 0.016 : (now - prevNow) / 1000);
+                prevNow = now;
+                const lerp = rate => 1 - Math.exp(-rate * dt);   // одинаково плавно и на 60, и на 30 кадрах
+                let t = Math.max(0, now - t0 - delay);
+                if (skipTo !== null) { t = dur; }
+                const u = Math.min(1, t / dur);
+                const pos = at(ease(u) * L);
+                // поворот плавно, по кратчайшей дуге
+                let da = ((pos.ang - ang + 540) % 360) - 180;
+                ang += da * lerp(11);
+                const tr = `translate(${f(pos.p[0] + minX)},${f(pos.p[1] + minY - 3)})`;
+                hero.setAttribute("transform", tr);
+                hero.querySelector(".hero-car").setAttribute("transform", `rotate(${f(ang)}) scale(1.6,0.95)`);
+                ghost.setAttribute("transform", tr);
+                ghost.querySelector(".hero-car").setAttribute("transform", `rotate(${f(ang)}) scale(1.6,0.95)`);
+                meTag.at = [pos.p[0], pos.p[1] - 18];
+                // камера — следом, с мягким отставанием; на месте — плавный наезд на сцену
+                // (без clamp: на высоком экране он прижимает карту к центру и сцена уезжает)
+                const pz = pzObj.state;
+                const tk = done ? kDrive * 1.5 : kDrive;
+                const kk = pz.k + (tk - pz.k) * lerp(done ? 3.2 : 2.6);
+                pz.k = kk;
+                const cam = lerp(skipTo !== null && !done ? 30 : done ? 4 : 7);
+                const fx = done ? camGoal[0] : pos.p[0], fy = done ? camGoal[1] : pos.p[1];
+                const ay = done ? 0.36 : 0.55;   // снизу выедет карточка — сцена в верхней части экрана
+                pz.x += (vw() / 2 - fx * kk - pz.x) * cam;
+                pz.y += (vh() * ay - fy * kk - pz.y) * cam;
+                pzObj.apply();
+                if (!done) opt.onProgress && opt.onProgress(u, ease(u));
+                if (u < 1 || (done && now - doneAt < 1600)) requestAnimationFrame(step);
+                if (u >= 1 && !done) {
+                    done = true;
+                    hero.classList.add("hazard"); ghost.classList.add("hazard");
+                    flag.el.classList.add("hide");
+                    ring.classList.add("hit");
+                    camGoal = spot ? [(pos.p[0] + goal[0]) / 2, (pos.p[1] + goal[1]) / 2] : pos.p;
+                    doneAt = now;
+                    requestAnimationFrame(step);
+                    if (opt.pin) {
+                        const pp = spot ? toMap(spot.pin[0], spot.pin[1]) : [pos.p[0], pos.p[1]];
+                        tag(`<span class="cine-who"><i style="background:${opt.pin.color || "#3ccf7a"}">${esc(String(opt.pin.name || "?")[0])}</i><b>👋 ${esc(opt.pin.name || "")}</b></span>`,
+                            "cine-dest pop", [pp[0], pp[1] - 10]);
+                    }
+                    resolveFn({ street: spot ? spot.street : null });
+                }
+            };
+            requestAnimationFrame(step);
+            return {
+                finished,
+                minutes: Math.round(6 + L / 18),
+                street: spot ? spot.street : null,
+                skip: () => { skipTo = 1; },
+            };
+        }
+
+        const api = { box, focus, setTrip, fitRoute, ride, destroy: () => { cancelAnimationFrame(raf); pzObj.destroy(); }, pz: pzObj,
             view: () => ({ k: pzObj.state.k, x: pzObj.state.x, y: pzObj.state.y, trip: !!(o.travel && o.travel.kind === "move") }) };
         cur = api;
         return api;
     }
 
-    window.IsoCity = { mount, PLACES };
+    window.IsoCity = { mount, PLACES, SPOTS };
 })();
