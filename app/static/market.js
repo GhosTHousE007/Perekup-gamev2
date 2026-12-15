@@ -439,6 +439,7 @@
                     <div><span>Топливо:</span>${esc(c.specs.fuel)}</div>
                     <div><span>Привод:</span>${esc(c.specs.drive)}</div>
                 </div>` : ""}
+                ${c.mine ? "" : reportTeaser(c)}
                 <div class="mk-dh">Описание</div>
                 <div class="mk-desc">${esc(c.description)}</div>
                 <div class="mk-mt" style="margin-top:16px">№ ${100000 + Number(c.id) * 37} · ${ago(c.listed_at)} · ${Number(c.views || 0)} ${plural(Number(c.views || 0), "просмотр", "просмотра", "просмотров")}</div>
@@ -452,6 +453,63 @@
     }
     const backIcon = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>`;
     function closeAd() { $("mk-ad").classList.remove("on"); }
+
+    // ---------- Автоистория: платный отчёт по VIN ----------
+    const lockI = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.3" fill="currentColor"/></svg>`;
+    function reportTeaser(c) {
+        const pts = ["ДТП и повреждения, включая те, о которых не сообщали в ГИБДД", "Число владельцев по ПТС", "Пробег и история скруток, если были",
+            "Юридические риски: залог, ограничения на регистрацию", "История продаж и старые объявления", "Работа в такси и каршеринге", "Участие в аварийных аукционах и другое"];
+        return `<div class="mk-rep-t">
+            <div class="mk-rep-h"><div><b>${c.report_bought ? "Отчёт об авто куплен" : "Есть отчёт об авто"}</b><small>${c.report_bought ? "Вся история машины по VIN" : "А в нём всё, что может быть скрыто"}</small></div><span class="mk-rep-logo"><i></i>Автоистория</span></div>
+            ${c.report_bought ? "" : `<ul>${pts.map(p => `<li>${lockI}<span>${p}</span></li>`).join("")}</ul>`}
+            <button class="mk-big ${c.report_bought ? "blue" : "light"}" onclick="Market.report(${Number(c.id)}, ${c.report_bought ? "false" : "true"})">${c.report_bought ? "📄 Открыть отчёт" : `Купить отчёт за ${rub(c.report_price || 5000)}`}</button>
+        </div>`;
+    }
+    async function report(id, buy) {
+        if (buy && !(await askConfirm(`Купить отчёт об истории за ${rub(adCar?.report_price || 5000)}? Покажет ДТП, скрутку пробега, владельцев, продажи, такси и аукционы.`))) return;
+        let r;
+        try {
+            r = await api(`/api/report/${id}`, buy ? { method: "POST" } : {});
+        } catch (e) { toast(e.message, "error"); return; }
+        if (buy) {
+            haptic("success");
+            if (typeof gameState !== "undefined" && gameState && r.balance != null) { gameState.balance = r.balance; }
+            if (window.loadState) loadState().catch(() => {});
+            if (adCar && Number(adCar.id) === Number(id)) { adCar.report_bought = true; const t = document.querySelector("#mk-ad .mk-rep-t"); if (t) t.outerHTML = reportTeaser(adCar); }
+        }
+        showReport(r);
+    }
+    function showReport(r) {
+        let box = $("mk-rep");
+        if (!box) { box = document.createElement("div"); box.id = "mk-rep"; box.className = "mk-rep"; document.body.appendChild(box); }
+        const ok = (t) => `<div class="mk-r-ok">✓ ${t}</div>`;
+        const sec = (icon, title, bad, body) => `<section class="mk-r-sec ${bad ? "bad" : ""}"><h4><i>${icon}</i>${title}${bad ? `<em>Внимание</em>` : `<em class="g">Норма</em>`}</h4>${body}</section>`;
+        const kmT = n => `${Number(n).toLocaleString("ru-RU")} км`;
+        box.innerHTML = `
+            <div class="mk-r-top"><button class="mk-x" onclick="Market.closeReport()">${backIcon}</button><b>Отчёт об истории</b></div>
+            <div class="mk-r-body">
+                <div class="mk-r-head"><span class="mk-rep-logo"><i></i>Автоистория</span><h3>${esc(r.car)}, ${r.year}</h3><small>VIN ${esc(r.vin)} · проверено ${esc(r.checked)}</small></div>
+                <div class="mk-r-sum ${r.issues.length ? "bad" : ""}">
+                    <b>${r.issues.length ? `⚠️ Найдено замечаний: ${r.issues.length}` : "✅ Серьёзных замечаний не найдено"}</b>
+                    ${r.issues.map(i => `<div>• ${esc(i)}</div>`).join("")}
+                </div>
+                ${sec("💥", "ДТП и повреждения", r.crashes.length, r.crashes.length ? r.crashes.map(c => `<div class="mk-r-item">
+                    <b>${esc(c.date)} · ${esc(c.type)}</b><span>Место удара: ${esc(c.where)}</span><span>Повреждено: ${c.parts.map(esc).join(", ")}</span>
+                    <span>Ремонт по расчёту: ${rub(c.cost)}</span>${c.note ? `<small class="${c.gibdd ? "" : "r"}">${esc(c.note)}</small>` : ""}</div>`).join("") : ok("ДТП не найдено"))}
+                ${sec("🧭", "Пробег", r.rolled, `<div class="mk-r-km">${r.mileage.map(m => `<div class="${m.bad ? "r" : ""}"><span>${esc(m.date)}</span><b>${kmT(m.km)}</b><small>${esc(m.src)}</small></div>`).join("")}</div>
+                    ${r.rolled ? `<div class="mk-r-warn">Пробег в объявлении меньше, чем был раньше, — его скрутили.</div>` : ok("Пробег без скруток")}`)}
+                ${sec("👥", `Владельцы по ПТС: ${r.owners.length}`, false, r.owners.map(o => `<div class="mk-r-item"><b>${o.n}. ${esc(o.who)}</b><span>${esc(o.from)} — ${esc(o.to)} · ${String(o.years).replace(".", ",")} г.</span></div>`).join(""))}
+                ${sec("🏷️", "История продаж", false, r.sales.length ? r.sales.map(x => `<div class="mk-r-item"><b>${esc(x.date)} · ${rub(x.price)}</b><span>Пробег в объявлении: ${kmT(x.km)} · ${x.photos} фото</span></div>`).join("") : ok("Раньше не продавалась — один владелец"))}
+                ${sec("🔨", "Аварийные аукционы", r.auctions.length, r.auctions.length ? r.auctions.map(a => `<div class="mk-r-item"><b>${esc(a.date)} · лот ${esc(a.lot)}</b><span>${esc(a.site)} · ${rub(a.price)}</span></div>`).join("") : ok("Не участвовала"))}
+                ${sec("🚕", "Такси и каршеринг", r.taxi.length, r.taxi.length ? r.taxi.map(t => `<div class="mk-r-item"><b>${esc(t.kind)}: ${esc(t.org)}</b><span>${esc(t.from)} — ${esc(t.to)}</span></div>`).join("") : ok("Не работала"))}
+                ${sec("⚖️", "Юридическая чистота", false, `${ok("Сейчас ограничений нет: не в залоге, не в розыске")}${r.legal.map(l => `<div class="mk-r-item"><b>${esc(l.type)}</b><span>${esc(l.text)}</span></div>`).join("")}`)}
+                ${sec("🔧", "Обслуживание", r.service.some(x => x.bad), r.service.map(x => `<div class="mk-r-item ${x.bad ? "r" : ""}"><b>${esc(x.date)} · ${kmT(x.km)}</b><span>${esc(x.work)}</span></div>`).join(""))}
+                <p class="mk-r-foot">Регистрация: ${esc(r.registration)}. Отчёт собран по данным ГИБДД, страховых, сервисов и площадок объявлений. Осмотр машины он не заменяет.</p>
+            </div>`;
+        box.scrollTop = 0;
+        requestAnimationFrame(() => box.classList.add("on"));
+    }
+    function closeReport() { $("mk-rep")?.classList.remove("on"); }
     function write(id) { closeAd(); openSellerChat(id); }
 
     async function fav(id) {
@@ -481,7 +539,7 @@
     }
 
     window.Market = {
-        open, refresh, openAd, closeAd, write, fav, openSearch, suggest, applyQuery, suggPick, openFilters, applyFilters,
+        open, refresh, openAd, closeAd, report, closeReport, write, fav, openSearch, suggest, applyQuery, suggPick, openFilters, applyFilters,
         openBrands, renderBrands, tBrand, brandsDone, openModels, tModel, closeSheet, carSVG,
         more: () => load(true),
         modelsDone: () => { closeSheet("mk-model"); renderFilters(); },

@@ -1116,6 +1116,15 @@ def init_db():
         """)
 
         conn.execute("""
+            CREATE TABLE IF NOT EXISTS car_reports (
+                player_id BIGINT NOT NULL,
+                car_id BIGINT NOT NULL,
+                created_at TIMESTAMPTZ DEFAULT now(),
+                PRIMARY KEY (player_id, car_id)
+            )
+        """)
+
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS sale_listings (
                 id BIGSERIAL PRIMARY KEY,
                 player_id BIGINT NOT NULL,
@@ -3232,7 +3241,160 @@ def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(defaul
         item["similar"] = [market_car_json(c) for c in similar]
         item["seller"] = seller_summary(conn, item.get("seller_id"))
         item["specs"] = car_specs.for_car(car_catalog.CATALOG, item.get("brand"), item.get("model"), item.get("gearbox"))
+        item["report_price"] = REPORT_PRICE
+        item["report_bought"] = bool(conn.execute("SELECT 1 FROM car_reports WHERE player_id=%s AND car_id=%s",
+                                                  (pid, car_id)).fetchone())
         return item
+
+
+# ---------------- Автоистория: платный отчёт по VIN ----------------
+REPORT_PRICE = 5000
+_MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
+_ORGS = ["ООО «Городское такси»", "ООО «Максимум Трансфер»", "ИП Гасанов А. Р.", "ООО «Сити Драйв»", "ООО «Таксопарк №1»"]
+_SHARE = ["Делимобиль", "СитиДрайв", "Яндекс Драйв", "BelkaCar"]
+_SIDES = [("передняя левая часть", ["Крыло переднее левое", "Фара левая"]), ("передняя правая часть", ["Крыло переднее правое", "Бампер передний"]),
+          ("задняя часть", ["Бампер задний", "Крышка багажника"]), ("левый бок", ["Дверь передняя левая", "Дверь задняя левая"]),
+          ("правый бок", ["Дверь задняя правая", "Крыло заднее правое"])]
+
+
+def _rdate(d):
+    return f"{d.day} {_MONTHS[d.month - 1]} {d.year}"
+
+
+def build_report(car):
+    """Отчёт по истории машины. Всё выводится из настоящих скрытых фактов машины —
+    скрутка, ДТП, битьё, — плюс правдоподобная история вокруг (владельцы, продажи, ТО)."""
+    rng = random.Random(f"report:{car['id']}")
+    now_ = game_now()
+    defects = parse_defects(car.get("hidden_defects"))
+    wreck = parse_wreck(car.get("wreck"))
+    year = int(car.get("year") or now_.year - 8)
+    odo = int(car.get("mileage") or 0)
+    rolled = "Скручен пробег" in defects
+    true_km = scan_report(car)["ecu_mileage"] if rolled else odo
+    start = datetime(year, rng.randint(2, 11), rng.randint(1, 27), tzinfo=now_.tzinfo)
+    span_days = max(200, (now_ - start).days)
+    at = lambda f: start + timedelta(days=int(span_days * f))
+    km_at = lambda f: int(round(true_km * f / 100) * 100)
+    price_now = car_base(car)
+    price_at = lambda f: round_price(price_now * (1.09 ** ((1 - f) * span_days / 365)), 5000)
+    issues = []
+
+    # владельцы и продажи
+    owners = max(1, int(car.get("owners") or 1))
+    cuts = sorted(rng.uniform(.12, .92) for _ in range(owners - 1))
+    marks = [0.0] + cuts + [1.0]
+    owner_rows, sales = [], []
+    for i in range(owners):
+        legal = i == 0 and rng.random() < .25
+        owner_rows.append({"n": i + 1, "who": "Юридическое лицо" if legal else "Частное лицо",
+                           "from": _rdate(at(marks[i])), "to": "по н. в." if i == owners - 1 else _rdate(at(marks[i + 1])),
+                           "years": round((marks[i + 1] - marks[i]) * span_days / 365, 1)})
+    for f in cuts:
+        sales.append({"date": _rdate(at(f - .01)), "price": price_at(f), "km": km_at(f - .01), "photos": rng.randint(5, 18)})
+
+    # пробег: ТО, техосмотры, продажи
+    pts = sorted({round(rng.uniform(.05, .97), 3) for _ in range(min(9, 3 + span_days // 400))} | {round(f - .01, 3) for f in cuts})
+    mileage = [{"date": _rdate(at(f)), "km": km_at(f), "src": rng.choice(["Техосмотр", "Дилерское ТО", "Сервис", "Страховая"])} for f in pts]
+    for m, f in zip(mileage, pts):
+        if f in [round(c - .01, 3) for c in cuts]:
+            m["src"] = "Объявление о продаже"
+    if rolled:
+        last = max(mileage, key=lambda m: m["km"])
+        sp = lambda n: f"{n:,}".replace(",", " ")
+        issues.append(f"Пробег скручен: {last['date']} было {sp(last['km'])} км, а в объявлении {sp(odo)} км")
+    mileage.append({"date": "сейчас", "km": odo, "src": "Объявление", "bad": rolled})
+
+    # ДТП
+    crashes = []
+    if "Крашеное крыло после ДТП" in defects:
+        side, parts = rng.choice(_SIDES)
+        crashes.append({"date": _rdate(at(rng.uniform(.3, .9))), "type": "Столкновение", "where": side, "parts": parts,
+                        "cost": round_price(rng.uniform(45_000, 160_000), 1000), "gibdd": False,
+                        "note": "В ГИБДД не оформлялось — найдено по расчёту ремонта страховой"})
+    if "Битая фара" in defects:
+        crashes.append({"date": _rdate(at(rng.uniform(.6, .97))), "type": "Наезд на препятствие", "where": "передняя часть",
+                        "parts": ["Фара", "Бампер передний"], "cost": round_price(rng.uniform(18_000, 60_000), 1000), "gibdd": True, "note": ""})
+    if wreck:
+        crashes.append({"date": _rdate(now_ - timedelta(days=rng.randint(25, 70))), "type": "Столкновение", "where": wreck["title"],
+                        "parts": [PARTS[p["part"]]["title"] for p in wreck["parts"]],
+                        "cost": round_price(sum(PARTS[p["part"]]["price"] for p in wreck["parts"]) * rng.uniform(1.6, 2.4), 1000),
+                        "gibdd": True, "note": "Оформлено в ГИБДД"})
+    if crashes:
+        issues.append(f"ДТП: {len(crashes)}" + (" — одно не оформлялось в ГИБДД" if any(not c["gibdd"] for c in crashes) else ""))
+
+    # аварийные аукционы
+    auctions = []
+    if wreck:
+        auctions.append({"date": _rdate(now_ - timedelta(days=rng.randint(8, 24))), "lot": f"№{rng.randint(100000, 999999)}",
+                         "price": round_price(int(car.get("price") or 0) * rng.uniform(.7, .9), 5000), "site": "Аварийный аукцион страховой"})
+        issues.append("Продавалась на аварийном аукционе")
+
+    # такси и каршеринг — по тому, как машину гоняли
+    per_year = true_km / max(1, span_days / 365)
+    taxi = []
+    if (per_year > 32_000 and rng.random() < .6) or rng.random() < .05:
+        f0 = rng.uniform(.1, .6)
+        taxi.append({"kind": "Такси", "org": rng.choice(_ORGS), "from": _rdate(at(f0)), "to": _rdate(at(min(.98, f0 + rng.uniform(.15, .35))))})
+    elif per_year > 25_000 and int(car.get("price") or 0) < 2_500_000 and rng.random() < .15:
+        f0 = rng.uniform(.2, .7)
+        taxi.append({"kind": "Каршеринг", "org": rng.choice(_SHARE), "from": _rdate(at(f0)), "to": _rdate(at(min(.98, f0 + .2)))})
+    if taxi:
+        issues.append(f"Работала в {'такси' if taxi[0]['kind'] == 'Такси' else 'каршеринге'}")
+
+    # юридические риски: сейчас ограничений нет, но история бывает
+    legal = []
+    if rng.random() < .18:
+        f0 = rng.uniform(.1, .7)
+        legal.append({"type": "Залог", "text": f"Была в залоге у банка с {_rdate(at(f0))} по {_rdate(at(f0 + .12))} — снят"})
+    if rng.random() < .1:
+        legal.append({"type": "Ограничение", "text": f"Запрет на рег. действия (приставы) {_rdate(at(rng.uniform(.2, .8)))} — снят"})
+
+    # сервис
+    service = [{"date": _rdate(at(f)), "km": km_at(f), "work": rng.choice(["ТО: масло и фильтры", "Замена тормозных колодок",
+                "Замена ремня ГРМ", "Диагностика подвески", "Замена свечей", "Развал-схождение"])}
+               for f in sorted(rng.uniform(.05, .95) for _ in range(rng.randint(2, 5)))]
+    if "Проблемы с коробкой передач" in defects:
+        service.append({"date": _rdate(at(.96)), "km": km_at(.96), "work": "Диагностика АКПП: пинки при переключении", "bad": True})
+    if "Горит Check Engine" in defects:
+        service.append({"date": _rdate(at(.93)), "km": km_at(.93), "work": "Компьютерная диагностика двигателя: ошибки", "bad": True})
+
+    vr = random.Random(f"vin:{car['id']}")
+    vin = "".join(vr.choice("ABCDEFGHJKLMNPRSTUVWXYZ0123456789") for _ in range(17))
+    return {"vin": vin[:11] + "******", "car": car.get("name"), "year": year, "issues": issues,
+            "owners": owner_rows, "sales": sales, "mileage": mileage, "rolled": rolled, "crashes": crashes,
+            "auctions": auctions, "taxi": taxi, "legal": legal, "service": service,
+            "registration": _rdate(start), "checked": _rdate(now_)}
+
+
+def _report_car(conn, pid, car_id):
+    car = conn.execute("""SELECT id, name, year, mileage, price, owners, hidden_defects, wreck, status, owner_id
+                          FROM cars WHERE id=%s""", (car_id,)).fetchone()
+    if not car or (car["owner_id"] not in (None, pid)):
+        raise HTTPException(404, "Объявление не найдено")
+    return dict(car)
+
+
+@app.get("/api/report/{car_id}")
+def api_report(car_id: int, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        if not conn.execute("SELECT 1 FROM car_reports WHERE player_id=%s AND car_id=%s", (pid, car_id)).fetchone():
+            raise HTTPException(402, "Отчёт ещё не куплен")
+        return build_report(_report_car(conn, pid, car_id))
+
+
+@app.post("/api/report/{car_id}")
+def api_report_buy(car_id: int, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        conn.execute("SELECT id FROM players WHERE id=%s FOR UPDATE", (pid,))
+        car = _report_car(conn, pid, car_id)
+        if not conn.execute("SELECT 1 FROM car_reports WHERE player_id=%s AND car_id=%s", (pid, car_id)).fetchone():
+            charge(conn, pid, REPORT_PRICE, f"Отчёт об истории: {car['name']}")
+            conn.execute("INSERT INTO car_reports (player_id, car_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (pid, car_id))
+        balance = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
+        return {**build_report(car), "balance": balance}
 
 
 def seller_summary(conn, seller_id):
