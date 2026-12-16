@@ -5,7 +5,7 @@ const KEY_BY_ID = Object.fromEntries(Object.entries(PID).map(([k, v]) => [v, k])
 const NAMES = {hood:"Капот", roof:"Крыша", trunk:"Крышка багажника", fbumper:"Передний бампер", rbumper:"Задний бампер",
   fl_fender:"Переднее левое крыло", fr_fender:"Переднее правое крыло", fl_door:"Передняя левая дверь", fr_door:"Передняя правая дверь",
   rl_door:"Задняя левая дверь", rr_door:"Задняя правая дверь", rl_fender:"Заднее левое крыло", rr_fender:"Заднее правое крыло"};
-const OTHER = {20:"Стекло", 21:"Фара", 22:"Фара", 23:"Решётка", 24:"Ноздри", 25:"Фонарь", 26:"Номер", 27:"Порог", 28:"Уплотнитель", 29:"Шина", 30:"Диск", 31:"Арка", 32:"Зеркало", 33:"Панель фар", 34:"Жабо", 35:"Поворотник", 39:"Выхлоп"};
+const OTHER = {20:"Стекло", 21:"Фара", 22:"Фара", 23:"Решётка", 24:"Ноздри", 25:"Фонарь", 26:"Номер", 27:"Порог", 28:"Уплотнитель", 29:"Шина", 30:"Диск", 31:"Арка", 32:"Зеркало", 33:"Панель фар", 34:"Жабо", 35:"Поворотник", 36:"Кузов", 39:"Выхлоп"};
 const state = v => v < 180 ? "ok" : v < 500 ? "warn" : "bad";
 const STATE_TEXT = {ok:"родная краска", warn:"перекрас", bad:"шпаклёвка"};
 const STATE_RGB = {ok:[56,211,154], warn:[255,176,40], bad:[235,60,70]};
@@ -24,158 +24,16 @@ function loadThree() {
 }
 
 function build3D(T) {
-  const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, t) => a + (b - a) * t, smooth = t => t * t * (3 - 2 * t);
-  // Размеры в метрах, ориентир — BMW E34: длина 4.72, ширина 1.75, высота 1.41, база 2.76
-  const XA = .98, XC = -1.50, XRF = .12, XRR = -.86, XF0 = 2.27, XR0 = -2.33;
-  const FA = 1.50, RA = -1.26, WCY = .324, AR = .395;
-  const XDF = 1.04, XB = -.02, XDR = -.98;
-  const RCF = .14, RCR = .26;
-  const f = v => (Number.isInteger(v) ? v.toFixed(1) : String(v));
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, t) => a + (b - a) * t;
+  // Размеры берём из модели: центры колёс, радиусы арок
+  const M = CarModel.meta, WH = M.wheels;
+  const FA = WH[0][0], RA = WH[2][0], WCY = (WH[0][1] + WH[2][1]) / 2, ARF = M.arch[0], ARR = M.arch[1];
 
-  function belt(x) {
-    if (x >= XA) { const t = clamp((x - XA) / (XF0 - XA), 0, 1); return .915 - .115 * Math.pow(t, 1.35); }
-    if (x >= XC) return lerp(.915, .955, (XA - x) / (XA - XC));
-    const t = clamp((XC - x) / (XC - XR0), 0, 1); return .955 + .012 * t;
-  }
-  const crown = x => x > XA ? lerp(.025, .035, clamp((x - XA) / .5, 0, 1)) : x < XC ? .025 : .012;
-  const Wside = y => .875 - .07 * Math.pow(clamp((.34 - y) / .16, 0, 1), 1.6) - .03 * Math.pow(clamp((y - .60) / .32, 0, 1), 1.5);
-  const xF = y => XF0 + .02 * clamp((y - .5) / .3, 0, 1);
-  function yLow(x) {
-    for (const ax of [FA, RA]) { const d = Math.abs(x - ax); if (d < AR - 1e-6) return WCY + Math.sqrt(AR * AR - d * d); }
-    return .18;
-  }
-  function hermite(P, x) {
-    if (x <= P[0][0]) return P[0][1];
-    if (x >= P[P.length - 1][0]) return P[P.length - 1][1];
-    let i = 0; while (x > P[i + 1][0]) i++;
-    const m = k => k <= 0 ? (P[1][1] - P[0][1]) / (P[1][0] - P[0][0]) : k >= P.length - 1 ? (P[k][1] - P[k - 1][1]) / (P[k][0] - P[k - 1][0]) : (P[k + 1][1] - P[k - 1][1]) / (P[k + 1][0] - P[k - 1][0]);
-    const [x0, y0] = P[i], [x1, y1] = P[i + 1], h = x1 - x0, t = (x - x0) / h, t2 = t * t, t3 = t2 * t;
-    return (2 * t3 - 3 * t2 + 1) * y0 + (t3 - 2 * t2 + t) * h * m(i) + (-2 * t3 + 3 * t2) * y1 + (t3 - t2) * h * m(i + 1);
-  }
-  // профиль крыши по центру: лобовое — крыша — заднее стекло
-  const HC = [[XC, belt(XC) - .006], [-1.22, 1.17], [XRR, 1.375], [-.37, 1.408], [XRF, 1.385], [.55, 1.19], [XA, belt(XA) - .006]];
-  const hTop = x => x > XRF ? .065 * (1 - smooth(clamp((x - XRF) / (XA - XRF), 0, 1))) : x < XRR ? .065 * (1 - smooth(clamp((XRR - x) / (XRR - XC), 0, 1))) : .065;
-  const WgT = x => x > XRF ? lerp(.615, .78, smooth(clamp((x - XRF) / (XA - XRF), 0, 1))) : x < XRR ? lerp(.615, .775, smooth(clamp((XRR - x) / (XRR - XC), 0, 1))) : .615;
-
-  // ---------- геометрия ----------
-  function geoFrom(pos, par, idx) {
-    const g = new T.BufferGeometry();
-    g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
-    g.setAttribute("aPar", new T.Float32BufferAttribute(par, 2));
-    g.setIndex(idx);
-    return g;
-  }
-  function grid(cols, rows, fn) {
-    const pos = [], par = [], idx = [];
-    for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { const v = fn(i, j); pos.push(v.p[0], v.p[1], v.p[2]); par.push(...(v.par || [0, 0])); }
-    for (let i = 0; i < cols - 1; i++) for (let j = 0; j < rows - 1; j++) { const a = i * rows + j, b = a + rows, c = b + 1, d = a + 1; idx.push(a, b, d, b, c, d); }
-    return geoFrom(pos, par, idx);
-  }
-  function fan(ring) {
-    const c = [0, 0, 0]; ring.forEach(v => { c[0] += v.p[0]; c[1] += v.p[1]; c[2] += v.p[2]; }); c.forEach((_, i) => c[i] /= ring.length);
-    const pos = [...c], par = [0, 0], idx = [];
-    ring.forEach(v => { pos.push(...v.p); par.push(0, 0); });
-    for (let i = 1; i < ring.length; i++) idx.push(0, i, i + 1);
-    idx.push(0, ring.length, 1);
-    return geoFrom(pos, par, idx);
-  }
-  function ensurePar(g) {
-    if (!g.attributes.aPar) g.setAttribute("aPar", new T.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
-    if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
-    return g;
-  }
-  function orient(g, probe, dir) {   // внешние нормали наружу
-    ensurePar(g); g.computeVertexNormals();
-    const p = g.attributes.position, n = g.attributes.normal; let best = 1e9, bi = 0;
-    for (let i = 0; i < p.count; i++) { const d = (p.getX(i) - probe[0]) ** 2 + (p.getY(i) - probe[1]) ** 2 + (p.getZ(i) - probe[2]) ** 2; if (d < best) { best = d; bi = i; } }
-    if (n.getX(bi) * dir[0] + n.getY(bi) * dir[1] + n.getZ(bi) * dir[2] < 0) {
-      const ix = g.index.array; for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; }
-      g.index.needsUpdate = true; g.computeVertexNormals();
-    }
-    return g;
-  }
-
-  // --- нижняя часть кузова: борта, капот, багажник (лофт по станциям) ---
-  const NS = 16, NT = 20, NH = NS + NT;
-  const stations = [];
-  for (let i = 0; i < 16; i++) { const phi = Math.PI / 2 * (1 - i / 16); stations.push({t: "r", phi, xa: XR0 + RCR - RCR * Math.sin(phi)}); }
-  {
-    const xs = new Set(), x0 = XR0 + RCR, x1 = XF0 - RCF, n = Math.round((x1 - x0) / .025);
-    for (let i = 0; i <= n; i++) xs.add(+lerp(x0, x1, i / n).toFixed(4));
-    for (const ax of [FA, RA]) {
-      for (let a = 0; a <= 180; a += 5) xs.add(+(ax + AR * Math.cos(a * Math.PI / 180)).toFixed(4));
-      xs.add(+(ax + AR - .0015).toFixed(4)); xs.add(+(ax - AR + .0015).toFixed(4));
-    }
-    [...xs].sort((a, b) => a - b).forEach(x => stations.push({t: "m", xa: x}));
-  }
-  for (let i = 1; i <= 12; i++) { const phi = Math.PI / 2 * i / 12; stations.push({t: "f", phi, xa: XF0 - RCF + RCF * Math.sin(phi)}); }
-
-  function bodyPoint(st, k, sg) {
-    const xa = st.xa, yl = yLow(xa), ys = belt(xa) - .03, h = .03 + crown(xa), Wt = Wside(ys);
-    let y, z, px;
-    if (k <= NS) { const t = k / NS; y = lerp(yl, ys, t); z = Wside(y); px = 2 - t; }
-    else { const u = Math.pow((k - NS) / NT, 1.7), zf = 1 - u; y = ys + h * Math.pow(1 - zf ** 4, .25); z = Wt * zf; px = zf; }
-    let x = xa, red = 0;
-    if (st.t === "f") { x = xF(y) - RCF + RCF * Math.sin(st.phi); red = RCF * (1 - Math.cos(st.phi)); }
-    else if (st.t === "r") { x = XR0 + RCR - RCR * Math.sin(st.phi); red = RCR * (1 - Math.cos(st.phi)); }
-    z = k <= NS ? z - red : z * (1 - red / Wt);
-    return {p: [x, y, sg * z], par: [px, 0]};
-  }
-  const secPoint = (st, j) => j <= NH ? bodyPoint(st, j, -1) : bodyPoint(st, 2 * NH - j, 1);
-  const bodyGeo = orient(grid(stations.length, 2 * NH + 1, (i, j) => secPoint(stations[i], j)), [.5, .6, .875], [0, 0, 1]);
-  const ring = st => Array.from({length: 2 * NH + 1}, (_, j) => secPoint(st, j));
-  const frontGeo = orient(fan(ring(stations[stations.length - 1])), [2.29, .66, 0], [1, 0, 0]);
-  const rearGeo = orient(fan(ring(stations[0])), [-2.33, .7, 0], [-1, 0, 0]);
-
-  // --- салон: стойки, стёкла, крыша ---
-  const NSg = 10, NTg = 18, NHg = NSg + NTg;
-  const ghX = []; { const n = Math.round((XA - XC) / .02); for (let i = 0; i <= n; i++) ghX.push(lerp(XC, XA, i / n)); }
-  function ghPoint(x, k, sg) {
-    const yb = belt(x) - .012, Hc = Math.max(hermite(HC, x), yb), ht = Math.min(hTop(x), Hc - yb), yr = Hc - ht, Wt = WgT(x), Wb = .80;
-    let y, z, par;
-    if (k <= NSg) { const t = k / NSg; y = lerp(yb, yr, t); z = lerp(Wb, Wt, t) + .018 * t * (1 - t); par = [2 - t, yr - y]; }
-    else { const u = Math.pow((k - NSg) / NTg, 1.6), zf = 1 - u; y = yr + ht * Math.pow(1 - zf ** 4, .25); z = Wt * zf; par = [zf, -1]; }
-    return {p: [x, y, sg * z], par};
-  }
-  const ghGeo = orient(grid(ghX.length, 2 * NHg + 1, (i, j) => j <= NHg ? ghPoint(ghX[i], j, -1) : ghPoint(ghX[i], 2 * NHg - j, 1)), [-.37, 1.408, 0], [0, 1, 0]);
-
-  // --- бамперы: профиль, протянутый вокруг торца ---
-  function planPath(xEnd, zh, r, xStart, dir) {
-    const P = [], push = (x, z, nx, nz) => P.push({x: dir * x, z, nx: dir * nx, nz}), xc = xEnd - r;
-    const nS = Math.max(1, Math.round((xc - xStart) / .05)), nA = 14, nF = 16;
-    for (let i = 0; i < nS; i++) push(lerp(xStart, xc, i / nS), -zh, 0, -1);
-    for (let i = 0; i <= nA; i++) { const a = -Math.PI / 2 + i / nA * Math.PI / 2; push(xc + r * Math.cos(a), -zh + r + r * Math.sin(a), Math.cos(a), Math.sin(a)); }
-    for (let i = 1; i < nF; i++) push(xEnd, lerp(-zh + r, zh - r, i / nF), 1, 0);
-    for (let i = 0; i <= nA; i++) { const a = i / nA * Math.PI / 2; push(xc + r * Math.cos(a), zh - r + r * Math.sin(a), Math.cos(a), Math.sin(a)); }
-    for (let i = 1; i <= nS; i++) push(lerp(xc, xStart, i / nS), zh, 0, 1);
-    return P;
-  }
-  function sweep(path, prof) {
-    const at = (P, j) => { const [d, y] = prof[j % prof.length]; return [P.x + P.nx * d, y, P.z + P.nz * d]; };
-    const body = grid(path.length, prof.length + 1, (i, j) => ({p: at(path[i], j)}));
-    const capA = fan(prof.map((_, j) => ({p: at(path[0], j)})));
-    const capB = fan(prof.map((_, j) => ({p: at(path[path.length - 1], j)})));
-    return [body, capA, capB];
-  }
-  const FBP = [[-.10, .50], [-.045, .508], [-.012, .503], [0, .488], [.003, .468], [.015, .46], [.017, .425], [.015, .39], [.003, .383], [0, .365], [-.008, .30], [-.025, .225], [-.055, .188], [-.10, .18], [-.12, .34]];
-  const RBP = [[-.10, .52], [-.045, .528], [-.012, .523], [0, .505], [.003, .478], [.015, .47], [.017, .435], [.015, .40], [.003, .393], [0, .375], [-.008, .30], [-.025, .225], [-.055, .188], [-.10, .18], [-.12, .35]];
-  const fb = sweep(planPath(2.355, .885, .24, 1.92, 1), FBP);
-  orient(fb[0], [2.372, .425, 0], [1, 0, 0]); orient(fb[1], [1.92, .34, -.85], [-1, 0, 0]); orient(fb[2], [1.92, .34, .85], [-1, 0, 0]);
-  const rb = sweep(planPath(2.40, .885, .30, 1.68, -1), RBP);
-  orient(rb[0], [-2.417, .435, 0], [-1, 0, 0]); orient(rb[1], [-1.68, .35, -.85], [1, 0, 0]); orient(rb[2], [-1.68, .35, .85], [1, 0, 0]);
-
-  // ---------- шейдеры ----------
-  const VS = `
-    attribute vec2 aPar;
-    varying vec3 vPos; varying vec3 vNrm; varying vec2 vPar;
-    void main() {
-      vec4 wp = modelMatrix * vec4(position, 1.0);
-      vPos = wp.xyz; vNrm = normalize(mat3(modelMatrix) * normal); vPar = aPar;
-      gl_Position = projectionMatrix * viewMatrix * wp;
-    }`;
+  // ---------- шейдеры: id детали и цвет из текстур лежат в вершинах модели ----------
+  const VS = CarModel.VS;
   const FS = `
-    uniform float uMode, uPart, uFlashId, uFlashT, uPx;
-    uniform vec3 uLight, uCam, uWheel, uBody;
+    uniform float uMode, uFlashId, uFlashT;
+    uniform vec3 uLight, uCam, uBody;
     uniform vec4 uTint[14]; uniform vec4 uExtra[12]; uniform float uMiss[14];
     uniform vec4 uDA[12]; uniform vec4 uDB[12]; uniform vec4 uDC[12];
     float h1(float x) { return fract(sin(x * 127.1) * 43758.5453); }
@@ -189,152 +47,39 @@ function build3D(T) {
       c = mix(c, vec3(0.88, 0.58, 0.24), smoothstep(0.66, 0.85, fbm(q * 7.0 + 9.0)) * 0.55);
       return c;
     }
-    varying vec3 vPos; varying vec3 vNrm; varying vec2 vPar;
-    const float XA=${f(XA)}, XC=${f(XC)}, XRF=${f(XRF)}, XRR=${f(XRR)}, XF0=${f(XF0)}, XR0=${f(XR0)};
-    const float FA=${f(FA)}, RA=${f(RA)}, WCY=${f(WCY)}, AR=${f(AR)}, XDF=${f(XDF)}, XB=${f(XB)}, XDR=${f(XDR)};
-    float beltY(float x) {
-      if (x >= XA) { float t = clamp((x - XA) / (XF0 - XA), 0.0, 1.0); return 0.915 - 0.115 * pow(t, 1.35); }
-      if (x >= XC) return mix(0.915, 0.955, (XA - x) / (XA - XC));
-      float t = clamp((XC - x) / (XC - XR0), 0.0, 1.0); return 0.955 + 0.012 * t;
-    }
-    float sideId(float x, float L) {
-      if (x > XDF) return 6.0 + L;
-      if (x > XB) return 8.0 + L;
-      if (x > XDR) return 10.0 + L;
-      return 12.0 + L;
-    }
-    float rearEdge(float y) {
-      if (y < 1.0) return mix(-1.16, -1.215, clamp((y - 0.90) / 0.10, 0.0, 1.0));
-      if (y < 1.07) return mix(-1.215, -1.175, (y - 1.0) / 0.07);
-      return mix(-1.175, -0.80, clamp((y - 1.07) / 0.265, 0.0, 1.4));
-    }
-    float sdRB(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
-
-    vec2 clsBody(vec3 p, vec2 par) {
-      float L = p.z < 0.0 ? 0.0 : 1.0; float id; float ld = 1e3;
-      if (par.x < 1.0) {
-        bool inner = par.x < 0.935;
-        if (p.x > XA + 0.06) id = inner ? 1.0 : 6.0 + L;
-        else if (p.x > XA) id = inner ? 34.0 : 6.0 + L;
-        else if (p.x < XC) id = inner ? 3.0 : 12.0 + L;
-        else id = sideId(p.x, L);
-      } else {
-        id = sideId(p.x, L);
-        if (p.y < 0.27 && p.x < FA - AR && p.x > RA + AR) id = 27.0;
-        else if (p.y > 0.40 && p.y < 0.46 && p.x > XDR + 0.012 && p.x < XDF - 0.012 && abs(p.x - XB) > 0.012) id += 64.0;
-        else if (p.y > 0.795 && p.y < 0.825 && ((p.x > 0.10 && p.x < 0.26) || (p.x > -0.90 && p.x < -0.74))) id += 128.0;
-        else if (p.x > 1.10 && p.x < 1.17 && p.y > 0.62 && p.y < 0.645) id = 35.0;
-        else if (L > 0.5 && length(vec2(p.x + 1.78, p.y - 0.78)) < 0.065) id += 128.0;
-        else if (p.x < -2.10 && p.y > 0.60 && p.y < 0.78) { id = 25.0; ld = min(abs(p.y - 0.66), abs(p.y - 0.72)); }
-        if (id < 14.0 && p.x > -2.12 && p.x < 2.16) ld = min(ld, abs(p.y - min(beltY(p.x) - 0.075, 0.84)));
-      }
-      return vec2(id, ld);
-    }
-    vec2 clsFront(vec3 p) {
-      float az = abs(p.z); float id = 33.0; float ld = 1e3;
-      float k = sdRB(vec2(az - 0.09, p.y - 0.652), vec2(0.068, 0.128), 0.04);
-      if (k < 0.0) { id = 24.0; if (k < -0.014) ld = min(min(abs(az - 0.06), abs(az - 0.09)), abs(az - 0.12)); }
-      else if (az > 0.18 && az < 0.345 && p.y > 0.57 && p.y < 0.745) { id = 23.0; ld = abs(mod(p.y - 0.57 + 0.0175, 0.035) - 0.0175); }
-      else if (az > 0.36 && az < 0.725 && p.y > 0.575 && p.y < 0.745) {
-        id = 21.0;
-        float d1 = length(vec2(az - 0.468, p.y - 0.66)), d2 = length(vec2(az - 0.64, p.y - 0.66));
-        if (d1 < 0.07 || d2 < 0.074) id = 22.0;
-        ld = min(abs(d1 - 0.035), abs(d2 - 0.038));
-      }
-      return vec2(id, ld);
-    }
-    vec2 clsRear(vec3 p) {
-      float az = abs(p.z), L = p.z < 0.0 ? 0.0 : 1.0; float id; float ld = 1e3;
-      if (p.y > 0.60 && p.y < 0.78 && az > 0.30) { id = 25.0; ld = min(min(abs(p.y - 0.66), abs(p.y - 0.72)), abs(az - 0.48)); }
-      else if (az < 0.30 || (p.y > 0.78 && az < 0.60)) id = 3.0;
-      else id = 12.0 + L;
-      return vec2(id, ld);
-    }
-    vec2 clsGreen(vec3 p, vec2 par) {
-      float L = p.z < 0.0 ? 0.0 : 1.0; float id;
-      if (par.x < 1.0) {
-        bool inner = par.x < 0.90;
-        if (p.x > XRF) id = inner ? 20.0 : 2.0;
-        else if (p.x < XRR) id = inner ? 20.0 : 12.0 + L;
-        else id = 2.0;
-      } else {
-        float xre = rearEdge(p.y);
-        if (p.x < xre) id = 12.0 + L;
-        else if (abs(p.x - XB) < 0.045 || par.y < 0.035 || p.y < beltY(p.x) + 0.02 || p.x < xre + 0.03) id = 28.0;
-        else id = 20.0;
-      }
-      return vec2(id, 1e3);
-    }
-    vec2 clsFB(vec3 p, vec3 n) {
-      float az = abs(p.z); float id = 4.0; float ld = 1e3; bool face = n.x > 0.75;
-      if (p.y > 0.385 && p.y < 0.465 && n.y < 0.6) id = 68.0;
-      else if (face && az < 0.26 && p.y > 0.275 && p.y < 0.372) id = 26.0;
-      else if (face && az < 0.46 && p.y > 0.198 && p.y < 0.255) { id = 23.0; ld = abs(mod(p.y - 0.198 + 0.0095, 0.019) - 0.0095); }
-      else if (az > 0.54 && az < 0.72 && p.y > 0.20 && p.y < 0.262 && n.x > 0.5) id = 21.0;
-      else if (az > 0.60 && p.y > 0.468 && p.y < 0.50 && n.y < 0.6) id = 35.0;
-      return vec2(id, ld);
-    }
-    vec2 clsRB(vec3 p, vec3 n) {
-      float az = abs(p.z); float id = 5.0; bool face = n.x < -0.75;
-      if (p.y > 0.39 && p.y < 0.47 && n.y < 0.6) id = 69.0;
-      else if (face && az < 0.27 && p.y > 0.26 && p.y < 0.375) id = 26.0;
-      return vec2(id, 1e3);
-    }
-    vec2 clsRim(vec3 p) {
-      vec2 d = vec2(p.x - uWheel.x, p.y - uWheel.y); float r = length(d), a = atan(d.y, d.x);
-      float id = 30.0; float ld = 1e3;
-      if (r < 0.05) id = 158.0;
-      else if (r > 0.172) ld = abs(r - 0.18);
-      else if (r > 0.062) {
-        float N = 9.0, ph1 = a * N / 6.2832 + r * 9.0, ph2 = a * N / 6.2832 - r * 9.0;
-        ld = min(abs(fract(ph1 + 0.5) - 0.5), abs(fract(ph2 + 0.5) - 0.5)) * 6.2832 * r / N;
-        ld = min(ld, abs(r - 0.066));
-      }
-      return vec2(id, ld);
-    }
-    vec2 classify(vec3 p, vec3 n, vec2 par) {
-      if (uPart < 1.5) return clsBody(p, par);
-      if (uPart < 2.5) return clsFront(p);
-      if (uPart < 3.5) return clsRear(p);
-      if (uPart < 4.5) return clsGreen(p, par);
-      if (uPart < 5.5) return clsFB(p, n);
-      if (uPart < 6.5) return clsRB(p, n);
-      if (uPart < 7.5) return vec2(29.0, 1e3);
-      if (uPart < 8.5) return clsRim(p);
-      if (uPart < 9.5) return vec2(31.0, 1e3);
-      if (uPart < 10.5) return vec2(32.0, 1e3);
-      return vec2(39.0, 1e3);
-    }
-    void pal(float b, out vec3 c0, out vec3 c1) {
-      c0 = uBody * 0.42; c1 = min(uBody * 1.12 + 0.04, vec3(1.0));
-      if (b == 20.0) { c0 = vec3(0.03, 0.035, 0.045); c1 = vec3(0.2, 0.23, 0.28); }
-      else if (b == 21.0 || b == 22.0) { c0 = vec3(0.62, 0.64, 0.66); c1 = vec3(0.97, 0.97, 0.95); }
-      else if (b == 25.0) { c0 = vec3(0.35, 0.03, 0.04); c1 = vec3(0.85, 0.1, 0.1); }
-      else if (b == 35.0) { c0 = vec3(0.55, 0.28, 0.03); c1 = vec3(1.0, 0.6, 0.15); }
-      else if (b == 23.0 || b == 24.0 || b == 28.0 || b == 34.0 || b == 39.0) { c0 = vec3(0.015); c1 = vec3(0.1, 0.1, 0.11); }
-      else if (b == 29.0) { c0 = vec3(0.012); c1 = vec3(0.07, 0.07, 0.075); }
-      else if (b == 31.0) { c0 = vec3(0.01); c1 = vec3(0.04); }
-      else if (b == 26.0) { c0 = vec3(0.7); c1 = vec3(0.97); }
-      else if (b == 30.0) { c0 = vec3(0.4, 0.41, 0.43); c1 = vec3(0.86, 0.87, 0.89); }
-      else if (b == 27.0) { c0 = uBody * 0.3; c1 = uBody * 0.7; }
-    }
+    varying vec3 vPos; varying vec3 vNrm; varying vec3 vCol; varying float vId;
+    float missing(float k) { float r = 0.0; for (int i = 1; i < 14; i++) { if (abs(float(i) - k) < 0.5) r = uMiss[i]; } return r; }
     void main() {
       vec3 n = normalize(vNrm);
       bool inside = !gl_FrontFacing;
+      float id0 = floor(vId + 0.5);                       // интерполяция varying даёт 19.9999 вместо 20 — округляем
+      float v = floor(id0 / 64.0 + 0.001), b = id0 - v * 64.0;
+      // снятые детали: сама панель, её отделка и то, что на ней висит (зеркало, стекло двери, повторитель)
+      float gone = b < 13.5 ? missing(b) : 0.0;
+      float L = vPos.z < 0.0 ? 0.0 : 1.0;
+      if (b == 32.0) gone = missing(8.0 + L);
+      else if (b == 35.0) gone = missing(6.0 + L);
+      else if (b == 20.0 && abs(n.z) > 0.6) gone = missing((vPos.x > -0.16 ? 8.0 : 10.0) + L);
+      if (gone > 0.5) discard;
       if (inside) n = -n;
-      vec2 c = classify(vPos, n, vPar);
-      float id = inside ? 31.0 : c.x;
-      if ((abs(uPart - 5.0) < 0.5 && uMiss[4] > 0.5) || (abs(uPart - 6.0) < 0.5 && uMiss[5] > 0.5)) discard;   // бампера нет целиком
-      { float pb = c.x - floor(c.x / 64.0 + 0.001) * 64.0;
-        if (pb > 0.5 && pb < 13.5) for (int k = 1; k < 14; k++) { if (abs(float(k) - pb) < 0.5 && uMiss[k] > 0.5) discard; } }
+      float id = inside ? 31.0 : id0;
       if (uMode > 0.5) { gl_FragColor = vec4(n * 0.5 + 0.5, id / 255.0); return; }
-      float v = floor(id / 64.0 + 0.001), b = id - v * 64.0;
-      vec3 c0, c1; pal(b, c0, c1);
-      if (v == 1.0) { c0 = vec3(0.012); c1 = vec3(0.08); }
+      v = floor(id / 64.0 + 0.001); b = id - v * 64.0;
+      bool paint = v < 0.5 && (b < 13.5 || b == 27.0 || b == 32.0 || b == 36.0);
+      vec3 c0 = vCol * 0.35, c1 = vCol * 1.05;
+      if (paint) {
+        c0 = uBody * 0.42; c1 = min(uBody * 1.12 + 0.04, vec3(1.0));
+        if (b == 27.0 || b == 36.0) { c0 *= 0.85; c1 *= 0.85; }
+      }
+      else if (b == 20.0) { c0 = vec3(0.03, 0.035, 0.045); c1 = vec3(0.2, 0.23, 0.28); }
+      else if (b == 21.0 || b == 22.0) { c0 = vCol * 0.55 + 0.06; c1 = vCol * 1.15 + 0.22; }
+      else if (b == 25.0 || b == 35.0) { c0 = vCol * 0.5; c1 = min(vCol * 1.3 + 0.04, vec3(1.0)); }
+      else if (b == 30.0) { c0 = vCol * 0.45; c1 = min(vCol * 1.12, vec3(1.0)); }
+      else if (b == 31.0) { c0 = vec3(0.01); c1 = vec3(0.04); }
       vec3 V = normalize(uCam - vPos);
       // ---- мелкие дефекты кузова: рыжики, сколы, царапины, вмятины, гниль, мутный лак ----
       vec3 dcol = vec3(0.0); float da = 0.0, dspec = 1.0, dlight = 0.0; vec3 nP = vec3(0.0);
-      if (!inside && b < 14.0) {
+      if (!inside && paint && b < 14.0) {
         vec3 t1 = abs(n.y) > 0.85 ? normalize(cross(n, vec3(1.0, 0.0, 0.0))) : normalize(cross(n, vec3(0.0, 1.0, 0.0)));
         vec3 t2 = normalize(cross(n, t1));
         for (int i = 0; i < 12; i++) {
@@ -429,7 +174,7 @@ function build3D(T) {
       float sh = clamp(0.2 + 0.8 * max(dot(n, uLight), 0.0), 0.0, 1.0);
       vec3 col = mix(c0, c1, sh);
       col += pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 3.0) * 0.14;
-      if (b < 14.0 || b == 32.0) col += pow(max(dot(reflect(-V, n), uLight), 0.0), 36.0) * 0.45 * dspec;
+      if (paint || b == 20.0 || b == 21.0) col += pow(max(dot(reflect(-V, n), uLight), 0.0), 36.0) * 0.45 * dspec;
       if (b == 20.0) col += 0.07 * smoothstep(0.2, 0.9, n.y);
       col = mix(col, dcol * (0.42 + 0.72 * sh), clamp(da, 0.0, 1.0));
       col += dlight;
@@ -444,11 +189,6 @@ function build3D(T) {
       }
       col = mix(col, t.rgb * (0.62 + 0.45 * sh), t.a);
       if (abs(b - uFlashId) < 0.5) col = mix(col, vec3(1.0), 0.5 * uFlashT);
-      if (c.y < 100.0 && !inside) {
-        float fw = max(length(fwidth(vPos)) * 0.75, 1e-6);
-        float a = 1.0 - smoothstep(uPx * 0.5 - 0.6, uPx * 0.5 + 0.6, c.y / fw);
-        col = mix(col, col * 0.45, a * 0.85);
-      }
       gl_FragColor = vec4(col, 1.0);
     }`;
 
@@ -458,38 +198,9 @@ function build3D(T) {
     uMiss: {value: new Array(14).fill(0)},
     uDA: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uDB: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uDC: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}
   };
-  const mat = (part, wheel = [0, 0, 0]) => new T.ShaderMaterial({
-    uniforms: {...shared, uPart: {value: part}, uWheel: {value: new T.Vector3(...wheel)}},
-    vertexShader: VS, fragmentShader: FS, side: T.DoubleSide, extensions: {derivatives: true}
-  });
 
   const scene = new T.Scene(), car = new T.Group(); scene.add(car);
-  const add = (g, m) => { const mesh = new T.Mesh(g, m); car.add(mesh); return mesh; };
-  add(bodyGeo, mat(1)); add(frontGeo, mat(2)); add(rearGeo, mat(3)); add(ghGeo, mat(4));
-  const mFB = mat(5), mRB = mat(6); fb.forEach(g => add(g, mFB)); rb.forEach(g => add(g, mRB));
-
-  // колёса, диски, ниши арок
-  const TP = [[.19, -.09], [.25, -.1], [.295, -.1025], [.318, -.092], [.324, -.07], [.324, .07], [.318, .092], [.295, .1025], [.25, .1], [.19, .09]];
-  const mTire = mat(7), mTub = mat(9);
-  for (const ax of [FA, RA]) for (const sg of [-1, 1]) {
-    const tg = new T.LatheGeometry(TP.map(([r, w]) => new T.Vector2(r, w)), 56);
-    tg.rotateX(Math.PI / 2); tg.translate(ax, WCY, sg * .74);
-    add(orient(tg, [ax, WCY + .324, sg * .74], [0, 1, 0]), mTire);
-    const rim = new T.CircleGeometry(.19, 64); if (sg < 0) rim.rotateY(Math.PI); rim.translate(ax, WCY, sg * .825);
-    add(ensurePar(rim), mat(8, [ax, WCY, sg]));
-    const inner = new T.CircleGeometry(.19, 32); if (sg > 0) inner.rotateY(Math.PI); inner.translate(ax, WCY, sg * .655);
-    add(ensurePar(inner), mTire);
-    const tub = grid(45, 2, (i, j) => { const a = (-22 + i * 224 / 44) * Math.PI / 180; return {p: [ax + (AR + .004) * Math.cos(a), WCY + (AR + .004) * Math.sin(a), sg * (j ? .862 : .47)]}; });
-    tub.computeVertexNormals(); add(tub, mTub);
-  }
-  // зеркала и выхлоп
-  const mMir = mat(10);
-  for (const sg of [-1, 1]) {
-    const mg = new T.SphereGeometry(1, 22, 14); mg.scale(.085, .055, .078); mg.translate(.80, 1.005, sg * .955); mg.computeVertexNormals();
-    add(ensurePar(mg), mMir);
-    const sb = new T.BoxGeometry(.07, .035, .09); sb.translate(.83, .975, sg * .875); add(ensurePar(sb), mMir);
-  }
-  { const eg = new T.CylinderGeometry(.034, .034, .24, 18); eg.rotateZ(Math.PI / 2); eg.translate(-2.30, .175, -.52); add(ensurePar(eg), mat(11)); }
+  car.add(new T.Mesh(CarModel.geometry(T), new T.ShaderMaterial({uniforms: shared, vertexShader: VS, fragmentShader: FS, side: T.DoubleSide})));
 
   // мягкая тень на полу (только в цветном проходе)
   {
@@ -509,7 +220,7 @@ function build3D(T) {
   // ---------- рендер ----------
   const renderer = new T.WebGLRenderer({canvas: cv, antialias: true, alpha: true});
   renderer.setClearColor(0x000000, 0); renderer.autoClear = false;
-  const idTarget = new T.WebGLRenderTarget(1, 1, {minFilter: T.NearestFilter, magFilter: T.NearestFilter, format: T.RGBAFormat, type: T.UnsignedByteType, depthBuffer: true, stencilBuffer: false});
+  const idTarget = new T.WebGLRenderTarget(1, 1, {minFilter: T.NearestFilter, magFilter: T.NearestFilter, format: T.RGBAFormat, type: T.UnsignedByteType, depthBuffer: true, stencilBuffer: true});   // со стенсилом глубина 24 бита: без него в id-проходе стекло и зеркала «рябят»
   idTarget.texture.generateMipmaps = false;
   const edgeMat = new T.ShaderMaterial({
     uniforms: {tId: {value: idTarget.texture}, uTexel: {value: new T.Vector2(1, 1)}, uRad: {value: 1}},
@@ -538,7 +249,7 @@ function build3D(T) {
   { const q = new T.Mesh(new T.PlaneGeometry(2, 2), edgeMat); q.frustumCulled = false; edgeScene.add(q); }
 
   const MAXZ = 7;
-  const camera = new T.PerspectiveCamera(24, 1, .5, 60), target = new T.Vector3(0, .64, 0), R = 12;
+  const camera = new T.PerspectiveCamera(24, 1, 4, 30), target = new T.Vector3(0, .64, 0), R = 12;
   let W = 0, H = 0, pr = 1;
   let yaw = 0.85, pitch = 0.22, vYaw = 0, auto = true, zoom = 1, fitZ = 0, targetYaw = null, targetPitch = null;
   let zoomGoal = null, tgoal = null, lockFit = false, unlockAfter = false;
@@ -554,11 +265,7 @@ function build3D(T) {
   }
   new ResizeObserver(() => { if (active) resize(); }).observe(stage);
 
-  const corners = [];
-  for (const P of [planPath(2.355, .9, .24, 1.92, 1), planPath(2.40, .9, .30, 1.68, -1)]) P.forEach((q, i) => { if (i % 3 === 0) for (const y of [.18, .52]) corners.push(new T.Vector3(q.x, y, q.z)); });
-  for (const sg of [-1, 1]) {
-    for (const [x, y, z] of [[XRF, 1.39, .62], [XRR, 1.39, .62], [-.37, 1.41, .55], [XA, .93, .8], [XC, .97, .8], [.80, 1.06, 1.035], [FA, 0, .84], [RA, 0, .84], [2.29, .82, .72], [-2.33, .97, .72]]) corners.push(new T.Vector3(x, y, sg * z));
-  }
+  const corners = CarModel.corners(T);
   const tmp = new T.Vector3();
   function placeCamera() {
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
@@ -572,15 +279,15 @@ function build3D(T) {
   }
 
   // подписи замеров
-  const ANCH = {
-    hood: [[1.7, .865, 0, .15, 1, 0]], roof: [[-.37, 1.41, 0, 0, 1, 0]],
-    trunk: [[-1.92, .99, 0, 0, 1, 0], [-2.335, .66, 0, -1, 0, 0]],
-    fbumper: [[2.375, .425, 0, 1, 0, 0], [2.2, .425, -.83, .45, 0, -.9], [2.2, .425, .83, .45, 0, .9]],
-    rbumper: [[-2.418, .435, 0, -1, 0, 0], [-2.25, .435, -.83, -.5, 0, -.87], [-2.25, .435, .83, -.5, 0, .87]],
-    fl_fender: [[1.62, .80, -.865, 0, .15, -1]], fr_fender: [[1.62, .80, .865, 0, .15, 1]],
-    fl_door: [[.52, .62, -.877, 0, 0, -1]], fr_door: [[.52, .62, .877, 0, 0, 1]],
-    rl_door: [[-.48, .62, -.877, 0, 0, -1]], rr_door: [[-.48, .62, .877, 0, 0, 1]],
-    rl_fender: [[-1.62, .80, -.865, 0, .15, -1]], rr_fender: [[-1.62, .80, .865, 0, .15, 1]]
+  const ANCH = {   // точки на поверхности модели и направление, откуда подпись видна
+    hood: [[1.7, .861, 0, .15, 1, 0]], roof: [[-.37, 1.426, 0, 0, 1, 0]],
+    trunk: [[-1.92, 1.034, 0, 0, 1, 0], [-2.259, .66, 0, -1, 0, 0]],
+    fbumper: [[2.348, .425, 0, 1, 0, 0], [2.178, .425, -.786, .45, 0, -.9], [2.178, .425, .786, .45, 0, .9]],
+    rbumper: [[-2.345, .435, 0, -1, 0, 0], [-2.232, .435, -.798, -.5, 0, -.87], [-2.232, .435, .798, -.5, 0, .87]],
+    fl_fender: [[1.62, .787, -.775, 0, .15, -1]], fr_fender: [[1.62, .787, .775, 0, .15, 1]],
+    fl_door: [[.52, .62, -.858, 0, 0, -1]], fr_door: [[.52, .62, .858, 0, 0, 1]],
+    rl_door: [[-.48, .62, -.866, 0, 0, -1]], rr_door: [[-.48, .62, .866, 0, 0, 1]],
+    rl_fender: [[-1.62, .795, -.83, 0, .15, -1]], rr_fender: [[-1.62, .795, .83, 0, .15, 1]]
   };
   const labelsEl = el.labels, labelEls = {};
   const wearEls = {};
@@ -658,11 +365,11 @@ function build3D(T) {
     if (KEY_BY_ID[base]) return KEY_BY_ID[base];
     const n = lastNormal;
     if (base === 27) return n[2] < 0 ? "sill_l" : "sill_r";
-    if (base === 21 || base === 22 || base === 35) return nearest([["headlight_l", 2.3, .62, -.6], ["headlight_r", 2.3, .62, .6]]);
-    if (base === 25) return nearest([["taillight_l", -2.35, .75, -.6], ["taillight_r", -2.35, .75, .6]]);
+    if (base === 21 || base === 22 || base === 35) return nearest([["headlight_l", 2.2, .59, -.55], ["headlight_r", 2.2, .59, .55]]);
+    if (base === 25) return nearest([["taillight_l", -2.22, .77, -.68], ["taillight_r", -2.22, .77, .68]]);
     if (base === 20) return n[0] > .3 ? "windshield" : n[0] < -.3 ? "rear_glass" : (n[2] < 0 ? "glass_l" : "glass_r");
     if (base === 29 || base === 30 || base === 31) return nearest(WHEELS);
-    if (base === 32) return nearest([["mirror_l", .75, .95, -.95], ["mirror_r", .75, .95, .95]]);
+    if (base === 32) return nearest([["mirror_l", .61, .98, -.84], ["mirror_r", .61, .98, .84]]);
     if (base === 23 || base === 24 || base === 33 || base === 34) return "front";
     if (base === 39) return "exhaust";
     return null;
@@ -741,7 +448,7 @@ function build3D(T) {
   const BOX = {
     hood: [[1.0, .7, -.8], [2.35, 1.0, .8]], roof: [[-.95, 1.2, -.7], [.2, 1.5, .7]], trunk: [[-2.45, .55, -.8], [-1.45, 1.05, .8]],
     fbumper: [[2.0, .12, -.95], [2.5, .55, .95]], rbumper: [[-2.5, .12, -.95], [-2.0, .55, .95]],
-    fender_f: SIDE(1.0, 2.35, .25, .95), door_f: SIDE(-.05, 1.08, .22, 1.0), door_r: SIDE(-1.0, .0, .22, 1.0), fender_r: SIDE(-2.4, -.95, .25, 1.0),
+    fender_f: SIDE(.85, 2.3, .25, .95), door_f: SIDE(-.25, .88, .25, 1.0), door_r: SIDE(-1.2, -.12, .25, 1.0), fender_r: SIDE(-2.3, -.75, .25, 1.05),
     sill: SIDE(-1.2, 1.2, .15, .4)
   };
   let focusBox = null;
@@ -808,11 +515,13 @@ function build3D(T) {
 
   // ---------- мелкие дефекты кузова ----------
   const ray = new T.Raycaster();
-  const bodyMeshes = car.children.filter(m => m.material && m.material.uniforms && [1, 2, 3, 4, 5, 6].includes(m.material.uniforms.uPart.value));
+  // для лучей наклеек — отдельная сетка на каждую панель (только окрашенная часть): быстро и без промахов по стёклам и молдингам
+  const pickMat = new T.MeshBasicMaterial({side: T.DoubleSide}), panelMesh = {};
+  const panelOf = pid => panelMesh[pid] || (panelMesh[pid] = new T.Mesh(CarModel.geometry(T, id => id === pid), pickMat));
   const SL = {
-    door_f: [[.62, .45], [.30, .58], [.82, .70]], door_r: [[-.55, .60], [-.30, .46], [-.72, .72]],
+    door_f: [[.62, .38], [.30, .58], [.82, .70]], door_r: [[-.55, .60], [-.30, .40], [-.72, .72]],
     fender_f: [[1.48, .80], [1.76, .76], [2.03, .58]], fender_r: [[-1.25, .80], [-1.95, .62], [-1.58, .86]],
-    hood: [[1.6, .25], [1.85, -.3], [1.35, .05]], roof: [[-.37, 0], [-.2, .3], [-.55, -.3]], trunk: [[-1.95, .3], [-1.85, -.35], [-2.02, .5]]
+    hood: [[1.6, .25], [1.85, -.3], [1.35, .05]], roof: [[-.66, 0], [-.52, .42], [-.74, -.42]], trunk: [[-1.95, .3], [-1.85, -.35], [-2.02, .5]]
   };
   function slotRay(key, i) {
     const side = key[1] === "r" ? 1 : -1;
@@ -821,12 +530,12 @@ function build3D(T) {
     if (/_fender$/.test(key)) return sideRay(...(key[0] === "f" ? SL.fender_f : SL.fender_r)[i]);
     if (SL[key]) { const [x, z] = SL[key][i]; return [[x, 3, z], [0, -1, 0]]; }
     if (key === "fbumper") return [[[2.2, .3, 3], [0, 0, -1]], [[3.5, .38, .45], [-1, 0, 0]], [[2.2, .3, -3], [0, 0, 1]]][i];
-    if (key === "rbumper") return [[[-2.25, .3, 3], [0, 0, -1]], [[-3.5, .4, -.45], [1, 0, 0]], [[-2.25, .3, -3], [0, 0, 1]]][i];
+    if (key === "rbumper") return [[[-2.25, .42, 3], [0, 0, -1]], [[-3.5, .4, -.45], [1, 0, 0]], [[-2.25, .42, -3], [0, 0, 1]]][i];
     return null;
   }
-  function surf(o, d) {
+  function surf(o, d, pid) {
     ray.set(new T.Vector3(...o), new T.Vector3(...d).normalize());
-    const hit = ray.intersectObjects(bodyMeshes, false)[0];
+    const hit = ray.intersectObject(panelOf(pid), false)[0];
     if (!hit) return null;
     const n = hit.face ? hit.face.normal.clone() : new T.Vector3(...d).negate();
     if (n.dot(ray.ray.direction) > 0) n.negate();
@@ -848,7 +557,7 @@ function build3D(T) {
         const h = k => frac(Math.sin((d.s + 1) * 91.7 + k * 13.1 + pid * 7.7) * 43758.5);
         const slot = (Math.min(2, Math.floor(d.s * 3)) + j) % 3;
         const r0 = slotRay(p.key, d.t === "haze" ? 0 : slot); if (!r0) return;
-        const hit = surf(r0[0], r0[1]); if (!hit) return;
+        const hit = surf(r0[0], r0[1], pid); if (!hit) return;
         const n = hit.n, up = Math.abs(n.y) > .85 ? new T.Vector3(0, 0, 1) : new T.Vector3(0, 1, 0);
         const u = new T.Vector3().crossVectors(up, n).normalize(), v = new T.Vector3().crossVectors(n, u).normalize();
         const along = (ang, len) => u.clone().multiplyScalar(Math.cos(ang)).add(v.clone().multiplyScalar(Math.sin(ang))).multiplyScalar(len);
@@ -867,9 +576,9 @@ function build3D(T) {
         else if (d.t === "dent") main.push({a: [...P, .075 + .02 * h(1)], b: [t, pid, .8, seed], c: [0, 0, 0, 0]});
         else if (d.t === "dent_crack") { const dir = along((h(2) - .5) * .4, 1); main.push({a: [...P, (d.big ? .17 : .1) + .015 * h(1)], b: [t, pid, d.big ? 1.6 : 1, seed], c: [dir.x, dir.y, dir.z, 0]}); }
         else if (d.t === "rot") {
-          const ax = /^f/.test(p.key) ? FA : RA, side = p.key[1] === "r" ? 1 : -1;
-          const hh = surf([ax + .06, WCY + AR + .03, side * 3], [0, 0, -side]) || hit;
-          main.push({a: [hh.p.x, hh.p.y, hh.p.z, .2], b: [t, pid, 1, seed], c: [ax, WCY, AR, 0]});
+          const ax = /^f/.test(p.key) ? FA : RA, ar = /^f/.test(p.key) ? ARF : ARR, side = p.key[1] === "r" ? 1 : -1;
+          const hh = surf([ax + .06, WCY + ar + .03, side * 3], [0, 0, -side], pid) || hit;
+          main.push({a: [hh.p.x, hh.p.y, hh.p.z, .2], b: [t, pid, 1, seed], c: [ax, WCY, ar, 0]});
         }
         else if (d.t === "haze") main.push({a: [...P, HAZE_R[p.key] || .28], b: [t, pid, 1, seed], c: [0, 0, 0, 0]});
       });
@@ -1060,7 +769,7 @@ async function open(opts) {
   setData(opts);
   el.root.classList.remove("hidden");
   try {
-    await loadThree();
+    await Promise.all([loadThree(), CarModel.load()]);
     if (!api) api = build3D(window.THREE);
     api.body(opts.color || [.7, .7, .72]);
     api.start();
