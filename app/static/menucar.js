@@ -31,12 +31,12 @@ function buildCar(T, stage, cv, opts = {}) {
       float id = inside ? 31.0 : floor(vId + 0.5);   // интерполяция varying даёт 19.9999 вместо 20 — округляем
       if (uMode > 0.5) { gl_FragColor = vec4(n * 0.5 + 0.5, id / 255.0); return; }
       float v = floor(id / 64.0 + 0.001), b = id - v * 64.0;
-      bool paint = v < 0.5 && (b < 13.5 || b == 27.0 || b == 32.0 || b == 36.0);
+      bool paint = v < 0.5 && (b < 13.5 || b == 27.0 || b == 32.0 || b == 34.0 || b == 36.0);
       vec3 c0 = vCol * 0.3, c1 = vCol * 1.05;
       if (paint) {
         c0 = vec3(0.025, 0.028, 0.04); c1 = vec3(0.17, 0.18, 0.23);
         if (uBodyOn > 0.5) { c0 = uBody * 0.42; c1 = min(uBody * 1.12 + 0.04, vec3(1.0)); }
-        if (b == 27.0 || b == 36.0) { c0 *= 0.85; c1 *= 0.85; }
+        if (b == 27.0 || b == 34.0 || b == 36.0) { c0 *= 0.85; c1 *= 0.85; }
       }
       else if (b == 20.0) { c0 = vec3(0.01, 0.012, 0.02); c1 = vec3(0.08, 0.09, 0.13); }
       else if (b == 21.0 || b == 22.0) { c0 = vCol * 0.5 + vec3(0.3, 0.25, 0.17); c1 = vCol * 0.6 + vec3(0.62, 0.53, 0.38); }

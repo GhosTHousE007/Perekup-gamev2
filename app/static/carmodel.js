@@ -4,7 +4,7 @@
 // Номер детали — те же id, что и раньше считали шейдеры: 1…13 панели, 20+ стекло/фары/колёса,
 // +64 — тёмная отделка этой панели, 36 — окрашенный кузов (проёмы, подкапотное).
 window.CarModel = (() => {
-const URL = "/static/models/e34.bin?v=1";
+const URL = "/static/models/e34.bin?v=2";
 let data = null, loading = null;
 
 function decode(buf) {

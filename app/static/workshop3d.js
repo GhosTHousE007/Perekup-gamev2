@@ -5,7 +5,7 @@ const KEY_BY_ID = Object.fromEntries(Object.entries(PID).map(([k, v]) => [v, k])
 const NAMES = {hood:"Капот", roof:"Крыша", trunk:"Крышка багажника", fbumper:"Передний бампер", rbumper:"Задний бампер",
   fl_fender:"Переднее левое крыло", fr_fender:"Переднее правое крыло", fl_door:"Передняя левая дверь", fr_door:"Передняя правая дверь",
   rl_door:"Задняя левая дверь", rr_door:"Задняя правая дверь", rl_fender:"Заднее левое крыло", rr_fender:"Заднее правое крыло"};
-const OTHER = {20:"Стекло", 21:"Фара", 22:"Фара", 23:"Решётка", 24:"Ноздри", 25:"Фонарь", 26:"Номер", 27:"Порог", 28:"Уплотнитель", 29:"Шина", 30:"Диск", 31:"Арка", 32:"Зеркало", 33:"Панель фар", 34:"Жабо", 35:"Поворотник", 36:"Кузов", 39:"Выхлоп"};
+const OTHER = {20:"Стекло", 21:"Фара", 22:"Фара", 23:"Решётка", 24:"Ноздри", 25:"Фонарь", 26:"Номер", 27:"Порог", 28:"Уплотнитель", 29:"Шина", 30:"Диск", 31:"Арка", 32:"Зеркало", 33:"Передняя панель", 34:"Передняя панель", 35:"Поворотник", 36:"Кузов", 37:"Подкапотное", 38:"Салон", 39:"Выхлоп"};
 const state = v => v < 180 ? "ok" : v < 500 ? "warn" : "bad";
 const STATE_TEXT = {ok:"родная краска", warn:"перекрас", bad:"шпаклёвка"};
 const STATE_RGB = {ok:[56,211,154], warn:[255,176,40], bad:[235,60,70]};
@@ -34,7 +34,7 @@ function build3D(T) {
   const FS = `
     uniform float uMode, uFlashId, uFlashT;
     uniform vec3 uLight, uCam, uBody;
-    uniform vec4 uTint[14]; uniform vec4 uExtra[12]; uniform float uMiss[14];
+    uniform float uMiss[14]; uniform vec4 uBreak;
     uniform vec4 uDA[12]; uniform vec4 uDB[12]; uniform vec4 uDC[12];
     float h1(float x) { return fract(sin(x * 127.1) * 43758.5453); }
     float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -46,6 +46,31 @@ function build3D(T) {
       vec3 c = mix(vec3(0.33, 0.12, 0.045), vec3(0.76, 0.38, 0.10), smoothstep(0.3, 0.72, m));
       c = mix(c, vec3(0.88, 0.58, 0.24), smoothstep(0.66, 0.85, fbm(q * 7.0 + 9.0)) * 0.55);
       return c;
+    }
+    // разбитое стекло: паутина трещин от точки удара, выбитые куски (q — координаты на стекле, м)
+    vec3 glassBreak(vec3 col, vec2 q, float R, float seed, float sh) {
+      float r = length(q);
+      if (r > R * 1.05) return col;
+      float a = atan(q.y, q.x), e = 0.0;
+      for (int k = 0; k < 9; k++) {
+        float fk = float(k);
+        float ang = (fk + 0.4 * (h1(seed + fk * 3.1) - 0.5)) * 0.6981317 - 3.1415927;
+        float len = R * (0.5 + 0.5 * h1(seed + fk * 7.7));
+        float bend = 0.18 * (vn(vec2(r * 40.0, fk + seed)) - 0.5);
+        float da = mod(a - ang + 3.1415927, 6.2831853) - 3.1415927 + bend;
+        float w = R * (0.008 + 0.01 * (1.0 - r / len));
+        e = max(e, (1.0 - smoothstep(w * 0.45, w, abs(sin(da)) * r)) * step(abs(da), 1.2) * (1.0 - smoothstep(len * 0.75, len, r)));
+      }
+      float seg = floor((a + 3.1415927) / 0.6981317);
+      for (int k = 0; k < 3; k++) {
+        float fk = float(k);
+        float rr = R * (0.16 + 0.24 * fk + 0.05 * h1(seed + fk * 5.3)) * (1.0 + 0.1 * sin(a * 5.0 + fk * 2.0 + seed));
+        e = max(e, (1.0 - smoothstep(R * 0.004, R * 0.012, abs(r - rr))) * step(0.4, h1(seg * 1.37 + fk * 11.0 + seed)));
+      }
+      float hole = step(0.74, h1(seg * 1.7 + floor(r / (R * 0.2)) * 3.3 + seed)) * (1.0 - smoothstep(R * 0.45, R * 0.55, r));
+      float core = 1.0 - smoothstep(R * 0.03, R * 0.07, r);
+      vec3 c = mix(col, vec3(0.015, 0.016, 0.02), hole * 0.85);
+      return mix(c, vec3(0.86, 0.88, 0.9) * (0.75 + 0.35 * sh), max(e, core) * 0.9);
     }
     varying vec3 vPos; varying vec3 vNrm; varying vec3 vCol; varying float vId;
     float missing(float k) { float r = 0.0; for (int i = 1; i < 14; i++) { if (abs(float(i) - k) < 0.5) r = uMiss[i]; } return r; }
@@ -60,16 +85,17 @@ function build3D(T) {
       if (b == 32.0) gone = missing(8.0 + L);
       else if (b == 35.0) gone = missing(6.0 + L);
       else if (b == 20.0 && abs(n.z) > 0.6) gone = missing((vPos.x > -0.16 ? 8.0 : 10.0) + L);
+      else if ((b == 21.0 || b == 22.0) && vPos.x > 1.9 && (L > 0.5 ? uBreak.y : uBreak.x) > 1.5) gone = 1.0;   // фары нет
       if (gone > 0.5) discard;
       if (inside) n = -n;
-      float id = inside ? 31.0 : id0;
+      float id = inside ? 38.0 : id0;        // изнанка — «салон», не колесо
       if (uMode > 0.5) { gl_FragColor = vec4(n * 0.5 + 0.5, id / 255.0); return; }
       v = floor(id / 64.0 + 0.001); b = id - v * 64.0;
-      bool paint = v < 0.5 && (b < 13.5 || b == 27.0 || b == 32.0 || b == 36.0);
+      bool paint = v < 0.5 && (b < 13.5 || b == 27.0 || b == 32.0 || b == 34.0 || b == 36.0);
       vec3 c0 = vCol * 0.35, c1 = vCol * 1.05;
       if (paint) {
         c0 = uBody * 0.42; c1 = min(uBody * 1.12 + 0.04, vec3(1.0));
-        if (b == 27.0 || b == 36.0) { c0 *= 0.85; c1 *= 0.85; }
+        if (b == 27.0 || b == 34.0 || b == 36.0) { c0 *= 0.85; c1 *= 0.85; }
       }
       else if (b == 20.0) { c0 = vec3(0.03, 0.035, 0.045); c1 = vec3(0.2, 0.23, 0.28); }
       else if (b == 21.0 || b == 22.0) { c0 = vCol * 0.55 + 0.06; c1 = vCol * 1.15 + 0.22; }
@@ -178,16 +204,14 @@ function build3D(T) {
       if (b == 20.0) col += 0.07 * smoothstep(0.2, 0.9, n.y);
       col = mix(col, dcol * (0.42 + 0.72 * sh), clamp(da, 0.0, 1.0));
       col += dlight;
-      vec4 t = vec4(0.0);
-      for (int i = 1; i < 14; i++) { if (abs(float(i) - b) < 0.5) t = uTint[i]; }
-      for (int i = 0; i < 12; i++) {
-        vec4 e = uExtra[i];
-        if (e.x > 0.5 && abs(e.x - b) < 0.5) {
-          bool hit = e.y == 0.0 || (e.y == -1.0 && vPos.z < 0.0) || (e.y == 1.0 && vPos.z > 0.0) || (e.y == 2.0 && n.x > 0.3) || (e.y == 3.0 && vPos.x > 0.0 && vPos.z < 0.0) || (e.y == 4.0 && vPos.x > 0.0 && vPos.z > 0.0) || (e.y == 5.0 && vPos.x < 0.0 && vPos.z < 0.0) || (e.y == 6.0 && vPos.x < 0.0 && vPos.z > 0.0);
-          if (hit) t = e.z > 1.5 ? vec4(0.92, 0.24, 0.27, 0.55) : vec4(1.0, 0.69, 0.16, 0.5);
-        }
+      // цветом ничего не подсвечиваем: поломки видно на самой машине
+      if (!inside && (b == 21.0 || b == 22.0) && vPos.x > 1.9 && (L > 0.5 ? uBreak.y : uBreak.x) > 0.5)
+        col = glassBreak(col, vec2(vPos.z - (L > 0.5 ? 0.58 : -0.58), vPos.y - 0.6), 0.16, L > 0.5 ? 5.3 : 2.1, sh);
+      if (!inside && b == 20.0 && n.x > 0.3 && uBreak.z > 0.5) {
+        vec3 d = vPos - vec3(0.72, 1.107, 0.32);
+        vec3 t1 = normalize(cross(n, vec3(0.0, 1.0, 0.0))), t2 = normalize(cross(n, t1));
+        col = glassBreak(col, vec2(dot(d, t1), dot(d, t2)), 0.34, 7.7, sh);
       }
-      col = mix(col, t.rgb * (0.62 + 0.45 * sh), t.a);
       if (abs(b - uFlashId) < 0.5) col = mix(col, vec3(1.0), 0.5 * uFlashT);
       gl_FragColor = vec4(col, 1.0);
     }`;
@@ -195,7 +219,7 @@ function build3D(T) {
   const shared = {
     uMode: {value: 0}, uLight: {value: new T.Vector3()}, uCam: {value: new T.Vector3()},
     uTint: {value: Array.from({length: 14}, () => new T.Vector4(0, 0, 0, 0))}, uBody: {value: new T.Vector3(.7, .7, .72)}, uExtra: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uFlashId: {value: -1}, uFlashT: {value: 0}, uPx: {value: 1},
-    uMiss: {value: new Array(14).fill(0)},
+    uMiss: {value: new Array(14).fill(0)}, uBreak: {value: new T.Vector4(0, 0, 0, 0)},
     uDA: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uDB: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uDC: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}
   };
 
@@ -371,6 +395,7 @@ function build3D(T) {
     if (base === 29 || base === 30 || base === 31) return nearest(WHEELS);
     if (base === 32) return nearest([["mirror_l", .61, .98, -.84], ["mirror_r", .61, .98, .84]]);
     if (base === 23 || base === 24 || base === 33 || base === 34) return "front";
+    if (base === 37) return "hood";
     if (base === 39) return "exhaust";
     return null;
   }
@@ -626,6 +651,7 @@ function build3D(T) {
     },
     bodyDefects(panels, wreck) { this.decals(defectDecals(wreckPanels(wreck).concat(panels || []))); },
     missing(keys) { const m = new Array(14).fill(0); for (const k of keys || []) if (PID[k]) m[PID[k]] = 1; shared.uMiss.value = m; poke(30); },
+    breaks(v) { shared.uBreak.value.set(v[0], v[1], v[2], v[3]); poke(30); },
     extra(list) { shared.uExtra.value.forEach((v, i) => { const e = list[i]; if (e) v.set(e[0], e[1], e[2], 0); else v.set(0, 0, 0, 0); }); poke(); },
     remark() { shared.uTint.value.forEach(v => v.set(0, 0, 0, 0)); for (const key of Object.keys(measured)) this.mark(key); poke(5); },
     focus(y, p, z, t) {
@@ -717,15 +743,11 @@ function tapPart(key, otherName) {
 
 function applyExtra() {
   if (!api) return;
-  const list = [];
+  // Цветом ничего не подсвечиваем — поломки видны на самой машине: трещины на фаре и лобовом, вмятины, снятые детали.
   const has = k => (issues[k] || []).some(l => l.state === "bad" || l.state === "warn");
-  if (has("sill_l") && has("sill_r")) list.push([27, 0, 2]);
-  else { if (has("sill_l")) list.push([27, -1, 2]); if (has("sill_r")) list.push([27, 1, 2]); }
-  for (const [k, side] of [["headlight_l", -1], ["headlight_r", 1]]) if (has(k)) { list.push([21, side, 2]); list.push([22, side, 2]); }
-  if (has("windshield")) list.push([20, 2, 2]);
-  const wheelCode = {wheel_fl: 3, wheel_fr: 4, wheel_rl: 5, wheel_rr: 6};
-  for (const k of Object.keys(wheelCode)) if ((issues[k] || []).some(l => l.tire && l.state !== "done")) list.push([29, wheelCode[k], 1]);
-  api.extra(list);
+  const w = wreckInfo || {}, br = k => has(k) || (w.broken || []).includes(k), gone = k => (w.missing || []).includes(k);
+  const lamp = k => gone(k) ? 2 : br(k) ? 1 : 0;
+  api.breaks([lamp("headlight_l"), lamp("headlight_r"), br("windshield") ? 1 : 0, 0]);
 }
 
 function bindEls() {
