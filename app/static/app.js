@@ -3596,6 +3596,13 @@ async function goToSleep() {
         return;
     }
 
+    // Сон — перемотка времени, а она платная
+    try {
+        const q = await api("/api/skip/quote?kind=sleep");
+        if (q.price > q.balance) { toast(`Не хватает денег на сон: перемотка ${q.hours} ч стоит ${money(q.price)}`, "error", 4500); return; }
+        if (!(await askConfirm(`Поспать до утра (${q.hours} ч)? Перемотка времени стоит ${money(q.price)}.`))) return;
+    } catch (error) { toast(error.message, "error"); return; }
+
     sleeping = true;
 
     const overlay = document.getElementById("sleep-overlay");

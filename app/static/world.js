@@ -399,8 +399,16 @@
             await load(); render(); if (window.loadState) loadState().catch(() => {});
         } catch (e) { toast(e.message, "error"); }
     }
+    // ⏩ платный: сначала спрашиваем цену
+    async function paySkip(url) {
+        const q = await api(url);
+        if (!q.price) return true;
+        if (q.price > q.balance) { toast(`Не хватает денег: перемотка ${q.hours} ч стоит ${rub(q.price)}`, "error", 4500); return false; }
+        return askConfirm(`⏩ Перемотать ${q.hours} ч? Это стоит ${rub(q.price)}.`);
+    }
     async function skip() {
         try {
+            if (!(await paySkip("/api/skip/quote?kind=travel"))) return;
             const r = await api("/api/travel/skip", { method: "POST" });
             if (window.syncClock) syncClock(r);
             haptic("success");
@@ -413,6 +421,7 @@
     }
     async function towSkip(id) {
         try {
+            if (!(await paySkip(`/api/skip/quote?kind=tow&car_id=${Number(id)}`))) return;
             const r = await api(`/api/tow/${id}/skip`, { method: "POST" });
             if (window.syncClock) syncClock(r);
             haptic("success");

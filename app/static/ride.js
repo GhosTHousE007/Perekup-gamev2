@@ -201,7 +201,7 @@
         // на финише заставки — ты на месте: доматываем время поездки (как ⏩)
         let arrived = null;
         const arrive = () => arrived || (arrived = api("/api/travel/skip", { method: "POST" })
-            .then(r => { if (window.syncClock) syncClock(r); })
+            .then(r => { if (window.syncClock) syncClock(r); if (r && r.price) toast(`⏩ Доехал без ожидания: −${Number(r.price).toLocaleString("ru-RU")} ₽`, "info", 3000); })
             .catch(() => {})
             .then(() => World.load())
             .then(() => { if (window.loadState) loadState().catch(() => {}); })

@@ -6897,38 +6897,82 @@ NIGHT_END = 7
 WAKE_HOUR = 8
 
 
+# ---------------------------------------------------------
+# ПЕРЕМОТКА ВРЕМЕНИ — ПЛАТНАЯ (сон, ⏩ в дороге, ожидание эвакуатора)
+# ---------------------------------------------------------
+def skip_rate(conn, pid):
+    """Цена игрового часа перемотки: новичку 1 000 ₽, дальше дороже, но не больше 5 000 ₽."""
+    return min(5000, 1000 + 250 * (player_level(conn, pid) - 1))
+
+
+def skip_price(conn, pid, seconds):
+    return max(100, -(-int(max(0, seconds) / 3600 * skip_rate(conn, pid)) // 100) * 100)
+
+
+def pay_skip(conn, pid, seconds, what):
+    price = skip_price(conn, pid, seconds)
+    charge(conn, pid, price, f"Перемотка времени: {what}", kind="skip")
+    return price
+
+
+def sleep_plan(conn, pid):
+    """До какого момента спать: до 8 утра или к утреннему осмотру."""
+    current = game_now()
+    local = current.astimezone(GAME_TZ)
+    if NIGHT_END <= local.hour < NIGHT_START:
+        raise HTTPException(400, f"Спать можно только ночью — с {NIGHT_START}:00 до {NIGHT_END}:00")
+    wake = local.replace(hour=WAKE_HOUR, minute=0, second=0, microsecond=0)
+    if local.hour >= NIGHT_START:
+        wake += timedelta(days=1)
+    # Если утром назначен осмотр — просыпаемся прямо к нему.
+    first = conn.execute("""
+        SELECT scheduled_at FROM appointments
+        WHERE player_id=%s AND status='scheduled' AND scheduled_at > %s
+        ORDER BY scheduled_at LIMIT 1
+    """, (pid, current)).fetchone()
+    reason = "morning"
+    if first:
+        at = parse_datetime(first["scheduled_at"]).astimezone(GAME_TZ)
+        if at <= wake.replace(hour=12):
+            wake = at
+            reason = "appointment"
+    return wake, reason, int((wake - local).total_seconds())
+
+
+@app.get("/api/skip/quote")
+def api_skip_quote(kind: str = Query(...), car_id: int | None = Query(default=None),
+                   x_telegram_init_data: str | None = Header(default=None)):
+    """Сколько стоит перемотать время: сон, приезд из поездки, приезд эвакуатора."""
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        if kind == "sleep":
+            _, _, left = sleep_plan(conn, pid)
+        elif kind == "travel":
+            row, tr = resolve_travel(conn, pid)
+            if not tr:
+                raise HTTPException(400, "Поездки нет")
+            left = (parse_datetime(tr["arrive_at"]) - game_now()).total_seconds()
+        elif kind == "tow":
+            car = conn.execute("SELECT arrive_at FROM cars WHERE id=%s AND owner_id=%s", (car_id, pid)).fetchone()
+            if not car or not car["arrive_at"]:
+                raise HTTPException(404, "Машина не найдена")
+            left = (parse_datetime(car["arrive_at"]) - game_now()).total_seconds()
+        else:
+            raise HTTPException(400, "Неизвестная перемотка")
+        left = max(0, left)
+        balance = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
+        return {"price": skip_price(conn, pid, left) if left > 0 else 0, "hours": round(left / 3600, 1),
+                "rate": skip_rate(conn, pid), "balance": int(balance)}
+
+
 @app.post("/api/sleep")
 def api_sleep(x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
-    current = game_now()
-    local = current.astimezone(GAME_TZ)
-
-    if NIGHT_END <= local.hour < NIGHT_START:
-        raise HTTPException(400, f"Спать можно только ночью — с {NIGHT_START}:00 до {NIGHT_END}:00")
-
-    wake = local.replace(hour=WAKE_HOUR, minute=0, second=0, microsecond=0)
-
-    if local.hour >= NIGHT_START:
-        wake += timedelta(days=1)
 
     with db() as conn:
-        # Если утром назначен осмотр — просыпаемся прямо к нему.
-        first = conn.execute("""
-            SELECT scheduled_at FROM appointments
-            WHERE player_id=%s AND status='scheduled' AND scheduled_at > %s
-            ORDER BY scheduled_at LIMIT 1
-        """, (pid, current)).fetchone()
-
-        reason = "morning"
-
-        if first:
-            at = parse_datetime(first["scheduled_at"]).astimezone(GAME_TZ)
-
-            if at <= wake.replace(hour=12):
-                wake = at
-                reason = "appointment"
-
-        skipped = int((wake - local).total_seconds())
+        conn.execute("SELECT id FROM players WHERE id=%s FOR UPDATE", (pid,))
+        wake, reason, skipped = sleep_plan(conn, pid)
+        price = pay_skip(conn, pid, skipped, "сон до утра")
         offset, history = _time_offset.get()
         offset += skipped
         history = history + [[datetime.now(timezone.utc).isoformat(), offset]]
@@ -6942,6 +6986,7 @@ def api_sleep(x_telegram_init_data: str | None = Header(default=None)):
     return {
         "ok": True,
         "slept_hours": round(skipped / 3600, 1),
+        "price": price,
         "wake_label": game_label(wake),
         "reason": reason,
         **game_clock_info(),
@@ -7606,10 +7651,12 @@ def api_travel_skip(x_telegram_init_data: str | None = Header(default=None)):
         if not tr:
             raise HTTPException(400, "Поездки нет")
         left = (parse_datetime(tr["arrive_at"]) - game_now()).total_seconds()
+        price = 0
         if left > 0:
+            price = pay_skip(conn, pid, left, "приехать сразу")
             advance_time(conn, pid, left + 1)
         me = world_brief(conn, pid)
-        return {"ok": True, "skipped_hours": round(max(0, left) / 3600, 1), **me, **game_clock_info()}
+        return {"ok": True, "price": price, "skipped_hours": round(max(0, left) / 3600, 1), **me, **game_clock_info()}
 
 
 @app.post("/api/tow/{car_id}/skip")
@@ -7624,8 +7671,9 @@ def api_tow_skip(car_id: int, x_telegram_init_data: str | None = Header(default=
         left = (parse_datetime(car["arrive_at"]) - game_now()).total_seconds() if car["arrive_at"] else 0
         if left <= 0:
             raise HTTPException(400, "Машина уже на месте")
+        price = pay_skip(conn, pid, left, "дождаться эвакуатора")
         advance_time(conn, pid, left + 1)
-        return {"ok": True, "city": car["city"], "skipped_hours": round(left / 3600, 1), **game_clock_info()}
+        return {"ok": True, "price": price, "city": car["city"], "skipped_hours": round(left / 3600, 1), **game_clock_info()}
 
 
 class MoveInput(BaseModel):
