@@ -1093,6 +1093,11 @@ function showScreen(name) {
 
 // Полоска внизу: из приложения телефона — на рабочий стол, из разделов меню и с рабочего стола — в меню.
 function goHome() {
+    // онлайн-торги, открытые из блока «Онлайн» в меню, возвращают в меню
+    if (currentScreen === "auction" && window.Empire && Empire.backToMenu()) {
+        showScreen("menu");
+        return;
+    }
     if (currentScreen === "home" || MENU_SCREENS.includes(currentScreen)) {
         showScreen(currentScreen === "createListing" ? "garage" : "menu");
         return;
@@ -1295,7 +1300,7 @@ async function loadState() {
         if (window.Empire) Empire.applyState(gameState);
         renderHomeAppointments();
         const aucBadge = document.getElementById("badge-auction");
-        const aucToday = (gameState.auction?.regs || []).filter(r => r.today && r.phase !== "early").length;
+        const aucToday = (gameState.auction?.regs || []).filter(r => r.today && r.phase !== "early").length + (gameState.empire?.mp_ticket ? 1 : 0);
         if (aucBadge) { aucBadge.textContent = aucToday ? "!" : ""; aucBadge.classList.toggle("hidden", !aucToday); }
 
         return gameState;

@@ -6,12 +6,48 @@ const en = () => window.I18N && I18N.lang === "en";
 // [селектор, текст по-русски, текст по-английски]; селектор null — подсказка по центру
 const STEPS = {
     menu: [
+        ["#menu-story", "📖 Сюжет «С нуля до империи»: у тебя 50 000 ₽ и долг 200 000 ₽ Ашоту. Здесь текущая глава и цель.", "📖 Story «From zero to empire»: you have 50,000 ₽ and a 200,000 ₽ debt to Ashot. Here are your chapter and goal."],
         [".menu-phone", "📱 Телефон — главное в игре: авторынок, банк, магазин, аукцион и уведомления.", "📱 The phone is the heart of the game: car market, bank, shop, auction and notifications."],
         [".menu-tasks", "🎯 Задания дают опыт и деньги. Новичку проще всего расти через них.", "🎯 Tasks give XP and money. The easiest way for a newbie to level up."],
         ["#screen-menu [onclick*=\"'garage'\"]", "🚗 Гараж — твои машины. Отсюда их выставляют на продажу.", "🚗 Garage — your cars. List them for sale from here."],
         ["#screen-menu [onclick*=\"'workshop'\"]", "🔧 Мастерская: чинишь и красишь машины своими руками — так они дорожают.", "🔧 Workshop: repair and paint cars yourself — that's how they gain value."],
         ["#screen-menu [onclick*=\"'map'\"]", "🗺️ Карта: места в городе и поездки по России за выгодными машинами.", "🗺️ Map: places in your city and trips across Russia for good deals."],
+        ["#menu-online", "🟢 Онлайн: лидеры, недельный сезон за районы, музеи игроков и онлайн-торги — всё с живыми игроками.", "🟢 Online: leaderboards, a weekly season for districts, players' museums and live auctions — all with real players."],
         [null, "💡 Суть игры: купи дешевле → почини → продай дороже. Начни с телефона → Авторынок.", "💡 The idea: buy cheaper → fix → sell higher. Start with Phone → Car market."],
+    ],
+    // для тех, кто видел меню до обновления
+    menu2: [
+        ["#menu-story", "📖 Новое: сюжет «С нуля до империи» — главы, награды и свой бизнес. Нажми, чтобы открыть.", "📖 New: story «From zero to empire» — chapters, rewards and your own business. Tap to open."],
+        ["#menu-life .ml-house", "🏠 Жильё, номер и личная тачка — твой статус. Их видно в меню и в профиле.", "🏠 Home, plate and personal car show your status — in the menu and in your profile."],
+        ["#menu-online", "🟢 Онлайн: лидеры, сезон за районы города, музеи игроков и онлайн-торги каждый час.", "🟢 Online: leaderboards, a season for city districts, players' museums and hourly live auctions."],
+    ],
+    story: [
+        [".em-chapter", "📖 Текущая глава: выполни цели — заберёшь награду и откроешь следующую.", "📖 Current chapter: complete the goals to get the reward and unlock the next one."],
+        [".em-debt", "💸 Долг Ашоту. Отдавай частями, когда есть свободные деньги. Пока долг висит, жильё и номера закрыты.", "💸 Your debt to Ashot. Pay it in parts when you have spare money. Until it's paid, homes and plates are locked."],
+        [".em-bizbox", "💼 СТО и автосалон приносят деньги каждые игровые сутки — откроются в главах 3 и 4.", "💼 The service station and car dealership earn money every game day — they unlock in chapters 3 and 4."],
+    ],
+    life: [
+        [".em-life-sum", "👔 Статус складывается из жилья, номера, бизнеса и музея. Чем выше — тем солиднее звание.", "👔 Status comes from your home, plate, business and museum. The higher it is, the better your title."],
+        [".em-houses", "🏠 Переезжай повыше. Старое жильё продаётся за полцены.", "🏠 Move up. Your old home sells for half price."],
+        [".em-plates", "🔢 Каждый день новые номера. Блатные и легендарные — большая редкость.", "🔢 New plates every day. VIP and legendary ones are very rare."],
+        [".em-cars", "🚘 Выбери личную тачку — она будет стоять в главном меню с твоим номером.", "🚘 Pick a personal car — it will stand in the main menu with your plate."],
+    ],
+    museum: [
+        [".em-hall", "🏛️ 10 постаментов для легенд. Собери все — получишь титул «Легенда рынка».", "🏛️ 10 pedestals for legends. Collect them all to earn the «Market Legend» title."],
+        [".em-howto", "Легенды попадаются на онлайн-торгах и в наградах сезона. Заходи в музеи других игроков и ставь лайки.", "Legends come from live auctions and season rewards. Visit other players' museums and like them."],
+    ],
+    leaders: [
+        [".em-seg", "🌍 Вся игра или 🏙️ по городам — таблицы обновляются сами, игроки живые.", "🌍 Whole game or 🏙️ by city — tables update live, the players are real."],
+        [".em-tabs", "Разделы: достижения, музей, баланс, прибыль и сезон. Нажми на игрока — откроется его карточка и музей.", "Sections: achievements, museum, balance, profit and season. Tap a player to see their card and museum."],
+    ],
+    season: [
+        [".em-mapbox", "🗺️ Карта районов: оранжевые — твои, цветные — чужие, со штриховкой — ничьи. Нажми на район.", "🗺️ District map: orange ones are yours, colored ones belong to others, hatched ones are free. Tap a district."],
+        ["#em-dpanel", "📍 Сделай район точкой продаж — все твои продажи в городе пойдут в него. Так районы и отбивают.", "📍 Make a district your sales point — all your sales in the city count there. That's how districts are taken."],
+        [null, "🏁 Сезон длится неделю. В понедельник в 00:00 по Москве — награды лучшим перекупам.", "🏁 A season lasts a week. On Monday at 00:00 Moscow time the best dealers get rewards."],
+    ],
+    mp: [
+        [".mp-hero2", "🌐 Онлайн-торги каждый час в :00. Ставят только живые игроки, билет — 250 000 ₽.", "🌐 Live auctions every hour at :00. Only real players bid, a ticket costs 250,000 ₽."],
+        ["#mp-lots .mp-hid", "❓ Последний лот — тёмная лошадка: что за машина, узнаешь только после удара молотка.", "❓ The last lot is a dark horse: you'll only see the car after the hammer falls."],
     ],
     home: [
         ["[data-app=\"market\"]", "🚘 Авторынок — здесь ищешь машины у продавцов-ИИ.", "🚘 Car market — find cars from AI sellers here."],
@@ -84,7 +120,7 @@ function show(key) {
     document.body.appendChild(ov);
     active = ov;
     const hole = ov.querySelector(".tip-hole"), bub = ov.querySelector(".tip-bub");
-    const close = () => { seen.add(key); save(); ov.classList.add("out"); setTimeout(() => ov.remove(), 250); active = null; };
+    const close = () => { seen.add(key); if (key === "menu") seen.add("menu2"); save(); ov.classList.add("out"); setTimeout(() => ov.remove(), 250); active = null; };
     const draw = () => {
         // пропускаем шаги, чьих элементов сейчас нет на экране
         while (i < steps.length && steps[i][0] && !find(steps[i][0])) i++;
@@ -124,7 +160,10 @@ let lastKey = null, since = 0;
 function current() {
     const ws = document.getElementById("ws");
     if (ws && !ws.classList.contains("hidden") && visible(ws)) return "ws";
-    return typeof currentScreen !== "undefined" ? currentScreen : null;
+    const k = typeof currentScreen !== "undefined" ? currentScreen : null;
+    if (k === "menu" && seen.has("menu") && !seen.has("menu2")) return "menu2";
+    if (k === "auction" && document.getElementById("mp-body") && !document.getElementById("mp-body").classList.contains("hidden")) return "mp";
+    return k;
 }
 setInterval(() => {
     if (off || active || document.body.classList.contains("locked")) return;

@@ -1043,7 +1043,7 @@ def market_tick(conn):
     новые выкладываются в случайные моменты."""
     try:
         with conn.transaction():
-            empire_routes.mp_close_due(conn)       # онлайн-аукцион: закрываем лоты, у которых вышло время
+            empire_routes.mp_tick(conn)            # онлайн-торги: закрываем лоты, даже если в зале никого
             empire_routes.season_settle(conn)      # награды прошедших сезонов
             ensure_buckets(conn)                   # дешёвые машины для старта с 50 000 ₽
     except Exception as error:
@@ -3048,7 +3048,8 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
-        empire_info = empire_routes.brief(conn, pid)      # до чтения баланса: новичку тут выдаётся старт 50 000 ₽
+        # до чтения баланса: новичку тут выдаётся старт 50 000 ₽
+        empire_info, empire_extra = empire_routes.brief_and_extra(conn, pid)
         player = conn.execute(
             "SELECT * FROM players WHERE id=%s", (pid,)
         ).fetchone()
@@ -3084,7 +3085,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
         """, (pid,)).fetchone()
 
         rep = reviews.player_rating(conn, pid)
-        tasks_now = tasks_state(conn, pid, int(player["level"] or 1))
+        tasks_now = progress.tasks_state(conn, pid, int(player["level"] or 1), empire_extra)
 
         return {
             "rating": rep["rating"],

@@ -159,8 +159,8 @@ LEGEND_CHANCE = 0.2            # шанс, что в часовой партии
 
 
 # ---------------- сезоны и районы ----------------
-SEASON_EPOCH = datetime(2026, 12, 1, tzinfo=MSK)
-SEASON_DAYS = 28
+SEASON_EPOCH = datetime(2026, 12, 21, tzinfo=MSK)   # понедельник: сезон — неделя, с понедельника по понедельник
+SEASON_DAYS = 7
 
 DISTRICTS = {
     "Москва": ["Центр", "Арбат", "Хамовники", "Замоскворечье", "Таганка", "Сокольники", "Измайлово", "Марьино"],
@@ -174,13 +174,14 @@ DISTRICTS = {
 DEFAULT_DISTRICTS = ["Центр", "Северный", "Южный", "Западный", "Восточный", "Заречный"]
 
 SEASON_REWARDS = [
-    {"what": "🥇 Топ-1 перекуп города", "reward": "5 000 000 ₽ · титул на сезон · редкий экспонат для музея (скоро)"},
-    {"what": "🥈 Топ-2 и 🥉 Топ-3 города", "reward": "2 000 000 ₽ и 1 000 000 ₽"},
-    {"what": "🏳️ Каждый свой район", "reward": "500 000 ₽ за район в конце сезона"},
+    {"what": "🥇 Топ-1 перекуп города", "reward": "1 000 000 ₽ · корона 👑 рядом с ником на всю следующую неделю · редкий экспонат для музея (скоро)"},
+    {"what": "🥈 Топ-2 и 🥉 Топ-3 города", "reward": "500 000 ₽ и 250 000 ₽"},
+    {"what": "🏳️ Каждый свой район", "reward": "100 000 ₽ за район в конце сезона"},
     {"what": "👑 Все районы одного города", "reward": "Легендарное достижение «Хозяин города»"},
 ]
-SEASON_PRIZE = {1: 5_000_000, 2: 2_000_000, 3: 1_000_000}
-DISTRICT_PRIZE = 500_000
+SEASON_PRIZE = {1: 1_000_000, 2: 500_000, 3: 250_000}
+SEASON_PRIZE_MIN = 50          # за место в городе платим от 50 очков (≈ 5 продаж)
+DISTRICT_PRIZE = 100_000
 
 
 def districts(city):
@@ -189,7 +190,7 @@ def districts(city):
 
 def season_now(now=None):
     now = now or datetime.now(MSK)
-    n = int((now - SEASON_EPOCH).total_seconds() // (SEASON_DAYS * 86400)) + 1
+    n = max(1, int((now - SEASON_EPOCH).total_seconds() // (SEASON_DAYS * 86400)) + 1)   # всё до старта — тоже 1-й сезон
     start = SEASON_EPOCH + timedelta(days=SEASON_DAYS * (n - 1))
     return {"n": n, "start": start, "end": start + timedelta(days=SEASON_DAYS)}
 
@@ -265,24 +266,35 @@ def district_shapes(city):
     return {"districts": out, "river": river_d, "outline": outline_d}
 
 
-# ---------------- онлайн-аукцион (только живые игроки) ----------------
+# ---------------- онлайн-торги: зал как на обычном аукционе, но ставят только живые игроки ----------------
 MP_LOTS = 5
-MP_CLOSE_MIN = 55              # торги часа идут до HH:55
-MP_SNIPE = 60                  # ставка в последнюю минуту продлевает лот на минуту
-MP_HARD_STOP_SEC = 59 * 60 + 30
+MP_HIDDEN = MP_LOTS - 1        # последняя машина — «тёмная лошадка»: какая она, видно только после удара молотка
+MP_TICKET = 250_000            # билет на одни торги
+MP_INTRO = 7.0                 # машина выезжает на подиум (секунды)
+MP_OPEN = 20.0                 # ждём первую ставку: живым людям нужно время подумать
+MP_COUNT = 10.0                # «раз… два… продано!» после последней ставки
+MP_AFTER = 8.0                 # молоток, кулисы закрываются, за ними меняют машину
 
 
 def mp_hour(now=None):
+    """Торги — каждый час ровно в HH:00 по Москве."""
     now = now or datetime.now(MSK)
     start = now.replace(minute=0, second=0, microsecond=0)
     return start.strftime("%Y%m%d%H"), start
 
 
-def mp_catalog(hour_key, condition_factor, defects, make_listing, segments):
-    """5 лотов на час: один «тёмная лошадка» — до конца торгов неизвестно, что за машина."""
+def mp_start(hour_key):
+    return datetime.strptime(hour_key, "%Y%m%d%H").replace(tzinfo=MSK)
+
+
+def _nice(v, step):
+    return int(round(v / step) * step)
+
+
+def mp_catalog(hour_key, condition_factor, defects, make_listing, segments, sources):
+    """5 лотов на час — от «Эконома» до «Топ-лота». Последний — под покрывалом. С шансом LEGEND_CHANCE под ним — легенда."""
     rng = random.Random(f"mp:{hour_key}")
-    mystery = rng.randrange(MP_LOTS)
-    legend_slot = rng.randrange(MP_LOTS) if (LEGENDS and rng.random() < LEGEND_CHANCE) else None
+    legend = rng.choice(LEGENDS)["key"] if (LEGENDS and rng.random() < LEGEND_CHANCE) else None
     lots = []
     for i, (seg, lo, hi) in enumerate(segments[:MP_LOTS]):
         best = None
@@ -295,31 +307,85 @@ def mp_catalog(hour_key, condition_factor, defects, make_listing, segments):
             if best is None or abs(v - (lo + hi) / 2) < abs(best["market_price"] - (lo + hi) / 2):
                 best = car
         car = best
-        value = int(round(car["market_price"] / 5000) * 5000)
+        value = _nice(car["market_price"], 5000)
         step = min([5_000, 10_000, 20_000, 25_000, 50_000, 100_000, 200_000, 250_000, 500_000, 1_000_000],
                    key=lambda s: abs(s - value * 0.02))
         low, high = {"Отличное": (0, 1), "Хорошее": (0, 2), "Среднее": (1, 3), "Уставшее": (2, 4)}[car["condition"]]
-        lot = {"i": i, "segment": seg, "name": car["name"], "brand": car["brand"], "model": car["model"],
-               "year": car["year"], "mileage": car["mileage"], "condition": car["condition"], "body": car["body"],
-               "gearbox": car["gearbox"], "color": car["color"], "color_hex": car["color_hex"], "owners": car["owners"],
-               "value": value, "step": step, "start": max(step, int(round(value * rng.uniform(0.45, 0.6) / step) * step)),
-               "defects": rng.sample(list(defects), rng.randint(low, high)), "mystery": i == mystery, "legend": None}
-        if i == legend_slot:
-            lot["legend"] = rng.choice(LEGENDS)["key"]
-        lots.append(lot)
+        lots.append({
+            "i": i, "segment": seg, "name": car["name"], "brand": car["brand"], "model": car["model"],
+            "year": car["year"], "mileage": car["mileage"], "condition": car["condition"], "body": car["body"],
+            "gearbox": car["gearbox"], "color": car["color"], "color_hex": car["color_hex"], "owners": car["owners"],
+            "value": value, "step": step, "start": max(step, _nice(value * rng.uniform(0.5, 0.62), step)),
+            "est": [_nice(value * 0.82, step), _nice(value * 1.02, step)], "source": rng.choice(sources),
+            "defects": rng.sample(list(defects), rng.randint(low, high)),
+            "hidden": i == MP_HIDDEN, "legend": legend if i == MP_HIDDEN else None,
+        })
     return lots
 
 
 def mp_public(lot, reveal=False):
-    """Что видят все: у «тёмной лошадки» до конца торгов — только класс и примерный год."""
-    if lot.get("mystery") and not reveal:
+    """Что видят все. У последней машины до удара молотка — только класс, десятилетие и силуэт."""
+    if lot.get("hidden") and not reveal:
         y = lot["year"]
-        return {"i": lot["i"], "segment": lot["segment"], "mystery": True, "name": "Тёмная лошадка",
-                "years": f"{y - y % 10}-е", "body": lot["body"], "step": lot["step"], "start": lot["start"],
-                "value_hint": lot["segment"]}
-    out = {k: v for k, v in lot.items() if k != "defects"}
-    out["mystery"] = bool(lot.get("mystery"))
+        return {"i": lot["i"], "segment": lot["segment"], "hidden": True, "name": "Тёмная лошадка", "brand": "", "model": "",
+                "years": f"{y - y % 10}-е", "year": None, "mileage": None, "condition": None, "body": lot["body"],
+                "gearbox": None, "color": None, "color_hex": None, "owners": None, "start": lot["start"], "step": lot["step"],
+                "est": None, "source": "Что за машина — узнаешь после удара молотка", "legend": bool(lot.get("legend"))}
+    out = {k: v for k, v in lot.items() if k not in ("defects", "value")}
+    out["was_hidden"] = bool(lot.get("hidden"))
+    out["hidden"] = False
+    out["legend"] = bool(lot.get("legend"))
     return out
+
+
+def mp_new_state():
+    st = {"lots": [{"i": i, "status": "wait", "open": None, "price": None, "leader": None, "bids": [],
+                    "deadline": None, "result": None} for i in range(MP_LOTS)]}
+    st["lots"][0]["open"] = MP_INTRO
+    return st
+
+
+def mp_current(st):
+    return next((ls for ls in st["lots"] if ls["status"] not in ("sold", "unsold")), None)
+
+
+def mp_next_price(ls, lot, jump=1):
+    j = max(1, min(5, int(jump)))
+    return lot["start"] + lot["step"] * (j - 1) if ls["price"] is None else ls["price"] + lot["step"] * j
+
+
+def mp_advance(st, t, on_close=None):
+    """Прокрутить торги до момента t (секунды от начала часа). on_close(ls) закрывает лот (продан / снят).
+    Без on_close — только проверка: вернёт "due", если какой-то лот пора закрыть (это делают под блокировкой)."""
+    closed = False
+    for ls in st["lots"]:
+        if ls["status"] in ("sold", "unsold"):
+            continue
+        if ls["open"] is None:
+            break
+        if t < ls["open"]:
+            ls["status"] = "intro" if t >= ls["open"] - MP_INTRO else "wait"
+            break
+        if ls["status"] in ("wait", "intro"):
+            ls["status"] = "live"
+            ls["deadline"] = ls["open"] + MP_OPEN
+        if ls["deadline"] > t:
+            break
+        if on_close is None:
+            return "due"
+        on_close(ls)
+        closed = True
+        if ls["i"] + 1 < len(st["lots"]):
+            st["lots"][ls["i"] + 1]["open"] = ls["deadline"] + MP_AFTER + MP_INTRO
+    return closed
+
+
+def mp_bid(st, t, pid, price):
+    ls = mp_current(st)
+    ls["price"] = price
+    ls["leader"] = pid
+    ls["bids"].append([round(t, 2), pid, price])
+    ls["deadline"] = t + MP_COUNT
 
 
 # ---------------- сложные достижения ----------------

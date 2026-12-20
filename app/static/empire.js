@@ -1,5 +1,5 @@
-// «С нуля до империи» (бета): сюжет и долг, статус и жизнь, музей легенд, таблица лидеров,
-// сезон с картой районов и онлайн-аукцион, где ставят только живые игроки.
+// «С нуля до империи»: сюжет и долг, статус и жизнь, музей легенд, а в блоке «Онлайн» —
+// таблица лидеров, сезон с картой районов и онлайн-аукцион, где ставят только живые игроки.
 window.Empire = (() => {
     const $ = id => document.getElementById(id);
     const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -18,18 +18,95 @@ window.Empire = (() => {
     const CITY_SHORT = { "Санкт-Петербург": "Петербург", "Нижний Новгород": "Н. Новгород", "Ростов-на-Дону": "Ростов" };
     const cityName = c => CITY_SHORT[c] || c;
     const AVA = ["#ff9f32", "#5b8def", "#3ccf7a", "#e04b6b", "#a66cf0", "#2bb6b0", "#d4a72c", "#e0703d"];
-    const ava = (nick, pid, cls = "") => `<span class="em-ava ${cls}" style="--c:${AVA[Math.abs(Number(pid) || 0) % AVA.length]}">${esc(String(nick || "?").trim().charAt(0).toUpperCase())}</span>`;
+    const yrs = y => window.I18N && I18N.lang === "en" ? String(y || "").replace("-е", "s") : (y || "");   // «2010-е» → «2010s»
     const BODY = { sedan: "седан", hatch: "хэтчбек", suv: "внедорожник", wagon: "универсал", coupe: "купе", van: "минивэн", pickup: "пикап" };
+    const calm = () => { try { return matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return false; } };
 
     let S = null;                  // последнее «empire» из /api/state
     const page = { leaders: { scope: "all", board: "profit", city: "" }, season: { city: "", sel: null }, museum: { pid: 0 } };
 
+    // =================================================================
+    // АНИМАЦИИ
+    // =================================================================
+    // Появление: дети контейнера выезжают по очереди. Через пару секунд класс снимаем,
+    // чтобы тихие обновления (онлайн-данные) не проигрывали анимацию заново.
+    function stagger(box, children = box && box.children) {
+        if (!box || calm()) return;
+        [...children].forEach((c, i) => c.style.setProperty("--i", Math.min(i, 14)));
+        box.classList.remove("em-anim"); void box.offsetWidth; box.classList.add("em-anim");
+        clearTimeout(box._animT);
+        box._animT = setTimeout(() => box.classList.remove("em-anim"), 2600);
+    }
+    // Число «докручивается» до нового значения
+    function tween(el, from, to, fmt, ms = 900) {
+        if (!el) return;
+        if (calm() || from === to) { el.textContent = fmt(to); return; }
+        const t0 = performance.now();
+        const step = now => {
+            const k = Math.min(1, (now - t0) / ms), e = 1 - Math.pow(1 - k, 3);
+            el.textContent = fmt(Math.round(from + (to - from) * e));
+            if (k < 1 && el.isConnected) requestAnimationFrame(step);
+        };
+        el.textContent = fmt(from);
+        requestAnimationFrame(step);
+    }
+    function countUps(box) {
+        if (!box) return;
+        box.querySelectorAll("[data-cu]").forEach(el => {
+            const to = Number(el.dataset.cu) || 0, kind = el.dataset.fmt;
+            const fmt = kind === "short" ? short : kind === "rub" ? rub : num;
+            tween(el, Number(el.dataset.from || 0), to, fmt);
+        });
+    }
+    // Конфетти (или сердечки) из точки
+    function burst(x, y, opts = {}) {
+        if (calm()) return;
+        const n = opts.n || 34, colors = opts.colors || ["#ffb454", "#ff7a18", "#39c98a", "#5b8def", "#e04b6b", "#ffd36a", "#a66cf0"];
+        const box = document.createElement("div");
+        box.className = "em-burst";
+        box.style.left = `${x}px`; box.style.top = `${y}px`;
+        for (let i = 0; i < n; i++) {
+            const s = document.createElement("i");
+            const a = Math.random() * Math.PI * 2, v = (opts.power || 1) * (50 + Math.random() * 130);
+            s.style.setProperty("--x", `${Math.cos(a) * v}px`);
+            s.style.setProperty("--y", `${Math.sin(a) * v * 0.8 - 70}px`);
+            s.style.setProperty("--r", `${Math.random() * 760 - 380}deg`);
+            s.style.animationDelay = `${Math.random() * 90}ms`;
+            if (opts.emoji) { s.className = "e"; s.textContent = opts.emoji[i % opts.emoji.length]; }
+            else s.style.background = colors[i % colors.length];
+            box.appendChild(s);
+        }
+        document.body.appendChild(box);
+        setTimeout(() => box.remove(), 1600);
+    }
+    const center = el => { if (!el) return [innerWidth / 2, innerHeight / 2]; const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+    // фаза бесконечной анимации не сбрасывается, когда экран перерисовывается каждые несколько секунд
+    const phase = ms => `animation-delay:-${Date.now() % ms}ms`;
+
+    // ---------- игрок: аватар, онлайн, корона ----------
+    const ava = (nick, pid, cls = "", online = false) =>
+        `<span class="em-ava ${cls}" style="--c:${AVA[Math.abs(Number(pid) || 0) % AVA.length]}">${esc(String(nick || "?").trim().charAt(0).toUpperCase())}${online ? `<i class="em-on" title="в игре"></i>` : ""}</span>`;
+    const crown = r => r && r.crown ? `<span class="em-crown" title="Топ перекуп прошлого сезона · ${esc(r.crown)}">👑</span>` : "";
+
     // ---------- автомобильный номер ----------
+    // На номерах буквы, похожие на латинские: в английской версии показываем их латиницей, а не транслитом
+    const PL_RU = "АВЕКМНОРСТУХ", PL_EN = "ABEKMHOPCTYX";
+    const plLetters = s => window.I18N && I18N.lang === "en" ? s.replace(/[АВЕКМНОРСТУХ]/g, c => PL_EN[PL_RU.indexOf(c)]) : s;
     function plateHTML(plate, size = "") {
         if (!plate) return `<span class="em-plate none ${size}"><span class="pl-main">— — —</span></span>`;
-        const [body, reg] = String(plate).split(" ");
-        return `<span class="em-plate ${size}"><span class="pl-main"><i>${esc(body[0])}</i>${esc(body.slice(1, 4))}<i>${esc(body.slice(4))}</i></span>`
+        const [raw, reg] = String(plate).split(" ");
+        const body = plLetters(raw);
+        const tier = plateTier(raw);
+        return `<span class="em-plate ${size} ${tier >= 3 ? "shine" : ""}"><span class="pl-main"><i>${esc(body[0])}</i>${esc(body.slice(1, 4))}<i>${esc(body.slice(4))}</i></span>`
             + `<span class="pl-reg"><b>${esc(reg)}</b><small>RUS<em></em></small></span></span>`;
+    }
+    function plateTier(body) {
+        if (!body || body.length !== 6) return 0;
+        const L = body[0] + body.slice(4), D = body.slice(1, 4);
+        if (D === "001" && new Set(L).size === 1) return 4;
+        if (["АМР", "ЕКХ", "ООО", "ВОР", "ННН", "ХХХ"].includes(L)) return 3;
+        if (new Set(L).size === 1) return 2;
+        return new Set(D).size === 1 ? 1 : 0;
     }
 
     // =================================================================
@@ -56,8 +133,20 @@ window.Empire = (() => {
                 <button class="ml-car" onclick="showScreen('life')">${plateHTML(e.plate, "sm")}<small>${e.car ? esc(e.car.name) : "выбери личную тачку"}</small></button>`;
         }
         if (window.MenuCar && MenuCar.setColor) MenuCar.setColor(e.car ? e.car.color_hex : null);
-        const biz = $("badge-story");
-        if (biz) biz.classList.toggle("hidden", !(e.ready || e.biz_ready >= 1000));
+        const badge = $("badge-story");
+        if (badge) badge.classList.toggle("hidden", !(e.ready || e.biz_ready >= 1000));
+        // блок «Онлайн»
+        const cnt = $("mo-count");
+        if (cnt) cnt.textContent = `${num(e.online || 0)} в игре`;
+        const sd = $("mo-season");
+        if (sd) { sd.textContent = e.districts ? `🏳️${e.districts}` : `${e.season_days} дн.`; sd.classList.remove("hidden"); }
+        // «Торги»: свой билет, «LIVE» в первые минуты часа или время следующих торгов
+        const mt = document.querySelector(".menu-online .mo-hot");
+        if (mt) {
+            const live = mskMin() < 6;
+            mt.textContent = e.mp_ticket ? `🎟️${e.mp_ticket}` : live ? "LIVE" : mskNext();
+            mt.classList.toggle("off", !e.mp_ticket && !live);
+        }
     }
 
     // Блок «Статус и жизнь» в профиле
@@ -84,12 +173,13 @@ window.Empire = (() => {
     // =================================================================
     let D = null;
 
-    async function loadStory() {
+    async function loadStory(anim = true) {
         const box = $("story-body");
+        const prevDebt = D ? D.story.debt : null;
         if (!D) box.innerHTML = `<p class="muted">Загружаем сюжет…</p>`;
         try { D = await api("/api/empire"); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
         const st = D.story, cur = st.current, biz = D.biz;
-        const path = st.chapters.map(c => `<div class="em-node ${c.state}"><span>${c.state === "done" ? "✓" : c.icon}</span><small>${esc(c.title)}</small></div>`).join(`<i class="em-link"></i>`);
+        const path = st.chapters.map((c, i) => `${i ? `<i class="em-link ${c.state !== "lock" ? "on" : ""}" style="--n:${i}"></i>` : ""}<div class="em-node ${c.state}" style="--n:${i}"><span>${c.state === "done" ? "✓" : c.icon}</span><small>${esc(c.title)}</small></div>`).join("");
         const goals = cur ? cur.goals.map(g => {
             const pct = Math.min(100, g.value / Math.max(1, g.goal) * 100);
             return `<div class="em-goal ${g.value >= g.goal ? "ok" : ""}"><div><b>${g.value >= g.goal ? "✅" : "▫️"} ${esc(g.title)}</b>
@@ -111,7 +201,7 @@ window.Empire = (() => {
                 <div class="em-goals">${goals}</div>
                 <div class="em-reward"><small>Награда за главу</small><div>${rw.map(r => `<span>${r}</span>`).join("")}</div>
                     <em>Откроется: ${esc(cur.unlock)}</em></div>
-                ${cur.ready ? `<button class="primary-button em-claim" onclick="Empire.claim()">🎁 Забрать награду и открыть главу ${cur.n + 1}</button>` : ""}
+                ${cur.ready ? `<button class="primary-button em-claim" id="em-claim" onclick="Empire.claim()">🎁 Забрать награду и открыть главу ${cur.n + 1}</button>` : ""}
             </div>` : `<div class="em-chapter ready"><div class="em-ch-h"><span>👑</span><div><small>Сюжет пройден</small><b>Ты — Легенда рынка</b></div></div></div>`}
             ${st.debt > 0 ? debtHTML(st) : ""}
             ${bizHTML(biz, st)}
@@ -119,14 +209,17 @@ window.Empire = (() => {
             ${st.chapters.map(c => `<div class="em-chrow ${c.state}"><span>${c.state === "lock" ? "🔒" : c.icon}</span>
                 <div><b>Глава ${c.n} · ${esc(c.title)}</b><small>${c.state === "done" ? "✓ пройдена" : c.state === "cur" ? "сейчас" : `откроется после главы ${c.n - 1}`}</small>
                 ${c.state !== "lock" ? "" : `<small class="em-unl">Цели: ${c.goals.map(g => esc(g.title)).join(" · ")}</small>`}</div></div>`).join("")}`;
+        if (anim) stagger(box);
+        const dn = $("em-debt-num");
+        if (dn) tween(dn, prevDebt ?? st.debt_total, st.debt, rub, prevDebt == null ? 1100 : 800);
     }
 
     function debtHTML(st) {
         const paid = st.debt_total - st.debt, pct = paid / Math.max(1, st.debt_total) * 100;
         const bal = D ? D.balance : 0;
         const opts = [10000, 50000].filter(v => v < st.debt && v <= bal);
-        return `<div class="em-debt">
-            <div class="em-debt-h"><span class="em-ashot">🧔</span><div><small>Долг Ашоту</small><b>${rub(st.debt)}</b></div>
+        return `<div class="em-debt" id="em-debt">
+            <div class="em-debt-h"><span class="em-ashot">🧔</span><div><small>Долг Ашоту</small><b id="em-debt-num">${rub(st.debt)}</b></div>
                 <em>${Math.round(pct)}%<small>возвращено</small></em></div>
             <div class="em-debt-bar"><i style="width:${pct}%"></i></div>
             <p>«Брат, я не тороплю. Но и не забываю» — пока долг не закрыт, жильё, номера и бизнес недоступны.</p>
@@ -147,29 +240,46 @@ window.Empire = (() => {
             <div class="em-bizbox">
                 ${card("sto", "🔧", "СТО", b.sto_price, b.sto_day, ch >= 3 && st.debt <= 0, b.sto, "откроется в главе 3")}
                 ${card("salon", "🏬", "Автосалон", b.salon_price, b.salon_day, ch >= 4 && st.debt <= 0, b.salon, "откроется в главе 4")}
-                ${b.per_day ? `<div class="em-cash"><div><small>Накопилось (максимум за ${7} суток — ${short(b.cap)} ₽)</small><b>${rub(b.ready)}</b></div>
+                ${b.per_day ? `<div class="em-cash" id="em-cash"><div><small>Накопилось (максимум за 7 суток — ${short(b.cap)} ₽)</small><b>${rub(b.ready)}</b></div>
                     <button class="primary-button small-button" ${b.ready < 1000 ? "disabled" : ""} onclick="Empire.collect()">Забрать</button></div>` : ""}
             </div>`;
     }
 
     async function claim() {
-        try { const r = await post("/api/story/claim"); haptic("success"); toast(r.message, "success", 5000); await refresh(); loadStory(); }
-        catch (e) { toast(e.message, "error"); }
+        const [x, y] = center($("em-claim"));
+        try {
+            const r = await post("/api/story/claim");
+            haptic("success"); burst(x, y, { n: 60, power: 1.4 });
+            toast(r.message, "success", 5000);
+            await refresh(); loadStory();
+        } catch (e) { toast(e.message, "error"); }
     }
     async function repay(amount) {
         if (!(await askConfirm(`Отдать Ашоту ${rub(amount)}?`))) return;
-        try { const r = await post("/api/story/repay", { amount }); haptic("success"); toast(r.message, "success", 4000); await refresh(); loadStory(); }
-        catch (e) { toast(e.message, "error"); }
+        try {
+            const r = await post("/api/story/repay", { amount });
+            haptic("success");
+            if (r.debt === 0) { const [x, y] = center($("em-debt")); burst(x, y, { n: 70, power: 1.5 }); }
+            toast(r.message, "success", 4000);
+            await refresh(); loadStory(false);
+        } catch (e) { toast(e.message, "error"); }
     }
     async function buyBiz(key) {
         const b = D.biz, price = key === "sto" ? b.sto_price : b.salon_price;
         if (!(await askConfirm(`${key === "sto" ? "Купить лицензию СТО" : "Открыть свой автосалон"} за ${rub(price)}?`))) return;
-        try { const r = await post("/api/biz/buy", { key }); haptic("success"); toast(r.message, "success", 4500); await refresh(); loadStory(); }
-        catch (e) { toast(e.message, "error"); }
+        try {
+            const r = await post("/api/biz/buy", { key });
+            haptic("success"); burst(innerWidth / 2, innerHeight / 2, { n: 60, power: 1.4 });
+            toast(r.message, "success", 4500); await refresh(); loadStory(false);
+        } catch (e) { toast(e.message, "error"); }
     }
     async function collect() {
-        try { const r = await post("/api/biz/collect"); haptic("success"); toast(r.message, "success"); await refresh(); loadStory(); }
-        catch (e) { toast(e.message, "error"); }
+        const [x, y] = center($("em-cash"));
+        try {
+            const r = await post("/api/biz/collect");
+            haptic("success"); burst(x, y, { emoji: ["💵", "💰", "🪙"], n: 18 });
+            toast(r.message, "success"); await refresh(); loadStory(false);
+        } catch (e) { toast(e.message, "error"); }
     }
     const refresh = () => (window.loadState ? loadState().catch(() => {}) : Promise.resolve());
 
@@ -178,8 +288,9 @@ window.Empire = (() => {
     // =================================================================
     let L = null;
 
-    async function loadLife() {
+    async function loadLife(anim = true) {
         const box = $("life-body");
+        const before = L ? L.status.prestige : null;
         if (!L) box.innerHTML = `<p class="muted">Загружаем…</p>`;
         try { L = await api("/api/status/shop"); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
         const s = L.status;
@@ -189,7 +300,7 @@ window.Empire = (() => {
             <div class="em-hero life">
                 <small class="em-kicker">СТАТУС</small>
                 <h2>${esc(s.prestige_title)}</h2>
-                <p>${s.prestige} очк. статуса${nextT ? ` · до «${esc(nextT.title)}» ещё ${nextT.points - s.prestige}` : " · выше только легенды"}</p>
+                <p><b data-cu="${s.prestige}" data-from="${before ?? 0}">${s.prestige}</b> очк. статуса${nextT ? ` · до «${esc(nextT.title)}» ещё ${nextT.points - s.prestige}` : " · выше только легенды"}</p>
                 <div class="em-life-sum">
                     <div><i>${s.house_icon}</i><small>Жильё</small><b>${esc(s.house_title)}</b></div>
                     <div>${plateHTML(s.plate, "sm")}<small>Номер</small></div>
@@ -199,38 +310,55 @@ window.Empire = (() => {
             </div>
             ${lock}
             <div class="tk-sec"><b>🏠 Жильё</b><small>старое продаётся за полцены</small></div>
-            <div class="em-houses">${L.houses.map(h => `<div class="em-house ${h.state}">
+            <div class="em-houses">${L.houses.map(h => `<div class="em-house ${h.state}" data-key="${esc(h.key)}">
                 <span class="em-h-ic">${h.icon}</span>
                 <div><b>${esc(h.title)}</b><small>${esc(h.sub)}</small></div>
                 ${h.state === "own" ? `<em class="ok">живу тут</em>` : h.state === "past" ? `<em>✓</em>`
                     : `<button class="em-buy" ${L.locked ? "disabled" : ""} onclick="Empire.house('${h.key}')"><small>${h.pay < h.price ? "доплата" : "цена"}</small>${short(h.pay)} ₽</button>`}
             </div>`).join("")}</div>
             <div class="tk-sec"><b>🔢 Номера</b><small>новые предложения каждый день</small></div>
-            <div class="em-plates">${L.plates.map(p => `<div class="em-pl t${p.tier} ${p.mine ? "mine" : ""}">
+            <div class="em-plates">${L.plates.map(p => `<div class="em-pl t${p.tier} ${p.mine ? "mine" : ""}" data-plate="${esc(p.plate)}">
                 ${plateHTML(p.plate)}<div class="em-pl-i"><small>${esc(p.tier_name)}</small><b>${short(p.price)} ₽</b></div>
                 ${p.mine ? `<em class="ok">твой</em>` : `<button class="em-buy sm" ${L.locked ? "disabled" : ""} onclick="Empire.plate('${esc(p.plate)}', ${p.price})">Купить</button>`}
             </div>`).join("")}</div>
             <div class="tk-sec"><b>🚘 Личная тачка</b><small>стоит в главном меню</small></div>
-            ${L.cars.length ? `<div class="em-cars">${L.cars.map(c => `<button class="em-car ${c.id === L.car_id ? "on" : ""}" onclick="Empire.pickCar(${c.id === L.car_id ? "null" : c.id})">
+            ${L.cars.length ? `<div class="em-cars">${L.cars.map(c => `<button class="em-car ${c.id === L.car_id ? "on" : ""}" data-car="${c.id}" onclick="Empire.pickCar(${c.id === L.car_id ? "null" : c.id})">
                 <div class="em-car-ph">${window.marketCarPhoto ? marketCarPhoto({ id: c.id, color_hex: c.color_hex, body: c.body || "sedan" }) : ""}</div>
                 <b>${esc(c.name)}</b><small>${c.year} · ${esc(c.color || "")}</small>${c.id === L.car_id ? `<em>✓ личная</em>` : ""}</button>`).join("")}</div>`
                 : `<p class="muted em-empty">В гараже пока пусто — купи машину, и сможешь ездить на ней сам.</p>`}`;
+        if (anim) stagger(box);
+        countUps(box);
     }
 
     async function house(key) {
         const h = L.houses.find(x => x.key === key);
         if (!(await askConfirm(`Переехать: ${h.title}? ${h.pay < h.price ? `Старое жильё продаём за ${rub(L.old_back)}, доплата ${rub(h.pay)}` : `Цена ${rub(h.pay)}`}`))) return;
-        try { const r = await post("/api/status/house", { key }); haptic("success"); toast(r.message, "success", 4000); await refresh(); loadLife(); }
-        catch (e) { toast(e.message, "error"); }
+        try {
+            const r = await post("/api/status/house", { key });
+            haptic("success"); toast(r.message, "success", 4000);
+            await refresh(); await loadLife(false);
+            const el = document.querySelector(`.em-house[data-key="${key}"]`);
+            if (el) { el.classList.add("em-new"); const [x, y] = center(el); burst(x, y, { n: 48 }); }
+        } catch (e) { toast(e.message, "error"); }
     }
     async function plate(p, price) {
         if (!(await askConfirm(`Купить номер ${p} за ${rub(price)}? Старый номер сдаётся.`))) return;
-        try { const r = await post("/api/status/plate", { plate: p }); haptic("success"); toast(r.message, "success"); await refresh(); loadLife(); }
-        catch (e) { toast(e.message, "error"); }
+        try {
+            const r = await post("/api/status/plate", { plate: p });
+            haptic("success"); toast(r.message, "success");
+            await refresh(); await loadLife(false);
+            const el = document.querySelector(`.em-pl[data-plate="${CSS.escape(p)}"] .em-plate`);
+            if (el) { el.classList.add("em-flip"); const [x, y] = center(el); burst(x, y, { n: 40 }); }
+        } catch (e) { toast(e.message, "error"); }
     }
     async function pickCar(id) {
-        try { const r = await post("/api/status/car", { car_id: id }); hapt(); toast(r.message, "success"); await refresh(); loadLife(); }
-        catch (e) { toast(e.message, "error"); }
+        try {
+            const r = await post("/api/status/car", { car_id: id });
+            hapt(); toast(r.message, "success");
+            await refresh(); await loadLife(false);
+            const el = id && document.querySelector(`.em-car[data-car="${id}"]`);
+            if (el) { el.classList.add("em-new"); const [x, y] = center(el); burst(x, y, { n: 22, emoji: ["🔑", "✨"] }); }
+        } catch (e) { toast(e.message, "error"); }
     }
 
     // =================================================================
@@ -238,8 +366,8 @@ window.Empire = (() => {
     // =================================================================
     const SIL = `<svg viewBox="0 0 120 46" class="em-sil"><path d="M8 34c0-5 3-8 9-9l14-3 12-9c3-2 6-3 10-3h22c5 0 8 1 11 4l9 8 13 2c5 1 7 4 7 8v4H8z"/><circle cx="31" cy="37" r="7"/><circle cx="91" cy="37" r="7"/></svg>`;
 
-    async function loadMuseum(pid) {
-        if (pid !== undefined) page.museum.pid = pid || 0;
+    async function loadMuseum(pid, anim = true) {
+        if (pid !== undefined && pid !== null) page.museum.pid = pid || 0;
         const box = $("museum-body");
         box.innerHTML = box.innerHTML || `<p class="muted">Открываем музей…</p>`;
         let m, list = null;
@@ -251,19 +379,19 @@ window.Empire = (() => {
         box.innerHTML = `
             <div class="em-hero museum">
                 <small class="em-kicker">${m.mine ? "ТВОЙ МУЗЕЙ" : "МУЗЕЙ ИГРОКА"}</small>
-                <h2>${m.mine ? "Музей легенд" : `Музей · ${esc(o.nick)}`}</h2>
-                <p>10 редких машин со своими историями. Полная коллекция — титул <b>«${esc(m.title)}»</b></p>
+                <h2>${m.mine ? "Музей легенд" : `Музей · ${esc(o.nick)}`}${crown(o)}</h2>
+                <p>10 редких машин со своими историями. Полная коллекция — титул <b>«${esc(m.title)}»</b>${!m.mine && o.online ? ` · <span class="em-live-on">в игре</span>` : ""}</p>
                 <div class="em-mus-stats">
-                    <div><b>${m.count}<small>/${m.total}</small></b><small>собрано</small></div>
-                    <div><b>${m.likes}</b><small>❤️ лайков</small></div>
-                    <div><b>${m.visits}</b><small>👁 гостей</small></div>
+                    <div><b><span data-cu="${m.count}">${m.count}</span><small>/${m.total}</small></b><small>собрано</small></div>
+                    <div><b id="em-likes" data-cu="${m.likes}">${m.likes}</b><small>❤️ лайков</small></div>
+                    <div><b data-cu="${m.visits}">${m.visits}</b><small>👁 гостей</small></div>
                     <div><b>${m.count ? "#" + m.rank : "—"}</b><small>место</small></div>
                 </div>
-                ${m.mine ? "" : `<button class="em-like ${m.liked ? "on" : ""}" onclick="Empire.like(${o.pid})">${m.liked ? "❤️ Тебе нравится" : "🤍 Нравится музей"}</button>`}
+                ${m.mine ? "" : `<button class="em-like ${m.liked ? "on" : ""}" id="em-like" onclick="Empire.like(${o.pid})">${m.liked ? "❤️ Тебе нравится" : "🤍 Нравится музей"}</button>`}
             </div>
-            <div class="em-hall">${m.slots.map(s => `<div class="em-ped ${s.have ? "have" : ""}">
-                <div class="em-spot"></div>
-                <div class="em-ped-car">${SIL}<span>${s.have ? "" : "?"}</span></div>
+            <div class="em-hall">${m.slots.map((s, i) => `<div class="em-ped ${s.have ? "have" : ""}" style="--i:${i}">
+                <div class="em-spot" style="animation-delay:${(i * 0.37) % 2.2}s"></div>
+                <div class="em-ped-car">${SIL}<span style="animation-delay:${(i * 0.29) % 2.4}s">${s.have ? "" : "?"}</span></div>
                 <div class="em-ped-base"><small>Легенда №${s.n}</small><b>${s.have ? esc(s.name) : s.known ? "Не найдена" : "Скоро"}</b></div>
             </div>`).join("")}</div>
             <div class="em-howto">
@@ -271,44 +399,57 @@ window.Empire = (() => {
                 <div><span>🌐</span><p>Онлайн-аукцион: в каждой часовой партии с шансом <b>${m.legend_chance}%</b> выходит экспонат музея</p></div>
                 <div><span>🏁</span><p>Награды сезона: лучшим перекупам города — редкие экспонаты</p></div>
                 <div><span>📜</span><p>У каждой легенды своя история — узнаешь, когда поставишь её на постамент</p></div>
-                <small>Бета: сами легендарные машины ещё не добавлены — постаменты ждут.</small>
+                <small>Сами легендарные машины появятся в следующих обновлениях — постаменты уже ждут.</small>
             </div>
             ${list ? `<div class="tk-sec"><b>🏛️ Музеи игроков</b><small>заходи в гости и ставь лайки</small></div>
-                ${list.rows.length ? list.rows.slice(0, 12).map(r => `<button class="em-row" onclick="Empire.openMuseum(${r.pid})">
-                    ${ava(r.nick, r.pid)}<div><b>${esc(r.nick)}</b><small>${r.level} ур. · ${esc(cityName(r.city || ""))}</small></div>
-                    <em><b>${r.count}/${list.total}</b><small>❤️ ${r.likes} · 👁 ${r.visits}</small></em></button>`).join("")
-                    : `<p class="muted em-empty">Пока никого — позови друзей в игру.</p>`}` : `<button class="secondary-button em-wide" onclick="Empire.openMuseum(0)">‹ В свой музей</button>`}`;
+                <div class="em-list">${list.rows.length ? list.rows.slice(0, 15).map((r, i) => `<button class="em-row" style="--r:${i}" onclick="Empire.openMuseum(${r.pid})">
+                    ${ava(r.nick, r.pid, "", r.online)}<div><b>${esc(r.nick)}${crown(r)}</b><small>${r.level} ур. · ${esc(cityName(r.city || ""))}</small></div>
+                    <em><b>${r.count}/${list.total}</b><span class="em-sub">❤️ ${r.likes} · 👁 ${r.visits}</span></em></button>`).join("")
+                    : `<p class="muted em-empty">Пока никого — позови друзей в игру.</p>`}</div>` : `<button class="secondary-button em-wide" onclick="Empire.openMuseum(0)">‹ В свой музей</button>`}`;
+        if (anim) stagger(box);
+        if (anim) countUps(box);
     }
     function openMuseum(pid) { closeCard(); page.museum.pid = pid || 0; if (currentScreen !== "museum") showScreen("museum"); else loadMuseum(); }
     async function like(pid) {
-        try { const r = await post("/api/museum/like", { car_id: pid }); hapt(); toast(r.liked ? "❤️ Лайк поставлен" : "Лайк убран"); loadMuseum(); }
-        catch (e) { toast(e.message, "error"); }
+        const [x, y] = center($("em-like"));
+        try {
+            const r = await post("/api/museum/like", { car_id: pid });
+            hapt("medium");
+            if (r.liked) burst(x, y, { emoji: ["❤️", "💖", "✨"], n: 16 });
+            await loadMuseum(null, false);
+            const el = $("em-likes"); if (el) { el.classList.remove("em-pop"); void el.offsetWidth; el.classList.add("em-pop"); }
+        } catch (e) { toast(e.message, "error"); }
     }
 
     // =================================================================
-    // ТАБЛИЦА ЛИДЕРОВ
+    // ТАБЛИЦА ЛИДЕРОВ (онлайн, обновляется сама)
     // =================================================================
     const BOARD = {
-        ach: { icon: "🏆", title: "Достижения", val: r => `${num(r.value)} <small>очк.</small>`, sub: r => r.v2 ? `🔥 ${r.v2} ${plural(r.v2, "сложное", "сложных", "сложных")}` : "" ,
+        ach: { icon: "🏆", title: "Достижения", fmt: "num", unit: "очк.", sub: r => r.v2 ? `🔥 ${r.v2} ${plural(r.v2, "сложное", "сложных", "сложных")}` : "",
                note: "Обычное достижение — 1 очко, очень сложное — 5, легендарное — 25" },
-        museum: { icon: "🏛️", title: "Музей", val: r => `${r.value}<small>/10</small>`, sub: r => `❤️ ${r.v2}`, note: "Сколько легенд из 10 собрано в музее" },
-        balance: { icon: "💰", title: "Баланс", val: r => `${short(r.value)} <small>₽</small>`, sub: () => "", note: "Сколько денег на счету прямо сейчас" },
-        profit: { icon: "📈", title: "Прибыль", val: r => `${short(r.value)} <small>₽</small>`, sub: r => r.v2 > 0 ? `рекорд +${short(r.v2)}` : "", note: "Чистая прибыль со всех продаж" },
-        season: { icon: "⚔️", title: "Сезон", val: r => `${num(r.value)} <small>очк.</small>`, sub: r => `${r.v2} ${plural(r.v2, "продажа", "продажи", "продаж")}${r.districts ? ` · 🏳️ ${r.districts}` : ""}`, note: "Очки сезона за продажи — «Топ перекуп города»" },
+        museum: { icon: "🏛️", title: "Музей", fmt: "num", unit: "/10", sub: r => `❤️ ${r.v2}`, note: "Сколько легенд из 10 собрано в музее" },
+        balance: { icon: "💰", title: "Баланс", fmt: "short", unit: "₽", sub: () => "", note: "Сколько денег на счету прямо сейчас" },
+        profit: { icon: "📈", title: "Прибыль", fmt: "short", unit: "₽", sub: r => r.v2 > 0 ? `рекорд +${short(r.v2)}` : "", note: "Чистая прибыль со всех продаж" },
+        season: { icon: "⚔️", title: "Сезон", fmt: "num", unit: "очк.", sub: r => `${r.v2} ${plural(r.v2, "продажа", "продажи", "продаж")}${r.districts ? ` · 🏳️ ${r.districts}` : ""}`, note: "Очки сезона за продажи — «Топ перекуп города»" },
     };
+    const val = (B, r, cu) => `<span ${cu ? `data-cu="${r.value}" data-fmt="${B.fmt}"` : ""}>${B.fmt === "short" ? short(r.value) : num(r.value)}</span> <small>${B.unit}</small>`;
+    let LB = null, live = null;
 
-    async function loadLeaders() {
+    async function loadLeaders(anim = true) {
         const box = $("leaders-body"), P = page.leaders;
         if (!box.innerHTML) box.innerHTML = `<p class="muted">Загружаем таблицу…</p>`;
         let d;
         try { d = await api(`/api/leaders?board=${P.board}&scope=${P.scope}&city=${encodeURIComponent(P.city || "")}`); }
-        catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+        catch (e) { if (anim) box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+        if (!anim && currentScreen !== "leaders") return;
+        LB = d;
         P.city = d.city || P.city;
         const B = BOARD[d.board];
         const top = d.rows.slice(0, 3), rest = d.rows.slice(3);
         const podium = [top[1], top[0], top[2]].map((r, k) => r ? `<button class="em-pod p${[2, 1, 3][k]} ${r.me ? "me" : ""}" onclick="Empire.card(${r.pid})">
-            ${ava(r.nick, r.pid, "lg")}<span class="em-medal">${["🥈", "🥇", "🥉"][k]}</span>
-            <b>${esc(r.nick)}</b><em>${B.val(r)}</em><div class="em-pod-col"><span>${[2, 1, 3][k]}</span></div></button>` : `<div class="em-pod empty"></div>`).join("");
+            ${ava(r.nick, r.pid, "lg", r.online)}<span class="em-medal">${["🥈", "🥇", "🥉"][k]}</span>
+            <b>${esc(r.nick)}${crown(r)}</b><em>${val(B, r, anim)}</em><div class="em-pod-col"><span>${[2, 1, 3][k]}</span></div></button>` : `<div class="em-pod empty"></div>`).join("");
+        const y = window.scrollY;
         box.innerHTML = `
             <div class="em-seg">
                 <button class="${P.scope === "all" ? "on" : ""}" onclick="Empire.lb('scope','all')">🌍 Вся игра</button>
@@ -316,19 +457,21 @@ window.Empire = (() => {
             </div>
             ${P.scope === "city" ? `<div class="em-chips">${d.cities.map(c => `<button class="${c === d.city ? "on" : ""}" onclick="Empire.lb('city','${esc(c)}')">${esc(cityName(c))}</button>`).join("")}</div>` : ""}
             <div class="em-tabs">${Object.entries(BOARD).map(([k, b]) => `<button class="${k === d.board ? "on" : ""}" onclick="Empire.lb('board','${k}')"><i>${b.icon}</i>${b.title}</button>`).join("")}</div>
-            <div class="em-lb-note">${B.icon} ${esc(B.note)}${P.scope === "city" ? ` · ${esc(d.city)}` : ""}${d.board === "season" ? ` · сезон ${d.season}` : ""}</div>
+            <div class="em-lb-note"><span class="em-live"><i style="${phase(1600)}"></i>онлайн · ${num(d.online_now)} в игре</span>${B.icon} ${esc(B.note)}${P.scope === "city" ? ` · ${esc(d.city)}` : ""}${d.board === "season" ? ` · сезон ${d.season}` : ""}</div>
             ${d.rows.length ? `<div class="em-podium">${podium}</div>
-            <div class="em-list">${rest.map(r => rowHTML(r, B)).join("")}</div>`
+            <div class="em-list">${rest.map((r, i) => rowHTML(r, B, i)).join("")}</div>`
             : `<div class="em-none">Здесь пока никого. Стань первым!</div>`}
-            ${d.me && d.me.rank > 3 ? `<div class="em-mine">${rowHTML(d.me, B)}</div>` : !d.me ? `<div class="em-mine"><div class="em-row me"><span class="em-rank">—</span><div><b>Тебя пока нет в этой таблице</b><small>${P.scope === "city" ? "здесь считаются игроки, чей родной город — " + esc(d.city) : "сделай первую сделку"}</small></div></div></div>` : ""}`;
+            ${d.me && d.me.rank > 3 ? `<div class="em-mine">${rowHTML(d.me, B, 0)}</div>` : !d.me ? `<div class="em-mine"><div class="em-row me"><span class="em-rank">—</span><div><b>Тебя пока нет в этой таблице</b><small>${P.scope === "city" ? (d.board === "season" ? "продавай в этом городе — и попадёшь сюда" : "здесь игроки, чей родной город — " + esc(d.city)) : "сделай первую сделку"}</small></div></div></div>` : ""}`;
+        if (anim) { stagger(box); countUps(box.querySelector(".em-podium")); }
+        else window.scrollTo(0, y);
     }
-    function rowHTML(r, B) {
-        return `<button class="em-row ${r.me ? "me" : ""}" onclick="Empire.card(${r.pid})">
-            <span class="em-rank">${r.rank}</span>${ava(r.nick, r.pid)}
-            <div><b>${esc(r.nick)}${r.me ? " <i>· ты</i>" : ""}</b><small>${r.level} ур. · ${r.house_icon || "🏚️"} ${esc(cityName(r.city || ""))}</small></div>
-            <em>${B.val(r)}${B.sub(r) ? `<span>${B.sub(r)}</span>` : ""}</em></button>`;
+    function rowHTML(r, B, i) {
+        return `<button class="em-row ${r.me ? "me" : ""}" style="--r:${i}" onclick="Empire.card(${r.pid})">
+            <span class="em-rank">${r.rank}</span>${ava(r.nick, r.pid, "", r.online)}
+            <div><b>${esc(r.nick)}${crown(r)}${r.me ? " <i>· ты</i>" : ""}</b><small>${r.level} ур. · ${r.house_icon || "🏚️"} ${esc(cityName(r.city || ""))}</small></div>
+            <em>${val(B, r, false)}${B.sub(r) ? `<span class="em-sub">${B.sub(r)}</span>` : ""}</em></button>`;
     }
-    function lb(key, val) { page.leaders[key] = val; hapt(); loadLeaders(); }
+    function lb(key, v) { page.leaders[key] = v; hapt(); loadLeaders(); }
 
     // ---------- карточка игрока ----------
     async function card(pid) {
@@ -336,12 +479,13 @@ window.Empire = (() => {
         if (!m) { m = document.createElement("div"); m.id = "em-card"; m.className = "em-modal"; m.onclick = e => { if (e.target === m) closeCard(); }; document.body.appendChild(m); }
         m.innerHTML = `<div class="em-sheet"><p class="muted">Загружаем…</p></div>`;
         m.classList.add("on");
+        hapt();
         let p;
         try { p = await api(`/api/players/${pid}`); } catch (e) { m.innerHTML = `<div class="em-sheet"><p class="muted">${esc(e.message)}</p></div>`; return; }
         m.innerHTML = `<div class="em-sheet">
             <div class="sheet-handle"></div>
-            <div class="em-card-h">${ava(p.nick, p.pid, "xl")}<div><b>${esc(p.nick)}</b><small>${p.level} ур. · ${esc(p.level_title)}</small>
-                <span>${esc(p.prestige_title)}${p.title ? ` · 👑 ${esc(p.title)}` : ""}</span></div></div>
+            <div class="em-card-h">${ava(p.nick, p.pid, "xl", p.online)}<div><b>${esc(p.nick)}${crown(p)}</b><small>${p.level} ур. · ${esc(p.level_title)} · ${p.online ? `<span class="em-live-on">в игре</span>` : "не в сети"}</small>
+                <span>${esc(p.prestige_title)}${p.title ? ` · 👑 ${esc(p.title)}` : ""}${p.crown ? ` · Топ перекуп ${esc(cityName(p.crown))}` : ""}</span></div></div>
             <div class="em-card-life"><div><i>${p.house_icon}</i><small>${esc(p.house_title)}</small></div>
                 <div>${plateHTML(p.plate, "sm")}</div><div><i>🚘</i><small>${p.car ? esc(p.car.name) : "без личной"}</small></div></div>
             <div class="pf-stats">
@@ -357,19 +501,24 @@ window.Empire = (() => {
             <button class="primary-button em-wide" onclick="Empire.openMuseum(${p.me ? 0 : p.pid})">🏛️ ${p.me ? "Мой музей" : "Зайти в музей"} · ${p.museum}/10 · ❤️ ${p.likes}</button>
             <button class="secondary-button em-wide" onclick="Empire.closeCard()">Закрыть</button>
         </div>`;
+        stagger(m.querySelector(".em-sheet"));
     }
     function closeCard() { const m = $("em-card"); if (m) m.classList.remove("on"); }
 
     // =================================================================
-    // СЕЗОН И КАРТА РАЙОНОВ
+    // СЕЗОН И КАРТА РАЙОНОВ (онлайн, обновляется сама)
     // =================================================================
     let SD = null;
 
-    async function loadSeason() {
+    async function loadSeason(anim = true) {
         const box = $("season-body"), P = page.season;
         if (!SD) box.innerHTML = `<p class="muted">Загружаем карту сезона…</p>`;
-        try { SD = await api(`/api/season?city=${encodeURIComponent(P.city || "")}`); }
-        catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+        let d;
+        try { d = await api(`/api/season?city=${encodeURIComponent(P.city || "")}`); }
+        catch (e) { if (anim) box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+        if (!anim && currentScreen !== "season") return;
+        const prevPts = SD && SD.city === d.city ? SD.my_points : 0;
+        SD = d;
         P.city = SD.city;
         if (P.sel == null || !SD.districts[P.sel]) {
             const f = SD.districts.findIndex(x => x.name === SD.focus);
@@ -377,13 +526,14 @@ window.Empire = (() => {
         }
         const mine = SD.districts.filter(x => x.mine).length;
         const foreign = SD.districts.filter(x => x.owner && !x.mine).length;
+        const y = window.scrollY;
         box.innerHTML = `
             <div class="em-hero season">
                 <small class="em-kicker">СЕЗОН ${SD.season} · ещё ${SD.days_left} ${plural(SD.days_left, "день", "дня", "дней")}</small>
                 <h2>Топ перекуп города</h2>
-                <p>Кто больше продал в районе — тот им владеет. Районы можно отбивать у других игроков.</p>
+                <p>Кто больше продал в районе — тот им владеет. Районы можно отбивать у других игроков. Сезон длится неделю.</p>
                 <div class="em-mus-stats">
-                    <div><b>${num(SD.my_points)}</b><small>мои очки</small></div>
+                    <div><b data-cu="${SD.my_points}" data-from="${anim ? 0 : prevPts}">${num(SD.my_points)}</b><small>мои очки</small></div>
                     <div><b>${SD.my_rank ? "#" + SD.my_rank : "—"}</b><small>место в городе</small></div>
                     <div><b>${mine}<small>/${SD.districts.length}</small></b><small>мои районы</small></div>
                 </div>
@@ -391,23 +541,28 @@ window.Empire = (() => {
             <div class="em-chips">${SD.cities.map(c => `<button class="${c.name === SD.city ? "on" : ""}" onclick="Empire.seasonCity('${esc(c.name)}')">${esc(cityName(c.name))}${c.mine ? ` <i>🏳️${c.mine}</i>` : ""}</button>`).join("")}</div>
             <div class="em-mapbox">${mapSVG(SD, P.sel)}
                 <div class="em-legend"><span><i class="me"></i>мои · ${mine}</span><span><i class="foe"></i>чужие · ${foreign}</span><span><i class="free"></i>ничьи · ${SD.districts.length - mine - foreign}</span></div>
+                <div class="em-live em-live-map"><i style="${phase(1600)}"></i>онлайн · ${num(SD.online_now)} в игре</div>
             </div>
             <div id="em-dpanel">${districtHTML(SD.districts[P.sel])}</div>
             <div class="tk-sec"><b>🏆 Топ перекуп · ${esc(cityName(SD.city))}</b><small>очки за сезон</small></div>
-            ${SD.top.length ? SD.top.map(r => `<button class="em-row ${r.me ? "me" : ""}" onclick="Empire.card(${r.pid})"><span class="em-rank">${r.rank}</span>${ava(r.nick, r.pid)}
-                <div><b>${esc(r.nick)}${r.me ? " <i>· ты</i>" : ""}</b><small>${r.level} ур.</small></div><em>${num(r.points)} <small>очк.</small></em></button>`).join("")
-                : `<div class="em-none">В этом городе в сезоне ещё никто не продавал</div>`}
-            <div class="tk-sec"><b>🎁 Награды сезона</b><small>в конце сезона</small></div>
+            <div class="em-list">${SD.top.length ? SD.top.map((r, i) => `<button class="em-row ${r.me ? "me" : ""}" style="--r:${i}" onclick="Empire.card(${r.pid})"><span class="em-rank">${r.rank}</span>${ava(r.nick, r.pid, "", r.online)}
+                <div><b>${esc(r.nick)}${crown(r)}${r.me ? " <i>· ты</i>" : ""}</b><small>${r.level} ур.</small></div><em>${num(r.points)} <small>очк.</small></em></button>`).join("")
+                : `<div class="em-none">В этом городе в сезоне ещё никто не продавал</div>`}</div>
+            <div class="tk-sec"><b>🎁 Награды сезона</b><small>каждый понедельник</small></div>
             <div class="em-rewards">${SD.rewards.map(r => `<div><b>${esc(r.what)}</b><small>${esc(r.reward)}</small></div>`).join("")}</div>
             <div class="em-howto"><b>Как набирать очки</b><div><span>🤝</span><p>${esc(SD.sale_points)}</p></div>
                 <div><span>📍</span><p>Выбери точку продаж — все продажи в городе пойдут в этот район. Не выбрал — очки уходят в случайный район</p></div>
-                <div><span>🏳️</span><p>Район становится твоим от ${SD.min_points} очков, если у тебя больше всех. Перебьёшь соседа — заберёшь его район</p></div></div>`;
+                <div><span>🏳️</span><p>Район становится твоим от ${SD.min_points} очков, если у тебя больше всех. Перебьёшь соседа — заберёшь его район</p></div>
+                <div><span>🥇</span><p>Призы за место в городе — от ${SD.prize_min} очков. Сезон длится 7 дней, итоги — в понедельник в 00:00 по Москве</p></div></div>`;
+        if (anim) { stagger(box); countUps(box.querySelector(".em-hero")); }
+        else { window.scrollTo(0, y); countUps(box.querySelector(".em-hero")); }
+        if (!anim) box.querySelector(".em-map")?.classList.add("still");
     }
 
     function mapSVG(d, sel) {
         const fill = x => x.mine ? "var(--accent)" : x.owner ? x.owner.color : "url(#em-hatch)";
-        const paths = d.districts.map((x, i) => `<path class="em-d ${i === sel ? "sel" : ""} ${x.mine ? "mine" : x.owner ? "foe" : "free"}" d="${x.path}" style="fill:${fill(x)}" onclick="Empire.pickDistrict(${i})"/>`).join("");
-        const labels = d.districts.map((x, i) => `<g class="em-dl ${i === sel ? "sel" : ""}" transform="translate(${x.lx},${x.ly})" onclick="Empire.pickDistrict(${i})">
+        const paths = d.districts.map((x, i) => `<path class="em-d ${x.mine ? "mine" : x.owner ? "foe" : "free"}" d="${x.path}" style="fill:${fill(x)};--k:${i}${x.mine ? ";" + phase(2600) : ""}" onclick="Empire.pickDistrict(${i})"/>`).join("");
+        const labels = d.districts.map((x, i) => `<g class="em-dl ${i === sel ? "sel" : ""}" style="--k:${i}" transform="translate(${x.lx},${x.ly})" onclick="Empire.pickDistrict(${i})">
             ${x.name === d.focus ? `<text class="em-pin" y="-13">📍</text>` : ""}
             <text class="em-dn" y="1">${esc(x.name)}</text>
             <text class="em-do" y="12">${x.mine ? "★ твой" : x.owner ? esc(x.owner.nick) : "ничей"}</text></g>`).join("");
@@ -417,8 +572,8 @@ window.Empire = (() => {
                 <clipPath id="em-clip"><path d="${d.outline}"/></clipPath></defs>
             <path d="${d.outline}" class="em-out"/>
             ${paths}
-            <path d="${d.river}" class="em-river" clip-path="url(#em-clip)"/>
-            ${d.districts[sel] ? `<path d="${d.districts[sel].path}" class="em-selo"/>` : ""}
+            <g clip-path="url(#em-clip)"><path d="${d.river}" class="em-river"/><path d="${d.river}" class="em-river2" style="${phase(4000)}"/></g>
+            <path d="${d.districts[sel] ? d.districts[sel].path : ""}" class="em-selo" style="${phase(1800)}"/>
             ${labels}
         </svg>`;
     }
@@ -426,60 +581,95 @@ window.Empire = (() => {
     function districtHTML(x) {
         if (!x) return "";
         const focus = SD.focus === x.name;
-        const status = x.mine ? `<em class="mine">★ Твой район</em>` : x.owner ? `<em class="foe" style="--c:${x.owner.color}">Владеет ${esc(x.owner.nick)}</em>` : `<em>Ничей район</em>`;
+        const status = x.mine ? `<em class="mine">★ Твой район</em>` : x.owner ? `<em class="foe" style="--c:${x.owner.color}">Владеет ${esc(x.owner.nick)}${x.owner.online ? " · в игре" : ""}</em>` : `<em>Ничей район</em>`;
         const need = x.mine ? `Держи оборону: у тебя ${num(x.my_points)} очк.` : x.owner
             ? `Чтобы отбить: ещё ${num(x.need)} очк. (у тебя ${num(x.my_points)}, у владельца ${num(x.owner.points)})`
             : `Чтобы забрать: ещё ${num(x.need)} очк. — примерно ${Math.max(1, Math.ceil(x.need / 10))} ${plural(Math.max(1, Math.ceil(x.need / 10)), "продажа", "продажи", "продаж")}`;
+        const lead = x.owner ? x.owner.points : SD.min_points;
+        const pct = Math.min(100, x.my_points / Math.max(1, x.mine ? x.my_points : lead + 1) * 100);
         return `<div class="em-dist">
             <div class="em-dist-h"><b>${esc(x.name)}</b>${status}</div>
             <p>${need}</p>
+            <div class="em-dbar ${x.mine ? "mine" : ""}"><i style="width:${pct}%"></i></div>
             ${x.top.length ? `<div class="em-dtop">${x.top.map((t, i) => `<span class="${t.me ? "me" : ""}">${["🥇", "🥈", "🥉"][i]} ${esc(t.nick)} · ${num(t.points)}</span>`).join("")}</div>` : ""}
             ${focus ? `<div class="em-focus on">📍 Сюда идут все твои продажи в г. ${esc(SD.city)}</div>`
-                : `<button class="primary-button em-wide" onclick="Empire.focus('${esc(x.name)}')">📍 ${x.owner && !x.mine ? "Штурмовать район" : "Сделать точкой продаж"}</button>`}
+                : `<button class="primary-button em-wide" id="em-focus-btn" onclick="Empire.focus('${esc(x.name)}')">📍 ${x.owner && !x.mine ? "Штурмовать район" : "Сделать точкой продаж"}</button>`}
         </div>`;
     }
 
+    // Выбор района: карту не перерисовываем — только рамку, подпись и панель снизу
     function pickDistrict(i) {
         page.season.sel = i; hapt();
         const svg = document.querySelector(".em-map");
-        if (svg) svg.outerHTML = mapSVG(SD, i);
+        if (svg && SD.districts[i]) {
+            svg.querySelectorAll(".em-dl").forEach((g, k) => g.classList.toggle("sel", k === i));
+            const o = svg.querySelector(".em-selo");
+            if (o) { o.setAttribute("d", SD.districts[i].path); o.classList.remove("pick"); void o.getBBox(); o.classList.add("pick"); }
+        }
         const p = $("em-dpanel");
-        if (p) p.innerHTML = districtHTML(SD.districts[i]);
+        if (p) { p.innerHTML = districtHTML(SD.districts[i]); p.classList.remove("em-swap"); void p.offsetWidth; p.classList.add("em-swap"); }
     }
     function seasonCity(c) { page.season.city = c; page.season.sel = null; hapt(); loadSeason(); }
     async function focus(district) {
-        try { const r = await post("/api/season/focus", { city: SD.city, district }); haptic("success"); toast(r.message, "success", 4000); loadSeason(); }
-        catch (e) { toast(e.message, "error"); }
+        const [x, y] = center($("em-focus-btn"));
+        try {
+            const r = await post("/api/season/focus", { city: SD.city, district });
+            haptic("success"); burst(x, y, { emoji: ["📍", "⚔️", "✨"], n: 14 });
+            toast(r.message, "success", 4000);
+            await loadSeason(false);
+            const pin = document.querySelector(".em-pin");
+            if (pin) pin.classList.add("drop");
+        } catch (e) { toast(e.message, "error"); }
+    }
+
+    // Онлайн-экраны обновляются сами, пока открыты
+    function startLive(name) {
+        clearInterval(live);
+        live = setInterval(() => {
+            if (document.hidden || currentScreen !== name || (document.getElementById("em-card") || {}).classList?.contains("on")) return;
+            if (name === "leaders") loadLeaders(false);
+            if (name === "season") loadSeason(false);
+        }, 15000);
     }
 
     // =================================================================
-    // ОНЛАЙН-АУКЦИОН (бета)
+    // ОНЛАЙН-ТОРГИ: каталог — как у обычного аукциона, зал — тот же (Auction.enterOnline)
     // =================================================================
-    let MP = null, mpTimer = null, mpTick = null, skew = 0, aucTab = "hall", busy = false;
+    let MP = null, mpTimer = null, mpTick = null, skew = 0, aucTab = "hall", busy = false, mpFirst = true, fromMenu = false, mpSel = 0;
     try { aucTab = localStorage.getItem("auc-tab") || "hall"; } catch (e) {}
 
-    const left = iso => Math.max(0, new Date(iso).getTime() - (Date.now() + skew));
+    const msTo = iso => new Date(iso).getTime() - (Date.now() + skew);
     // Обратный отсчёт словами, чтобы не путать с часами в игре: «22 мин 05 с»
-    const clock = ms => { const s = Math.ceil(ms / 1000), m = Math.floor(s / 60); return m ? `${m} мин ${String(s % 60).padStart(2, "0")} с` : `${s} с`; };
+    const clock = ms => {
+        const s = Math.max(0, Math.ceil(ms / 1000)), m = Math.floor(s / 60), h = Math.floor(m / 60);
+        return h ? `${h} ч ${String(m % 60).padStart(2, "0")} мин` : m ? `${m} мин ${String(s % 60).padStart(2, "0")} с` : `${s} с`;
+    };
+    const mskMin = () => { try { return Number(new Intl.DateTimeFormat("ru-RU", { minute: "numeric", timeZone: "Europe/Moscow" }).format(new Date())); } catch (e) { return new Date().getMinutes(); } };
+    const mskNext = () => { try { return `${String((Number(new Intl.DateTimeFormat("ru-RU", { hour: "numeric", hourCycle: "h23", timeZone: "Europe/Moscow" }).format(new Date())) + 1) % 24).padStart(2, "0")}:00`; } catch (e) { return ""; } };
 
     function aucTabs() {
         const bar = $("auc-tabs");
         if (!bar) return;
-        bar.innerHTML = `<button class="${aucTab === "hall" ? "on" : ""}" onclick="Empire.aucTab('hall')">🔨 Торги в зале</button>
-            <button class="${aucTab === "mp" ? "on" : ""}" onclick="Empire.aucTab('mp')">🌐 Онлайн <em>БЕТА</em></button>`;
+        bar.innerHTML = `<button class="${aucTab === "hall" ? "on" : ""}" onclick="Empire.aucTab('hall')">🔨 Торги в городе</button>
+            <button class="${aucTab === "mp" ? "on" : ""}" onclick="Empire.aucTab('mp')"><i class="em-dot" style="${phase(1600)}"></i>Онлайн</button>`;
         $("auction-body").classList.toggle("hidden", aucTab !== "hall");
         $("mp-body").classList.toggle("hidden", aucTab !== "mp");
         if (aucTab === "mp") mpStart(); else mpStop();
     }
     function setAucTab(t) { aucTab = t; try { localStorage.setItem("auc-tab", t); } catch (e) {} hapt(); aucTabs(); }
+    // из блока «Онлайн» в меню — сразу в онлайн-торги, а «назад» вернёт в меню
+    function openMp() { aucTab = "mp"; fromMenu = true; try { localStorage.setItem("auc-tab", "mp"); } catch (e) {} showScreen("auction"); }
+    function backToMenu() { const r = fromMenu; fromMenu = false; return r; }
 
     function mpStart() {
+        mpFirst = true;
         mpLoad();
         clearInterval(mpTimer); clearInterval(mpTick);
-        mpTimer = setInterval(() => { if (currentScreen === "auction" && aucTab === "mp" && !document.hidden) mpLoad(); }, 3000);
+        mpTimer = setInterval(() => { if (currentScreen === "auction" && aucTab === "mp" && !document.hidden && !document.getElementById("auc")) mpLoad(); }, 5000);
         mpTick = setInterval(mpClock, 1000);
     }
     function mpStop() { clearInterval(mpTimer); clearInterval(mpTick); mpTimer = mpTick = null; }
+    function mpRefresh() { if (currentScreen === "auction" && aucTab === "mp") mpLoad(); }
 
     async function mpLoad() {
         if (busy) return;
@@ -487,106 +677,120 @@ window.Empire = (() => {
         catch (e) { const b = $("mp-body"); if (b && !MP) b.innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
     }
 
-    function mpHead() {
-        const toClose = left(MP.closes), open = MP.lots.some(l => l.status === "open" && left(l.ends_at) > 0);
-        return open ? `<div class="mp-count"><small>до конца торгов партии ${esc(MP.hour_label)}</small><b>${clock(Math.max(toClose, ...MP.lots.filter(l => l.status === "open").map(l => left(l.ends_at))))}</b></div>`
-            : `<div class="mp-count done"><small>партия ${esc(MP.hour_label)} завершена · новая в ${esc(MP.next_label)}</small><b>${clock(left(MP.next_at))}</b></div>`;
+    const phaseText = s => s.phase === "live" ? `🔴 идут · лот ${s.lot_now} из 5` : s.phase === "done" ? "окончены" : `через ${clock(msTo(s.starts))}`;
+    const players = n => `${n} ${plural(n, "игрок", "игрока", "игроков")}`;
+
+    function ticketHTML(s) {
+        return `<div class="ap-ticket today mp-ticket">
+            <div class="ap-tk-l"><small>Онлайн-торги · билет</small><b>${esc(s.label)} по Москве</b>
+                <span>${s.phase === "live" ? `🔴 Идут · лот ${s.lot_now} из 5` : `Начало через <i data-cd="${esc(s.starts)}">${clock(msTo(s.starts))}</i>`}</span>
+                <em>👥 ${players(s.players)} с билетами</em></div>
+            <div class="ap-tk-r"><small>табличка</small><b>№${s.paddle}</b><i class="ap-qr"></i></div>
+            <div class="ap-tk-btns"><button class="primary-button small-button" onclick="Empire.mpEnter('${esc(s.hour)}')">🔨 Войти в зал</button></div>
+        </div>`;
     }
 
-    function lotHTML(l) {
-        const ms = left(l.ends_at), open = l.status === "open" && ms > 0;
-        const ph = l.mystery && l.status === "open"
-            ? `<div class="mp-myst">${SIL}<span>?</span><small>${esc(l.years)} · ${esc(BODY[l.body] || "кузов скрыт")}</small></div>`
-            : (window.marketCarPhoto ? marketCarPhoto({ id: l.i + 7, color_hex: l.color_hex, body: l.body }) : "");
-        const st = l.me_leading ? `<em class="mp-st lead">🙋 Твоя ставка первая</em>` : l.my_bid ? `<em class="mp-st out">⚠️ Тебя перебили</em>` : "";
-        const snipe = open && ms < 60000;
-        return `<div class="mp-lot ${l.me_leading ? "lead" : l.my_bid ? "out" : ""} ${l.mystery ? "myst" : ""}">
-            <div class="mp-ph">${ph}<span class="ap-seg s${l.i + 1}">${esc(l.segment)}</span>
-                ${l.mystery ? `<span class="mp-tag">❓ Тёмная лошадка</span>` : ""}${l.legend ? `<span class="mp-tag leg">🏛️ Экспонат музея</span>` : ""}
-                <span class="mp-lno">Лот ${l.i + 1}</span></div>
-            <div class="mp-b">
-                <b class="mp-name">${l.mystery && l.status === "open" ? "Тёмная лошадка" : esc(l.name)}</b>
-                <small class="mp-spec">${l.mystery && l.status === "open" ? `Класс «${esc(l.segment)}» · ${esc(l.years)} · что за машина — узнаешь после торгов` : `${l.year} · ${num(l.mileage)} км · ${esc(l.condition)} · ${esc(l.gearbox || "")}`}</small>
-                <div class="mp-price"><div><small>${l.price ? "Ставка" : "Старт"}</small><b>${rub(l.price || l.start)}</b></div>
-                    <div class="mp-time ${snipe ? "hot" : ""}" data-end="${esc(l.ends_at)}"><small>${snipe ? "продление!" : "до конца"}</small><b>${open ? clock(ms) : "—"}</b></div></div>
-                <div class="mp-who">${l.leader ? `👑 <b>${esc(l.leader)}</b>` : "Ставок пока нет"} · ${l.bidders} ${plural(l.bidders, "участник", "участника", "участников")}${l.est ? ` · оценка ${short(l.est[0])}–${short(l.est[1])} ₽` : ""}</div>
-                ${st}
-                ${open ? `<div class="mp-btns">
-                    <button class="mp-bid" ${l.me_leading ? "disabled" : ""} onclick="Empire.bid(${l.i}, 1)"><span>🙋 Ставка</span><b>${rub(l.next)}</b></button>
-                    <button class="mp-bid2" ${l.me_leading || !l.price ? "disabled" : ""} onclick="Empire.bid(${l.i}, 5)">+5 шагов<small>${short((l.price || 0) + l.step * 5)}</small></button></div>`
-                    : `<div class="mp-closed ${l.status}">${l.status === "sold" ? `🔨 Продано: <b>${esc(l.leader)}</b> · ${rub(l.price)}` : l.status === "unsold" ? "Без ставок — лот снят" : "⏳ Подводим итоги…"}</div>`}
-                ${l.hist.length ? `<div class="mp-hist">${l.hist.map(h => `<span class="${h.me ? "me" : ""}">${esc(h.nick)} <b>${short(h.amount)}</b></span>`).join("")}</div>` : ""}
-            </div></div>`;
+    function lotCard(l, i, s) {
+        const hid = l.hidden;
+        const ph = hid ? `<div class="mp-myst">${SIL}<span style="${phase(2400)}">?</span><small>${esc(yrs(l.years))} · ${esc(BODY[l.body] || "")}</small></div>`
+            : (window.marketCarPhoto ? marketCarPhoto({ id: i + 11, color_hex: l.color_hex, body: l.body }) : "");
+        const now = s.phase === "live" && (l.status === "live" || l.status === "intro");
+        const res = l.status === "sold" ? `<div class="mp-res ${l.mine ? "mine" : ""}">🔨 ${l.mine ? "Твой лот" : `Продано: ${esc(l.winner)}`} · ${rub(l.price)}</div>`
+            : l.status === "unsold" ? `<div class="mp-res un">Без ставок — снят с торгов</div>`
+            : now ? `<div class="mp-res now"><i class="em-dot" style="${phase(1600)}"></i>Сейчас на подиуме</div>` : "";
+        return `<div class="ap-lot ${hid ? "mp-hid" : ""} ${now ? "mp-now" : ""}" style="--i:${i}">
+            <div class="ap-lot-ph">${ph}<span class="ap-seg s${i + 1}">${esc(l.segment)}</span><span class="ap-no">Лот ${i + 1}</span>
+                ${hid ? `<span class="mp-tag">❓ Тёмная лошадка</span>` : ""}${l.legend ? `<span class="mp-tag leg">🏛️ Экспонат музея</span>` : ""}</div>
+            <div class="ap-lot-b"><b>${hid ? "Тёмная лошадка" : esc(l.name)}</b>
+                <small>${hid ? `${esc(yrs(l.years))} · ${esc(l.segment)} · покажут только после удара молотка` : `${l.year} · ${num(l.mileage)} км · ${esc(l.condition)} · ${esc(l.gearbox || "")}`}</small>
+                <small class="ap-src">${esc(l.source)}</small>
+                <div class="ap-pr"><span><small>Старт</small><b>${rub(l.start)}</b></span><span><small>Оценка</small><b>${hid ? "секрет" : `${short(l.est[0])} – ${short(l.est[1])}`}</b></span></div>
+                ${res}</div>
+        </div>`;
+    }
+
+    function stickyHTML(s) {
+        if (s.registered && s.phase !== "done")
+            return `<button class="ap-reg ok" onclick="Empire.mpEnter('${esc(s.hour)}')"><span>🔨 Войти в зал · табличка №${s.paddle}</span><b>${s.phase === "live" ? "идут!" : `<i data-cd="${esc(s.starts)}">${clock(msTo(s.starts))}</i>`}</b></button>`;
+        if (s.phase === "done")
+            return `<div class="ap-reg-closed">Торги ${esc(s.label)} окончены — билеты на ${esc(MP.sessions[1].label)} уже продаются</div>`;
+        return `<button class="ap-reg" onclick="Empire.mpBuy('${esc(s.hour)}', this)"><span>🎟️ Билет на ${esc(s.label)}${s.phase === "live" ? " · идут" : ""}</span><b>${short(MP.ticket).replace(" тыс.", " тыс. ₽")}</b></button>`;
     }
 
     function mpRender() {
         const b = $("mp-body");
         if (!b || !MP) return;
+        const ses = MP.sessions;
+        if (mpFirst) mpSel = ses[0].phase !== "done" ? 0 : 1;
+        const cur = ses[mpSel];
+        const mine = ses.filter(s => s.registered && s.phase !== "done");
+        const act = ses.find(s => s.phase !== "done" && !s.registered);     // ближайшие торги, на которые ещё нет билета
         const y = window.scrollY;
         b.innerHTML = `
-            <div class="ap-hero mp-hero">
+            <div class="ap-hero mp-hero2">
                 <div class="ap-hero-glow"></div>
-                <div class="ap-logo"><span>🌐</span><div><b>ОНЛАЙН-ТОРГИ</b><small><em class="mp-beta">БЕТА</em> только живые игроки — без ботов</small></div></div>
-                <div class="ap-facts"><div><b>1 ч</b><small>новая партия</small></div><div><b>4 + 1</b><small>лота + тёмная лошадка</small></div><div><b>${MP.legend_chance}%</b><small>шанс легенды</small></div></div>
-                <div id="mp-head">${mpHead()}</div>
-                <div class="mp-meta"><span>👥 в игре: <b>${MP.online}</b></span><span>🔒 в ставках: <b>${rub(MP.held)}</b></span><span>💳 на счету: <b>${rub(MP.balance)}</b></span></div>
+                <div class="ap-logo"><span>🌐</span><div><b>ОНЛАЙН-ТОРГИ</b><small><i class="em-dot" style="${phase(1600)}"></i>только живые игроки — без ботов</small></div></div>
+                <div class="ap-facts"><div><b>:00</b><small>каждый час</small></div><div><b>5</b><small>лотов</small></div><div><b>${short(MP.ticket).replace(" тыс.", "к")}</b><small>билет</small></div></div>
+                <p>Тот же зал, что на городском аукционе: подиум, кулисы, «раз… два… продано!». Но таблички поднимают только игроки. Последнюю машину выводят под покрывалом — что это, узнаешь после удара молотка.</p>
+                ${act ? `<div class="mp-cta">${stickyHTML(act)}</div>` : ""}
             </div>
-            <div class="ap-h">Партия ${esc(MP.hour_label)}</div>
-            <div class="mp-lots">${MP.lots.map(lotHTML).join("")}</div>
-            ${MP.prev.length ? `<div class="ap-h">Итоги партии в ${esc(MP.prev[0] && MP.prev.length ? prevLabel() : "")}</div>
-                <div class="mp-prev">${MP.prev.map(p => `<div class="${p.me ? "me" : ""}"><span>${p.mystery ? "❓ " : ""}${esc(p.name)}</span>
-                    <b>${p.status === "sold" ? `${rub(p.price)} · ${esc(p.leader)}${p.me ? " (ты)" : ""}` : "без ставок"}</b></div>`).join("")}</div>` : ""}
-            <div class="ap-note">⚖️ Ставка сразу блокируется на счету. Перебили — деньги мгновенно возвращаются. Ставка в последнюю минуту продлевает лот ещё на минуту. Выигранная машина приезжает в гараж родного города — нужно свободное место. Осмотра нет: лоты как есть.</div>`;
-        window.scrollTo(0, y);
+            ${mine.length ? `<div class="ap-h">Мои билеты</div><div class="ap-tickets">${mine.map(ticketHTML).join("")}</div>` : ""}
+            <div class="ap-h">Торги <span class="mp-online"><i class="em-dot" style="${phase(1600)}"></i>в игре ${num(MP.online)}</span></div>
+            <div class="ap-days mp-days">${ses.map((s, i) => `<button class="${i === mpSel ? "on" : ""}" onclick="Empire.mpPick(${i})">
+                <b>${esc(s.label)}${s.registered && s.phase !== "done" ? " · 🎟️" : ""}</b><small data-ph="${i}">${phaseText(s)}</small></button>`).join("")}</div>
+            <div class="ap-lots" id="mp-lots">${cur.lots.map((l, i) => lotCard(l, i, cur)).join("")}</div>
+            <div class="ap-note">⚖️ Ставка сразу блокируется на счету: перебили — деньги мгновенно возвращаются. Выиграл — машина сразу едет в гараж родного города, нужно свободное место. Осмотра нет, лоты как есть. В зал пускают только с билетом — ${rub(MP.ticket)} за одни торги.</div>
+            <div class="ap-sticky">${stickyHTML(cur)}</div>`;
+        if (mpFirst) { stagger($("mp-lots")); mpFirst = false; }
+        else window.scrollTo(0, y);
     }
-    const prevLabel = () => { const h = Number(String(MP.hour_label).slice(0, 2)); return `${String((h + 23) % 24).padStart(2, "0")}:00`; };
 
     function mpClock() {
         if (!MP || currentScreen !== "auction" || aucTab !== "mp") return;
-        const h = $("mp-head");
-        if (h) h.innerHTML = mpHead();
-        document.querySelectorAll(".mp-time[data-end]").forEach(el => {
-            const ms = left(el.dataset.end);
-            const b = el.querySelector("b");
-            if (b) b.textContent = ms > 0 ? clock(ms) : "—";
-            el.classList.toggle("hot", ms > 0 && ms < 60000);
-        });
+        document.querySelectorAll("#mp-body [data-cd]").forEach(el => { el.textContent = clock(msTo(el.dataset.cd)); });
+        document.querySelectorAll("#mp-body [data-ph]").forEach(el => { const s = MP.sessions[Number(el.dataset.ph)]; if (s) el.textContent = phaseText(s); });
+        // торги начались — обновить сразу, не дожидаясь опроса
+        if (MP.sessions.some(s => s.phase === "waiting" && msTo(s.starts) <= 0)) mpLoad();
     }
 
-    async function bid(i, steps) {
-        if (busy || !MP) return;
-        const l = MP.lots.find(x => x.i === i);
-        const price = l.price == null ? l.start : l.price + l.step * steps;
-        if (steps > 1 && !(await askConfirm(`Сразу +5 шагов: ставка ${rub(price)}?`))) return;
+    function mpPick(i) { mpSel = i; hapt(); mpRender(); }
+
+    async function mpBuy(hour, btn) {
+        const s = MP.sessions.find(x => x.hour === hour);
+        if (!(await askConfirm(`Билет на онлайн-торги ${s.label} — ${rub(MP.ticket)}. Один билет — одни торги, деньги за него не возвращаются. Покупаем?`))) return;
+        const [x, y] = center(btn);
         busy = true;
         try {
-            const r = await post("/api/mp/bid", { hour: MP.hour, i, steps });
-            haptic("success"); hapt("heavy");
-            if (window.Auction && Auction.sound) Auction.sound("bid");
-            toast(r.message, "success");
-            skew = new Date(r.now).getTime() - Date.now(); MP = r; mpRender();
+            const r = await post("/api/mp/register", { hour });
+            haptic("success"); burst(x, y, { emoji: ["🎟️", "✨", "🔨"], n: 16 });
+            toast(r.message, "success", 4500);
             refresh();
+            busy = false;
+            await mpLoad();
+            if (s.phase === "live" || msTo(s.starts) < 60000) setTimeout(() => mpEnter(hour), 600);
         } catch (e) { toast(e.message, "error"); }
-        finally { busy = false; }
+        busy = false;
     }
+    function mpEnter(hour) { if (window.Auction && Auction.enterOnline) Auction.enterOnline(hour); }
 
     // =================================================================
     // ЭКРАНЫ
     // =================================================================
     function onScreen(name) {
-        if (name !== "auction") mpStop();
+        if (name !== "auction") { mpStop(); fromMenu = false; }
+        if (name !== "leaders" && name !== "season") clearInterval(live);
         if (name === "story") loadStory();
         if (name === "life") loadLife();
         if (name === "museum") loadMuseum();
-        if (name === "leaders") loadLeaders();
-        if (name === "season") loadSeason();
+        if (name === "leaders") { loadLeaders(); startLive("leaders"); }
+        if (name === "season") { loadSeason(); startLive("season"); }
         if (name === "auction") aucTabs();
     }
 
     return {
-        applyState, profileHTML, onScreen, plateHTML,
+        applyState, profileHTML, onScreen, plateHTML, burst,
         claim, repay, buyBiz, collect, house, plate, pickCar,
         openMuseum, like, lb, card, closeCard, pickDistrict, seasonCity, focus,
-        aucTab: setAucTab, bid,
+        aucTab: setAucTab, openMp, backToMenu, mpPick, mpBuy, mpEnter, mpRefresh,
     };
 })();
