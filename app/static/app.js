@@ -201,6 +201,7 @@ function carImageHTML(car, size = "") {
 
 function headers() {
     const result = { "Content-Type": "application/json" };
+    if (window.I18N && I18N.lang === "en") result["X-Lang"] = "en";
 
     if (tg?.initData) {
         result["X-Telegram-Init-Data"] = tg.initData;

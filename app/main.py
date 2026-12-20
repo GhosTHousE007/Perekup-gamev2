@@ -225,6 +225,10 @@ MONTHS = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", 
 
 # У каждого игрока своё смещение времени: сон перематывает его вперёд.
 _time_offset = contextvars.ContextVar("time_offset", default=(0, []))
+# Язык игрока (заголовок X-Lang): на английском ИИ-продавцы и покупатели отвечают по-английски.
+_lang = contextvars.ContextVar("lang", default="ru")
+LANG_NOTE = ("\n\nIMPORTANT: the player is playing in English. Write your reply ONLY in natural, casual English "
+             "(keep the same character, rules and numbers; prices in rubles, e.g. «850,000 ₽»).")
 
 
 def game_now(real=None):
@@ -2660,6 +2664,8 @@ def get_ai_reply(system_prompt, history, user_message, ai_sender="seller", fallb
         print("[AI ERROR] GIGACHAT_AUTH_KEY не задан в Render")
         return fallback
 
+    if _lang.get() == "en":
+        system_prompt += LANG_NOTE
     messages = [{"role": "system", "content": system_prompt}]
 
     for item in history[-14:]:
@@ -2880,6 +2886,7 @@ NO_CACHE = {"Cache-Control": "no-cache, must-revalidate"}
 
 @app.middleware("http")
 async def no_cache_static(request: Request, call_next):
+    _lang.set("en" if (request.headers.get("x-lang") or "").lower().startswith("en") else "ru")
     response = await call_next(request)
 
     # Telegram сильно кеширует мини-апп. no-cache заставляет

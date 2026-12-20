@@ -4675,3 +4675,4 @@ body.maint-on{overflow:hidden}
 .th-opt{display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:14px;border:1.5px solid var(--border);background:var(--panel-light);color:var(--text);font:inherit;font-size:14.5px;cursor:pointer;text-align:left}
 .th-opt.on{border-color:var(--accent);box-shadow:0 0 0 3px rgba(255,159,50,.18)}
 .th-sw{width:22px;height:22px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 2px rgba(255,255,255,.25)}
+.lp-flag{font-size:20px;line-height:1}
