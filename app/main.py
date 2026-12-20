@@ -373,6 +373,11 @@ def player_level(conn, pid):
     return int(row["level"] or 1) if row else 1
 
 
+def tasks_state(conn, pid, level):
+    """Задания и достижения; для сложных достижений — вычисляемые значения (баланс, районы, жильё, музей)."""
+    return progress.tasks_state(conn, pid, level, empire_routes.ach_extra(conn, pid))
+
+
 def is_legacy(conn, pid):
     row = conn.execute("SELECT legacy FROM players WHERE id=%s", (pid,)).fetchone()
     return bool(row and row["legacy"])
@@ -926,12 +931,18 @@ MARKET_CONDITION_WEIGHTS = [15, 45, 28, 12]
 LISTING_LIFETIME_HOURS = (1, 12)
 
 
-def generate_market_car(conn, listed_at=None, city=None):
+def generate_market_car(conn, listed_at=None, city=None, cheap=False):
     # Город продавца: в каждом свой уровень цен (Москва = 1.0) и свои любимые марки.
     city = city or world.pick_city()
     car = car_catalog.make_listing(
         CONDITION_FACTOR, MARKET_CONDITIONS, MARKET_CONDITION_WEIGHTS, brands=world.CITY_BRANDS.get(city)
     )
+    # «Ведро» для новичка с 50 000 ₽: дешёвая машина не дороже ~60 тыс.
+    for _ in range(40 if cheap else 0):
+        car = car_catalog.make_listing(CONDITION_FACTOR, MARKET_CONDITIONS, MARKET_CONDITION_WEIGHTS,
+                                       brands=world.CITY_BRANDS.get(city), pool=car_catalog.CHEAP)
+        if car["price"] <= BUCKET_PRICE:
+            break
     car["city"] = city
     ck = world.price_k(car["city"])
     if ck != 1.0:
@@ -1013,9 +1024,30 @@ def ensure_market(conn):
         generate_market_car(conn, listed_at=now_dt - ago)
 
 
+BUCKET_PRICE = 60_000
+BUCKETS = {"Москва": 5, "Санкт-Петербург": 3}     # сколько «вёдер» держим на рынке, в других городах — 2
+
+
+def ensure_buckets(conn):
+    """Сюжет «С нуля»: новичок с 50 000 ₽ должен найти, с чего начать. В каждом городе — пара дешёвых машин."""
+    have = {r["city"]: r["n"] for r in conn.execute("""
+        SELECT city, COUNT(*) AS n FROM cars WHERE status='market' AND owner_id IS NULL AND price <= %s GROUP BY city
+    """, (BUCKET_PRICE,)).fetchall()}
+    for name in world.CITIES:
+        for _ in range(max(0, BUCKETS.get(name, 2) - have.get(name, 0))):
+            generate_market_car(conn, city=name, cheap=True)
+
+
 def market_tick(conn):
     """Живой рынок: старые объявления уходят (их купил кто-то другой),
     новые выкладываются в случайные моменты."""
+    try:
+        with conn.transaction():
+            empire_routes.mp_close_due(conn)       # онлайн-аукцион: закрываем лоты, у которых вышло время
+            empire_routes.season_settle(conn)      # награды прошедших сезонов
+            ensure_buckets(conn)                   # дешёвые машины для старта с 50 000 ₽
+    except Exception as error:
+        print(f"[EMPIRE TICK] {type(error).__name__}: {error}")
     # Старые машины без новых полей — проставляем время, чтобы они тоже уходили.
     conn.execute("""
         UPDATE cars SET listed_at=NOW() - (random() * INTERVAL '12 hours'),
@@ -1546,6 +1578,7 @@ def init_db():
                 """, requests)
 
         ensure_market(conn)
+        empire_routes.init_tables(conn)
 
 
 # ---------------------------------------------------------
@@ -1917,8 +1950,10 @@ def stop_market_worker():
 # ---------------------------------------------------------
 
 def get_player_id(init_data):
-    # Без BOT_TOKEN — режим локальной разработки.
+    # Без BOT_TOKEN — режим локальной разработки. «dev:N» — тестовый игрок N (проверка онлайна вдвоём-втроём).
     if not BOT_TOKEN:
+        if init_data and init_data.startswith("dev:") and init_data[4:].isdigit():
+            return int(init_data[4:])
         return 1
 
     if not init_data:
@@ -3013,6 +3048,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
+        empire_info = empire_routes.brief(conn, pid)      # до чтения баланса: новичку тут выдаётся старт 50 000 ₽
         player = conn.execute(
             "SELECT * FROM players WHERE id=%s", (pid,)
         ).fetchone()
@@ -3048,6 +3084,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
         """, (pid,)).fetchone()
 
         rep = reviews.player_rating(conn, pid)
+        tasks_now = tasks_state(conn, pid, int(player["level"] or 1))
 
         return {
             "rating": rep["rating"],
@@ -3058,9 +3095,8 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             "next_level_xp": progress.xp_to_next(int(player["level"] or 1)),
             "level_title": progress.level_title(int(player["level"] or 1)),
             "levelups": json.loads(player.get("levelup_queue") or "[]"),
-            **{k: v for k, v in progress.tasks_state(conn, pid, int(player["level"] or 1)).items()
-               if k in ("ready", "ach_ready")},
-            "tasks_ready": progress.tasks_state(conn, pid, int(player["level"] or 1))["ready"],
+            **{k: v for k, v in tasks_now.items() if k in ("ready", "ach_ready")},
+            "tasks_ready": tasks_now["ready"],
             "limits": {
                 "price_cap": progress.price_cap(int(player["level"] or 1)),
                 "garage_slots": slots_for(conn, pid),
@@ -3074,6 +3110,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             **game_clock_info(),
             "world": world_brief(conn, pid),
             "auction": auction_brief(conn, pid),
+            "empire": empire_info,
             "garage": cars
         }
 
@@ -4707,7 +4744,7 @@ def api_tasks(x_telegram_init_data: str | None = Header(default=None)):
         player = conn.execute("SELECT level, xp FROM players WHERE id=%s", (pid,)).fetchone()
         level = int(player["level"] or 1)
         return {
-            **progress.tasks_state(conn, pid, level),
+            **tasks_state(conn, pid, level),
             "level": level, "title": progress.level_title(level),
             "xp": int(player["xp"] or 0), "need": progress.xp_to_next(level),
             "next_unlocks": next((
@@ -4723,7 +4760,7 @@ def api_tasks_claim(data: TaskClaimInput, x_telegram_init_data: str | None = Hea
 
     with db() as conn:
         level = player_level(conn, pid)
-        state = progress.tasks_state(conn, pid, level)
+        state = tasks_state(conn, pid, level)
         view = next((t for group in ("story", "daily", "achievements") for t in state[group] if t["id"] == data.id), None)
         task, period = progress.find_task(pid, data.id)
 
@@ -5517,6 +5554,7 @@ def do_deal(conn, pid, chat_id):
         progress.track(conn, pid, "profit", profit)
         if profit >= 50_000:
             progress.track(conn, pid, "profit_sale_50k")
+    empire_routes.on_sale(conn, pid, chat["car_id"], final_price, profit)
     xp_reward(conn, pid, 60 + min(300, max(0, (profit or 0) // 5_000)))
 
     return {
@@ -6445,6 +6483,7 @@ def do_exchange(conn, pid, car_id):
         progress.track(conn, pid, "sell")
         if profit and profit > 0:
             progress.track(conn, pid, "profit", profit)
+        empire_routes.on_sale(conn, pid, r["id"], share, profit)
 
     conn.execute("UPDATE cars SET owner_id=%s, status='owned', spot=NULL, purchase_price=%s, known_defects=%s WHERE id=%s",
                  (pid, price, neg["found_defects"], car_id))
@@ -8084,3 +8123,11 @@ def health():
         "bot": telegram_admin.bot_status(),
         "database": "Neon PostgreSQL" if database_ok else "не подключена"
     }
+
+
+# ---------------------------------------------------------
+# «С НУЛЯ ДО ИМПЕРИИ» (бета): сюжет, статус, музей, лидеры, сезон, онлайн-аукцион
+# ---------------------------------------------------------
+from . import empire_routes  # noqa: E402
+
+app.include_router(empire_routes.router)

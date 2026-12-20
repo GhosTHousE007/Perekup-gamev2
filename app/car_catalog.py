@@ -92,7 +92,13 @@ def _weight(t):
 _WEIGHTS = [_weight(t) for t in CATALOG]
 
 
-def pick_template(rng=random, brands=None):
+# «Вёдра» для старта с нуля: самые дешёвые машины (от 30–60 тыс.).
+CHEAP = [t for t in CATALOG if t["p1"] <= 60_000]
+
+
+def pick_template(rng=random, brands=None, pool=None):
+    if pool:
+        return rng.choices(pool, weights=[_weight(t) * (brands.get(t["brand"], 1.0) if brands else 1.0) for t in pool])[0]
     if not brands:
         return rng.choices(CATALOG, weights=_WEIGHTS)[0]
     return rng.choices(CATALOG, weights=[w * brands.get(t["brand"], 1.0) for t, w in zip(CATALOG, _WEIGHTS)])[0]
@@ -102,9 +108,9 @@ def round_to(value, step):
     return int(round(value / step) * step)
 
 
-def make_listing(condition_factor, conditions, condition_weights, rng=random, brands=None):
+def make_listing(condition_factor, conditions, condition_weights, rng=random, brands=None, pool=None):
     """Возвращает словарь с полями новой машины (без описания и дефектов). brands — местные предпочтения марок."""
-    t = pick_template(rng, brands)
+    t = pick_template(rng, brands, pool)
     this_year = datetime.now().year
     y2 = min(t["y2"], this_year)
     year = rng.randint(t["y1"], max(t["y1"], y2))

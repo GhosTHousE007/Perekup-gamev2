@@ -219,11 +219,13 @@ function buildCar(T, stage, cv, opts = {}) {
 }
 
 
+let wantColor = null;   // цвет личной тачки игрока
+function setColor(hex) { wantColor = hex || null; if (car) car.setColor(wantColor); }
 async function start() {
   wanted = true;
   try {
     await Promise.all([loadThree(), CarModel.load()]);
-    if (!car) car = buildCar(window.THREE, document.getElementById("menu-car"), document.getElementById("menu-car-cv"));
+    if (!car) car = buildCar(window.THREE, document.getElementById("menu-car"), document.getElementById("menu-car-cv"), {color: wantColor});
     if (wanted) car.start();
   } catch (e) { console.error(e); }
 }
@@ -233,5 +235,5 @@ async function create(stage, cv, opts) {
   await Promise.all([loadThree(), CarModel.load()]);
   return buildCar(window.THREE, stage, cv, opts);
 }
-return {start, stop, create};
+return {start, stop, create, setColor};
 })();

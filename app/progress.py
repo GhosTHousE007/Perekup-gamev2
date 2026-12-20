@@ -216,6 +216,13 @@ ACHIEVEMENTS = [
 ]
 
 
+# Очень сложные и легендарные достижения «империи» (empire.py) идут после обычных.
+from .empire import HARD_ACHIEVEMENTS  # noqa: E402
+
+ALL_ACHIEVEMENTS = ACHIEVEMENTS + HARD_ACHIEVEMENTS
+MONEY_KEYS = ("profit", "buy_price", "best_profit", "@balance")
+
+
 def daily_for(pid):
     seed = int(hashlib.md5(f"{pid}:{today_key()}".encode()).hexdigest(), 16)
     pool = list(DAILY_POOL)
@@ -240,15 +247,17 @@ def task_view(task, value, done_claimed):
     return {
         "id": task["id"], "icon": task["icon"], "title": task["title"], "sub": task.get("sub", ""),
         "goal": goal, "value": v, "ready": value >= goal and not done_claimed, "claimed": done_claimed,
-        "xp": task["xp"], "money": task.get("money", 0), "money_goal": task["key"] in ("profit", "buy_price"),
+        "xp": task["xp"], "money": task.get("money", 0), "money_goal": task["key"] in MONEY_KEYS,
+        "tier": task.get("tier", 1),
     }
 
 
-def tasks_state(conn, pid, level):
+def tasks_state(conn, pid, level, extra=None):
     life, today = counters(conn, pid)
     got = claimed(conn, pid)
     life = dict(life)
     life["@level"] = level
+    life.update(extra or {})      # вычисляемые значения: баланс, районы, жильё, музей…
 
     story, first_open = [], True
     for t in STORY:
@@ -262,7 +271,7 @@ def tasks_state(conn, pid, level):
         story.append(view)
 
     daily = [task_view(t, today.get(t["key"], 0), (t["id"], today_key()) in got) for t in daily_for(pid)]
-    achievements = [task_view(t, life.get(t["key"], 0), (t["id"], "") in got) for t in ACHIEVEMENTS]
+    achievements = [task_view(t, life.get(t["key"], 0), (t["id"], "") in got) for t in ALL_ACHIEVEMENTS]
     ready = sum(1 for t in story + daily if t["ready"])
     ach_ready = sum(1 for t in achievements if t["ready"])
 
@@ -277,7 +286,7 @@ def find_task(pid, task_id):
     for t in daily_for(pid):
         if t["id"] == task_id:
             return t, today_key()
-    for t in ACHIEVEMENTS:
+    for t in ALL_ACHIEVEMENTS:
         if t["id"] == task_id:
             return t, ""
     return None, None

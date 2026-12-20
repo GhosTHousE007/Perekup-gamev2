@@ -843,7 +843,8 @@ const SCREEN_APP = {
 };
 
 // Разделы, которые открываются из главного меню, а не из телефона.
-const MENU_SCREENS = ["calendar", "garage", "createListing", "workshop", "storage", "settings", "map", "tasks", "profile", "achievements"];
+const MENU_SCREENS = ["calendar", "garage", "createListing", "workshop", "storage", "settings", "map", "tasks", "profile", "achievements",
+                      "story", "life", "museum", "leaders", "season"];
 
 // Глубина экрана: глубже — въезжает справа, мельче — уезжает вправо.
 const SCREEN_DEPTH = {
@@ -1079,6 +1080,7 @@ function showScreen(name) {
     if (name === "map" && window.World) World.open();
     if (name === "tickets" && window.World) World.tickets();
     if (name === "auction" && window.Auction) Auction.open();
+    if (window.Empire) Empire.onScreen(name);
     if (name === "menu") {
         loadAppointments();
         loadState().catch(() => {});
@@ -1290,6 +1292,7 @@ async function loadState() {
 
         applyProgressState(gameState);
         applyWorldState(gameState);
+        if (window.Empire) Empire.applyState(gameState);
         renderHomeAppointments();
         const aucBadge = document.getElementById("badge-auction");
         const aucToday = (gameState.auction?.regs || []).filter(r => r.today && r.phase !== "early").length;
@@ -4751,6 +4754,7 @@ async function loadProfile() {
                     <button class="pf-edit" onclick="openNickname(false)">✏️ Изменить ник</button>
                 </div>
             </div>
+            ${window.Empire ? Empire.profileHTML() : ""}
             <div class="tk-level static">
                 <div class="tk-num">${d.level}<small>УР.</small></div>
                 <div class="tk-lv"><b>Опыт</b>${xpLine(d)}</div>
@@ -4787,10 +4791,15 @@ async function loadAchievements() {
         const d = await api("/api/tasks");
         const list = [...d.achievements].sort((a, b) => (b.ready - a.ready) || (a.claimed - b.claimed));
         const done = d.achievements.filter(t => t.claimed).length;
+        const TIERS = [[1, "", ""], [2, "🔥 Очень сложные", "для тех, кто играет всерьёз"], [3, "💎 Легендарные", "почти недостижимо"]];
         box.innerHTML = `
             <div class="ach-head"><b>${done} / ${d.achievements.length}</b><span>достижений получено</span>
                 <div class="tk-bar"><i style="width:${d.achievements.length ? done / d.achievements.length * 100 : 0}%"></i></div></div>
-            ${list.map(t => taskRowHTML(t, "ach")).join("")}`;
+            ${TIERS.map(([tier, title, sub]) => {
+                const rows = list.filter(t => (t.tier || 1) === tier);
+                if (!rows.length) return "";
+                return `${title ? `<div class="tk-sec ach-tier t${tier}"><b>${title}</b><small>${sub}</small></div>` : ""}${rows.map(t => taskRowHTML(t, `ach t${tier}`)).join("")}`;
+            }).join("")}`;
         updateBadge("badge-ach", d.ach_ready);
     } catch (error) {
         box.innerHTML = `<p class="muted">${safe(error.message)}</p>`;

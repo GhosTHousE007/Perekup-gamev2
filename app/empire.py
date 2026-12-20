@@ -1,0 +1,341 @@
+"""«С нуля до империи»: сюжет, статус и жизнь, музей легенд, сезоны с районами, онлайн-аукцион.
+
+Здесь только данные и чистая логика. Таблицы, деньги и эндпоинты — в main.py.
+"""
+import hashlib
+import math
+import random
+from datetime import datetime, timedelta, timezone
+
+MSK = timezone(timedelta(hours=3))
+
+# ---------------- сюжет ----------------
+START_MONEY = 50_000
+START_DEBT = 200_000
+STO_PRICE = 1_500_000          # лицензия СТО: мастерская начинает брать клиентов
+SALON_PRICE = 25_000_000       # свой автосалон
+STO_DAY = 15_000               # доход СТО за игровые сутки
+SALON_DAY = 150_000            # доход автосалона за игровые сутки
+BIZ_CAP_DAYS = 7               # больше недели доход не копится — надо забирать
+
+CHAPTERS = [
+    {"key": "debt", "n": 1, "icon": "💸", "title": "Долг",
+     "story": "Ты приехал в город с 50 000 ₽ в кармане и долгом 200 000 ₽ перед Ашотом. Машины нет, "
+              "знакомых нет. Ашот ждёт деньги. Покупай дешёвые «вёдра», чини и продавай — и закрой долг.",
+     "reward": {"money": 30_000, "xp": 300}, "unlock": "Жильё и номера — первые шаги к статусу"},
+    {"key": "garage", "n": 2, "icon": "🅿️", "title": "Свой гараж",
+     "story": "Долг закрыт — теперь работаешь на себя. Перекупу нужен свой гараж: чем больше мест, "
+              "тем больше машин крутится одновременно.",
+     "reward": {"money": 150_000, "xp": 600}, "unlock": "Лицензия СТО"},
+    {"key": "sto", "n": 3, "icon": "🔧", "title": "СТО",
+     "story": "Ты уже чинишь машины лучше многих сервисов. Пора брать чужие машины в ремонт: "
+              "открой СТО — она приносит деньги каждый день, даже пока ты на осмотрах.",
+     "reward": {"money": 500_000, "xp": 1200}, "unlock": "Свой автосалон"},
+    {"key": "salon", "n": 4, "icon": "🏬", "title": "Автосалон",
+     "story": "Гаражом и СТО ты уже не удивишь. Свой автосалон — витрина, клиенты и большие деньги. "
+              "С него начинается империя.",
+     "reward": {"money": 3_000_000, "xp": 3000}, "unlock": "Финальная глава — музей легенд"},
+    {"key": "empire", "n": 5, "icon": "🏛️", "title": "Империя",
+     "story": "Деньги есть у многих. Легенд — ни у кого. Десять машин, о которых рассказывают байки: "
+              "собери их все в своём музее и стань «Легендой рынка».",
+     "reward": {"money": 0, "xp": 10_000, "title": "Легенда рынка"}, "unlock": "Титул «Легенда рынка»"},
+]
+
+
+def chapter_goals(key, v):
+    """Цели главы по текущим значениям v. Возвращает [{title, value, goal}]."""
+    if key == "debt":
+        total = v["debt_total"]
+        return [{"title": f"Погаси долг {total:,} ₽".replace(",", " "), "value": total - v["debt"], "goal": total, "money": True}]
+    if key == "garage":
+        return [{"title": "Расширь гараж до 3 мест", "value": v["slots"], "goal": 3},
+                {"title": "Продай 10 машин", "value": v["sold"], "goal": 10}]
+    if key == "sto":
+        return [{"title": "Открой мастерскую", "value": v["workshops"], "goal": 1},
+                {"title": "Замени 50 деталей", "value": v["repairs"], "goal": 50},
+                {"title": "Купи лицензию СТО", "value": int(v["sto"]), "goal": 1}]
+    if key == "salon":
+        return [{"title": "Открой автосалон", "value": int(v["salon"]), "goal": 1},
+                {"title": "Продай 50 машин", "value": v["sold"], "goal": 50}]
+    if key == "empire":
+        return [{"title": "Собери 10 легенд в музее", "value": v["museum"], "goal": MUSEUM_SLOTS}]
+    return []
+
+
+# ---------------- статус и жизнь ----------------
+HOUSES = [
+    {"key": "dorm", "icon": "🏚️", "title": "Общага", "price": 0, "sub": "Койка у окна и общая кухня. Отсюда начинают все."},
+    {"key": "room", "icon": "🚪", "title": "Комната в коммуналке", "price": 150_000, "sub": "Своя дверь и замок. Соседи шумят, но жить можно."},
+    {"key": "studio", "icon": "🏠", "title": "Однушка на окраине", "price": 1_500_000, "sub": "Своя кухня и парковка у подъезда."},
+    {"key": "flat", "icon": "🏢", "title": "Двушка в центре", "price": 6_000_000, "sub": "Вид на проспект, до авторынка — 10 минут."},
+    {"key": "house", "icon": "🏡", "title": "Таунхаус", "price": 18_000_000, "sub": "Свой двор и тёплый гараж на две машины."},
+    {"key": "penthouse", "icon": "🌆", "title": "Пентхаус", "price": 60_000_000, "sub": "Панорамные окна над городом. Вершина."},
+]
+HOUSE_IDX = {h["key"]: i for i, h in enumerate(HOUSES)}
+
+PLATE_LETTERS = "АВЕКМНОРСТУХ"
+REGIONS = {"Москва": ["77", "97", "177", "777", "197"], "Санкт-Петербург": ["78", "98", "178"], "Нижний Новгород": ["52", "152"],
+           "Казань": ["16", "116"], "Екатеринбург": ["66", "96"], "Воронеж": ["36", "136"], "Ростов-на-Дону": ["61", "161"],
+           "Краснодар": ["23", "93", "123"], "Ставрополь": ["26", "126"], "Сочи": ["23", "93", "193"], "Калининград": ["39", "139"]}
+PLATE_TIERS = [
+    {"tier": 0, "name": "Обычный", "price": (15_000, 40_000)},
+    {"tier": 1, "name": "Красивый", "price": (250_000, 900_000)},
+    {"tier": 2, "name": "Зеркальный", "price": (1_500_000, 4_000_000)},
+    {"tier": 3, "name": "Блатной", "price": (6_000_000, 15_000_000)},
+    {"tier": 4, "name": "Легендарный", "price": (30_000_000, 60_000_000)},
+]
+
+
+def _rp(rng, lo, hi, step):
+    return int(round(rng.uniform(lo, hi) / step) * step)
+
+
+def plate_offers(pid, day, city):
+    """Номера в продаже сегодня (у каждого игрока свой набор, меняется раз в день)."""
+    rng = random.Random(f"plates:{pid}:{day}")
+    regions = REGIONS.get(city or "Москва", REGIONS["Москва"])
+    L = lambda: rng.choice(PLATE_LETTERS)
+    out = []
+    for _ in range(4):           # обычные
+        out.append((f"{L()}{rng.randint(1, 999):03d}{L()}{L()}", rng.choice(regions), 0))
+    d = rng.choice("123456789")
+    out.append((f"{L()}{d * 3}{L()}{L()}", rng.choice(regions), 1))                       # три одинаковые цифры
+    a = rng.choice(PLATE_LETTERS)
+    out.append((f"{a}{rng.choice(['001', '007', '100', '555', '888'])}{a}{a}", rng.choice(regions), 2))   # одинаковые буквы
+    s = rng.choice(["АМР", "ЕКХ", "ООО", "ВОР", "ННН", "ХХХ"])
+    out.append((f"{s[0]}{rng.choice(['001', '777', '077', '700'])}{s[1:]}", rng.choice(regions), 3))      # «блатные» серии
+    top = rng.choice(["А", "О", "Е", "М"])
+    out.append((f"{top}001{top}{top}", regions[0], 4))              # легендарный
+    res = []
+    for num, reg, tier in out:
+        lo, hi = PLATE_TIERS[tier]["price"]
+        res.append({"plate": f"{num} {reg}", "tier": tier, "tier_name": PLATE_TIERS[tier]["name"],
+                    "price": _rp(rng, lo, hi, 5_000 if tier == 0 else 50_000)})
+    return res
+
+
+def plate_tier(plate):
+    """Насколько номер «красивый» (для статуса), по самому номеру."""
+    if not plate:
+        return 0
+    body = plate.split(" ")[0]
+    if len(body) != 6:
+        return 0
+    letters, digits = body[0] + body[4:], body[1:4]
+    if digits == "001" and len(set(letters)) == 1:
+        return 4
+    if letters in ("АМР", "ЕКХ", "ООО", "ВОР", "ННН", "ХХХ"):
+        return 3
+    if len(set(letters)) == 1:
+        return 2
+    if len(set(digits)) == 1:
+        return 1
+    return 0
+
+
+def prestige(house_key, plate, biz_count, museum):
+    """Очки статуса: жильё, номер, бизнес и музей."""
+    return HOUSE_IDX.get(house_key or "dorm", 0) * 20 + plate_tier(plate) * 15 + biz_count * 25 + museum * 50
+
+
+PRESTIGE_TITLES = [(0, "Никто"), (20, "Свой человек"), (60, "Уважаемый"), (120, "Серьёзный человек"),
+                   (200, "Хозяин района"), (320, "Олигарх"), (500, "Легенда")]
+
+
+def prestige_title(points):
+    t = PRESTIGE_TITLES[0][1]
+    for p, name in PRESTIGE_TITLES:
+        if points >= p:
+            t = name
+    return t
+
+
+# ---------------- музей легенд ----------------
+MUSEUM_SLOTS = 10
+# Легендарные машины придумаем отдельно: где появляются и какие у них истории.
+# Формат: {"key", "name", "year", "story", "hint"}. Пока пусто — в музее 10 закрытых постаментов.
+LEGENDS = []
+LEGEND_CHANCE = 0.2            # шанс, что в часовой партии онлайн-аукциона будет легенда
+
+
+# ---------------- сезоны и районы ----------------
+SEASON_EPOCH = datetime(2026, 12, 1, tzinfo=MSK)
+SEASON_DAYS = 28
+
+DISTRICTS = {
+    "Москва": ["Центр", "Арбат", "Хамовники", "Замоскворечье", "Таганка", "Сокольники", "Измайлово", "Марьино"],
+    "Санкт-Петербург": ["Центральный", "Петроградский", "Васильевский", "Адмиралтейский", "Купчино", "Приморский", "Охта"],
+    "Калининград": ["Центральный", "Ленинградский", "Московский", "Балтийский", "Сельма"],
+    "Сочи": ["Центр", "Адлер", "Хоста", "Лазаревское", "Красная Поляна"],
+    "Казань": ["Вахитовский", "Ново-Савиновский", "Приволжский", "Советский", "Авиастроительный", "Кировский"],
+    "Екатеринбург": ["Центр", "ВИЗ", "Уралмаш", "Эльмаш", "Ботаника", "Академический"],
+    "Нижний Новгород": ["Нижегородский", "Автозаводский", "Сормово", "Канавинский", "Приокский", "Московский"],
+}
+DEFAULT_DISTRICTS = ["Центр", "Северный", "Южный", "Западный", "Восточный", "Заречный"]
+
+SEASON_REWARDS = [
+    {"what": "🥇 Топ-1 перекуп города", "reward": "5 000 000 ₽ · титул на сезон · редкий экспонат для музея (скоро)"},
+    {"what": "🥈 Топ-2 и 🥉 Топ-3 города", "reward": "2 000 000 ₽ и 1 000 000 ₽"},
+    {"what": "🏳️ Каждый свой район", "reward": "500 000 ₽ за район в конце сезона"},
+    {"what": "👑 Все районы одного города", "reward": "Легендарное достижение «Хозяин города»"},
+]
+SEASON_PRIZE = {1: 5_000_000, 2: 2_000_000, 3: 1_000_000}
+DISTRICT_PRIZE = 500_000
+
+
+def districts(city):
+    return DISTRICTS.get(city, DEFAULT_DISTRICTS)
+
+
+def season_now(now=None):
+    now = now or datetime.now(MSK)
+    n = int((now - SEASON_EPOCH).total_seconds() // (SEASON_DAYS * 86400)) + 1
+    start = SEASON_EPOCH + timedelta(days=SEASON_DAYS * (n - 1))
+    return {"n": n, "start": start, "end": start + timedelta(days=SEASON_DAYS)}
+
+
+def default_district(city, car_id):
+    names = districts(city)
+    return names[int(hashlib.md5(f"d:{city}:{car_id}".encode()).hexdigest(), 16) % len(names)]
+
+
+def sale_points(price, profit):
+    """Очки сезона за продажу: сама сделка + немного за крупную прибыль."""
+    return 10 + min(40, max(0, int(profit or 0) // 100_000))
+
+
+DISTRICT_MIN = 30             # меньше 30 очков (≈ 3 продажи) — район ничей
+
+
+def _clip(poly, a, b):
+    """Оставляем часть многоугольника, которая ближе к точке a, чем к b (ячейка Вороного)."""
+    mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    side = lambda p: (p[0] - mx) * dx + (p[1] - my) * dy
+    out = []
+    for i, p in enumerate(poly):
+        q = poly[(i + 1) % len(poly)]
+        sp, sq = side(p), side(q)
+        if sp <= 0:
+            out.append(p)
+        if (sp <= 0) != (sq <= 0):
+            t = sp / (sp - sq)
+            out.append((p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+    return out
+
+
+def district_shapes(city):
+    """Схема районов города: контур-«клякса», районы — ячейки Вороного, через город течёт река. SVG 300×300."""
+    names = districts(city)
+    rng = random.Random(f"shape:{city}")
+    cx, cy = 150, 150
+    ph = [rng.uniform(0, math.tau) for _ in range(3)]
+    rad = lambda a: 128 * (1 + 0.07 * math.sin(3 * a + ph[0]) + 0.04 * math.sin(5 * a + ph[1]) + 0.025 * math.sin(9 * a + ph[2]))
+    outline = [(cx + math.cos(math.tau * k / 72) * rad(math.tau * k / 72), cy + math.sin(math.tau * k / 72) * rad(math.tau * k / 72))
+               for k in range(72)]
+    n = len(names) - 1
+    rot = rng.uniform(0, math.tau)
+    sites = [(cx + rng.uniform(-6, 6), cy + rng.uniform(-6, 6))]
+    for i in range(n):
+        a = rot + math.tau * (i + rng.uniform(-0.18, 0.18)) / n
+        r = rng.uniform(78, 92)
+        sites.append((cx + math.cos(a) * r, cy + math.sin(a) * r))
+    out = []
+    for i, name in enumerate(names):
+        cell = list(outline)
+        for j, other in enumerate(sites):
+            if j != i and cell:
+                cell = _clip(cell, sites[i], other)
+        if not cell:
+            continue
+        ax = sum(p[0] for p in cell) / len(cell)
+        ay = sum(p[1] for p in cell) / len(cell)
+        out.append({"name": name, "path": "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in cell) + " Z",
+                    "lx": round((ax * 2 + sites[i][0]) / 3, 1), "ly": round((ay * 2 + sites[i][1]) / 3, 1)})
+    # река: плавная кривая через весь город
+    a = rng.uniform(0, math.pi)
+    ux, uy = math.cos(a), math.sin(a)
+    river = []
+    for k in range(25):
+        t = -150 + 300 * k / 24
+        w = 18 * math.sin(t / 34 + ph[1]) + 8 * math.sin(t / 13 + ph[2])
+        river.append((cx + ux * t - uy * w, cy + uy * t + ux * w))
+    river_d = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in river)
+    outline_d = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in outline) + " Z"
+    return {"districts": out, "river": river_d, "outline": outline_d}
+
+
+# ---------------- онлайн-аукцион (только живые игроки) ----------------
+MP_LOTS = 5
+MP_CLOSE_MIN = 55              # торги часа идут до HH:55
+MP_SNIPE = 60                  # ставка в последнюю минуту продлевает лот на минуту
+MP_HARD_STOP_SEC = 59 * 60 + 30
+
+
+def mp_hour(now=None):
+    now = now or datetime.now(MSK)
+    start = now.replace(minute=0, second=0, microsecond=0)
+    return start.strftime("%Y%m%d%H"), start
+
+
+def mp_catalog(hour_key, condition_factor, defects, make_listing, segments):
+    """5 лотов на час: один «тёмная лошадка» — до конца торгов неизвестно, что за машина."""
+    rng = random.Random(f"mp:{hour_key}")
+    mystery = rng.randrange(MP_LOTS)
+    legend_slot = rng.randrange(MP_LOTS) if (LEGENDS and rng.random() < LEGEND_CHANCE) else None
+    lots = []
+    for i, (seg, lo, hi) in enumerate(segments[:MP_LOTS]):
+        best = None
+        for _ in range(300):
+            car = make_listing(condition_factor, ["Отличное", "Хорошее", "Среднее", "Уставшее"], [12, 40, 33, 15], rng)
+            v = car["market_price"]
+            if lo <= v < hi:
+                best = car
+                break
+            if best is None or abs(v - (lo + hi) / 2) < abs(best["market_price"] - (lo + hi) / 2):
+                best = car
+        car = best
+        value = int(round(car["market_price"] / 5000) * 5000)
+        step = min([5_000, 10_000, 20_000, 25_000, 50_000, 100_000, 200_000, 250_000, 500_000, 1_000_000],
+                   key=lambda s: abs(s - value * 0.02))
+        low, high = {"Отличное": (0, 1), "Хорошее": (0, 2), "Среднее": (1, 3), "Уставшее": (2, 4)}[car["condition"]]
+        lot = {"i": i, "segment": seg, "name": car["name"], "brand": car["brand"], "model": car["model"],
+               "year": car["year"], "mileage": car["mileage"], "condition": car["condition"], "body": car["body"],
+               "gearbox": car["gearbox"], "color": car["color"], "color_hex": car["color_hex"], "owners": car["owners"],
+               "value": value, "step": step, "start": max(step, int(round(value * rng.uniform(0.45, 0.6) / step) * step)),
+               "defects": rng.sample(list(defects), rng.randint(low, high)), "mystery": i == mystery, "legend": None}
+        if i == legend_slot:
+            lot["legend"] = rng.choice(LEGENDS)["key"]
+        lots.append(lot)
+    return lots
+
+
+def mp_public(lot, reveal=False):
+    """Что видят все: у «тёмной лошадки» до конца торгов — только класс и примерный год."""
+    if lot.get("mystery") and not reveal:
+        y = lot["year"]
+        return {"i": lot["i"], "segment": lot["segment"], "mystery": True, "name": "Тёмная лошадка",
+                "years": f"{y - y % 10}-е", "body": lot["body"], "step": lot["step"], "start": lot["start"],
+                "value_hint": lot["segment"]}
+    out = {k: v for k, v in lot.items() if k != "defects"}
+    out["mystery"] = bool(lot.get("mystery"))
+    return out
+
+
+# ---------------- сложные достижения ----------------
+HARD_ACHIEVEMENTS = [
+    {"id": "h_sell200", "icon": "🚚", "title": "Продай 200 машин", "key": "sell", "goal": 200, "xp": 3000, "money": 1_000_000, "tier": 2},
+    {"id": "h_repair1000", "icon": "🛠️", "title": "Замени 1000 деталей", "key": "repair", "goal": 1000, "xp": 3000, "money": 1_000_000, "tier": 2},
+    {"id": "h_deal10m", "icon": "💥", "title": "Заработай 10 млн на одной сделке", "key": "best_profit", "goal": 10_000_000, "xp": 4000, "money": 0, "tier": 2},
+    {"id": "h_profit100m", "icon": "💰", "title": "Заработай 100 000 000 ₽ прибыли", "key": "profit", "goal": 100_000_000, "xp": 6000, "money": 5_000_000, "tier": 2},
+    {"id": "h_districts5", "icon": "🏳️", "title": "Владей 5 районами одновременно", "sub": "Районы текущего сезона, в любых городах", "key": "@districts", "goal": 5, "xp": 5000, "money": 2_000_000, "tier": 2},
+    {"id": "h_penthouse", "icon": "🌆", "title": "Живи в пентхаусе", "sub": "Шесть ступеней жилья: от общаги до пентхауса", "key": "@house", "goal": 5, "xp": 4000, "money": 0, "tier": 2},
+    {"id": "h_plate", "icon": "🔢", "title": "Получи легендарный номер", "sub": "Номер вида А001АА: обычный → красивый → зеркальный → блатной → легендарный", "key": "@plate", "goal": 4, "xp": 3000, "money": 0, "tier": 2},
+    {"id": "h_sell1000", "icon": "🏭", "title": "Продай 1000 машин", "key": "sell", "goal": 1000, "xp": 20000, "money": 10_000_000, "tier": 3},
+    {"id": "h_profit1b", "icon": "🏦", "title": "Заработай 1 000 000 000 ₽ прибыли", "key": "profit", "goal": 1_000_000_000, "xp": 30000, "money": 0, "tier": 3},
+    {"id": "h_balance500m", "icon": "🪙", "title": "Накопи 500 000 000 ₽ на счету", "key": "@balance", "goal": 500_000_000, "xp": 20000, "money": 0, "tier": 3},
+    {"id": "h_city", "icon": "👑", "title": "Хозяин города: все районы города твои", "sub": "Все районы одного города в одном сезоне", "key": "@city_full", "goal": 1, "xp": 25000, "money": 10_000_000, "tier": 3},
+    {"id": "h_season", "icon": "🥇", "title": "Стань «Топ перекуп города» по итогам сезона", "sub": "1-е место в своём городе в конце сезона", "key": "season_wins", "goal": 1, "xp": 15000, "money": 0, "tier": 3},
+    {"id": "h_museum", "icon": "🏛️", "title": "Собери все 10 легенд музея", "sub": "Титул «Легенда рынка»", "key": "@museum", "goal": 10, "xp": 50000, "money": 0, "tier": 3},
+]
+TIER_POINTS = {1: 1, 2: 5, 3: 25}
