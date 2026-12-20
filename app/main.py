@@ -511,7 +511,7 @@ def require_workshop(conn, pid, car):
 
 def garage_count(conn, pid):
     return conn.execute("""
-        SELECT COUNT(*) AS n FROM cars WHERE owner_id=%s AND status IN ('owned', 'listed')
+        SELECT COUNT(*) AS n FROM cars WHERE owner_id=%s AND status IN ('owned', 'listed') AND legend IS NULL
     """, (pid,)).fetchone()["n"]
 
 
@@ -1043,6 +1043,15 @@ def ensure_buckets(conn):
 ADMIN_GIFT = ("Подарок от разработчика", 1_000_000_000)
 
 
+def heal_legends(conn):
+    """Купленная легенда — всегда на постаменте и в гараже (раньше уезжала только в музей)."""
+    conn.execute("UPDATE cars SET status='owned' WHERE status='museum' AND owner_id IS NOT NULL")
+    for r in conn.execute("""SELECT id, owner_id, legend FROM cars
+                             WHERE legend IS NOT NULL AND owner_id IS NOT NULL AND status IN ('owned', 'listed')""").fetchall():
+        if not conn.execute("SELECT 1 FROM museum WHERE player_id=%s AND legend=%s", (r["owner_id"], r["legend"])).fetchone():
+            empire_routes.put_in_museum(conn, r["owner_id"], r["legend"], r["id"])
+
+
 def admin_gift(conn):
     """Разово: 1 млрд ₽ только владельцу игры (ADMIN_ID из настроек Render). Повторно не начисляется."""
     aid = telegram_admin.ADMIN_ID
@@ -1086,6 +1095,7 @@ def market_tick(conn):
             ensure_buckets(conn)                   # дешёвые машины для старта с 50 000 ₽
             ensure_market_legends(conn)            # «Копейка за миллиард» всегда ждёт на рынке
             admin_gift(conn)                       # разовый подарок владельцу игры
+            heal_legends(conn)                     # купленная легенда всегда на постаменте
     except Exception as error:
         print(f"[EMPIRE TICK] {type(error).__name__}: {error}")
     # Старые машины без новых полей — проставляем время, чтобы они тоже уходили.
@@ -3099,7 +3109,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
         garage = conn.execute("""
             SELECT c.id, c.name, c.year, c.mileage, c.condition,
                    c.description, c.status, c.purchase_price,
-                   c.hidden_defects, c.known_defects, c.city, c.arrive_at, COALESCE(c.spot, 'garage') AS spot,
+                   c.hidden_defects, c.known_defects, c.city, c.arrive_at, COALESCE(c.spot, 'garage') AS spot, c.legend,
                    CASE WHEN sl.id IS NULL THEN 0 ELSE 1 END AS is_listed,
                    sl.price AS listing_price
             FROM cars c
@@ -3812,6 +3822,8 @@ def api_listing_create(
 
         if car["status"] not in ("owned", "listed"):
             raise HTTPException(400, "Этот автомобиль нельзя выставить")
+        if car.get("legend"):
+            raise HTTPException(400, "🏛️ Это легенда из твоего музея — её нельзя продать. Можно сделать личной машиной")
         if not car_arrived(car):
             raise HTTPException(400, "Машина ещё едет на эвакуаторе — выставишь, когда приедет")
         _, trip = resolve_travel(conn, pid)
@@ -6104,8 +6116,10 @@ def do_buy(conn, pid, car_id):
         UPDATE appointments SET status='cancelled'
         WHERE kind='buy' AND car_id=%s AND status IN ('scheduled', 'arrived', 'inspecting')
     """, (car_id,))
+    museum = None
     if car.get("legend"):
         empire_routes.put_in_museum(conn, pid, car["legend"], car_id)
+        museum = empire_routes.legend_slot(car["legend"])
 
     progress.track(conn, pid, "buy")
     progress.track(conn, pid, "buy_price", final_price, mode="max")
@@ -6130,7 +6144,9 @@ def do_buy(conn, pid, car_id):
     return {
         "ok": True,
         "price": final_price,
-        "message": f"Автомобиль куплен за {money_text(final_price)} ₽",
+        "museum": museum,
+        "message": (f"🏛️ {car['name']} куплена за {money_text(final_price)} ₽: она в гараже и на постаменте в музее"
+                    if museum is not None else f"Автомобиль куплен за {money_text(final_price)} ₽"),
         "review_seller": {"car_id": car_id, "car_name": car["name"], "seller_id": seller_row["id"],
                           "name": seller_row["name"], "rating": round(float(seller_row["rating"]), 1)} if seller_row else None,
     }
@@ -6198,7 +6214,8 @@ def surcharge_phrase(d, who="seller"):
 
 
 def exchange_car_row(conn, pid, car_id):
-    return conn.execute("SELECT * FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned','listed')",
+    # Музейные легенды в обмен не отдаются.
+    return conn.execute("SELECT * FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned','listed') AND legend IS NULL",
                         (car_id, pid)).fetchone()
 
 
@@ -6277,6 +6294,8 @@ def api_exchange_options(car_id: int, x_telegram_init_data: str | None = Header(
             reason = None
             if not car_arrived(row):
                 reason = "Сейчас в пути"
+            if row.get("legend"):
+                reason = "🏛️ Музейная легенда — не продаётся"
             item["far"] = row["city"] != car.get("city")
             item["listed"] = row["status"] == "listed"
             item["ok"] = reason is None
@@ -6566,6 +6585,8 @@ def do_exchange(conn, pid, car_id):
     fork_listing(conn, pid, car_id)        # у других игроков это объявление остаётся
     conn.execute("UPDATE cars SET owner_id=%s, status='owned', spot=NULL, purchase_price=%s, known_defects=%s, hidden_from='{}' WHERE id=%s",
                  (pid, price, neg["found_defects"], car_id))
+    if car.get("legend"):
+        empire_routes.put_in_museum(conn, pid, car["legend"], car_id)
     conn.execute("""UPDATE appointments SET status='cancelled'
                     WHERE kind='buy' AND car_id=%s AND status IN ('scheduled','arrived','inspecting')""", (car_id,))
     conn.execute("UPDATE car_negotiations SET exchange_state='done' WHERE player_id=%s AND car_id=%s", (pid, car_id))

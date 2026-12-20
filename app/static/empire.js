@@ -411,8 +411,10 @@ window.Empire = (() => {
         if (anim) countUps(box);
     }
     let lastMuseum = null;
-    function legend(i) {
+    function legend(i, tries = 0) {
         const s = lastMuseum?.slots?.[i];
+        // музей ещё грузится (сразу после покупки) — подождём
+        if ((!s || !s.have) && tries > 0 && tries < 12) { setTimeout(() => legend(i, tries + 1), 400); return; }
         if (!s) return;
         if (!s.have) { toast(s.known ? `🔒 ${s.hint || "Легенда пока не найдена"}` : "Эта легенда появится в следующих обновлениях", "info", 3500); return; }
         const plate = s.plate ? `<div class="em-leg-plate">${esc(s.plate)}</div>` : "";
@@ -429,7 +431,8 @@ window.Empire = (() => {
         document.body.appendChild(el);
         try { haptic("success"); } catch (e) {}
     }
-    function openMuseum(pid) { closeCard(); page.museum.pid = pid || 0; if (currentScreen !== "museum") showScreen("museum"); else loadMuseum(); }
+    async function preloadMuseum() { try { lastMuseum = await api("/api/museum?pid=0"); } catch (e) {} }
+    function openMuseum(pid) { closeCard(); page.museum.pid = pid || 0; lastMuseum = null; if (currentScreen !== "museum") showScreen("museum"); else loadMuseum(); }
     async function like(pid) {
         const [x, y] = center($("em-like"));
         try {
@@ -810,7 +813,7 @@ window.Empire = (() => {
     return {
         applyState, profileHTML, onScreen, plateHTML, burst,
         claim, repay, buyBiz, collect, house, plate, pickCar,
-        openMuseum, legend, like, lb, card, closeCard, pickDistrict, seasonCity, focus,
+        openMuseum, legend, preloadMuseum, like, lb, card, closeCard, pickDistrict, seasonCity, focus,
         aucTab: setAucTab, openMp, backToMenu, mpPick, mpBuy, mpEnter, mpRefresh,
     };
 })();

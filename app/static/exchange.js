@@ -276,6 +276,7 @@
             $("insp-closed-text").textContent = r.message || "Сделка завершена!";
             $("insp-closed-block").classList.remove("hidden");
             await loadState().catch(() => {});
+            if (r.museum != null && window.Empire) setTimeout(() => Empire.preloadMuseum().then(() => Empire.legend(r.museum)), 1400);
         } catch (e) { toast(e.message, "error"); }
     }
 

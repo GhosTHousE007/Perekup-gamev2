@@ -1499,8 +1499,8 @@ async function loadGarage() {
                         <p>${safe(car.year)} год · ${km(car.mileage)}</p>
                         ${car.city && w.home_city ? `<p class="car-city">${car.on_tow ? `🚛 Едет в ${safe(car.city)} · прибудет ${safe(car.arrive_label)} <button class="tow-skip" onclick="event.stopPropagation(); World.towSkip(${Number(car.id)})">⏩ Пригнать сейчас</button>` : `📍 ${safe(car.city)}${car.city === w.city ? ` · ${({ workshop: "в мастерской", home: "у дома", station: "у вокзала", auction: "на стоянке аукциона" })[car.spot] || "в гараже"}` : " · не в твоём городе"}`}</p>` : ""}
                     </div>
-                    <span class="listing-status ${car.is_listed ? "" : "neutral"}">
-                        ${car.is_listed ? "На продаже" : "В гараже"}
+                    <span class="listing-status ${car.is_listed ? "" : "neutral"} ${car.legend ? "legend" : ""}">
+                        ${car.legend ? "🏛️ Легенда" : car.is_listed ? "На продаже" : "В гараже"}
                     </span>
                 </div>
 
@@ -1510,7 +1510,9 @@ async function loadGarage() {
                 ${defectsHTML(car.defects)}
 
                 <div class="car-card-actions">
-                    ${car.is_listed
+                    ${car.legend
+                        ? `<button class="primary-button" onclick="Empire.openMuseum(0)">🏛️ В музее · не продаётся</button>`
+                        : car.is_listed
                         ? `<button class="secondary-button" onclick="openMyOffers()">Статистика объявления</button>`
                         : `<button class="primary-button" onclick="prepareListing(${Number(car.id)})">Выставить на продажу</button>`
                     }
@@ -1897,6 +1899,11 @@ async function buyCar() {
 
         await loadState();
         showScreen("garage");
+        if (result.museum != null && window.Empire) {
+            // Легенда: в гараже + на постаменте — покажем её карточку
+            Empire.preloadMuseum().then(() => Empire.legend(result.museum));
+            return;
+        }
         if (result.review_seller && window.Rating) Rating.askReview(result.review_seller);
     } catch (error) {
         toast(error.message, "error");
@@ -3138,6 +3145,7 @@ async function inspectionAccept() {
         document.getElementById("insp-deal-block").classList.add("hidden");
         document.getElementById("insp-closed-text").textContent = result.message || "Сделка завершена!";
         document.getElementById("insp-closed-block").classList.remove("hidden");
+        if (result.museum != null && window.Empire) setTimeout(() => Empire.preloadMuseum().then(() => Empire.legend(result.museum)), 1400);
         if (result.review_seller && window.Rating) Rating.askReview(result.review_seller);
 
         await loadState().catch(() => {});

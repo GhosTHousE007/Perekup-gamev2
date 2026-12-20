@@ -116,14 +116,17 @@ def er_row(conn, pid, lock=False):
     return conn.execute(q, (pid,)).fetchone()
 
 
+def legend_slot(key):
+    return next((i for i, lg in enumerate(E.LEGENDS) if lg["key"] == key), None)
+
+
 def put_in_museum(conn, pid, legend, car_id):
-    """Легенда на постаменте: из гаража она уходит (status='museum'), продать её нельзя."""
+    """Легенда на постаменте: машина остаётся в гараже (можно сделать личной), но продать её нельзя."""
     lg = E.LEGEND_BY_KEY.get(legend)
     new = conn.execute("INSERT INTO museum (player_id, legend, car_id, placed_at) VALUES (%s,%s,%s,%s) "
                        "ON CONFLICT DO NOTHING RETURNING legend", (pid, legend, car_id, M.now())).fetchone()
     if not new:
         return False
-    conn.execute("UPDATE cars SET status='museum', spot=NULL WHERE id=%s", (car_id,))
     n = museum_count(conn, pid)
     M.add_notification(conn, pid, f"🏛️ Новый экспонат: {lg['name'] if lg else legend}. В музее {n} из {E.MUSEUM_SLOTS}")
     return True
@@ -903,7 +906,7 @@ def mp_close(conn, hour, lot, ls):
         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'Онлайн-торги',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'',%s,%s,'[]',%s)
         RETURNING id
     """, (pid, lot["name"], lot["year"], lot["mileage"], lot["condition"], lot["value"], M.round_price(lot["value"] * 0.85, 5000),
-          "museum" if to_museum else "owned",
+          "owned",
           f"Куплен на онлайн-торгах ({lot['source'].lower()}). Продавался как есть, без осмотра.",
           json.dumps(lot["defects"], ensure_ascii=False), lot["brand"], lot["model"], lot["body"], lot["gearbox"],
           lot["color"], lot["color_hex"], city, lot["owners"], 8, lot["value"], price, city)).fetchone()
@@ -916,7 +919,7 @@ def mp_close(conn, hour, lot, ls):
     if to_museum:
         put_in_museum(conn, pid, lot["legend"], car["id"])
         M.add_notification(conn, pid, f"🌐 Онлайн-торги {mp_label(hour)}: лот твой! {what} за {rub(price)}. "
-                                       f"🏛️ Легенда встала на постамент в твоём музее")
+                                       f"🏛️ Легенда встала на постамент в музее и стоит в гараже, г. {city}")
     else:
         M.add_notification(conn, pid, f"🌐 Онлайн-торги {mp_label(hour)}: лот твой! {what} за {rub(price)}. "
                                        f"Машина уже в гараже, г. {city}")

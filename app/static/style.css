@@ -5284,3 +5284,4 @@ em.ok { font-style: normal; color: var(--green); font-weight: 900; font-size: 13
 .em-leg-val { color: #d4a72c; font-size: 14px; margin-bottom: 12px; }
 @keyframes emLegFade { from { opacity: 0; } }
 @keyframes emLegPop { from { transform: scale(.85) translateY(20px); opacity: 0; } }
+.listing-status.legend { background: rgba(212, 167, 44, .18); color: #f0c450; border-color: rgba(212, 167, 44, .5); }
