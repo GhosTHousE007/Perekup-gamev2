@@ -1040,6 +1040,22 @@ def ensure_buckets(conn):
             generate_market_car(conn, city=name, cheap=True)
 
 
+ADMIN_GIFT = ("Подарок от разработчика", 1_000_000_000)
+
+
+def admin_gift(conn):
+    """Разово: 1 млрд ₽ только владельцу игры (ADMIN_ID из настроек Render). Повторно не начисляется."""
+    aid = telegram_admin.ADMIN_ID
+    if not aid or not conn.execute("SELECT 1 FROM players WHERE id=%s", (aid,)).fetchone():
+        return
+    title, amount = ADMIN_GIFT
+    if conn.execute("SELECT 1 FROM transactions WHERE player_id=%s AND title=%s LIMIT 1", (aid, title)).fetchone():
+        return
+    conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (amount, aid))
+    log_transaction(conn, aid, "gift", title, amount)
+    add_notification(conn, aid, f"🎁 {title}: +{money_text(amount)} ₽ на баланс")
+
+
 def ensure_market_legends(conn):
     """Легенды музея, которые продаются на обычном рынке (у каждого игрока свой экземпляр — см. fork_listing)."""
     for lg in empire_routes.E.LEGENDS:
@@ -1069,6 +1085,7 @@ def market_tick(conn):
             empire_routes.season_settle(conn)      # награды прошедших сезонов
             ensure_buckets(conn)                   # дешёвые машины для старта с 50 000 ₽
             ensure_market_legends(conn)            # «Копейка за миллиард» всегда ждёт на рынке
+            admin_gift(conn)                       # разовый подарок владельцу игры
     except Exception as error:
         print(f"[EMPIRE TICK] {type(error).__name__}: {error}")
     # Старые машины без новых полей — проставляем время, чтобы они тоже уходили.
