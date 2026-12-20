@@ -92,17 +92,19 @@ def _weight(t):
 _WEIGHTS = [_weight(t) for t in CATALOG]
 
 
-def pick_template(rng=random):
-    return rng.choices(CATALOG, weights=_WEIGHTS)[0]
+def pick_template(rng=random, brands=None):
+    if not brands:
+        return rng.choices(CATALOG, weights=_WEIGHTS)[0]
+    return rng.choices(CATALOG, weights=[w * brands.get(t["brand"], 1.0) for t, w in zip(CATALOG, _WEIGHTS)])[0]
 
 
 def round_to(value, step):
     return int(round(value / step) * step)
 
 
-def make_listing(condition_factor, conditions, condition_weights, rng=random):
-    """Возвращает словарь с полями новой машины (без описания и дефектов)."""
-    t = pick_template(rng)
+def make_listing(condition_factor, conditions, condition_weights, rng=random, brands=None):
+    """Возвращает словарь с полями новой машины (без описания и дефектов). brands — местные предпочтения марок."""
+    t = pick_template(rng, brands)
     this_year = datetime.now().year
     y2 = min(t["y2"], this_year)
     year = rng.randint(t["y1"], max(t["y1"], y2))

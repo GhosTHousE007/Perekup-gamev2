@@ -926,12 +926,13 @@ MARKET_CONDITION_WEIGHTS = [15, 45, 28, 12]
 LISTING_LIFETIME_HOURS = (1, 12)
 
 
-def generate_market_car(conn, listed_at=None):
+def generate_market_car(conn, listed_at=None, city=None):
+    # Город продавца: в каждом свой уровень цен (Москва = 1.0) и свои любимые марки.
+    city = city or world.pick_city()
     car = car_catalog.make_listing(
-        CONDITION_FACTOR, MARKET_CONDITIONS, MARKET_CONDITION_WEIGHTS
+        CONDITION_FACTOR, MARKET_CONDITIONS, MARKET_CONDITION_WEIGHTS, brands=world.CITY_BRANDS.get(city)
     )
-    # Город продавца: в каждом свой уровень цен (Москва = 1.0).
-    car["city"] = world.pick_city()
+    car["city"] = city
     ck = world.price_k(car["city"])
     if ck != 1.0:
         step = 5000 if car["price"] >= 300_000 else 1000
@@ -995,10 +996,18 @@ def ensure_market(conn):
     """Первичное заполнение: если рынок почти пуст, выкладываем машины
     «задним числом» (до 6 реальных часов = до 15 игровых дней)."""
     count = market_count(conn)
+    now_dt = datetime.now(timezone.utc)
+    # Новый город (или опустевший) сразу получает свою долю объявлений.
+    per = {r["city"]: r["n"] for r in conn.execute(
+        "SELECT city, COUNT(*) AS n FROM cars WHERE status='market' AND owner_id IS NULL GROUP BY city").fetchall()}
+    total_pop = sum(c["pop"] for c in world.CITIES.values())
+    for name, c in world.CITIES.items():
+        want = int(MARKET_SIZE * c["pop"] / total_pop)
+        for _ in range(max(0, want - per.get(name, 0))):
+            generate_market_car(conn, listed_at=now_dt - timedelta(minutes=6 * 60 * random.random() ** 1.6), city=name)
     if count >= MARKET_SIZE * 0.6:
         return
 
-    now_dt = datetime.now(timezone.utc)
     for _ in range(MARKET_SIZE - count):
         ago = timedelta(minutes=6 * 60 * random.random() ** 1.6)
         generate_market_car(conn, listed_at=now_dt - ago)

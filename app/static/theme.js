@@ -65,9 +65,17 @@ function apply(id) {
             let o = orig.get(st);
             if (!o) {
                 o = {};
+                const COL = /#[0-9a-f]{3,6}\b|rgba?\(/i;
+                // сокращённые свойства с var() не раскрываются в отдельные — берём их целиком
+                const txt = st.cssText || "";
+                for (const p of ["background", "border", "border-top", "border-bottom", "border-left", "border-right", "outline"]) {
+                    const m = txt.match(new RegExp("(?:^|;)\\s*" + p + "\\s*:\\s*([^;]+)"));
+                    const v = m ? m[1].replace(/\s*!important\s*$/, "") : "";
+                    if (v && /var\(/.test(v) && COL.test(v)) o[p] = [v, /!important/.test(m[1]) ? "important" : ""];
+                }
                 for (let i = 0; i < st.length; i++) {
                     const p = st[i], v = st.getPropertyValue(p);
-                    if (/#[0-9a-f]{3,6}\b|rgba?\(/i.test(v)) o[p] = [v, st.getPropertyPriority(p)];
+                    if (v && COL.test(v) && !Object.keys(o).some(k => p.startsWith(k + "-"))) o[p] = [v, st.getPropertyPriority(p)];
                 }
                 orig.set(st, o);
             }
@@ -75,6 +83,10 @@ function apply(id) {
         });
     }
     document.documentElement.dataset.theme = t.id;
+    // свечения на фоне — через переменную --glow-rgb
+    const g = t.id === "orange" ? null : mapColor(255, 159, 50, t);
+    if (g) document.documentElement.style.setProperty("--glow-rgb", g.join(", "));
+    else document.documentElement.style.removeProperty("--glow-rgb");
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.content = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() || meta.content;
 }

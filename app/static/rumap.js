@@ -48,7 +48,7 @@
         if (window.GEO_RU) return Promise.resolve();
         if (!loadGeo.p) loadGeo.p = new Promise((res, rej) => {
             const sc = document.createElement("script");
-            sc.src = "/static/geo_ru.js?v=3";
+            sc.src = "/static/geo_ru.js?v=4";
             sc.onload = res;
             sc.onerror = () => { loadGeo.p = null; rej(new Error("geo")); };
             document.head.appendChild(sc);

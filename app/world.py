@@ -27,6 +27,15 @@ CITIES = {
                        perk="Самые низкие цены на машины и самые дешёвые гаражи."),
     "Сочи": dict(lat=43.585, lon=39.723, k=1.03, prop=1.4, pop=0.47, short="СОЧ",
                  perk="Курорт: покупатели при деньгах, машины дороже, чем в Москве."),
+    "Калининград": dict(lat=54.710, lon=20.452, k=0.90, prop=0.95, pop=0.49, short="КЛД",
+                        perk="Ворота в Европу: много «немцев», пригнанных из Европы, — BMW, Audi, Mercedes, VW дешевле, "
+                             "чем на большой земле. Отдельно от России: туда — самолётом или поездом транзитом через Литву."),
+}
+# Какие марки чаще встречаются в городе (множитель к частоте). Калининград — пригон из Европы.
+CITY_BRANDS = {
+    "Калининград": {"BMW": 3.0, "Audi": 3.0, "Mercedes-Benz": 2.6, "Volkswagen": 3.0, "Opel": 3.5, "Porsche": 1.8,
+                    "Skoda": 2.2, "Volvo": 2.2, "Peugeot": 2.5, "Renault": 1.6, "Ford": 1.6, "Mercedes-AMG": 1.6,
+                    "Lada": 0.35, "ВАЗ": 0.3, "ГАЗ": 0.25, "УАЗ": 0.3, "Москвич": 0.3, "ЗАЗ": 0.3},
 }
 CITY_NAMES = list(CITIES)
 
@@ -116,20 +125,24 @@ def _route_seed(a, b, mode):
     return int(hashlib.md5(f"{a}|{b}|{mode}".encode()).hexdigest()[:8], 16)
 
 
+EXCLAVE = "Калининград"     # отрезан от большой земли: электричек нет, поезд идёт транзитом через Литву
+
+
 def transports(a, b):
     """Виды транспорта между городами с ценой, временем в пути и расписанием (минуты от полуночи)."""
     km = distance(a, b)
     out = []
-    if km <= 320:
+    exclave = EXCLAVE in (a, b)
+    if km <= 320 and not exclave:
         out.append(dict(mode="elektrichka", title="Электричка", icon="🚈", km=km,
                         hours=round(km / 62 + 0.2, 2), price=max(180, int(round(km * 3.0 / 10) * 10)),
                         times=[5 * 60 + 40 + i * 100 for i in range(11)]))
     seed = _route_seed(a, b, "train")
     shift = seed % 50
-    out.append(dict(mode="train", title="Поезд", icon="🚆", km=km,
-                    hours=round(km / 78 + 0.6, 2), price=int(round((650 + km * 3.4) / 10) * 10),
+    out.append(dict(mode="train", title="Поезд" + (" через Литву" if exclave else ""), icon="🚆", km=km,
+                    hours=round(km / 78 + 0.6 + (3 if exclave else 0), 2), price=int(round((650 + km * 3.4 + (1500 if exclave else 0)) / 10) * 10),
                     times=sorted({(7 * 60 + 5 + shift) % 1440, (15 * 60 + 25 + shift * 2) % 1440, (22 * 60 + 40 - shift) % 1440})))
-    if km >= 800:
+    if km >= 800 or exclave:
         s2 = _route_seed(a, b, "air") % 70
         out.append(dict(mode="plane", title="Самолёт", icon="✈️", km=km,
                         hours=round(km / 720 + 2.5, 2), price=int(round((3900 + km * 4.6) / 100) * 100),
