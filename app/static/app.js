@@ -323,6 +323,37 @@ function toggleListingMark(d) {
 // ---- уже опубликованное объявление ----
 let editMarks = { carId: null, defects: [], marked: new Set() };
 
+// Редактор своего объявления: цена и текст.
+let adEdit = null;
+function openListingEditor(carId, price, text, custom) {
+    adEdit = { carId, price };
+    document.getElementById("sheet-title").textContent = "Редактор объявления";
+    document.getElementById("sheet-body").innerHTML = `
+        <label for="ad-price">Цена, ₽</label>
+        <input id="ad-price" type="number" inputmode="numeric" min="1" value="${Number(price)}">
+        <label for="ad-text">Текст объявления</label>
+        <textarea id="ad-text" class="ad-text" maxlength="600" rows="6">${safe(text)}</textarea>
+        <p class="dm-note">${custom ? "Текст написан тобой." : "Текст составлен автоматически по состоянию машины."} Сменишь цену — покупатели в переписке увидят это.</p>
+        <button class="primary-button full" onclick="saveListingEdit()">Сохранить</button>
+        <button class="secondary-button full ad-auto" onclick="saveListingEdit(true)">↺ Вернуть автоматический текст</button>`;
+    document.getElementById("sheet").classList.remove("hidden");
+}
+
+async function saveListingEdit(auto = false) {
+    const price = Number(document.getElementById("ad-price")?.value);
+    if (!Number.isFinite(price) || price <= 0) { toast("Укажи корректную цену", "error"); return; }
+    const description = auto ? "" : (document.getElementById("ad-text")?.value || "");
+    try {
+        await api("/api/listings/edit", { method: "POST", body: JSON.stringify({ car_id: adEdit.carId, price, description }) });
+        closeSheet();
+        toast(auto ? "Вернули автоматический текст" : "Объявление обновлено", "success");
+        haptic("success");
+        loadMyListings(true);
+    } catch (error) {
+        toast(error.message, "error");
+    }
+}
+
 function openListingDefects(carId, defects, marked) {
     editMarks = { carId, defects, marked: new Set(marked) };
     document.getElementById("sheet-title").textContent = "Косяки в объявлении";
@@ -1335,6 +1366,8 @@ async function loadMyListings(silent = false) {
                     <span>🔎 Косяки в объявлении: <b>${(item.disclosed || []).filter(d => item.car_defects.includes(d)).length} из ${item.car_defects.length}</b></span>
                     <em>Отметить ›</em>
                 </button>` : ""}
+                ${item.description ? `<div class="ad-preview">${safe(item.description)}</div>` : ""}
+                <button class="ad-edit-btn" onclick='openListingEditor(${Number(item.car_id)}, ${Number(item.price)}, ${safe(JSON.stringify(item.description || ""))}, ${item.ad_custom ? 1 : 0})'>✏️ Редактировать объявление</button>
                 <p class="muted small">Опубликовано: ${dateText(item.created_at)}</p>
                 <p class="muted small">Чем сильнее цена выше рынка, тем реже пишут покупатели.</p>
 
@@ -1506,6 +1539,7 @@ async function prepareListing(carId) {
         `;
 
         document.getElementById("listing-price").value = "";
+        const lt = document.getElementById("listing-text"); if (lt) lt.value = "";
         listingDefects = car.defects || [];
         listingMarks = new Set(listingDefects);
         renderListingDefects();
@@ -1532,7 +1566,7 @@ async function createListing() {
     try {
         await api("/api/listings/create", {
             method: "POST",
-            body: JSON.stringify({ car_id: listingCarId, price, disclosed: [...listingMarks] })
+            body: JSON.stringify({ car_id: listingCarId, price, disclosed: [...listingMarks], description: document.getElementById("listing-text")?.value || "" })
         });
 
         listingCarId = null;

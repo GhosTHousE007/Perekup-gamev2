@@ -284,7 +284,7 @@ def get_car(conn, car_id, lock=False):
 def get_listing(conn, listing_id, player_id=None):
     query = """
         SELECT sl.*, c.name, c.year, c.mileage, c.condition,
-               c.description, c.owner_id, c.status
+               COALESCE(sl.ad_text, c.description) AS description, c.owner_id, c.status
         FROM sale_listings sl
         JOIN cars c ON c.id=sl.car_id
         WHERE sl.id=%s AND sl.active=1
@@ -1459,6 +1459,15 @@ def init_db():
         ]:
             add_column(conn, "buyer_chats", name, definition)
         add_column(conn, "sale_listings", "disclosed", "TEXT NOT NULL DEFAULT '[]'")
+        # Свой текст объявления (раньше показывалось описание прошлого продавца со старыми косяками).
+        add_column(conn, "sale_listings", "ad_text", "TEXT")
+        add_column(conn, "sale_listings", "ad_custom", "INTEGER NOT NULL DEFAULT 0")
+        for r in conn.execute("""
+            SELECT sl.id, sl.disclosed, c.id AS car_id, c.hidden_defects, c.known_defects, c.repairs_done, c.body_work
+            FROM sale_listings sl JOIN cars c ON c.id=sl.car_id WHERE sl.active=1 AND sl.ad_text IS NULL
+        """).fetchall():
+            conn.execute("UPDATE sale_listings SET ad_text=%s WHERE id=%s",
+                         (listing_auto_text(dict(r), parse_defects(r["disclosed"])), r["id"]))
 
         for name, definition in [
             ("current_price", "BIGINT NOT NULL DEFAULT 0"),
@@ -2772,6 +2781,13 @@ class ListingInput(BaseModel):
     car_id: int
     price: int
     disclosed: list[str] | None = None
+    description: str | None = None
+
+
+class ListingEditInput(BaseModel):
+    car_id: int
+    price: int | None = None
+    description: str | None = None     # "" — вернуть автоматический текст
 
 
 class DefectsInput(BaseModel):
@@ -2781,6 +2797,36 @@ class DefectsInput(BaseModel):
 
 def clean_defect_marks(items):
     return sorted({d for d in (items or []) if d in DEFECTS})
+
+
+AD_MAX = 600
+AD_OPEN = ["Продаю свой автомобиль.", "Продаю машину, всё по-честному.", "Машина в продаже, без перекупских сказок.",
+           "Продаю автомобиль, звоните — всё расскажу."]
+AD_CLEAN = ["Технически полностью исправна, вложений не требует.", "Все неисправности устранены, сел и поехал.",
+            "По технике замечаний нет, всё работает как надо.", "Проблем по машине нет, всё сделано."]
+AD_CLOSE = ["Осмотр в любое время, торг у капота.", "Небольшой торг на месте.", "Пишите, покажу машину в удобное время.",
+            "Звоните, отвечу на все вопросы."]
+
+
+def clean_ad_text(text):
+    text = re.sub(r"\s+\n", "\n", str(text or "")).strip()
+    return re.sub(r"\n{3,}", "\n\n", text)[:AD_MAX]
+
+
+def listing_auto_text(car, marks):
+    """Текст объявления по тому, какая машина сейчас: что исправлено и о каких косяках игрок честно написал."""
+    rng = random.Random(f"ad:{car.get('car_id') or car.get('id')}")
+    left = set(car_known_defects(car))
+    told = [d for d in marks if d in left]
+    parts = [rng.choice(AD_OPEN)]
+    if not left:
+        parts.append(rng.choice(AD_CLEAN))
+    if bodywork.parse_work(car.get("body_work")):
+        parts.append("Кузов приведён в порядок, есть свежий окрас.")
+    if told:
+        parts.append("Честно о нюансах: " + ", ".join(lower_first(d) for d in told) + ". Цена с учётом этого.")
+    parts.append(rng.choice(AD_CLOSE))
+    return " ".join(parts)
 
 
 def car_known_defects(car):
@@ -3232,7 +3278,7 @@ def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(defaul
                 item["seller"] = seller_summary(conn, item.get("seller_id"))
                 return item
             mine = conn.execute("""
-                SELECT price, views, created_at FROM sale_listings WHERE car_id=%s AND player_id=%s AND active=1
+                SELECT price, views, created_at, ad_text FROM sale_listings WHERE car_id=%s AND player_id=%s AND active=1
             """, (car_id, pid)).fetchone() or {}
 
         item = market_car_json(car)
@@ -3242,6 +3288,8 @@ def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(defaul
             if mine:
                 item["price"] = int(mine["price"])
                 item["views"] = int(mine["views"] or 0)
+                if mine.get("ad_text") is not None:
+                    item["description"] = mine["ad_text"]
             player = conn.execute("SELECT nickname FROM players WHERE id=%s", (pid,)).fetchone()
             item["seller_name"] = (player and player["nickname"]) or "Вы"
             item["seller_id"] = None
@@ -3598,7 +3646,7 @@ def api_my_listings(x_telegram_init_data: str | None = Header(default=None)):
         listings = conn.execute("""
             SELECT sl.id, sl.id AS listing_id, sl.car_id,
                    sl.price, sl.created_at, sl.views, sl.favorites,
-                   c.name, c.year, c.mileage, c.condition, c.description,
+                   c.name, c.year, c.mileage, c.condition, COALESCE(sl.ad_text, '') AS description, sl.ad_custom,
                    c.purchase_price, c.body, c.color_hex, sl.disclosed, c.known_defects, c.hidden_defects,
                    (SELECT COUNT(*) FROM buyer_chats bc
                     WHERE bc.listing_id=sl.id) AS contacts
@@ -3648,20 +3696,22 @@ def api_listing_create(
         """, (data.car_id, pid)).fetchone()
 
         marks = clean_defect_marks(data.disclosed) if data.disclosed is not None else None
+        custom = clean_ad_text(data.description)
+        text = custom or listing_auto_text(car, marks or [])
         if existing:
             conn.execute(
-                "UPDATE sale_listings SET price=%s, disclosed=COALESCE(%s, disclosed) WHERE id=%s",
-                (data.price, json.dumps(marks, ensure_ascii=False) if marks is not None else None, existing["id"])
+                "UPDATE sale_listings SET price=%s, disclosed=COALESCE(%s, disclosed), ad_text=%s, ad_custom=%s WHERE id=%s",
+                (data.price, json.dumps(marks, ensure_ascii=False) if marks is not None else None, text, 1 if custom else 0, existing["id"])
             )
             listing_id = existing["id"]
 
         else:
             listing_id = conn.execute("""
                 INSERT INTO sale_listings
-                (player_id, car_id, price, created_at, views, favorites, active, disclosed)
-                VALUES (%s, %s, %s, %s, 0, 0, 1, %s)
+                (player_id, car_id, price, created_at, views, favorites, active, disclosed, ad_text, ad_custom)
+                VALUES (%s, %s, %s, %s, 0, 0, 1, %s, %s, %s)
                 RETURNING id
-            """, (pid, data.car_id, data.price, now(), json.dumps(marks or [], ensure_ascii=False))).fetchone()["id"]
+            """, (pid, data.car_id, data.price, now(), json.dumps(marks or [], ensure_ascii=False), text, 1 if custom else 0)).fetchone()["id"]
             progress.track(conn, pid, "list")
         if marks:
             spread_disclosed(conn, listing_id, marks, car["hidden_defects"])
@@ -3677,15 +3727,50 @@ def api_listing_defects(data: DefectsInput, x_telegram_init_data: str | None = H
     pid = player_id_from_header(x_telegram_init_data)
     with db() as conn:
         row = conn.execute("""
-            SELECT sl.id, c.hidden_defects FROM sale_listings sl JOIN cars c ON c.id=sl.car_id
+            SELECT sl.id, sl.ad_custom, c.id AS car_id, c.hidden_defects, c.known_defects, c.body_work
+            FROM sale_listings sl JOIN cars c ON c.id=sl.car_id
             WHERE sl.car_id=%s AND sl.player_id=%s AND sl.active=1
         """, (data.car_id, pid)).fetchone()
         if not row:
             raise HTTPException(404, "Объявление не найдено")
         marks = clean_defect_marks(data.defects)
         conn.execute("UPDATE sale_listings SET disclosed=%s WHERE id=%s", (json.dumps(marks, ensure_ascii=False), row["id"]))
+        if not row["ad_custom"]:
+            conn.execute("UPDATE sale_listings SET ad_text=%s WHERE id=%s", (listing_auto_text(dict(row), marks), row["id"]))
         spread_disclosed(conn, row["id"], marks, row["hidden_defects"])
         return {"ok": True, "disclosed": marks}
+
+
+@app.post("/api/listings/edit")
+def api_listing_edit(data: ListingEditInput, x_telegram_init_data: str | None = Header(default=None)):
+    """Редактор объявления: цена и текст. Пустой текст — вернуть автоматический."""
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        row = conn.execute("""
+            SELECT sl.id, sl.price, sl.disclosed, c.id AS car_id, c.hidden_defects, c.known_defects, c.body_work
+            FROM sale_listings sl JOIN cars c ON c.id=sl.car_id
+            WHERE sl.car_id=%s AND sl.player_id=%s AND sl.active=1
+        """, (data.car_id, pid)).fetchone()
+        if not row:
+            raise HTTPException(404, "Объявление не найдено")
+        price = row["price"]
+        if data.price is not None:
+            if data.price <= 0 or data.price > 1_000_000_000:
+                raise HTTPException(400, "Укажи корректную цену")
+            price = data.price
+        upd = {"price": price}
+        if data.description is not None:
+            custom = clean_ad_text(data.description)
+            upd["ad_text"] = custom or listing_auto_text(dict(row), parse_defects(row["disclosed"]))
+            upd["ad_custom"] = 1 if custom else 0
+        sets = ", ".join(f"{k}=%s" for k in upd)
+        conn.execute(f"UPDATE sale_listings SET {sets} WHERE id=%s", (*upd.values(), row["id"]))
+        if price != row["price"]:
+            conn.execute("""
+                INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
+                SELECT id, 'system', %s, %s FROM buyer_chats WHERE listing_id=%s AND status='active'
+            """, (f"✏️ Продавец изменил цену: {price:,} ₽".replace(",", " "), now(), row["id"]))
+        return {"ok": True, "price": price, "description": upd.get("ad_text")}
 
 
 @app.post("/api/listings/remove")
@@ -4034,7 +4119,7 @@ def api_buyer_chat_send(
         with db() as conn:
             chat = conn.execute("""
                 SELECT bc.*, sl.price, c.name AS car_name,
-                       c.year, c.mileage, c.condition, c.description,
+                       c.year, c.mileage, c.condition, COALESCE(sl.ad_text, c.description) AS description,
                        c.hidden_defects, c.repairs_done
                 FROM buyer_chats bc
                 JOIN sale_listings sl ON sl.id=bc.listing_id
