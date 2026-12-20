@@ -4669,3 +4669,9 @@ body.maint-on{overflow:hidden}
 .ad-preview{margin:10px 0 6px;padding:10px 12px;border-radius:12px;background:rgba(127,127,127,.09);font-size:13.5px;line-height:1.4;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 .ad-edit-btn{display:block;width:100%;margin:4px 0 8px;padding:11px 14px;border:0;border-radius:12px;background:rgba(255,176,40,.16);color:#d98a00;font:inherit;font-weight:700;font-size:14px;text-align:left;cursor:pointer}
 .ad-auto{margin-top:8px}
+
+/* Выбор цвета интерфейса */
+.th-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:10px}
+.th-opt{display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:14px;border:1.5px solid var(--border);background:var(--panel-light);color:var(--text);font:inherit;font-size:14.5px;cursor:pointer;text-align:left}
+.th-opt.on{border-color:var(--accent);box-shadow:0 0 0 3px rgba(255,159,50,.18)}
+.th-sw{width:22px;height:22px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 2px rgba(255,255,255,.25)}
