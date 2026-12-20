@@ -459,7 +459,8 @@ window.Empire = (() => {
     try { aucTab = localStorage.getItem("auc-tab") || "hall"; } catch (e) {}
 
     const left = iso => Math.max(0, new Date(iso).getTime() - (Date.now() + skew));
-    const clock = ms => { const s = Math.ceil(ms / 1000), m = Math.floor(s / 60); return `${m}:${String(s % 60).padStart(2, "0")}`; };
+    // Обратный отсчёт словами, чтобы не путать с часами в игре: «22 мин 05 с»
+    const clock = ms => { const s = Math.ceil(ms / 1000), m = Math.floor(s / 60); return m ? `${m} мин ${String(s % 60).padStart(2, "0")} с` : `${s} с`; };
 
     function aucTabs() {
         const bar = $("auc-tabs");
