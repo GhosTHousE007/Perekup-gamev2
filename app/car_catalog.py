@@ -25,16 +25,25 @@ def _load():
 
 CATALOG = _load()
 
-_VAN = r"буханка|alphard|multivan|caravelle|v-class|vito|estima|sienna"
-_PICKUP = r"hilux|amarok|l200|navara|dodge ram|f-150|tundra|silverado"
-_COUPE = (r"ferrari|lamborghini(?!.*urus)|mclaren|bugatti|911|718|918|carrera|supra|gt86|skyline|rx-7|nsx|"
+_VAN = r"staria|carnival|pacifica|sprinter|соболь|газель|odyssey|stepwgn|delica|touran|caddy|berlingo|zafira|\blm\b|"
+_VAN += r"буханка|alphard|multivan|caravelle|v-class|vito|estima|sienna"
+_PICKUP = r"ranger|raptor|\btrx\b|профи|каблук|hilux|amarok|l200|navara|dodge ram|f-150|tundra|silverado"
+_COUPE = (r"pagani|koenigsegg|rimac|valkyrie|gordon murray|hennessey|ssc|zenvo|czinger|de tomaso|spyker|pininfarina|"
+          r"shelby|cobra|gt40|stratos|037|205 t16|rs200|ariel|caterham|ktm|alpine|morgan|tvr|noble|saleen|vector|"
+          r"2000gt|\blfa\b|e-type|xj220|d-type|xkss|evija|esprit|mc12|bora|33 stradale|8c|miura|reventon|veneno|sian|"
+          r"centenario|sesto|jalpa|\bf1\b|speedtail|elva|sabre|\bw1\b|mp4|gto|dino|monza|fxx|\bone\b|959|356|917|"
+          r"skyline|r390|cosmo|z8|1m coupe|m1 \(|507|csl|quattro s1|cuda|superbird|charger \(|ssk|540k|duesenberg|"
+          r"speed six|330 p4|dbr1|db4|db5|db12|vanquish|one-77|vulcan|victor|valour|marussia|gt350|x-bow|"
+          r"ferrari|lamborghini(?!.*urus)|mclaren|bugatti|911|718|918|carrera|supra|gt86|skyline|rx-7|nsx|"
           r"corvette|mustang|camaro|challenger|aston|lotus|gt-r|350z|370z|z4|m4|r8|slk|sl |amg gt|huracan|"
           r"aventador|viper|\btt\b|f40|f50|enzo|sf90|cayman|boxster|countach|diablo|murci|gallardo|revuelto|"
           r"rx-8|silvia|s2000|miata|mx-5|celica|eclipse|3000gt|ford gt|gtc4|599|360 |430|458|488|812|roma|"
           r"portofino|testarossa|12cilindri|purosangue|chiron|veyron|senna|720|765|artura|elise|exige|emira|"
           r"evora|vantage|db9|db11|dbs|granturismo|mc20|scirocco|brz|купе|coupe|6 серии|8 серии|m6|m8|"
           r"continental gt|wraith|dawn|cl-class|cls|clk|sc ")
-_SUV = (r"cruiser|prado|\bx[3-7]\b|\bxm\b|\bq[2-8]\b|rs q8|e-tron|\bgl|\bml|g-class|g 63|gle|gls|glc|gla|glk|cayenne|"
+_SUV = (r"tank|haval|tiggo|coolray|monjaro|atlas|exeed|omoda|cs35|uni-k|kona|corolla cross|venza|harrier|bronto|"
+        r"тигр|bmw ix\b|unimog|bronco|trackhawk|hummer ev|grecale|eletre|li auto|voyah|\bh9\b|e-hs9|\bu8\b|lm002|"
+        r"\bh1\b|\bh3\b|srx|compass|xc70|qx50|cruiser|prado|\bx[3-7]\b|\bxm\b|\bq[2-8]\b|rs q8|e-tron|\bgl|\bml|g-class|g 63|gle|gls|glc|gla|glk|cayenne|"
         r"macan|\burus|\brx\b|rx 3|\bnx|\blx|\bgx|range|defender|discovery|niva|нива|уаз|патриот|хантер|tahoe|"
         r"escalade|wagoneer|wrangler|cherokee|touareg|tiguan|sportage|tucson|santa|sorento|cr-v|rav4|x-trail|"
         r"qashqai|pajero|outlander|forester|duster|patrol|murano|highlander|\bgv|bentayga|cullinan|hummer|"
@@ -72,7 +81,8 @@ CITIES = ["Москва", "Москва", "Москва", "Химки", "Под�
 
 SEGMENTS = {
     "s1": (0, 300_000), "s2": (300_000, 1_000_000), "s3": (1_000_000, 3_000_000),
-    "s4": (3_000_000, 10_000_000), "s5": (10_000_000, 30_000_000), "s6": (30_000_000, 10**12),
+    "s4": (3_000_000, 10_000_000), "s5": (10_000_000, 50_000_000), "s6": (50_000_000, 100_000_000),
+    "s7": (100_000_000, 300_000_000), "s8": (300_000_000, 10**13),
 }
 
 
@@ -84,9 +94,13 @@ def _weight(t):
         return 5.0
     if p <= 10_000_000:
         return 3.0
-    if p <= 30_000_000:
+    if p <= 50_000_000:
         return 1.4
-    return 0.6
+    if p <= 100_000_000:
+        return 0.9
+    if p <= 300_000_000:
+        return 0.6
+    return 0.4
 
 
 _WEIGHTS = [_weight(t) for t in CATALOG]

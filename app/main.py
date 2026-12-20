@@ -1421,6 +1421,7 @@ def init_db():
             ("status", "TEXT DEFAULT 'market'"),
             ("seller_name", "TEXT DEFAULT 'Автосалон'"),
             ("description", "TEXT DEFAULT ''"),
+            ("hidden_from", "BIGINT[] DEFAULT '{}'"),
             ("hidden_defects", "TEXT DEFAULT '[]'"),
             ("purchase_price", "BIGINT"),
             ("known_defects", "TEXT"),
@@ -3153,9 +3154,39 @@ def _csv(value):
     return [v for v in (value or "").split(",") if v.strip()]
 
 
-def market_where(params, skip_price=False):
+# ---------------------------------------------------------
+# СВОЙ РЫНОК У КАЖДОГО
+# Объявление общее, но если игрок его купил — у остальных оно остаётся:
+# под них ставим копию, а купившему эту копию не показываем (hidden_from).
+# ---------------------------------------------------------
+NOT_HIDDEN = "NOT (%s = ANY(COALESCE(hidden_from, ARRAY[]::bigint[])))"
+
+_CAR_COLS = None
+
+
+def fork_listing(conn, pid, car_id):
+    """Перед тем как игрок забирает машину с рынка: остальным оставляем такое же объявление."""
+    global _CAR_COLS
+    if _CAR_COLS is None:
+        _CAR_COLS = [r["column_name"] for r in conn.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name='cars' AND column_name<>'id'").fetchall()]
+    cols = ", ".join(_CAR_COLS)
+    src = ", ".join("array_append(COALESCE(hidden_from, ARRAY[]::bigint[]), %s::bigint)" if c == "hidden_from" else c for c in _CAR_COLS)
+    new = conn.execute(f"INSERT INTO cars ({cols}) SELECT {src} FROM cars WHERE id=%s RETURNING id",
+                       (pid, car_id)).fetchone()["id"]
+    # Торг, осмотры, переписка, избранное и отчёты других игроков переезжают на их копию.
+    for table, extra in (("car_negotiations", ""), ("chat_messages", ""), ("favorites", ""), ("car_reports", ""),
+                         ("appointments", " AND kind='buy'")):
+        conn.execute(f"UPDATE {table} SET car_id=%s WHERE car_id=%s AND player_id<>%s{extra}", (new, car_id, pid))
+    return new
+
+
+def market_where(params, skip_price=False, pid=None):
     where = ["status='market'", "owner_id IS NULL"]
     args = []
+    if pid is not None:
+        where.append(NOT_HIDDEN)
+        args.append(pid)
 
     brands = _csv(params.get("brand"))
     if brands:
@@ -3223,7 +3254,7 @@ def api_listings(
     v: int = Query(default=1),
     x_telegram_init_data: str | None = Header(default=None)
 ):
-    player_id_from_header(x_telegram_init_data)
+    pid = player_id_from_header(x_telegram_init_data)
     params = dict(request.query_params)
 
     with db() as conn:
@@ -3238,13 +3269,13 @@ def api_listings(
             cars = conn.execute(f"""
                 SELECT {PUBLIC_CAR_FIELDS}
                 FROM cars
-                WHERE status='market' AND owner_id IS NULL
+                WHERE status='market' AND owner_id IS NULL AND NOT (%s = ANY(COALESCE(hidden_from, ARRAY[]::bigint[])))
                 ORDER BY listed_at DESC NULLS LAST, id DESC
                 LIMIT 100
-            """).fetchall()
+            """, (pid,)).fetchall()
             return [market_car_json(car) for car in cars]
 
-        where, args = market_where(params)
+        where, args = market_where(params, pid=pid)
         order = MARKET_SORTS.get(params.get("sort") or "date", MARKET_SORTS["date"])
         try:
             offset = max(0, int(params.get("offset") or 0))
@@ -3261,15 +3292,17 @@ def api_listings(
         result = {"total": total, "items": [market_car_json(car) for car in cars]}
 
         if params.get("counts") == "1":
-            w2, a2 = market_where(params, skip_price=True)
+            w2, a2 = market_where(params, skip_price=True, pid=pid)
             rows = conn.execute(f"""
                 SELECT
                   COUNT(*) FILTER (WHERE price < 300000) AS s1,
                   COUNT(*) FILTER (WHERE price >= 300000 AND price < 1000000) AS s2,
                   COUNT(*) FILTER (WHERE price >= 1000000 AND price < 3000000) AS s3,
                   COUNT(*) FILTER (WHERE price >= 3000000 AND price < 10000000) AS s4,
-                  COUNT(*) FILTER (WHERE price >= 10000000 AND price < 30000000) AS s5,
-                  COUNT(*) FILTER (WHERE price >= 30000000) AS s6
+                  COUNT(*) FILTER (WHERE price >= 10000000 AND price < 50000000) AS s5,
+                  COUNT(*) FILTER (WHERE price >= 50000000 AND price < 100000000) AS s6,
+                  COUNT(*) FILTER (WHERE price >= 100000000 AND price < 300000000) AS s7,
+                  COUNT(*) FILTER (WHERE price >= 300000000) AS s8
                 FROM cars WHERE {w2}
             """, a2).fetchone()
             result["seg_counts"] = dict(rows)
@@ -3279,15 +3312,15 @@ def api_listings(
 
 @app.get("/api/market/meta")
 def api_market_meta(x_telegram_init_data: str | None = Header(default=None)):
-    player_id_from_header(x_telegram_init_data)
+    pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
         rows = conn.execute("""
             SELECT COALESCE(brand, split_part(name, ' ', 1)) AS brand,
                    COALESCE(model, '') AS model, COUNT(*) AS n
-            FROM cars WHERE status='market' AND owner_id IS NULL
+            FROM cars WHERE status='market' AND owner_id IS NULL AND NOT (%s = ANY(COALESCE(hidden_from, ARRAY[]::bigint[])))
             GROUP BY 1, 2
-        """).fetchall()
+        """, (pid,)).fetchall()
 
     counts = {}
     for r in rows:
@@ -3312,9 +3345,9 @@ def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(defaul
     with db() as conn:
         car = conn.execute(f"""
             UPDATE cars SET views = views + 1
-            WHERE id=%s AND owner_id IS NULL AND status='market'
+            WHERE id=%s AND owner_id IS NULL AND status='market' AND NOT (%s = ANY(COALESCE(hidden_from, ARRAY[]::bigint[])))
             RETURNING {PUBLIC_CAR_FIELDS}
-        """, (car_id,)).fetchone()
+        """, (car_id, pid)).fetchone()
         mine = None
 
         if not car:
@@ -3352,11 +3385,11 @@ def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(defaul
         lo, hi = car_catalog.SEGMENTS.get(seg, (0, 10**12))
         similar = conn.execute(f"""
             SELECT {PUBLIC_CAR_FIELDS} FROM cars
-            WHERE status='market' AND owner_id IS NULL AND id<>%s
+            WHERE status='market' AND owner_id IS NULL AND id<>%s AND NOT (%s = ANY(COALESCE(hidden_from, ARRAY[]::bigint[])))
               AND price >= %s AND price < %s
               AND (brand=%s OR body=%s)
             ORDER BY random() LIMIT 4
-        """, (car_id, lo, hi, item.get("brand"), item.get("body"))).fetchall()
+        """, (car_id, pid, lo, hi, item.get("brand"), item.get("body"))).fetchall()
         item["similar"] = [market_car_json(c) for c in similar]
         item["seller"] = seller_summary(conn, item.get("seller_id"))
         item["specs"] = car_specs.for_car(car_catalog.CATALOG, item.get("brand"), item.get("model"), item.get("gearbox"))
@@ -3550,9 +3583,9 @@ def api_seller(seller_id: int, x_telegram_init_data: str | None = Header(default
         summary = seller_summary(conn, seller_id)
         cars = conn.execute(f"""
             SELECT {PUBLIC_CAR_FIELDS} FROM cars
-            WHERE seller_id=%s AND status='market' AND owner_id IS NULL
+            WHERE seller_id=%s AND status='market' AND owner_id IS NULL AND NOT (%s = ANY(COALESCE(hidden_from, ARRAY[]::bigint[])))
             ORDER BY listed_at DESC NULLS LAST LIMIT 12
-        """, (seller_id,)).fetchall()
+        """, (seller_id, pid)).fetchall()
         real = conn.execute("""
             SELECT author_name, author_player, stars, text, deal, tags, created_at FROM reviews
             WHERE target_kind='seller' AND target_id=%s ORDER BY id DESC LIMIT 20
@@ -5991,7 +6024,7 @@ def do_buy(conn, pid, car_id):
     # Блокируем машину: два игрока не купят её одновременно.
     car = get_car(conn, car_id, lock=True)
 
-    if not car or car["status"] != "market" or car["owner_id"] is not None:
+    if not car or car["status"] != "market" or car["owner_id"] is not None or pid in (car.get("hidden_from") or []):
         raise HTTPException(404, "Автомобиль уже недоступен")
     require_presence(conn, pid, car.get("city"), "Покупка")
 
@@ -6019,9 +6052,10 @@ def do_buy(conn, pid, car_id):
     if not paid:
         raise HTTPException(400, "Недостаточно денег")
 
+    fork_listing(conn, pid, car_id)        # у других игроков это объявление остаётся
     conn.execute("""
         UPDATE cars
-        SET owner_id=%s, status='owned', spot=NULL, purchase_price=%s, known_defects=%s
+        SET owner_id=%s, status='owned', spot=NULL, purchase_price=%s, known_defects=%s, hidden_from='{}'
         WHERE id=%s
     """, (pid, final_price, negotiation["found_defects"], car_id))
 
@@ -6486,7 +6520,8 @@ def do_exchange(conn, pid, car_id):
             progress.track(conn, pid, "profit", profit)
         empire_routes.on_sale(conn, pid, r["id"], share, profit)
 
-    conn.execute("UPDATE cars SET owner_id=%s, status='owned', spot=NULL, purchase_price=%s, known_defects=%s WHERE id=%s",
+    fork_listing(conn, pid, car_id)        # у других игроков это объявление остаётся
+    conn.execute("UPDATE cars SET owner_id=%s, status='owned', spot=NULL, purchase_price=%s, known_defects=%s, hidden_from='{}' WHERE id=%s",
                  (pid, price, neg["found_defects"], car_id))
     conn.execute("""UPDATE appointments SET status='cancelled'
                     WHERE kind='buy' AND car_id=%s AND status IN ('scheduled','arrived','inspecting')""", (car_id,))

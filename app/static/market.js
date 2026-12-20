@@ -7,8 +7,10 @@
         { k: "s2", t: "300 тыс. – 1 млн", n: "Бюджет", s: "300к–1М" },
         { k: "s3", t: "1 – 3 млн", n: "Средний", s: "1–3М" },
         { k: "s4", t: "3 – 10 млн", n: "Премиум", s: "3–10М" },
-        { k: "s5", t: "10 – 30 млн", n: "Люкс", s: "10–30М" },
-        { k: "s6", t: "30 – 100 млн", n: "Суперкары", s: "30–100М" }
+        { k: "s5", t: "10 – 50 млн", n: "Люкс", s: "10–50М" },
+        { k: "s6", t: "50 – 100 млн", n: "Суперкары", s: "50–100М" },
+        { k: "s7", t: "100 – 300 млн", n: "Гиперкары", s: "100–300М" },
+        { k: "s8", t: "300 млн – 1 млрд", n: "Шедевры", s: "300М–1Б" }
     ];
     const SORTS = [["date", "По дате"], ["cheap", "Сначала дешевле"], ["expensive", "Сначала дороже"], ["mileage", "Пробег меньше"], ["year", "Год новее"]];
     const POP = ["Lada", "ВАЗ", "Toyota", "BMW", "Mercedes-Benz", "Kia", "Hyundai", "Volkswagen", "Audi", "Nissan", "Porsche", "Lamborghini", "Ferrari"];
@@ -108,7 +110,7 @@
     const capNow = () => (typeof gameState !== "undefined" && gameState?.limits) ? gameState.limits.price_cap : null;
     const lvlFor = price => { for (const [lv, cap] of CAPS) if (price >= cap && (CAPS.find(c => c[0] > lv)?.[1] ?? Infinity) > price) return lv; return CAPS.filter(c => price >= c[1]).pop()?.[0] || 1; };
     const lockedPrice = price => { const cap = capNow(); return cap != null && Number(price) >= cap; };
-    const SEG_MIN = { s1: 0, s2: 3e5, s3: 1e6, s4: 3e6, s5: 10e6, s6: 30e6 };
+    const SEG_MIN = { s1: 0, s2: 3e5, s3: 1e6, s4: 3e6, s5: 10e6, s6: 50e6, s7: 100e6, s8: 300e6 };
 
     const title = c => `${esc(c.brand)} ${esc(clean(c.model))}, ${c.year}, ${kms(c.mileage)}`;
     const heart = on => `<svg width="22" height="22" viewBox="0 0 24 24" fill="${on ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.3-8.8-8.6C1.8 8 4 4.8 7.3 4.8c1.9 0 3.4 1 4.7 2.8 1.3-1.8 2.8-2.8 4.7-2.8 3.3 0 5.5 3.2 4.1 6.6C19 15.7 12 20 12 20z"/></svg>`;
