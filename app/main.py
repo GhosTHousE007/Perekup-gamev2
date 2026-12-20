@@ -522,12 +522,14 @@ def check_price_level(conn, pid, price):
                                  f"{progress.level_for_price(price)} уровне")
 
 
-def check_can_buy(conn, pid, price):
+def check_can_buy(conn, pid, price, museum=False):
     level = player_level(conn, pid)
     cap = progress.price_cap(level)
     if cap is not None and price >= cap:
         raise HTTPException(403, f"🔒 Машины за {money_text(price)} ₽ откроются на "
                                  f"{progress.level_for_price(price)} уровне")
+    if museum:          # легенда едет сразу в музей — место в гараже не нужно
+        return
     slots = slots_for(conn, pid)
     if garage_count(conn, pid) >= slots:
         nxt = progress.next_slot_level(level)
@@ -1038,6 +1040,26 @@ def ensure_buckets(conn):
             generate_market_car(conn, city=name, cheap=True)
 
 
+def ensure_market_legends(conn):
+    """Легенды музея, которые продаются на обычном рынке (у каждого игрока свой экземпляр — см. fork_listing)."""
+    for lg in empire_routes.E.LEGENDS:
+        if lg["where"] != "market":
+            continue
+        if conn.execute("SELECT 1 FROM cars WHERE legend=%s AND status='market' AND owner_id IS NULL LIMIT 1",
+                        (lg["key"],)).fetchone():
+            continue
+        price = int(lg["value"])
+        conn.execute("""
+            INSERT INTO cars (owner_id, name, year, mileage, condition, price, min_price, status, seller_name, description,
+                              hidden_defects, brand, model, body, gearbox, color, color_hex, city, owners, photos, tag,
+                              market_price, views, listed_at, expires_at, price_city, legend)
+            VALUES (NULL,%s,%s,%s,'Отличное',%s,%s,'market','Коллекционер из Тольятти',%s,'[]',%s,%s,%s,'Механика',%s,%s,
+                    'Москва',1,14,'legend',%s,0,NOW(),'2100-01-01','Москва',%s)
+        """, (lg["name"], lg["year"], lg["mileage"], price, int(price * 0.95),
+              "🏛️ Легенда для музея. " + lg["story"] + " Торг уместен, но в пределах разумного.",
+              lg["brand"], lg["model"], lg["body"], lg["color"], lg["color_hex"], price, lg["key"]))
+
+
 def market_tick(conn):
     """Живой рынок: старые объявления уходят (их купил кто-то другой),
     новые выкладываются в случайные моменты."""
@@ -1046,6 +1068,7 @@ def market_tick(conn):
             empire_routes.mp_tick(conn)            # онлайн-торги: закрываем лоты, даже если в зале никого
             empire_routes.season_settle(conn)      # награды прошедших сезонов
             ensure_buckets(conn)                   # дешёвые машины для старта с 50 000 ₽
+            ensure_market_legends(conn)            # «Копейка за миллиард» всегда ждёт на рынке
     except Exception as error:
         print(f"[EMPIRE TICK] {type(error).__name__}: {error}")
     # Старые машины без новых полей — проставляем время, чтобы они тоже уходили.
@@ -1058,7 +1081,7 @@ def market_tick(conn):
     # Объявления со старым (слишком долгим) сроком приводим к новому.
     conn.execute("""
         UPDATE cars SET expires_at = listed_at + (INTERVAL '1 hour' + random() * INTERVAL '11 hours')
-        WHERE status='market' AND owner_id IS NULL
+        WHERE status='market' AND owner_id IS NULL AND legend IS NULL
           AND expires_at > listed_at + INTERVAL '12 hours'
     """)
 
@@ -1067,7 +1090,7 @@ def market_tick(conn):
     gone = conn.execute("""
         UPDATE cars c SET status='gone',
             gone_reason=CASE WHEN c.tag='deal' OR random() < 0.65 THEN 'sold' ELSE 'removed' END
-        WHERE c.status='market' AND c.owner_id IS NULL
+        WHERE c.status='market' AND c.owner_id IS NULL AND c.legend IS NULL
           AND c.expires_at < NOW()
           AND NOT EXISTS (
               SELECT 1 FROM car_negotiations n
@@ -1422,6 +1445,7 @@ def init_db():
             ("seller_name", "TEXT DEFAULT 'Автосалон'"),
             ("description", "TEXT DEFAULT ''"),
             ("hidden_from", "BIGINT[] DEFAULT '{}'"),
+            ("legend", "TEXT"),
             ("hidden_defects", "TEXT DEFAULT '[]'"),
             ("purchase_price", "BIGINT"),
             ("known_defects", "TEXT"),
@@ -6040,7 +6064,7 @@ def do_buy(conn, pid, car_id):
         raise HTTPException(403, "Продавец отказался продавать тебе эту машину")
 
     final_price = int(negotiation["current_price"])
-    check_can_buy(conn, pid, final_price)
+    check_can_buy(conn, pid, final_price, museum=bool(car.get("legend")))
 
     # Списание с проверкой баланса одной командой — двойная покупка невозможна.
     paid = conn.execute("""
@@ -6063,6 +6087,8 @@ def do_buy(conn, pid, car_id):
         UPDATE appointments SET status='cancelled'
         WHERE kind='buy' AND car_id=%s AND status IN ('scheduled', 'arrived', 'inspecting')
     """, (car_id,))
+    if car.get("legend"):
+        empire_routes.put_in_museum(conn, pid, car["legend"], car_id)
 
     progress.track(conn, pid, "buy")
     progress.track(conn, pid, "buy_price", final_price, mode="max")

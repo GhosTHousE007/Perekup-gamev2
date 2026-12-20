@@ -14,7 +14,7 @@
     ];
     const SORTS = [["date", "По дате"], ["cheap", "Сначала дешевле"], ["expensive", "Сначала дороже"], ["mileage", "Пробег меньше"], ["year", "Год новее"]];
     const POP = ["Lada", "ВАЗ", "Toyota", "BMW", "Mercedes-Benz", "Kia", "Hyundai", "Volkswagen", "Audi", "Nissan", "Porsche", "Lamborghini", "Ferrari"];
-    const BADGE = { deal: ["g", "Ниже рынка"], urgent: ["r", "Срочно"], haggle: ["o", "Торг"], wreck: ["r", "💥 Битая"] };
+    const BADGE = { deal: ["g", "Ниже рынка"], urgent: ["r", "Срочно"], haggle: ["o", "Торг"], wreck: ["r", "💥 Битая"], legend: ["o", "🏛️ Легенда музея"] };
     const wreckHTML = w => !w ? "" : `
         <div class="mk-wreck">
             <div class="mk-wreck-h"><b>💥 Битая — ${esc(w.title)}</b><span>Детали на восстановление ≈ ${rub(w.parts_cost)}</span></div>

@@ -5267,3 +5267,20 @@ em.ok { font-style: normal; color: var(--green); font-weight: 900; font-size: 13
 .ap-lot-ph .mp-myst small { display: none; }
 .mp-cta { position: relative; margin-top: 14px; }
 .mp-cta .ap-reg { height: 52px; font-size: 15px; }
+
+/* ---- музей: легенды на постаментах ---- */
+.em-ped { cursor: pointer; }
+.em-ped.have .em-sil { fill: var(--car, #d4a72c); stroke: rgba(240, 196, 80, .9); stroke-width: 1.1; }
+.em-leg-card { position: fixed; inset: 0; z-index: 9000; background: rgba(5, 6, 10, .72); backdrop-filter: blur(6px);
+    display: flex; align-items: center; justify-content: center; padding: 22px; animation: emLegFade .25s ease; }
+.em-leg-in { width: 100%; max-width: 420px; background: linear-gradient(160deg, #1d2230, #12151c); border: 1px solid rgba(212, 167, 44, .45);
+    border-radius: 22px; padding: 20px 18px 16px; box-shadow: 0 20px 60px rgba(0, 0, 0, .6), 0 0 40px rgba(212, 167, 44, .18);
+    animation: emLegPop .35s cubic-bezier(.2, 1.4, .4, 1); text-align: center; }
+.em-leg-in h3 { margin: 8px 0 6px; font-size: 21px; }
+.em-leg-in p { color: #b9c0cc; font-size: 14.5px; line-height: 1.45; margin: 0 0 12px; text-align: left; }
+.em-leg-sil .em-sil { width: 78%; fill: var(--car); stroke: rgba(240, 196, 80, .9); stroke-width: 1; filter: drop-shadow(0 0 18px rgba(212, 167, 44, .45)); }
+.em-leg-plate { display: inline-block; background: #f4f4f0; color: #111; font-weight: 800; letter-spacing: 1.5px;
+    border: 2px solid #222; border-radius: 6px; padding: 2px 10px; margin-top: 4px; font-size: 15px; }
+.em-leg-val { color: #d4a72c; font-size: 14px; margin-bottom: 12px; }
+@keyframes emLegFade { from { opacity: 0; } }
+@keyframes emLegPop { from { transform: scale(.85) translateY(20px); opacity: 0; } }

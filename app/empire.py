@@ -152,9 +152,56 @@ def prestige_title(points):
 
 # ---------------- музей легенд ----------------
 MUSEUM_SLOTS = 10
-# Легендарные машины придумаем отдельно: где появляются и какие у них истории.
-# Формат: {"key", "name", "year", "story", "hint"}. Пока пусто — в музее 10 закрытых постаментов.
-LEGENDS = []
+# Легенды: где появляются (where: market — обычный авторынок, auction — скрытый лот онлайн-торгов),
+# машина (brand/model/year/body/цвет/value/plate), история и подсказка, где искать.
+# Постаментов 10: 7 легенд готовы, ещё 3 — «Скоро».
+LEGENDS = [
+    {"key": "kopeika", "where": "market", "name": "ВАЗ-2101 «Копейка за миллиард»", "brand": "ВАЗ",
+     "model": "2101 «Копейка за миллиард»", "year": 1970, "body": "sedan", "color": "Белый", "color_hex": "#e9ecef",
+     "value": 1_000_000_000, "plate": "П000ЕР", "mileage": 1970,
+     "story": "Кузов самой первой «копейки» 1970 года на шасси болида Формулы: V10, 1000 л.с., 0–100 за 2,4 с. "
+              "Собрал безымянный тольяттинский перекуп, который перепродал одну и ту же машину тысячу раз. "
+              "Ты начинал с ведра за 50 тысяч — и закончил «копейкой» за миллиард. Круг замкнулся.",
+     "hint": "Иногда появляется на обычном авторынке. Цена — ровно 1 000 000 000 ₽"},
+    {"key": "oom500", "where": "auction", "name": "BMW M5 E34 «ООМ 500»", "brand": "BMW", "model": "M5 E34 «ООМ 500»",
+     "year": 1992, "body": "sedan", "color": "Чёрный", "color_hex": "#26282d", "value": 25_000_000, "plate": "ООМ 500",
+     "mileage": 412_000,
+     "story": "Та самая «пятёрка» Георгия Тевзадзе с номером ООМ 500. Рядная «шестёрка» S38, механика, "
+              "сотни тысяч километров по видео — и ни одной лишней детали. Икона русского автоютуба.",
+     "hint": "Скрытый лот онлайн-торгов"},
+    {"key": "supra", "where": "auction", "name": "Toyota Supra A80 «10 секунд»", "brand": "Toyota",
+     "model": "Supra A80 «10 секунд»", "year": 1994, "body": "coupe", "color": "Оранжевый", "color_hex": "#e8742a",
+     "value": 60_000_000, "plate": "", "mileage": 38_000,
+     "story": "Оранжевая «Супра» того самого копа под прикрытием из фильма про уличные гонки. 2JZ, "
+              "наклейки на боках и обещание «машины на десять секунд». Должна была уйти за долги — ушла в легенды.",
+     "hint": "Скрытый лот онлайн-торгов"},
+    {"key": "detochkin", "where": "auction", "name": "ГАЗ-21 «Волга» Деточкина", "brand": "ГАЗ",
+     "model": "21 «Волга» Деточкина", "year": 1962, "body": "sedan", "color": "Серый", "color_hex": "#6f7782",
+     "value": 15_000_000, "plate": "", "mileage": 96_000,
+     "story": "«Волга», которую страховой агент угнал у спекулянта и продал, а деньги перевёл в детский дом. "
+              "Единственная машина в музее, на которой перекупы не заработали ни копейки.",
+     "hint": "Скрытый лот онлайн-торгов"},
+    {"key": "vladivostok", "where": "auction", "name": "Toyota Mark II JZX100 «Владивосток»", "brand": "Toyota",
+     "model": "Mark II JZX100 «Владивосток»", "year": 1998, "body": "sedan", "color": "Белый", "color_hex": "#e9ecef",
+     "value": 12_000_000, "plate": "", "mileage": 230_000,
+     "story": "Правый руль, 1JZ-GTE и паром из Японии. Королева дрифта на набережной Владивостока, "
+              "пережившая три «закона о правом руле» и ни одного ремонта кузова.",
+     "hint": "Скрытый лот онлайн-торгов"},
+    {"key": "stalin", "where": "auction", "name": "ЗИС-115С «Сталинский броневик»", "brand": "ЗИС",
+     "model": "115С «Сталинский броневик»", "year": 1949, "body": "sedan", "color": "Чёрный", "color_hex": "#26282d",
+     "value": 250_000_000, "plate": "", "mileage": 18_000,
+     "story": "Бронированный лимузин вождя: стёкла 7,5 см, броня 8 мм, весит больше семи тонн. "
+              "Двери такие тяжёлые, что их закрывали вдвоём. Сделано всего несколько штук.",
+     "hint": "Скрытый лот онлайн-торгов"},
+    {"key": "smotra", "where": "auction", "name": "BMW M5 E60 «Smotra»", "brand": "BMW", "model": "M5 E60 «Smotra»",
+     "year": 2006, "body": "sedan", "color": "Чёрный", "color_hex": "#26282d", "value": 20_000_000, "plate": "",
+     "mileage": 160_000,
+     "story": "V10 на 507 сил и эпоха ночных заездов по Москве. Машина, с которой для целого поколения "
+              "начался русский автоютуб.",
+     "hint": "Скрытый лот онлайн-торгов"},
+]
+LEGEND_BY_KEY = {lg["key"]: lg for lg in LEGENDS}
+AUCTION_LEGENDS = [lg for lg in LEGENDS if lg["where"] == "auction"]
 LEGEND_CHANCE = 0.2            # шанс, что в часовой партии онлайн-аукциона будет легенда
 
 
@@ -294,7 +341,7 @@ def _nice(v, step):
 def mp_catalog(hour_key, condition_factor, defects, make_listing, segments, sources):
     """5 лотов на час — от «Эконома» до «Топ-лота». Последний — под покрывалом. С шансом LEGEND_CHANCE под ним — легенда."""
     rng = random.Random(f"mp:{hour_key}")
-    legend = rng.choice(LEGENDS)["key"] if (LEGENDS and rng.random() < LEGEND_CHANCE) else None
+    legend = rng.choice(AUCTION_LEGENDS)["key"] if (AUCTION_LEGENDS and rng.random() < LEGEND_CHANCE) else None
     lots = []
     for i, (seg, lo, hi) in enumerate(segments[:MP_LOTS]):
         best = None
@@ -320,6 +367,17 @@ def mp_catalog(hour_key, condition_factor, defects, make_listing, segments, sour
             "defects": rng.sample(list(defects), rng.randint(low, high)),
             "hidden": i == MP_HIDDEN, "legend": legend if i == MP_HIDDEN else None,
         })
+        if lots[-1]["legend"]:
+            # Под покрывалом — легенда музея: подменяем машину целиком.
+            lg = LEGEND_BY_KEY[legend]
+            v = lg["value"]
+            step = min([50_000, 100_000, 250_000, 500_000, 1_000_000, 5_000_000], key=lambda s: abs(s - v * 0.02))
+            lots[-1].update({"name": lg["name"], "brand": lg["brand"], "model": lg["model"],
+                             "year": lg["year"], "mileage": lg["mileage"], "condition": "Отличное", "body": lg["body"],
+                             "gearbox": "Механика" if lg["year"] < 2000 else "Автомат", "color": lg["color"],
+                             "color_hex": lg["color_hex"], "owners": 1, "value": v, "step": step,
+                             "start": max(step, _nice(v * 0.45, step)), "est": [_nice(v * 0.8, step), _nice(v * 1.05, step)],
+                             "source": "Из коллекции", "defects": []})
     return lots
 
 

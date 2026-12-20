@@ -116,6 +116,19 @@ def er_row(conn, pid, lock=False):
     return conn.execute(q, (pid,)).fetchone()
 
 
+def put_in_museum(conn, pid, legend, car_id):
+    """Легенда на постаменте: из гаража она уходит (status='museum'), продать её нельзя."""
+    lg = E.LEGEND_BY_KEY.get(legend)
+    new = conn.execute("INSERT INTO museum (player_id, legend, car_id, placed_at) VALUES (%s,%s,%s,%s) "
+                       "ON CONFLICT DO NOTHING RETURNING legend", (pid, legend, car_id, M.now())).fetchone()
+    if not new:
+        return False
+    conn.execute("UPDATE cars SET status='museum', spot=NULL WHERE id=%s", (car_id,))
+    n = museum_count(conn, pid)
+    M.add_notification(conn, pid, f"🏛️ Новый экспонат: {lg['name'] if lg else legend}. В музее {n} из {E.MUSEUM_SLOTS}")
+    return True
+
+
 def museum_count(conn, pid):
     return int(conn.execute("SELECT COUNT(*) AS n FROM museum WHERE player_id=%s", (pid,)).fetchone()["n"])
 
@@ -532,8 +545,10 @@ def api_museum(pid: int = Query(default=0), x_telegram_init_data: str | None = H
         for i in range(E.MUSEUM_SLOTS):
             lg = E.LEGENDS[i] if i < len(E.LEGENDS) else None
             got = bool(lg and lg["key"] in have)
-            slots.append({"n": i + 1, "known": bool(lg), "have": got,
+            slots.append({"n": i + 1, "known": bool(lg), "have": got, "key": lg["key"] if got else None,
                           "name": lg["name"] if got else None, "story": lg.get("story") if got else None,
+                          "year": lg["year"] if got else None, "color_hex": lg["color_hex"] if got else None,
+                          "plate": lg.get("plate") if got else None, "value": lg["value"] if got else None,
                           "hint": (lg.get("hint") if lg else None)})
         if owner != me:
             conn.execute("INSERT INTO museum_visits (owner_id, player_id, day) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
@@ -878,13 +893,17 @@ def mp_close(conn, hour, lot, ls):
     pid, price = int(ls["leader"]), int(ls["price"])
     p = conn.execute("SELECT home_city, city FROM players WHERE id=%s", (pid,)).fetchone()
     city = p["home_city"] or p["city"] or "Москва"
+    # Легенда, которой ещё нет в музее победителя, едет прямо на постамент (не в гараж).
+    to_museum = bool(lot.get("legend")) and not conn.execute(
+        "SELECT 1 FROM museum WHERE player_id=%s AND legend=%s", (pid, lot["legend"])).fetchone()
     car = conn.execute("""
         INSERT INTO cars (owner_id, name, year, mileage, condition, price, min_price, status, seller_name, description,
                           hidden_defects, brand, model, body, gearbox, color, color_hex, city, owners, photos, tag,
                           market_price, purchase_price, known_defects, price_city)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,'owned','Онлайн-торги',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'',%s,%s,'[]',%s)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'Онлайн-торги',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'',%s,%s,'[]',%s)
         RETURNING id
     """, (pid, lot["name"], lot["year"], lot["mileage"], lot["condition"], lot["value"], M.round_price(lot["value"] * 0.85, 5000),
+          "museum" if to_museum else "owned",
           f"Куплен на онлайн-торгах ({lot['source'].lower()}). Продавался как есть, без осмотра.",
           json.dumps(lot["defects"], ensure_ascii=False), lot["brand"], lot["model"], lot["body"], lot["gearbox"],
           lot["color"], lot["color_hex"], city, lot["owners"], 8, lot["value"], price, city)).fetchone()
@@ -893,12 +912,14 @@ def mp_close(conn, hour, lot, ls):
     progress.track(conn, pid, "buy")
     progress.track(conn, pid, "buy_price", price, mode="max")
     M.xp_reward(conn, pid, 80)
-    if lot.get("legend"):
-        conn.execute("INSERT INTO museum (player_id, legend, car_id, placed_at) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-                     (pid, lot["legend"], car["id"], M.now()))
     what = f"«Тёмная лошадка» оказалась: {lot['name']}" if lot.get("hidden") else lot["name"]
-    M.add_notification(conn, pid, f"🌐 Онлайн-торги {mp_label(hour)}: лот твой! {what} за {rub(price)}. "
-                                   f"Машина уже в гараже, г. {city}")
+    if to_museum:
+        put_in_museum(conn, pid, lot["legend"], car["id"])
+        M.add_notification(conn, pid, f"🌐 Онлайн-торги {mp_label(hour)}: лот твой! {what} за {rub(price)}. "
+                                       f"🏛️ Легенда встала на постамент в твоём музее")
+    else:
+        M.add_notification(conn, pid, f"🌐 Онлайн-торги {mp_label(hour)}: лот твой! {what} за {rub(price)}. "
+                                       f"Машина уже в гараже, г. {city}")
     for other in {b[1] for b in ls["bids"]} - {pid}:
         M.add_notification(conn, int(other), f"🌐 Онлайн-торги {mp_label(hour)}: {what} ушёл другому игроку за {rub(price)}")
 

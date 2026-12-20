@@ -373,6 +373,7 @@ window.Empire = (() => {
         let m, list = null;
         try {
             m = await api(`/api/museum?pid=${page.museum.pid}`);
+            lastMuseum = m;
             if (m.mine) list = await api("/api/museums");
         } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
         const o = m.owner || {};
@@ -389,17 +390,17 @@ window.Empire = (() => {
                 </div>
                 ${m.mine ? "" : `<button class="em-like ${m.liked ? "on" : ""}" id="em-like" onclick="Empire.like(${o.pid})">${m.liked ? "❤️ Тебе нравится" : "🤍 Нравится музей"}</button>`}
             </div>
-            <div class="em-hall">${m.slots.map((s, i) => `<div class="em-ped ${s.have ? "have" : ""}" style="--i:${i}">
+            <div class="em-hall">${m.slots.map((s, i) => `<div class="em-ped ${s.have ? "have" : ""}" style="--i:${i}${s.have ? `;--car:${s.color_hex}` : ""}" onclick="Empire.legend(${i})">
                 <div class="em-spot" style="animation-delay:${(i * 0.37) % 2.2}s"></div>
                 <div class="em-ped-car">${SIL}<span style="animation-delay:${(i * 0.29) % 2.4}s">${s.have ? "" : "?"}</span></div>
                 <div class="em-ped-base"><small>Легенда №${s.n}</small><b>${s.have ? esc(s.name) : s.known ? "Не найдена" : "Скоро"}</b></div>
             </div>`).join("")}</div>
             <div class="em-howto">
                 <b>Где искать легенды</b>
-                <div><span>🌐</span><p>Онлайн-аукцион: в каждой часовой партии с шансом <b>${m.legend_chance}%</b> выходит экспонат музея</p></div>
-                <div><span>🏁</span><p>Награды сезона: лучшим перекупам города — редкие экспонаты</p></div>
-                <div><span>📜</span><p>У каждой легенды своя история — узнаешь, когда поставишь её на постамент</p></div>
-                <small>Сами легендарные машины появятся в следующих обновлениях — постаменты уже ждут.</small>
+                <div><span>🌐</span><p>Онлайн-аукцион: в каждой часовой партии с шансом <b>${m.legend_chance}%</b> под покрывалом — экспонат музея</p></div>
+                <div><span>🛒</span><p>Обычный авторынок: одна легенда продаётся там за <b>1 000 000 000 ₽</b> — заработай и забери</p></div>
+                <div><span>📜</span><p>У каждой легенды своя история — нажми на постамент, когда поставишь её в музей</p></div>
+                <small>Купленная легенда сразу встаёт на постамент: продать её нельзя. Ещё 3 легенды — скоро.</small>
             </div>
             ${list ? `<div class="tk-sec"><b>🏛️ Музеи игроков</b><small>заходи в гости и ставь лайки</small></div>
                 <div class="em-list">${list.rows.length ? list.rows.slice(0, 15).map((r, i) => `<button class="em-row" style="--r:${i}" onclick="Empire.openMuseum(${r.pid})">
@@ -408,6 +409,25 @@ window.Empire = (() => {
                     : `<p class="muted em-empty">Пока никого — позови друзей в игру.</p>`}</div>` : `<button class="secondary-button em-wide" onclick="Empire.openMuseum(0)">‹ В свой музей</button>`}`;
         if (anim) stagger(box);
         if (anim) countUps(box);
+    }
+    let lastMuseum = null;
+    function legend(i) {
+        const s = lastMuseum?.slots?.[i];
+        if (!s) return;
+        if (!s.have) { toast(s.known ? `🔒 ${s.hint || "Легенда пока не найдена"}` : "Эта легенда появится в следующих обновлениях", "info", 3500); return; }
+        const plate = s.plate ? `<div class="em-leg-plate">${esc(s.plate)}</div>` : "";
+        const el = document.createElement("div");
+        el.className = "em-leg-card";
+        el.innerHTML = `<div class="em-leg-in" style="--car:${s.color_hex}">
+            <small class="em-kicker">ЛЕГЕНДА №${s.n} · ${s.year}</small>
+            <div class="em-leg-sil">${SIL}</div>${plate}
+            <h3>${esc(s.name)}</h3>
+            <p>${esc(s.story || "")}</p>
+            <div class="em-leg-val">Оценка: <b>${Number(s.value).toLocaleString("ru-RU")} ₽</b></div>
+            <button class="primary-button em-wide">Закрыть</button></div>`;
+        el.onclick = e => { if (e.target === el || e.target.closest("button")) el.remove(); };
+        document.body.appendChild(el);
+        try { haptic("success"); } catch (e) {}
     }
     function openMuseum(pid) { closeCard(); page.museum.pid = pid || 0; if (currentScreen !== "museum") showScreen("museum"); else loadMuseum(); }
     async function like(pid) {
@@ -790,7 +810,7 @@ window.Empire = (() => {
     return {
         applyState, profileHTML, onScreen, plateHTML, burst,
         claim, repay, buyBiz, collect, house, plate, pickCar,
-        openMuseum, like, lb, card, closeCard, pickDistrict, seasonCity, focus,
+        openMuseum, legend, like, lb, card, closeCard, pickDistrict, seasonCity, focus,
         aucTab: setAucTab, openMp, backToMenu, mpPick, mpBuy, mpEnter, mpRefresh,
     };
 })();
