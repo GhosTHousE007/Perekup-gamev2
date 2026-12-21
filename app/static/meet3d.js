@@ -32,6 +32,7 @@ window.Meet3D = (() => {
   }
   function preload() {
     if (!readyP) readyP = Promise.all([loadThree(), CarModel.load()]).catch(e => { readyP = null; throw e; });
+    if (window.People) People.load().catch(() => {});      // люди подгружаются заодно, пока едем
     return readyP;
   }
   let glOk = null;
@@ -102,7 +103,15 @@ window.Meet3D = (() => {
       [o1, o2, lfo].forEach(o => o.start(t0));
       eng = {out, osc: [o1, o2, lfo]};
     }
-    return {load, play, beep, engine, unlock: ac};
+    // обороты: 0 — холостые, 1 — разгон
+    function rev(k) {
+      const c = ac(); if (!c || !eng) return;
+      const t = c.currentTime, [o1, o2] = eng.osc;
+      o1.frequency.cancelScheduledValues(t); o2.frequency.cancelScheduledValues(t);
+      o1.frequency.setTargetAtTime(41 + 70 * k, t, k ? .45 : .25); o2.frequency.setTargetAtTime(20.5 + 35 * k, t, k ? .45 : .25);
+      eng.out.gain.setTargetAtTime(.06 + .05 * k, t, .3);
+    }
+    return {load, play, beep, engine, rev, unlock: ac};
   })();
 
   // ---------------- время суток: днём ясно, вечером — закат и фонари ----------------
@@ -131,15 +140,27 @@ window.Meet3D = (() => {
   const colV = (T, hex) => { const c = new T.Color(hex); return new T.Vector3(c.r, c.g, c.b); };
 
   // ---------------- машина: E34, капот, правая передняя дверь и колёса — отдельно ----------------
+  const CAR_VS = `
+    attribute vec4 aCI;
+    varying vec3 vPos; varying vec3 vNrm; varying vec3 vCol; varying float vId; varying vec3 vLoc;
+    void main() {
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vPos = wp.xyz; vNrm = normalize(mat3(modelMatrix) * normal); vLoc = position;
+      vCol = aCI.rgb; vId = floor(aCI.a * 255.0 + 0.5);
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }`;
   const CAR_FS = `
     uniform vec3 uLight, uCam, uBody, uSunDir, uSun, uAmb, uRim, uZen, uHor, uGround;
-    uniform float uGlow, uLights, uBrake;
-    varying vec3 vPos; varying vec3 vNrm; varying vec3 vCol; varying float vId;
+    uniform float uGlow, uLights, uBrake, uEngine, uGlassMode, uReverse;
+    varying vec3 vPos; varying vec3 vNrm; varying vec3 vCol; varying float vId; varying vec3 vLoc;
     void main() {
       vec3 n = normalize(vNrm);
       bool inside = !gl_FrontFacing;
       if (inside) n = -n;
-      float id = inside ? 31.0 : floor(vId + 0.5);
+      float id0 = floor(vId + 0.5);
+      // в отсеке стоит наш мотор: старые заглушки в его объёме не рисуем
+      if (uEngine > 0.5 && id0 == 37.0 && vLoc.x > 0.99 && vLoc.x < 2.0 && vLoc.y > 0.46 && abs(vLoc.z) < 0.47) discard;
+      float id = (inside && uGlassMode < 0.5) ? 31.0 : id0;
       float v = floor(id / 64.0 + 0.001), b = id - v * 64.0;
       bool paint = v < 0.5 && (b < 13.5 || b == 27.0 || b == 32.0 || b == 34.0 || b == 36.0);
       bool glass = b == 20.0;
@@ -168,7 +189,10 @@ window.Meet3D = (() => {
       col += fr * max(dot(n, uSunDir) + 0.25, 0.0) * uRim * 0.35;
       if (b == 21.0) col = mix(col, vec3(1.9, 1.8, 1.55), uLights);
       if (b == 25.0) col = mix(col, vec3(1.6, 0.12, 0.08), max(uLights * 0.75, uBrake));
-      gl_FragColor = vec4(col, 1.0);
+      if (b == 25.0 && uReverse > 0.5 && abs(vLoc.z) < 0.62) col = mix(col, vec3(1.8, 1.8, 1.7), 0.7);
+      float a = 1.0;
+      if (uGlassMode > 0.5) a = clamp(0.42 + fr * 0.55, 0.0, 0.95);
+      gl_FragColor = vec4(col, a);
     }`;
   let GEO = null;
   function carGeometry(T) {
@@ -182,7 +206,10 @@ window.Meet3D = (() => {
     };
     const W = (CarModel.meta && CarModel.meta.wheels) || [[1.536, .307, -.721, .309], [1.536, .306, .733, .309], [-1.254, .307, -.706, .309], [-1.254, .307, .718, .309]];
     const isHood = id => id === 1 || id === 65;
-    const isDoor = (id, t) => id === 9 || id === 73 || (id === 20 && (() => { const c = CarModel.center(t); return c[2] > .5 && c[0] > -.27 && c[0] < .89; })());
+    const doorSide = t => { const c = CarModel.center(t); return c[0] > -.27 && c[0] < .89 ? (c[2] > .5 ? 1 : c[2] < -.5 ? -1 : 0) : 0; };
+    const isDoorR = (id, t) => id === 9 || id === 73 || (id === 20 && doorSide(t) === 1);
+    const isDoorL = (id, t) => id === 8 || id === 72 || (id === 20 && doorSide(t) === -1);
+    const isDoor = (id, t) => isDoorR(id, t) || isDoorL(id, t);
     const wheelOf = (id, t) => {
       if (id !== 29 && id !== 30) return -1;
       const c = CarModel.center(t); let best = -1, bd = 1e9;
@@ -193,9 +220,11 @@ window.Meet3D = (() => {
     const cache = new Map();
     const wid = (id, t) => { if (id !== 29 && id !== 30) return -1; if (!cache.has(t)) cache.set(t, wheelOf(id, t)); return cache.get(t); };
     GEO = {
-      body: sub((id, t) => !isHood(id) && !isDoor(id, t) && wid(id, t) < 0),
+      body: sub((id, t) => id !== 20 && !isHood(id) && !isDoor(id, t) && wid(id, t) < 0),
+      glass: sub((id, t) => id === 20 && !isDoor(id, t)),
       hood: sub(isHood),
-      door: sub(isDoor),
+      door: sub((id, t) => isDoorR(id, t) && id !== 20), doorGlass: sub((id, t) => id === 20 && isDoorR(id, t)),
+      doorL: sub((id, t) => isDoorL(id, t) && id !== 20), doorLGlass: sub((id, t) => id === 20 && isDoorL(id, t)),
       wheels: W.map((w, i) => ({c: w, g: sub((id, t) => wid(id, t) === i)})),
     };
     return GEO;
@@ -226,17 +255,25 @@ window.Meet3D = (() => {
       uLight: S.shared.uLight, uCam: S.shared.uCam, uSunDir: S.shared.uSunDir,
       uSun: {value: v3(T, P.sun)}, uAmb: {value: v3(T, P.amb)}, uRim: {value: colV(T, P.rimC).multiplyScalar(P.rimI)},
       uZen: {value: colV(T, P.zen)}, uHor: {value: colV(T, P.hor)}, uGround: {value: colV(T, P.asphalt).multiplyScalar(.5)},
-      uBody: {value: colV(T, hex || "#8a8f99")}, uGlow: {value: 0}, uLights: {value: 0}, uBrake: {value: 0},
+      uBody: {value: colV(T, hex || "#8a8f99")}, uGlow: {value: 0}, uLights: {value: 0}, uBrake: {value: 0}, uEngine: {value: opts.engine ? 1 : 0}, uGlassMode: {value: 0}, uReverse: {value: 0},
     };
     // цвет кузова как в меню: линейный, чуть темнее
     const c = new T.Color(hex || "#8a8f99"); uni.uBody.value.set(Math.pow(c.r, 1.25), Math.pow(c.g, 1.25), Math.pow(c.b, 1.25));
-    const mat = new T.ShaderMaterial({uniforms: uni, vertexShader: CarModel.VS, fragmentShader: CAR_FS, side: T.DoubleSide});
+    const mat = new T.ShaderMaterial({uniforms: uni, vertexShader: CAR_VS, fragmentShader: CAR_FS, side: T.DoubleSide});
+    const guni = Object.assign({}, uni, {uGlassMode: {value: 1}});
+    const gmat = new T.ShaderMaterial({uniforms: guni, vertexShader: CAR_VS, fragmentShader: CAR_FS, side: T.DoubleSide, transparent: true, depthWrite: false});
     const root = new T.Group(), body = new T.Group(); root.add(body);
     body.add(new T.Mesh(g.body, mat));
+    const glassM = new T.Mesh(g.glass, gmat); glassM.renderOrder = 2; body.add(glassM);
+    body.add(makeInterior(T));
     const hinge = new T.Group(); hinge.position.set(.9, .93, 0); body.add(hinge);
     const hood = new T.Mesh(g.hood, mat); hood.position.set(-.9, -.93, 0); hinge.add(hood);
     const doorH = new T.Group(); doorH.position.set(.86, 0, .83); body.add(doorH);
     const door = new T.Mesh(g.door, mat); door.position.set(-.86, 0, -.83); doorH.add(door);
+    const dg = new T.Mesh(g.doorGlass, gmat); dg.position.copy(door.position); dg.renderOrder = 2; doorH.add(dg);
+    const doorLH = new T.Group(); doorLH.position.set(.86, 0, -.83); body.add(doorLH);
+    const doorL = new T.Mesh(g.doorL, mat); doorL.position.set(-.86, 0, .83); doorLH.add(doorL);
+    const dlg = new T.Mesh(g.doorLGlass, gmat); dlg.position.copy(doorL.position); dlg.renderOrder = 2; doorLH.add(dlg);
     const wheels = g.wheels.map(w => {
       const piv = new T.Group(); piv.position.set(w.c[0], w.c[1], w.c[2]); root.add(piv);
       const m = new T.Mesh(w.g, mat); m.position.set(-w.c[0], -w.c[1], -w.c[2]); piv.add(m);
@@ -253,9 +290,11 @@ window.Meet3D = (() => {
     [-.56, .56].forEach(z => { glow(2.27, .59, z, 0xfff1d0, 1.05); glow(-2.27, .77, z * 1.2, 0xff2a18, .5); });
     const beam = new T.Mesh(new T.PlaneGeometry(7, 4.2), new T.MeshBasicMaterial({map: glowTex(T), color: 0xfff0cc, transparent: true, opacity: 0, blending: T.AdditiveBlending, depthWrite: false}));
     beam.rotation.x = -Math.PI / 2; beam.position.set(5.4, .012, 0); root.add(beam);
+    let engine = null;
+    if (opts.engine) { engine = makeEngine(T); body.add(engine); }
     let roll = 0;
     const car = {
-      root, body, hinge, doorH, uni, mat, wheels, x: 0, lights: 0,
+      root, body, hinge, doorH, doorLH, uni, mat, wheels, engine, x: 0, lights: 0,
       setLights(k) {
         this.lights = k; uni.uLights.value = k;
         glows.forEach((sp, i) => { sp.material.opacity = k * (i % 2 ? .75 : .95) * (P.lightsI * .7 + .3); });
@@ -275,6 +314,143 @@ window.Meet3D = (() => {
       sg.position.set(-.35, 1.52, 0); sg.scale.set(.9, .6, 1); body.add(sg);
     }
     return car;
+  }
+
+  // ---------------- салон: сиденья, торпедо, руль — видно через стёкла ----------------
+  let INTERIOR = null;
+  function makeInterior(T) {
+    if (!INTERIOR) {
+      const parts = {};
+      const e = new T.Euler(), q = new T.Quaternion(), sc = new T.Vector3(), ps = new T.Vector3();
+      const add = (k, geo, x, y, z, rx = 0, ry = 0, rz = 0) => {
+        e.set(rx, ry, rz); q.setFromEuler(e); ps.set(x, y, z); sc.setScalar(1);
+        (parts[k] = parts[k] || []).push({geo, m: new T.Matrix4().compose(ps, q, sc)});
+      };
+      const box = (w, h, d) => new T.BoxGeometry(w, h, d);
+      for (const z of [-.37, .37]) {                      // передние сиденья: подушка, спинка, подголовник
+        add("seat", box(.5, .12, .48), -.12, .47, z);
+        add("seat", box(.13, .62, .48), -.42, .78, z, 0, 0, .22);
+        add("seat", box(.1, .16, .26), -.5, 1.14, z, 0, 0, .18);
+      }
+      add("seat", box(.5, .13, 1.3), -1.02, .5, 0);            // задний диван
+      add("seat", box(.13, .55, 1.3), -1.3, .8, 0, 0, 0, .2);
+      add("dash", box(.36, .2, 1.46), .66, .86, 0);            // торпедо
+      add("dash", box(.5, .16, .2), .2, .55, 0);               // тоннель и консоль
+      add("dash", box(.12, .3, .3), .48, .66, 0);
+      add("trim", new T.TorusGeometry(.18, .022, 8, 26), .36, .9, -.37, 0, Math.PI / 2, .45);   // руль
+      add("trim", new T.CylinderGeometry(.03, .03, .26, 10), .46, .83, -.37, 0, 0, Math.PI / 2 + .45);
+      add("trim", box(.02, .1, .26), .52, .97, -.37);           // приборы
+      add("floor", box(2.6, .02, 1.5), -.3, .32, 0);
+      const M = (c, r) => new T.MeshStandardMaterial({color: c, roughness: r, metalness: 0});
+      const mats = {seat: M("#2b2c31", .85), dash: M("#1c1d21", .7), trim: M("#0f1012", .5), floor: M("#141518", .95)};
+      INTERIOR = {geos: [], mats};
+      INTERIOR.list = Object.keys(parts).map(k => { const g = mergeParts(T, parts[k]); INTERIOR.geos.push(g); return [g, k]; });
+    }
+    const grp = new T.Group();
+    INTERIOR.list.forEach(([g, k]) => grp.add(new T.Mesh(g, INTERIOR.mats[k])));
+    return grp;
+  }
+
+  // ---------------- двигатель под капотом: рядная «шестёрка», навесное, радиатор ----------------
+  function mergeParts(T, parts) {
+    let n = 0;
+    parts.forEach(p => { p.g = p.geo.index ? p.geo.toNonIndexed() : p.geo; n += p.g.attributes.position.count; });
+    const pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), v = new T.Vector3(), nm = new T.Matrix3();
+    let o = 0;
+    parts.forEach(p => {
+      const P = p.g.attributes.position, N = p.g.attributes.normal;
+      nm.getNormalMatrix(p.m);
+      for (let i = 0; i < P.count; i++) {
+        v.fromBufferAttribute(P, i).applyMatrix4(p.m); pos[(o + i) * 3] = v.x; pos[(o + i) * 3 + 1] = v.y; pos[(o + i) * 3 + 2] = v.z;
+        v.fromBufferAttribute(N, i).applyMatrix3(nm).normalize(); nrm[(o + i) * 3] = v.x; nrm[(o + i) * 3 + 1] = v.y; nrm[(o + i) * 3 + 2] = v.z;
+      }
+      o += P.count;
+    });
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.BufferAttribute(pos, 3)); g.setAttribute("normal", new T.BufferAttribute(nrm, 3));
+    return g;
+  }
+  function makeEngine(T) {
+    const parts = {};
+    const e = new T.Euler(), q = new T.Quaternion(), sc = new T.Vector3(), ps = new T.Vector3();
+    const add = (k, geo, x, y, z, rx = 0, ry = 0, rz = 0, s = 1) => {
+      e.set(rx, ry, rz); q.setFromEuler(e); ps.set(x, y, z); sc.setScalar(1);
+      if (Array.isArray(s)) sc.set(s[0], s[1], s[2]); else sc.setScalar(s);
+      (parts[k] = parts[k] || []).push({geo, m: new T.Matrix4().compose(ps, q, sc)});
+    };
+    const box = (w, h, d) => new T.BoxGeometry(w, h, d);
+    const cyl = (r1, r2, h, n = 14) => new T.CylinderGeometry(r1, r2, h, n);
+    const rbox = (w, h, d, r) => {   // коробка со скруглёнными рёбрами
+      const s = new T.Shape(), x = w / 2 - r, y = h / 2 - r;
+      s.moveTo(-x, -h / 2); s.lineTo(x, -h / 2); s.quadraticCurveTo(w / 2, -h / 2, w / 2, -y); s.lineTo(w / 2, y); s.quadraticCurveTo(w / 2, h / 2, x, h / 2);
+      s.lineTo(-x, h / 2); s.quadraticCurveTo(-w / 2, h / 2, -w / 2, y); s.lineTo(-w / 2, -y); s.quadraticCurveTo(-w / 2, -h / 2, -x, -h / 2);
+      const g = new T.ExtrudeGeometry(s, {depth: d - 2 * r * .6, bevelEnabled: true, bevelThickness: r * .6, bevelSize: r * .4, bevelSegments: 2, curveSegments: 4});
+      g.translate(0, 0, -(d - 2 * r * .6) / 2); return g;
+    };
+    const ZC = -.03;                      // мотор чуть смещён влево
+    // блок и картер
+    add("block", box(.74, .24, .27), 1.43, .54, ZC);
+    add("block", box(.7, .06, .32), 1.43, .41, ZC);
+    // ГБЦ и клапанная крышка с рёбрами
+    add("block", box(.76, .07, .25), 1.43, .695, ZC);
+    add("cover", rbox(.74, .085, .22, .03), 1.43, .77, ZC, 0, Math.PI / 2 * 0, 0);
+    for (let i = 0; i < 5; i++) add("cover", box(.7, .012, .012), 1.43, .818, ZC - .08 + i * .04);
+    add("black", rbox(.42, .03, .13, .012), 1.38, .83, ZC);                 // крышка свечей
+    for (let i = 0; i < 6; i++) add("black", cyl(.013, .013, .05, 8), 1.13 + i * .1, .83, ZC + .055);   // наконечники свечей
+    add("yellow", cyl(.032, .032, .025, 16), 1.74, .83, ZC - .05);          // крышка маслозаливной горловины
+    // впуск справа: 6 изогнутых патрубков и ресивер
+    for (let i = 0; i < 6; i++) {
+      const t = new T.TorusGeometry(.085, .019, 8, 12, Math.PI * .72);
+      add("silver", t, 1.13 + i * .1, .66, ZC + .2, Math.PI / 2, 0, -.35);
+    }
+    add("silver", rbox(.66, .09, .1, .03), 1.42, .6, ZC + .3);
+    add("silver", cyl(.05, .05, .14, 16), 1.83, .64, ZC + .28, 0, 0, Math.PI / 2);   // дроссель
+    add("black", cyl(.05, .05, .2, 14), 1.88, .68, ZC + .06, Math.PI / 2, 0, 0);     // гофра воздуховода
+    // выпуск слева
+    for (let i = 0; i < 6; i++) {
+      const t = new T.TorusGeometry(.07, .017, 7, 10, Math.PI * .6);
+      add("rust", t, 1.13 + i * .1, .58, ZC - .17, Math.PI / 2, 0, Math.PI * .9);
+    }
+    // воздушный фильтр (короб) слева спереди
+    add("black", rbox(.28, .16, .26, .03), 1.86, .7, -.4);
+    add("black", cyl(.05, .05, .32, 14), 1.88, .7, -.18, Math.PI / 2, 0, 0);
+    // радиатор, вентилятор с кожухом
+    add("rad", box(.045, .3, .98), 2.0, .58, 0);
+    add("black", cyl(.21, .21, .05, 28), 1.97, .62, ZC, 0, 0, Math.PI / 2);
+    for (let i = 0; i < 7; i++) add("dark", box(.012, .17, .05), 1.945, .62 + Math.cos(i / 7 * Math.PI * 2) * .1, ZC + Math.sin(i / 7 * Math.PI * 2) * .1, i / 7 * Math.PI * 2, 0, 0);
+    add("silver", cyl(.04, .04, .06, 14), 1.93, .62, ZC, 0, 0, Math.PI / 2);   // вискомуфта
+    // шланги
+    add("rubber", new T.TorusGeometry(.17, .022, 8, 16, Math.PI * .55), 1.85, .66, ZC + .12, 0, Math.PI / 2, Math.PI * .1);
+    add("rubber", cyl(.022, .022, .5, 10), 1.7, .5, ZC + .46, 0, 0, Math.PI / 2 + .1);
+    // бачки: тормозная жидкость, расширительный, омыватель, ГУР
+    add("white", rbox(.1, .1, .08, .02), 1.0, .75, -.47);  add("yellow", cyl(.022, .022, .02, 12), 1.0, .81, -.47);
+    add("white", rbox(.2, .13, .11, .03), 1.85, .74, .45); add("blue", cyl(.03, .03, .022, 12), 1.85, .815, .45);
+    add("bluet", rbox(.16, .14, .1, .03), 1.86, .62, -.57);
+    add("black", cyl(.04, .04, .09, 14), 1.75, .74, .3); add("black", cyl(.045, .045, .015, 14), 1.75, .79, .3);
+    // опоры амортизаторов с болтами
+    for (const z of [-.5, .5]) {
+      add("dark", cyl(.09, .1, .07, 20), 1.42, .8, z);
+      for (let i = 0; i < 3; i++) add("silver", cyl(.008, .008, .02, 6), 1.42 + Math.cos(i * 2.1) * .06, .84, z + Math.sin(i * 2.1) * .06);
+    }
+    // щуп и проводка
+    add("yellow", new T.TorusGeometry(.018, .006, 6, 12), 1.62, .76, ZC + .14, 0, Math.PI / 2, 0);
+    add("black", cyl(.006, .006, .7, 6), 1.43, .74, ZC + .13, 0, 0, Math.PI / 2);
+    const M = (c, r, m = 0, extra = {}) => new T.MeshStandardMaterial({color: c, roughness: r, metalness: m, ...extra});
+    const radTex = (() => {
+      const c = document.createElement("canvas"); c.width = 64; c.height = 64; const x = c.getContext("2d");
+      x.fillStyle = "#1d2024"; x.fillRect(0, 0, 64, 64); x.fillStyle = "#3a3f46";
+      for (let i = 0; i < 64; i += 3) x.fillRect(0, i, 64, 1);
+      const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(6, 4); return t;
+    })();
+    const mats = {
+      block: M("#4a4e55", .55, .55), cover: M("#a9aeb6", .32, .85), black: M("#17181b", .75, .1), silver: M("#b8bdc4", .3, .9),
+      rust: M("#6b4a36", .8, .5), rad: M("#24272c", .6, .4, {map: radTex}), dark: M("#2c2f35", .6, .3), rubber: M("#101112", .9, 0),
+      white: M("#e9e5da", .5, 0), yellow: M("#f0b62b", .45, 0), blue: M("#2b63c9", .45, 0), bluet: M("#5fa1e8", .35, 0, {transparent: true, opacity: .85}),
+    };
+    const grp = new T.Group();
+    for (const k in parts) grp.add(new T.Mesh(mergeParts(T, parts[k]), mats[k]));
+    grp.visible = false;   // показываем, только когда капот открыт
+    return grp;
   }
 
   // ---------------- человечки ----------------
@@ -377,7 +553,7 @@ window.Meet3D = (() => {
         }
         const w = this.walk, ph = this.phase, s = Math.sin(ph), cr = this.crouch;
         root.rotation.y = this.heading;
-        root.position.y = this.ground;
+        if (!this.seated) root.position.y = this.ground;
         hips.position.y = .93 - cr * .36 + Math.abs(Math.cos(ph)) * .035 * w;
         hips.rotation.y = s * .07 * w;
         L.hip.rotation.z = s * .55 * w + cr * 1.25; R.hip.rotation.z = -s * .55 * w + cr * 1.25;
@@ -400,6 +576,88 @@ window.Meet3D = (() => {
         set(AL, this.armL, -1); set(AR, this.armR, 1);
         if (this.shake) AR.el.rotation.z += Math.sin(time * 19) * .16 * this.shake;
         beam.material.opacity = .11 + Math.sin(this.t * 29) * .012;
+      },
+    };
+  }
+
+  // ---------------- реалистичные люди (people3d.js): скелет, одежда, лицо ----------------
+  const Q0 = {q: null};
+  function makeHuman(T, look) {
+    const h = People.make(T, look);
+    const B = h.bones, lift = h.lift;
+    const root = new T.Group(); root.add(h.root);
+    const M = (c, r = .6) => new T.MeshStandardMaterial({color: c, roughness: r, metalness: .05});
+    const cyl = (r1, r2, hh, m, seg = 12) => new T.Mesh(new T.CylinderGeometry(r1, r2, hh, seg), m);
+    // хват в ладони: кисть висит вниз, пальцы согнуты
+    const grip = new T.Group(); grip.position.set(.016, -.082, 0); B.handR.add(grip);
+    const gripL = new T.Group(); gripL.position.set(.016, -.082, 0); B.handL.add(gripL);
+    // толщиномер
+    const gauge = new T.Group(); grip.add(gauge);
+    const gb = new T.Mesh(new T.BoxGeometry(.05, .13, .03), M("#f2b632", .5)); gb.position.y = -.01; gauge.add(gb);
+    const scr = new T.Mesh(new T.PlaneGeometry(.032, .045), new T.MeshBasicMaterial({color: 0x5dffb0}));
+    scr.position.set(.026, .008, 0); scr.rotation.y = Math.PI / 2; gauge.add(scr);
+    const probe = cyl(.008, .005, .07, M("#c9ced6", .3), 8); probe.position.y = -.11; gauge.add(probe);
+    gauge.visible = false;
+    // фонарик и луч
+    const torch = new T.Group(); grip.add(torch);
+    const tb = cyl(.019, .022, .16, M("#23262d", .4), 10); tb.position.y = -.01; torch.add(tb);
+    const lens = new T.Mesh(new T.CircleGeometry(.02, 12), new T.MeshBasicMaterial({color: 0xfff6d8})); lens.rotation.x = Math.PI / 2; lens.position.y = -.091; torch.add(lens);
+    const beam = new T.Mesh(new T.ConeGeometry(.3, 1.15, 24, 1, true), new T.MeshBasicMaterial({color: 0xfff1c2, transparent: true, opacity: .13, blending: T.AdditiveBlending, depthWrite: false, side: T.DoubleSide}));
+    beam.position.y = -.67; torch.add(beam);
+    const torchLight = new T.PointLight(0xfff0d0, 0, 2.4, 1.5); torchLight.position.y = -.2; torch.add(torchLight);
+    torch.visible = false;
+    // сканер — в левой руке
+    const scan = new T.Group(); gripL.add(scan);
+    const sb = new T.Mesh(new T.BoxGeometry(.055, .14, .09), M("#2a2f3a", .5)); scan.add(sb);
+    const ss = new T.Mesh(new T.PlaneGeometry(.07, .08), new T.MeshBasicMaterial({color: 0x7fc4ff})); ss.position.set(.029, .01, 0); ss.rotation.y = Math.PI / 2; scan.add(ss);
+    scan.visible = false;
+    const shadow = new T.Mesh(new T.CircleGeometry(.34, 24), new T.MeshBasicMaterial({map: glowTex(T), color: 0x000000, transparent: true, opacity: .5, depthWrite: false}));
+    shadow.rotation.x = -Math.PI / 2; shadow.position.y = .008 - 0; shadow.scale.set(1.25, 1.25, 1); root.add(shadow);
+    const hipsY = B.hips.position.y;
+    const I = new T.Quaternion(), q = new T.Quaternion(), qs = new T.Quaternion(), qi = new T.Quaternion(), eul = new T.Euler();
+    return {
+      root, head: B.head, bones: B, gauge, torch, beam, screen: scr, scan, scanScreen: ss, shadow, human: true, hipsY,
+      heading: 0, phase: 0, walk: 0, lean: 0, crouch: 0, nod: 0, look: 0, sit: 0,
+      armR: null, armL: null, shake: 0, watch: null, t: Math.random() * 10, ground: 0,
+      update(dt, time) {
+        this.t += dt;
+        if (this.watch && this.walk < .05 && !this.busy) {
+          const w = this.watch.root.position, a = Math.atan2(-(w.z - root.position.z), w.x - root.position.x);
+          let d = a - this.heading; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
+          this.heading += d * Math.min(1, dt * 2.2);
+        }
+        const w = this.walk, ph = this.phase, s = Math.sin(ph), cr = this.crouch, st = this.sit;
+        root.rotation.y = this.heading;
+        if (!this.seated) root.position.y = this.ground + lift;
+        shadow.visible = !this.seated;
+        B.hips.position.y = hipsY - cr * .34 + Math.abs(Math.cos(ph)) * .028 * w;
+        B.hips.rotation.set(0, s * .07 * w, 0);
+        B.thighL.rotation.set(-.03 - st * .06, 0, s * .5 * w + cr * 1.2 + st * 1.6);
+        B.thighR.rotation.set(.03 + st * .06, 0, -s * .5 * w + cr * 1.2 + st * 1.6);
+        B.shinL.rotation.z = -Math.max(0, -Math.sin(ph + 1.1)) * .9 * w - cr * 2.15 - st * .78;
+        B.shinR.rotation.z = -Math.max(0, Math.sin(ph + 1.1)) * .9 * w - cr * 2.15 - st * .78;
+        B.footL.rotation.z = cr * .95 - st * .45 - (s * .5 * w) * .3;
+        B.footR.rotation.z = cr * .95 - st * .45 + (s * .5 * w) * .3;
+        const lean = -this.lean - .05 * w - cr * .22 + st * .14 + Math.sin(this.t * 1.7) * .01, yaw = -s * .1 * w;
+        B.spine1.rotation.set(0, yaw * .3, lean * .3); B.spine2.rotation.set(0, yaw * .35, lean * .35); B.chest.rotation.set(0, yaw * .35, lean * .35);
+        const hz = -this.nod + this.lean * .35 + cr * .12 - st * .1 + Math.sin(this.t * .9) * .025, hy = this.look + Math.sin(this.t * .6) * .06;
+        B.neck.rotation.set(0, hy * .35, hz * .4); B.head.rotation.set(0, hy * .65, hz * .6);
+        const sway = Math.sin(this.t * 1.4) * .03;
+        const arm = (side, a, sg) => {
+          let ey = 0, ez, el;
+          if (a) { ey = a[2] || 0; ez = a[0]; el = a[1]; }
+          else { ez = sg * s * .42 * w + (sg > 0 ? -sway : sway); el = .22 + .25 * w; }
+          eul.set(0, ey, ez, "XYZ"); q.setFromEuler(eul);
+          qs.copy(I).slerp(q, .3);
+          B["shoulder" + side].quaternion.copy(qs);
+          qi.copy(qs).invert().multiply(q);
+          B["arm" + side].quaternion.copy(qi);
+          B["forearm" + side].rotation.set(0, 0, el - .21);
+        };
+        arm("R", this.armR, 1); arm("L", this.armL, -1);
+        if (this.shake) B.forearmR.rotation.z += Math.sin(time * 19) * .16 * this.shake;
+        beam.material.opacity = .11 + Math.sin(this.t * 29) * .012;
+        torchLight.intensity = torch.visible ? 1.5 : 0;
       },
     };
   }
@@ -577,7 +835,7 @@ window.Meet3D = (() => {
       return {pos: c.clone().addScaledVector(v, D).toArray(), look: c.toArray(), abs: true};
     }
     const api = {
-      T, scene, camera, renderer, shared, pal: P, cars: {}, people: {}, fx: [], bubbles: [], time: 0, speed: 1.55, base: 1.55, onFrame: [],
+      T, scene, camera, renderer, shared, pal: P, cars: {}, people: {}, fx: [], bubbles: [], time: 0, speed: 1.65, base: 1.65, onFrame: [],
       fit,
       cut(s) { const v = shot(s); cam.pos.copy(v.pos); cam.look.copy(v.look); cam.from = cam.to = null; cam.follow = null; },
       move(s, dur = 1.6) { const v = shot(s); cam.from = {pos: cam.pos.clone(), look: cam.look.clone()}; cam.to = v; cam.t0 = api.time; cam.dur = dur; cam.follow = null; },
@@ -662,7 +920,7 @@ window.Meet3D = (() => {
       api.bubbles.filter(b => b.who === who).forEach(b => { b.until = Math.min(b.until, api.time); });
       const el = document.createElement("div");
       el.className = `mx-bubble ${who === "me" ? "me" : "them"}`; el.textContent = text; layer.appendChild(el);
-      api.bubbles.push({el, who, until: api.time + sec, anchor: v => v.set(0, 2.02 - p.crouch * .36 - p.lean * .25, 0).applyMatrix4(p.root.matrixWorld)});
+      api.bubbles.push({el, who, until: api.time + sec, anchor: v => { p.head.getWorldPosition(v); v.y += p.human ? .36 : .3; return v; }});
     };
     api.pop = (pos, text, sec = 1.2, cls = "") => {
       const el = document.createElement("div");
@@ -672,7 +930,7 @@ window.Meet3D = (() => {
     };
     api.dispose = () => {
       alive = false; cancelAnimationFrame(raf); ro.disconnect();
-      const keepG = new Set(GEO ? [GEO.body, GEO.hood, GEO.door, ...GEO.wheels.map(w => w.g)] : []);
+      const keepG = new Set(GEO ? [GEO.body, GEO.glass, GEO.hood, GEO.door, GEO.doorGlass, GEO.doorL, GEO.doorLGlass, ...GEO.wheels.map(w => w.g), ...(INTERIOR ? INTERIOR.geos : [])] : []);
       const keepT = new Set(Object.values(TEX));
       scene.traverse(o => {
         if (o.geometry && !keepG.has(o.geometry)) o.geometry.dispose();
@@ -743,7 +1001,8 @@ window.Meet3D = (() => {
       <div class="mx-bars"><i></i><i></i></div>
       <div class="mx-top"><div class="mx-pill"><span class="mx-ico">🤝</span><div><b class="mx-title"></b><small class="mx-sub"></small></div></div>
         <button class="mx-skip" type="button"><span>Пропустить</span><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5l9 7-9 7zM14 5l9 7-9 7z"/></svg></button></div>
-      <div class="mx-card"></div><div class="mx-flash"></div>`;
+      <div class="mx-card"></div><div class="mx-flash"></div>
+      <div class="mx-fade"><div><b>🏁 Тест-драйв</b><small>Круг по району…</small><i></i></div></div>`;
     document.body.appendChild(host);
     document.body.classList.add("locked");
     requestAnimationFrame(() => host && host.classList.add("on"));
@@ -761,11 +1020,17 @@ window.Meet3D = (() => {
     const male = /^(Илья|Никита|Кузьма|Фома|Лёша|Саша|Миша|Паша|Дима|Гоша|Женя|Вова|Костя|Толя|Слава|Лёха|Саня|Ваня|Петя|Серёжа|Коля|Юра|Федя|Гена|Вася|Боря|Лёня|Тёма|Стёпа|Дядя|Дед)/i.test(first);
     const female = !male && /[ая]$/i.test(first);
     const h = hash(name);
+    const SKIN = ["#e2ad8a", "#d59c76", "#eab995", "#c88c66", "#dca783"];
     return {
-      me: {shirt: "#ff8a1f", jacket: "#f3f0ea", pants: "#283244", shoe: "#f4f4f4", hair: "#3b2a1c", cap: "#1d2230", skin: "#eab993", long: true},
+      me: {model: "male", shirt: "#ff8a1f", top: "#ff8a1f", jacket: "#f3f0ea", inner: "#ecebe6", pants: "#283244", bottom: "#27303f",
+           shoe: "#f4f4f4", shoes: "#f2f2f2", sole: "#ffffff", hair: "#3b2a1c", cap: "#1d2230", skin: "#dfa883", long: true},
       them: {
-        shirt: SHIRTS[h % SHIRTS.length], pants: pick(["#30343d", "#3d4a5c", "#4b3f34", "#22262e"], h >> 3), shoe: pick(["#f2f2f2", "#2a2a2a", "#6b4a32"], h >> 5),
-        hair: pick(["#2a1d14", "#6b4a2a", "#141414", "#b08850", "#8f8f8f"], h >> 7), skin: pick(["#eab993", "#d9a37d", "#f1c9a8", "#c98e6a"], h >> 9),
+        model: female ? "female" : (h >> 4) % 3 === 0 ? "heavy" : "male",
+        shirt: SHIRTS[h % SHIRTS.length], top: SHIRTS[h % SHIRTS.length],
+        pants: pick(["#30343d", "#3d4a5c", "#4b3f34", "#22262e"], h >> 3), bottom: pick(["#30343d", "#3a4a62", "#4b3f34", "#22262e", "#5a5f69"], h >> 3),
+        shoe: pick(["#f2f2f2", "#2a2a2a", "#6b4a32"], h >> 5), shoes: pick(["#ececec", "#2a2a2a", "#6b4a32", "#3b4658"], h >> 5),
+        sole: pick(["#f7f7f7", "#3a3a3a", "#e8dcc8", "#f7f7f7"], h >> 5),
+        hair: pick(["#2a1d14", "#6b4a2a", "#141414", "#9c7448", "#8f8f8f"], h >> 7), skin: pick(SKIN, h >> 9),
         longHair: female, beard: !female && (h >> 11) % 3 === 0, glasses: (h >> 13) % 4 === 0, long: (h >> 15) % 2 === 0,
         cap: !female && (h >> 17) % 5 === 0 ? pick(["#7a1f22", "#1f3b6e", "#222"], h >> 19) : null,
       },
@@ -775,6 +1040,8 @@ window.Meet3D = (() => {
   // ---------------- сцена встречи ----------------
   async function setup(item, opts) {
     await preload();
+    let human = false;
+    try { if (window.People) { await People.load(); human = true; } } catch (e) { console.warn("люди не загрузились", e); }
     const T = window.THREE;
     close();
     mount();
@@ -789,12 +1056,13 @@ window.Meet3D = (() => {
     try { S = build(T, host, P); } catch (e) { close(); throw e; }
     state = {item, buy, person, car, done: null, quick: !!opts.quick};
     // кто есть кто: «гость» приехал (ты к продавцу или покупатель к тебе), он же и осматривает машину
-    const A = makeCar(T, S, car.color_hex || "#c43a31"); S.scene.add(A.root); S.cars.main = A;
+    const A = makeCar(T, S, car.color_hex || "#c43a31", {engine: true}); S.scene.add(A.root); S.cars.main = A;
     const taxi = buy && !mine;
     const B = makeCar(T, S, buy ? (mine?.color_hex || "#f2c230") : BUYER_COLORS[hash(person) % BUYER_COLORS.length], {taxi});
     S.scene.add(B.root); S.cars.other = B;
     const L = looks(person);
-    const me = makePerson(T, L.me), them = makePerson(T, L.them);
+    const mk = human ? makeHuman : makePerson;
+    const me = mk(T, L.me), them = mk(T, L.them);
     S.people.me = me; S.people.them = them; S.scene.add(me.root); S.scene.add(them.root);
     state.guest = buy ? "me" : "them"; state.host = buy ? "them" : "me"; state.taxi = taxi;
     return {T, A, B, me, them};
@@ -852,7 +1120,8 @@ window.Meet3D = (() => {
     S.move({pos: [-1.75, 1.6, 6.3], look: [-2.42, 1.42, 2.2]}, 1.4);
     await Promise.all([turnTo(S, gk, angTo(G.root.position, meetH[0], meetH[1])), turnTo(S, hk, angTo(H.root.position, meetG[0], meetG[1]))]);
     G.busy = H.busy = true;
-    await Promise.all([arm(S, gk, "R", [1.02, .42, .34], .42), arm(S, hk, "R", [1.02, .42, .34], .42)]);
+    const SHAKE = G.human ? [.42, .86, .3] : [1.02, .42, .34];
+    await Promise.all([arm(S, gk, "R", SHAKE, .42), arm(S, hk, "R", SHAKE, .42)]);
     G.shake = H.shake = 1; buzz("light");
     S.say(gk, buy ? "Добрый день! Смотрю машину 🤝" : "Здравствуйте! Посмотрим? 🤝", 2.0);
     await S.wait(1.3);
@@ -924,6 +1193,7 @@ window.Meet3D = (() => {
 
     // ---- капот: мотор и коробка ----
     SND.play("hood_open", .7);
+    if (A.engine) A.engine.visible = true;
     S.move({pos: [4.95, 2.5, 3.35], look: [2.4, 1.0, .05]}, 1.2);
     await S.tween(.75, k => { A.hinge.rotation.z = 1.12 * easeOut(k); });
     I.torch.visible = true;
@@ -946,6 +1216,7 @@ window.Meet3D = (() => {
     await Promise.all([setv(S, I, "lean", 0, .32), setv(S, I, "nod", 0, .32), arm(S, ik, "R", null, .3), arm(S, ik, "L", null, .3)]);
     I.torch.visible = false;
     await S.tween(.42, k => { A.hinge.rotation.z = 1.12 * (1 - k * k); });
+    if (A.engine) A.engine.visible = false;
     SND.play("hood_close", .75);
     A.body.position.y = -.012; S.tween(.25, k => { A.body.position.y = -.012 * (1 - k); });
 
@@ -991,58 +1262,87 @@ window.Meet3D = (() => {
     I.gauge.visible = false;
     hud.done("body");
 
-    // ---- салон: дверь, сканер под руль, фонарик, ключ ----
+    // ---- за руль: вокруг машины к водительской двери ----
     hud.begin("electric", scanner ? "Сканер и электрика" : "Электрика");
-    S.move({pos: [-1.85, 1.9, 4.75], look: [.2, 1.0, 1.0]}, 1.3);
-    await walk(S, ik, [[-.48, 1.52]], 1.9);
-    await turnTo(S, ik, .25, .18);
-    await arm(S, ik, "R", [.95, .2, .2], .18);
+    // монтажная склейка: он уже у водительской двери
+    I.root.position.set(-1.4, 0, -1.62); I.ground = groundAt(-1.62); I.heading = 0;
+    S.cut({pos: [-1.6, 1.6, -4.9], look: [.0, .95, -.8]});
+    S.move({pos: [-1.35, 1.55, -4.7], look: [.15, .95, -.75]}, 1.6);
+    await walk(S, ik, [[-.5, -1.52]], 1.7);
+    await turnTo(S, ik, angTo(I.root.position, 0, -.9), .18);
+    await arm(S, ik, "R", [.95, .2, -.2], .18);
     SND.play("door_open", .7);
-    await S.tween(.5, k => { A.doorH.rotation.y = 1.02 * easeOut(k); });
+    await S.tween(.5, k => { A.doorLH.rotation.y = -1.02 * easeOut(k); });
     arm(S, ik, "R", null, .16);
-    await walk(S, ik, [[.12, 1.42]], 1.5, Math.PI / 2);
-    if (scanner) I.scan.visible = true;
-    await Promise.all([setv(S, I, "lean", .95, .34), setv(S, I, "crouch", .25, .34), arm(S, ik, "L", [1.2, .5, 0], .34)]);
+    await walk(S, ik, [[.1, -1.4]], 1.5, -Math.PI / 2);
+    // садится: корпус уходит в кресло, ноги — под руль
+    A.body.attach(I.root);
+    I.seated = true; I.watch = null;
+    const st0 = {x: I.root.position.x, y: I.root.position.y, z: I.root.position.z, h: I.heading};
+    const seatY = .56 - (I.hipsY || .93);
+    await S.tween(.75, k => {
+      const e = ease(k);
+      I.root.position.set(lerp(st0.x, -.1, e), lerp(st0.y, seatY, e), lerp(st0.z, -.37, e));
+      I.heading = lerp(st0.h, 0, e); I.sit = e;
+    });
+    await Promise.all([arm(S, ik, "R", [.95, .75, .22], .3), arm(S, ik, "L", [.95, .75, -.22], .3)]);
+    SND.play("door_close", .75);
+    await S.tween(.38, k => { A.doorLH.rotation.y = -1.02 * (1 - k * k); });
+    // сканер в разъём под рулём, взгляд по салону
     if (scanner) {
+      I.scan.visible = true;
+      await arm(S, ik, "L", [.75, 1.0, .1], .25);
       SND.play("connector", .6);
-      S.pop(new T.Vector3(.35, 1.25, .75), "🔌", .9);
+      S.pop(new T.Vector3(.45, 1.05, -.37), "🔌", .9);
       for (let i = 0; i < 3; i++) { await S.wait(.18); SND.beep(1500 + i * 300, .05, .03); I.scanScreen.material.color.setHex(i % 2 ? 0x7fc4ff : 0xb9f5ff); }
-    } else { S.pop(new T.Vector3(.35, 1.25, .75), "💡", .9); await S.wait(.5); }
+    } else { S.pop(new T.Vector3(.45, 1.05, -.37), "💡", .9); await S.wait(.5); }
     hud.done("electric");
     hud.begin("interior", "Салон");
-    I.torch.visible = true;
-    await arm(S, ik, "R", [1.3, .3, .3], .25);
-    S.tween(.7, k => { I.armR = [1.3 + Math.sin(k * 6) * .12, .3, .3 + Math.sin(k * 4) * .35]; });
-    await S.wait(.3); S.pop(new T.Vector3(-.2, 1.25, .6), "💺", .9);
-    await S.wait(.4);
+    S.tween(.9, k => { I.look = Math.sin(k * Math.PI * 2) * .7; });
+    await S.wait(.35); S.pop(new T.Vector3(-.9, 1.15, -.1), "💺", .9);
+    await S.wait(.55);
+    I.look = 0; I.scan.visible = false;
     hud.done("interior");
     // ключ — мотор заводится, загораются фары
-    hud.begin("drive", "Заводим мотор");
-    I.torch.visible = false;
-    await arm(S, ik, "R", [1.1, .6, .1], .2);
+    hud.begin("drive", "Тест-драйв");
+    await arm(S, ik, "L", [.95, .75, -.22], .2);
     SND.engine(true);
     await S.wait(.45);
     A.setLights(1);
     const stopIdle = idle(S, A);
     buzz("medium");
-    I.scan.visible = false;
     say(hk, "start");
-    await Promise.all([setv(S, I, "lean", 0, .32), setv(S, I, "crouch", 0, .32), arm(S, ik, "R", null, .26), arm(S, ik, "L", null, .26)]);
+    await S.wait(.4);
+    await testDrive(S, A, I, ik);
+    hud.done("drive");
 
-    // ---- финал: дверь закрыта, мотор работает, фары горят ----
-    const finalPts = [[2.45, 0, -.9], [2.45, 1.0, -.9], [2.45, 0, .9], [-2.4, 0, .9], [-2.4, 1.45, .9], [-2.4, 1.45, -.9], [1.15, 0, 2.15], [1.15, 1.95, 2.15], [.3, 0, 2.62], [.3, 1.95, 2.62]];
-    S.move(S.fit({pts: finalPts, az: .62, el: .17, pad: .06}), 2.2);
-    H.watch = null;
-    walk(S, hk, [[-1.2, 2.9], [.3, 2.62]], 1.5).then(() => { H.watch = I; });
-    await walk(S, ik, [[-.55, 1.55]], 1.5);
-    await turnTo(S, ik, .2, .16);
-    await arm(S, ik, "R", [.9, .2, .2], .18);
-    await S.tween(.38, k => { A.doorH.rotation.y = 1.02 * (1 - k * k); });
+    // ---- выходит, закрывает дверь и обходит машину спереди к тротуару ----
+    SND.play("door_open", .65);
+    await S.tween(.45, k => { A.doorLH.rotation.y = -1.02 * easeOut(k); });
+    await Promise.all([arm(S, ik, "R", null, .2), arm(S, ik, "L", null, .2)]);
+    const st1 = {x: I.root.position.x, y: I.root.position.y, z: I.root.position.z};
+    await S.tween(.7, k => {
+      const e = ease(k);
+      I.root.position.set(lerp(st1.x, .1, e), lerp(st1.y, groundAt(-1.4) + (I.human ? .024 : 0), e), lerp(st1.z, -1.4, e));
+      I.heading = lerp(0, -Math.PI / 2, e); I.sit = 1 - e;
+    });
+    I.sit = 0; I.seated = false; I.ground = groundAt(-1.4);
+    S.scene.attach(I.root);
+    await walk(S, ik, [[-.45, -1.55]], 1.5);
+    await turnTo(S, ik, angTo(I.root.position, 0, -.9), .16);
+    await arm(S, ik, "R", [.9, .2, -.2], .18);
+    await S.tween(.38, k => { A.doorLH.rotation.y = -1.02 * (1 - k * k); });
     SND.play("door_close", .8);
     arm(S, ik, "R", null, .18);
-    await walk(S, ik, [[.4, 1.95], [1.15, 2.15]], 1.7);
+    const finalPts = [[2.45, 0, -.9], [2.45, 1.0, -.9], [2.45, 0, .9], [-2.4, 0, .9], [-2.4, 1.45, .9], [-2.4, 1.45, -.9], [1.15, 0, 2.15], [1.15, 1.95, 2.15], [.3, 0, 2.62], [.3, 1.95, 2.62]];
+    S.move({pos: [7.2, 2.4, -3.2], look: [1.6, .9, -.2]}, 1.6);           // камера уходит вперёд машины, не сквозь неё
+    H.watch = null;
+    walk(S, hk, [[-1.2, 2.9], [.3, 2.62]], 1.5).then(() => { H.watch = I; });
+    const w1 = walk(S, ik, [[2.95, -1.25], [3.25, 1.5], [1.15, 2.15]], 2.1);
+    await S.wait(1.5);
+    S.move(S.fit({pts: finalPts, az: .62, el: .17, pad: .06}), 2.0);
+    await w1;
     I.busy = false; I.watch = H;
-    hud.done("drive");
     hud.finish();
     const bad = hud.bad();
     S.say(ik, bad ? (buy ? "Есть вопросы по машине…" : "Есть нюансы…") : (buy ? "Машина в порядке 👍" : "Неплохо 👍"), 2.5);
@@ -1056,6 +1356,62 @@ window.Meet3D = (() => {
     await S.wait(.6 * S.speed);
     stopIdle();
     return shot;
+  }
+
+  // ---------------- тест-драйв ----------------
+  // "away": уезжает из кадра, затемнение, вернулся и стоит на месте. "inplace": проезжает вперёд и сдаёт назад в кадре.
+  const DRIVE_MODE = "away";
+  async function testDrive(S, A, I, ik) {
+    const mode = window.__meetDrive || DRIVE_MODE;
+    const R = A.root;
+    let px = R.position.x, pz = R.position.z;
+    const place = (x, z, yaw) => {
+      const d = Math.hypot(x - px, z - pz);
+      A.roll(d * (A.uni.uReverse.value > .5 ? -1 : 1));
+      R.position.x = x; R.position.z = z; if (yaw != null) R.rotation.y = yaw;
+      px = x; pz = z;
+    };
+    if (mode === "inplace") {
+      S.move({pos: [12.5, 2.0, -3.8], look: [2.6, .75, .1]}, 1.4);
+      await S.wait(.3);
+      SND.rev(1);
+      await S.tween(2.3, k => { place(5.6 * ease(k), 0, 0); });
+      SND.rev(0); A.uni.uBrake.value = 1; A.body.rotation.z = .012;
+      await S.tween(.35, k => { A.body.rotation.z = .012 * (1 - k); });
+      await S.wait(.35);
+      A.uni.uBrake.value = 0; A.uni.uReverse.value = 1;
+      I.look = -.9;
+      SND.rev(.6);
+      await S.tween(2.5, k => { place(5.6 * (1 - ease(k)), 0, 0); });
+      SND.rev(0); A.uni.uBrake.value = 1; A.uni.uReverse.value = 0; I.look = 0;
+      A.body.rotation.z = -.012;
+      await S.tween(.35, k => { A.body.rotation.z = -.012 * (1 - k); });
+      await S.wait(.3);
+      A.uni.uBrake.value = 0;
+      S.move({pos: [-1.35, 1.55, -4.7], look: [.15, .95, -.75]}, 1.0);
+      await S.wait(.6);
+      return;
+    }
+    // уезжает: выруливает в полосу и разгоняется прочь
+    S.move({pos: [6.2, 1.7, 5.4], look: [6, .8, -1.2]}, 3.2);
+    SND.rev(1);
+    let yaw = 0;
+    await S.tween(3.0, k => {
+      const x = 26 * k * k, z = -2.7 * smooth(0, .45, k);
+      const dz = z - pz, dx = x - px;
+      if (dx > .001) yaw = lerp(yaw, Math.atan2(-dz, dx), .3);
+      place(x, z, yaw);
+    });
+    // затемнение: «круг по району»
+    const fade = host.querySelector(".mx-fade");
+    await S.tween(.6, k => { fade.style.opacity = k; });
+    SND.rev(.5);
+    R.position.set(0, 0, 0); R.rotation.y = 0; px = 0; pz = 0;
+    S.cut({pos: [-1.35, 1.55, -4.7], look: [.15, .95, -.75]});
+    await S.wait(1.6);
+    SND.rev(0);
+    await S.tween(.7, k => { fade.style.opacity = 1 - k; });
+    fade.style.opacity = "";
   }
 
   // холостой ход: дрожь кузова и дым из трубы

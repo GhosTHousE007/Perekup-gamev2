@@ -35,6 +35,7 @@
                 <path class="rm-rivers" d="${G.rivers}"/>
                 <path class="rm-borders" d="${G.borders}"/>
                 <path class="rm-coast" d="${G.coast || G.land}"/>
+                ${G.ruBorder ? `<path class="rm-ru-glow" d="${G.ruBorder}"/><path class="rm-ru-coast" d="${G.ruCoast || ""}"/><path class="rm-ru-under" d="${G.ruBorder}"/><path class="rm-ru-line" d="${G.ruBorder}"/>` : ""}
                 <g class="rm-tows"></g>
                 <path class="rm-route-bg hidden" d=""/>
                 <path class="rm-route hidden" d=""/>
@@ -48,7 +49,7 @@
         if (window.GEO_RU) return Promise.resolve();
         if (!loadGeo.p) loadGeo.p = new Promise((res, rej) => {
             const sc = document.createElement("script");
-            sc.src = "/static/geo_ru.js?v=4";
+            sc.src = "/static/geo_ru.js?v=5";
             sc.onload = res;
             sc.onerror = () => { loadGeo.p = null; rej(new Error("geo")); };
             document.head.appendChild(sc);

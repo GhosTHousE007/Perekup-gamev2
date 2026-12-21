@@ -43,6 +43,8 @@ EXACT = {
     "Сканер и электрика": "Scanner and electrics",
     "Электрика": "Electrics",
     "Заводим мотор": "Starting the engine",
+    "🏁 Тест-драйв": "🏁 Test drive",
+    "Круг по району…": "A lap around the block…",
     "замер…": "measuring…",
     "проверяем…": "checking…",
     "Осмотр завершён": "Inspection complete",

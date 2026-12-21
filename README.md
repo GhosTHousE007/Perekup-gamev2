@@ -38,3 +38,8 @@
     TEST_DATABASE_URL=postgresql://postgres:pw@localhost/perekup_test python -m pytest -q tests
 
 На GitHub тесты прогоняются сами при каждом пуше (вкладка Actions).
+
+## 3D-модели и данные
+
+- Люди в сцене осмотра (`app/static/models/people.bin`) собраны из базовой модели MakeHuman (сетка, формы тела, скелет и веса — CC0) скриптом `tools/people/build_people.py`; одежда и волосы строятся этим же скриптом.
+- Граница России и контуры карты — Natural Earth (общественное достояние), пакет `world-atlas`.
