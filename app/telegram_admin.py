@@ -207,6 +207,7 @@ def build_dispatcher(bot):
             "/take <code>ID|ник сумма</code> — списать деньги\n"
             "/legend <code>ID|ник [ключ]</code> — подарить легенду (без ключа — случайную)\n"
             "/legends — ключи легенд\n"
+            "/elcar <code>ID|ник [leak charge ground fuse nostart]</code> — машина с проблемами электрики\n"
             "/ban <code>ID|ник [причина]</code> · /unban <code>ID|ник</code>\n"
             "/msg <code>ID|ник текст</code> — уведомление игроку в игре\n"
             "/all <code>текст</code> — уведомление всем игрокам\n"
@@ -312,6 +313,23 @@ def build_dispatcher(bot):
             return
         await message.answer(f"🏛️ {who(r)} получил легенду «{html.escape(r['legend'])}» — она в гараже и в музее",
                              parse_mode="HTML")
+
+    @dp.message(Command("elcar"))
+    async def admin_elcar(message: Message):
+        if not await guard(message):
+            return
+        from . import admin
+        parts = args_of(message).split()
+        if not parts:
+            await message.answer("Формат: /elcar <code>ID|ник [leak charge ground fuse nostart]</code>\n"
+                                 "Без ключей — leak + charge", parse_mode="HTML")
+            return
+        r, err = await run(admin.give_elec_car, parts[0], parts[1:])
+        if not r:
+            await message.answer(f"⚠️ {err}")
+            return
+        await message.answer(f"⚡ {who(r)}: BMW 525i в гараже ({html.escape(r['city'])}) — "
+                             f"{html.escape(', '.join(r['defects']))}", parse_mode="HTML")
 
     @dp.message(Command("ban"))
     async def admin_ban(message: Message):

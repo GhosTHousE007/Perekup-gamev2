@@ -122,6 +122,33 @@ def give_legend(query, key=None):
         return {"id": int(p["id"]), "nick": p.get("nickname"), "legend": lg["name"]}, None
 
 
+ELEC_KEYS = {"leak": "Садится аккумулятор", "charge": "Не заряжает генератор", "ground": "Плохая масса",
+             "fuse": "Сгорел предохранитель", "nostart": "Не заводится"}
+
+
+def give_elec_car(query, keys=()):
+    """Тестовая машина с неисправностями электрики — в гараж родного города."""
+    import json
+    defects = [ELEC_KEYS[k] for k in keys if k in ELEC_KEYS] or list(ELEC_KEYS.values())[:2]
+    with M.db() as conn:
+        p, err = find_player(conn, query)
+        if not p:
+            return None, err
+        pid = int(p["id"])
+        city = p.get("home_city") or p.get("city") or "Москва"
+        car = conn.execute("""
+            INSERT INTO cars (owner_id, name, brand, model, year, mileage, condition, price, min_price, status, seller_name,
+                              description, hidden_defects, known_defects, body, gearbox, color, color_hex, city, owners, photos,
+                              market_price, purchase_price, price_city)
+            VALUES (%s, 'BMW 525i', 'BMW', '525i', 1993, 287000, 'Среднее', 350000, 300000, 'owned', 'Администрация',
+                    'Тестовая машина для прозвонки', %s, %s, 'sedan', 'Механика', 'Тёмно-синий', '#2f4f8f', %s, 3, 6,
+                    350000, 0, %s)
+            RETURNING id
+        """, (pid, json.dumps(defects, ensure_ascii=False), json.dumps(defects, ensure_ascii=False), city, city)).fetchone()
+        M.add_notification(conn, pid, f"🎁 В гараже ({city}) тестовая BMW 525i: {', '.join(d.lower() for d in defects)}")
+        return {"id": pid, "nick": p.get("nickname"), "car": car["id"], "defects": defects, "city": city}, None
+
+
 def set_ban(query, reason):
     """reason=None — разбан."""
     with M.db() as conn:
