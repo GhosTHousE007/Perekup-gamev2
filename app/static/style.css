@@ -5285,3 +5285,25 @@ em.ok { font-style: normal; color: var(--green); font-weight: 900; font-size: 13
 @keyframes emLegFade { from { opacity: 0; } }
 @keyframes emLegPop { from { transform: scale(.85) translateY(20px); opacity: 0; } }
 .listing-status.legend { background: rgba(212, 167, 44, .18); color: #f0c450; border-color: rgba(212, 167, 44, .5); }
+
+/* ---- заставка поездки: ценник перемотки ---- */
+.ride-fee{grid-column:1/-1;display:flex;align-items:center;gap:8px;margin-top:6px;padding:8px 10px;border-radius:12px;border:1px solid rgba(255,180,84,.45);background:linear-gradient(135deg,rgba(255,180,84,.16),rgba(255,122,24,.10));color:#ffe2b8;font:inherit;font-size:12.5px;text-align:left;cursor:pointer;transition:background .3s,border-color .3s,color .3s,transform .2s}
+.ride-fee:active{transform:scale(.97)}
+.ride-fee .rf-ico{font-size:15px;line-height:1}
+.ride-fee .rf-txt{flex:1;min-width:0}
+.ride-fee .rf-txt b{color:#ffb454;font-size:13.5px;font-variant-numeric:tabular-nums}
+.ride-fee .rf-sw{flex:none;font-size:11.5px;font-weight:700;color:#aeb4c2;padding:3px 8px;border-radius:999px;background:rgba(255,255,255,.07)}
+.ride-fee.wait{opacity:.6;cursor:default}
+.ride-fee.slow{border-color:rgba(120,170,255,.4);background:linear-gradient(135deg,rgba(90,140,255,.14),rgba(60,90,160,.08));color:#d6e3ff}
+.ride-fee.broke{border-color:rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:#aeb4c2;cursor:default}
+.ride-fee.free{border-color:rgba(60,207,122,.4);background:rgba(60,207,122,.10);color:#bff0d4;cursor:default}
+.ride-fee.paid{border-color:rgba(60,207,122,.55);background:linear-gradient(135deg,rgba(60,207,122,.22),rgba(40,160,90,.12));color:#d8ffe8;animation:rideFeePaid .6s cubic-bezier(.2,1.5,.4,1)}
+.ride-fee.paid .rf-txt b{color:#7dffb0}
+.ride-fee.flip{animation:rideFeeFlip .35s ease}
+@keyframes rideFeeFlip{0%{transform:rotateX(0)}50%{transform:rotateX(90deg)}100%{transform:rotateX(0)}}
+@keyframes rideFeePaid{0%{transform:scale(1)}40%{transform:scale(1.07)}100%{transform:scale(1)}}
+.ride-coin{position:fixed;z-index:10000;font-size:20px;font-style:normal;pointer-events:none;transform:translate(-50%,-50%);animation:rideCoin 1.1s cubic-bezier(.2,.8,.3,1) both}
+@keyframes rideCoin{0%{opacity:0;transform:translate(-50%,-50%) scale(.4)}15%{opacity:1}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1.1) rotate(220deg)}}
+.ride-paid{margin:-4px 0 12px;padding:8px 12px;border-radius:12px;background:rgba(60,207,122,.10);border:1px solid rgba(60,207,122,.3);color:#bff0d4;font-size:13px}
+.ride-paid b{color:#7dffb0}
+.ride.enroute .ride-eta{opacity:.0;transform:translateY(20px)}

@@ -149,12 +149,42 @@
                 <div class="ride-pill"><span class="ride-ico">${M.icon}</span><div><b>${M.verb} ${P.to}</b><small>${sub}</small></div></div>
                 <button class="ride-skip" type="button">Пропустить<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5l9 7-9 7zM14 5l9 7-9 7z"/></svg></button>
             </div>
-            <div class="ride-eta"><span>⏱ <b id="ride-min">${minutes}</b> мин</span><div class="ride-bar"><i id="ride-bar"></i></div><em>${P.icon} ${P.title}</em></div>
+            <div class="ride-eta"><span>⏱ <b id="ride-min">${minutes}</b> мин</span><div class="ride-bar"><i id="ride-bar"></i></div><em>${P.icon} ${P.title}</em>
+                <button class="ride-fee wait" id="ride-fee" type="button"><span class="rf-ico">⏩</span><span class="rf-txt">Считаем перемотку…</span></button></div>
             <div class="ride-stamp" id="ride-stamp">${P.icon} ${P.at}</div>
             <div class="ride-card" id="ride-card"></div>`;
         document.body.appendChild(el);
         document.body.classList.add("locked");
         requestAnimationFrame(() => el.classList.add("on"));
+
+        // ⏩ Перемотка платная: заранее показываем цену, игрок может выбрать «своим ходом» (бесплатно, ждать по игровому времени)
+        const arriveLabel = (() => { try { return fmtGame(new Date(tr.arrive_at), { hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; } })();
+        let fee = { price: 0, ok: true, loaded: false }, fast = true;
+        const feeBtn = $("ride-fee");
+        const renderFee = () => {
+            if (!fee.loaded) return;
+            feeBtn.classList.remove("wait");
+            feeBtn.classList.toggle("slow", !fast);
+            feeBtn.classList.toggle("broke", !fee.ok);
+            if (!fee.price) { feeBtn.classList.add("free"); feeBtn.innerHTML = `<span class="rf-ico">✓</span><span class="rf-txt">Без ожидания · бесплатно</span>`; return; }
+            feeBtn.innerHTML = !fee.ok
+                ? `<span class="rf-ico">🕐</span><span class="rf-txt">На перемотку не хватает — будешь на месте в ${arriveLabel}</span>`
+                : fast
+                    ? `<span class="rf-ico">⏩</span><span class="rf-txt">Без ожидания <b>−${money(fee.price)}</b></span><span class="rf-sw">своим ходом ›</span>`
+                    : `<span class="rf-ico">🕐</span><span class="rf-txt">Своим ходом · на месте в ${arriveLabel}</span><span class="rf-sw">⏩ ${money(fee.price)} ›</span>`;
+        };
+        api("/api/skip/quote?kind=travel").then(q => {
+            fee = { price: Number(q.price || 0), ok: Number(q.price || 0) <= Number(q.balance || 0), loaded: true };
+            fast = fee.ok;
+            renderFee();
+        }).catch(() => { fee = { price: 0, ok: false, loaded: true, error: true }; fast = false; feeBtn.classList.add("hidden"); });
+        feeBtn.addEventListener("click", () => {
+            if (!fee.loaded || !fee.ok || !fee.price || el.classList.contains("arrived")) return;
+            fast = !fast;
+            haptic("light");
+            feeBtn.classList.remove("flip"); void feeBtn.offsetWidth; feeBtn.classList.add("flip");
+            renderFee();
+        });
 
         const box = $("ride-map");
         let iso = IsoCity.mount(box, { city: W.city, cinematic: true });
@@ -198,20 +228,42 @@
         } else ctrl = carLeg();
         el.querySelector(".ride-skip").addEventListener("click", () => ctrl.skip());
 
-        // на финише заставки — ты на месте: доматываем время поездки (как ⏩)
+        // на финише заставки: выбрал «без ожидания» — доматываем время поездки (платно, как ⏩)
         let arrived = null;
-        const arrive = () => arrived || (arrived = api("/api/travel/skip", { method: "POST" })
-            .then(r => { if (window.syncClock) syncClock(r); if (r && r.price) toast(`⏩ Доехал без ожидания: −${Number(r.price).toLocaleString("ru-RU")} ₽`, "info", 3000); })
-            .catch(() => {})
-            .then(() => World.load())
-            .then(() => { if (window.loadState) loadState().catch(() => {}); })
-            .catch(() => {}));
+        const refresh = () => World.load().then(() => { if (window.loadState) loadState().catch(() => {}); }).catch(() => {});
+        const skipNow = () => api("/api/travel/skip", { method: "POST" })
+            .then(r => { if (window.syncClock) syncClock(r); return { paid: Number(r?.price || 0), there: true }; });
+        const arrive = () => arrived || (arrived = (fast || !fee.price
+            ? skipNow().catch(e => ({ there: false, error: e.message }))
+            : Promise.resolve({ there: false }))
+            .then(res => refresh().then(() => res)));
+        // монетки летят из ценника — красиво показываем, что перемотка оплачена
+        function payFx(paid) {
+            feeBtn.classList.add("paid");
+            feeBtn.innerHTML = `<span class="rf-ico">✓</span><span class="rf-txt">Перемотка оплачена <b>−${money(paid)}</b></span>`;
+            const r = feeBtn.getBoundingClientRect();
+            for (let i = 0; i < 9; i++) {
+                const c = document.createElement("i");
+                c.className = "ride-coin";
+                c.textContent = "🪙";
+                c.style.left = `${r.left + r.width * (0.2 + Math.random() * 0.6)}px`;
+                c.style.top = `${r.top + r.height / 2}px`;
+                c.style.setProperty("--dx", `${(Math.random() - .5) * 160}px`);
+                c.style.setProperty("--dy", `${-60 - Math.random() * 120}px`);
+                c.style.animationDelay = `${i * 45}ms`;
+                document.body.appendChild(c);
+                setTimeout(() => c.remove(), 1400);
+            }
+            haptic("success");
+        }
 
         return new Promise(resolve => {
-            ctrl.finished.then(() => {
+            let result = null;
+            ctrl.finished.then(async () => {
                 haptic("success");
-                el.classList.add("arrived");
-                arrive();
+                result = await arrive();
+                if (result.paid) { payFx(result.paid); await new Promise(r => setTimeout(r, 750)); }
+                el.classList.add(result.there ? "arrived" : "enroute");
                 setTimeout(() => { showCard(); box.style.pointerEvents = ""; }, 950);
             });
 
@@ -229,17 +281,45 @@
             }
 
             function showCard() {
+                if (!result?.there) return showWaitCard();
                 const a = action();
                 const line = o.mode === "car" && car
                     ? `${safe(car.name)} у ${o.to === "home" ? "дома" : "ворот"} · ${minutes} мин в пути`
                     : `${minutes} мин в пути${price ? ` · ${money(price)}` : ""}`;
+                const paidLine = result?.paid ? `<div class="ride-paid">⏩ Перемотка поездки <b>−${money(result.paid)}</b></div>` : "";
                 $("ride-card").innerHTML = `
                     <div class="ride-place"><span class="ride-pico">${P.icon}</span><div><b>${P.title}</b><small>📍 ${line}</small></div></div>
+                    ${paidLine}
                     ${a ? `<button class="primary-button full big ride-go" type="button">${a.label}</button>` : ""}
                     <button class="${a ? "ride-later" : "primary-button full big ride-go"}" type="button">${a ? "На карту" : "Готово"}</button>`;
                 $("ride-card").classList.add("on");
                 const btns = $("ride-card").querySelectorAll("button");
                 if (a) btns[0].addEventListener("click", () => close(a));
+                btns[btns.length - 1].addEventListener("click", () => close(null));
+            }
+
+            // «Своим ходом» (или не хватило денег): ты ещё в пути — можно доплатить и не ждать
+            function showWaitCard() {
+                const can = fee.price && fee.ok;
+                $("ride-card").innerHTML = `
+                    <div class="ride-place"><span class="ride-pico">🕐</span><div><b>Ещё в пути</b><small>${P.icon} ${P.title} · будешь на месте в ${arriveLabel}${result?.error ? ` · ${safe(result.error)}` : ""}</small></div></div>
+                    ${can ? `<button class="primary-button full big ride-go" type="button">⏩ Не ждать · −${money(fee.price)}</button>` : ""}
+                    <button class="${can ? "ride-later" : "primary-button full big ride-go"}" type="button">${can ? "Подожду" : "На карту"}</button>`;
+                $("ride-card").classList.add("on");
+                const btns = $("ride-card").querySelectorAll("button");
+                if (can) btns[0].addEventListener("click", async () => {
+                    btns[0].disabled = true;
+                    try {
+                        const r = await skipNow();
+                        await refresh();
+                        result = r;
+                        if (r.paid) payFx(r.paid);
+                        el.classList.remove("enroute");
+                        el.classList.add("arrived");
+                        $("ride-card").classList.remove("on");
+                        setTimeout(showCard, r.paid ? 1150 : 600);
+                    } catch (e) { btns[0].disabled = false; toast(e.message, "error"); }
+                });
                 btns[btns.length - 1].addEventListener("click", () => close(null));
             }
 
