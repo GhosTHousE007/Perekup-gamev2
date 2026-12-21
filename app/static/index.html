@@ -5,10 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="theme-color" content="#0d0f14">
     <title>ПЕРЕКУП</title>
-    <link rel="stylesheet" href="/static/style.css?v=86">
+    <link rel="stylesheet" href="/static/style.css?v=87">
     <script src="/static/theme.js?v=2"></script>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script src="/static/i18n.js?v=12"></script>
+    <script src="/static/i18n.js?v=13"></script>
     <meta name="build" content="__BUILD__">
     <script src="/static/maint.js?v=4" defer></script>
 </head>
@@ -85,7 +85,7 @@
                 <span id="badge-story" class="menu-tag hot hidden">!</span>
             </button>
             <div class="menu-car" id="menu-car">
-                <canvas id="menu-car-cv"></canvas>
+                <div class="menu-car-stage" id="menu-car-stage"><canvas id="menu-car-cv"></canvas></div>
                 <div class="menu-life" id="menu-life"></div>
             </div>
             <div class="menu-items">
@@ -97,7 +97,7 @@
                 <div class="menu-row2">
                     <button class="menu-tile menu-tasks" onclick="showScreen('tasks')"><i>🎯</i><b>Задания</b><small id="menu-tasks-sub">Опыт и награды</small><span id="badge-tasks" class="menu-tag hot hidden"></span></button>
                     <button class="menu-tile menu-ach" onclick="showScreen('achievements')"><i>🏆</i><b>Достижения</b><small id="menu-ach-sub">Большие цели</small><span id="badge-ach" class="menu-tag hot hidden"></span></button>
-                    <button class="menu-tile" onclick="showScreen('calendar')"><i>📅</i><b>Календарь</b><small>Осмотры и сделки</small><span id="badge-calendar" class="menu-tag hot hidden"></span></button>
+                    <button class="menu-tile" onclick="showScreen('calendar')"><i>📅</i><b>Календарь</b><small>Твои встречи</small><span id="badge-calendar" class="menu-tag hot hidden"></span></button>
                 </div>
                 <div class="menu-row3">
                     <button class="menu-tile" onclick="showScreen('garage')"><i>🚗</i><b>Гараж</b></button>
@@ -898,7 +898,7 @@
     <script src="/static/workshop3d.js?v=12"></script>
     <script src="/static/repair.js?v=6"></script>
 <script src="/static/paint.js?v=5"></script>
-<script src="/static/menucar.js?v=6"></script>
+<script src="/static/menucar.js?v=7"></script>
 <script src="/static/people3d.js?v=2"></script>
 <script src="/static/meet3d.js?v=6"></script>
 <script src="/static/mapkit.js?v=3"></script>

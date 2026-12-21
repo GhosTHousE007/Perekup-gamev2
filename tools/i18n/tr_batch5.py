@@ -130,6 +130,8 @@ EXACT = {
     "💨 Из-под капота еле слышно жужжит вентилятор": "💨 A fan is faintly buzzing under the hood",
     "🔦 Из щели бардачка пробивается свет": "🔦 Light is leaking from the glovebox",
     "🚨 Светодиод сигнализации мигает без остановки": "🚨 The alarm LED keeps blinking non-stop",
+    # главное меню
+    "Твои встречи": "Your meetings",
     # мастерская
     "Электрика": "Electrics",
     "Прозвонка": "Check",

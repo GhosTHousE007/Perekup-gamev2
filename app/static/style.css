@@ -5696,3 +5696,48 @@ em.ok { font-style: normal; color: var(--green); font-weight: 900; font-size: 13
 .volt-row.ok b{color:var(--green)}
 .volt-row.warn b{color:#ffb547}
 .volt-row.bad b{color:var(--red)}
+
+/* ---------- Главное меню: компактнее, чтобы машину было видно целиком ---------- */
+#screen-menu .menu-profile { margin-top: 6px; padding: 8px 12px; border-radius: 16px; }
+#screen-menu .menu-avatar { width: 36px; height: 36px; font-size: 16px; }
+#screen-menu .menu-title { margin-top: 10px; }
+#screen-menu .menu-title h1 { font-size: 32px; letter-spacing: .5px; }
+#screen-menu .menu-title p { margin-top: 4px; font-size: 10.5px; letter-spacing: 2.5px; }
+#screen-menu .menu-story { margin-top: 10px; padding: 7px 10px; border-radius: 14px; }
+#screen-menu .ms-ic { width: 32px; height: 32px; border-radius: 10px; font-size: 17px; }
+#screen-menu .ms-b b { font-size: 14px; }
+#screen-menu .ms-bar { margin-top: 4px; }
+/* машина: сцена отдельно, плашки «живу» и номер — строкой под ней, а не поверх */
+#screen-menu .menu-car { display: flex; flex-direction: column; min-height: 0; }
+.menu-car-stage { position: relative; flex: 1 1 0; min-height: 0; }
+#screen-menu .menu-life { position: static; flex: none; align-items: center; padding: 0 var(--main-pad, 18px); margin: 0 0 8px; }
+#screen-menu .menu-life button { padding: 5px 9px; border-radius: 11px; }
+#screen-menu .ml-house i { font-size: 17px; }
+#screen-menu .ml-car { flex-direction: row; align-items: center; gap: 7px; min-width: 0; }
+#screen-menu .ml-car small { max-width: 118px; }
+#screen-menu .menu-items { gap: 8px; }
+#screen-menu .menu-phone { gap: 12px; padding: 10px 12px; border-radius: 18px; }
+#screen-menu .menu-phone-icon { width: 42px; height: 42px; border-radius: 13px; font-size: 22px; }
+#screen-menu .menu-phone b { font-size: 18px; }
+#screen-menu .menu-phone span span { font-size: 12px; }
+#screen-menu .menu-row2, #screen-menu .menu-row3 { gap: 8px; }
+#screen-menu .menu-row2 .menu-tile { gap: 4px; padding: 10px 11px; border-radius: 17px; }
+#screen-menu .menu-row2 .menu-tile i { font-size: 21px; }
+#screen-menu .menu-row2 .menu-tile b { font-size: 14px; }
+#screen-menu .menu-row3 .menu-tile { gap: 4px; padding: 9px 4px; border-radius: 17px; }
+#screen-menu .menu-row3 .menu-tile i { font-size: 21px; }
+#screen-menu .menu-tile small { font-size: 11px; }
+#screen-menu .menu-tag { top: 7px; right: 7px; }
+#screen-menu .menu-online { padding: 4px; border-radius: 16px; }
+#screen-menu .menu-online button { padding: 5px 2px; }
+#screen-menu .menu-online button i { font-size: 18px; }
+#screen-menu .menu-online button b { font-size: 11px; }
+/* низкий экран: убираем девиз и подписи плиток */
+@media (max-height: 760px) {
+    #screen-menu .menu-title h1 { font-size: 26px; }
+    #screen-menu .menu-title p { display: none; }
+    #screen-menu .menu-row2 .menu-tile small { display: none; }
+    #screen-menu .menu-story { margin-top: 8px; }
+}
+#screen-menu .menu-row2 .menu-tile small { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#screen-menu .menu-row2 .menu-tile { min-width: 0; }

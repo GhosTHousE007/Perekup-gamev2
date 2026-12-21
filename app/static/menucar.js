@@ -225,7 +225,8 @@ async function start() {
   wanted = true;
   try {
     await Promise.all([loadThree(), CarModel.load()]);
-    if (!car) car = buildCar(window.THREE, document.getElementById("menu-car"), document.getElementById("menu-car-cv"), {color: wantColor});
+    // сцена — только область над плашками «живу» и номером: машину ничего не закрывает
+    if (!car) car = buildCar(window.THREE, document.getElementById("menu-car-stage") || document.getElementById("menu-car"), document.getElementById("menu-car-cv"), {color: wantColor});
     if (wanted) car.start();
   } catch (e) { console.error(e); }
 }
