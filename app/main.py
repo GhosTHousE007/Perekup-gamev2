@@ -1040,6 +1040,15 @@ def ensure_buckets(conn):
             generate_market_car(conn, city=name, cheap=True)
 
 
+def heal_legends(conn):
+    """Купленная легенда — всегда на постаменте и в гараже (раньше уезжала только в музей)."""
+    conn.execute("UPDATE cars SET status='owned' WHERE status='museum' AND owner_id IS NOT NULL")
+    for r in conn.execute("""SELECT id, owner_id, legend FROM cars
+                             WHERE legend IS NOT NULL AND owner_id IS NOT NULL AND status IN ('owned', 'listed')""").fetchall():
+        if not conn.execute("SELECT 1 FROM museum WHERE player_id=%s AND legend=%s", (r["owner_id"], r["legend"])).fetchone():
+            empire_routes.put_in_museum(conn, r["owner_id"], r["legend"], r["id"])
+
+
 def ensure_market_legends(conn):
     """Легенды музея, которые продаются на обычном рынке (у каждого игрока свой экземпляр — см. fork_listing)."""
     for lg in empire_routes.E.LEGENDS:
@@ -1063,15 +1072,17 @@ def ensure_market_legends(conn):
 def market_tick(conn):
     """Живой рынок: старые объявления уходят (их купил кто-то другой),
     новые выкладываются в случайные моменты."""
-    try:
-        with conn.transaction():
-            empire_routes.mp_tick(conn)            # онлайн-торги: закрываем лоты, даже если в зале никого
-            empire_routes.season_settle(conn)      # награды прошедших сезонов
-            ensure_buckets(conn)                   # дешёвые машины для старта с 50 000 ₽
-            ensure_market_legends(conn)            # «Копейка за миллиард» всегда ждёт на рынке
-            heal_legends(conn)                     # купленная легенда всегда на постаменте
-    except Exception as error:
-        print(f"[EMPIRE TICK] {type(error).__name__}: {error}")
+    # Каждый шаг — отдельной вложенной транзакцией: ошибка в одном не откатывает остальные.
+    for name, step in (("mp_tick", empire_routes.mp_tick),            # онлайн-торги: закрываем лоты, даже если в зале никого
+                       ("season_settle", empire_routes.season_settle),  # награды прошедших сезонов
+                       ("buckets", ensure_buckets),                     # дешёвые машины для старта с 50 000 ₽
+                       ("legends", ensure_market_legends),              # «Копейка за миллиард» всегда ждёт на рынке
+                       ("heal_legends", heal_legends)):                 # купленная легенда всегда на постаменте и в гараже
+        try:
+            with conn.transaction():
+                step(conn)
+        except Exception as error:
+            print(f"[EMPIRE TICK] {name}: {type(error).__name__}: {error}")
     # Старые машины без новых полей — проставляем время, чтобы они тоже уходили.
     conn.execute("""
         UPDATE cars SET listed_at=NOW() - (random() * INTERVAL '12 hours'),
