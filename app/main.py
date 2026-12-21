@@ -1069,6 +1069,49 @@ def ensure_market_legends(conn):
               lg["brand"], lg["model"], lg["body"], lg["color"], lg["color_hex"], price, lg["key"]))
 
 
+# ---------------------------------------------------------
+# ЧИСТКА БАЗЫ: раз в сутки удаляем то, что никто больше не увидит
+# ---------------------------------------------------------
+CLEANUP_DAYS = 30
+_cleanup_day = None
+
+
+def cleanup_db(conn, days=CLEANUP_DAYS, batch=5000):
+    """Ушедшие с рынка объявления (их купили «другие» или сняли) старше days дней — вместе с перепиской,
+    торгом, избранным и отчётами по ним. Купленные игроками машины, банк и отзывы не трогаем.
+    Плюс прочитанные уведомления старше 60 дней. Возвращает, сколько удалено."""
+    removed = {"cars": 0, "notifications": 0}
+    while True:
+        ids = [r["id"] for r in conn.execute("""
+            SELECT id FROM cars
+            WHERE status='gone' AND owner_id IS NULL AND COALESCE(expires_at, listed_at) < NOW() - make_interval(days => %s)
+            LIMIT %s
+        """, (days, batch)).fetchall()]
+        if not ids:
+            break
+        for table in ("car_negotiations", "chat_messages", "favorites", "car_reports"):
+            conn.execute(f"DELETE FROM {table} WHERE car_id = ANY(%s)", (ids,))
+        conn.execute("DELETE FROM appointments WHERE car_id = ANY(%s) AND status NOT IN ('scheduled', 'arrived', 'inspecting')", (ids,))
+        conn.execute("DELETE FROM cars WHERE id = ANY(%s) AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.car_id = cars.id)", (ids,))
+        removed["cars"] += len(ids)
+        if len(ids) < batch:
+            break
+    old = (datetime.now(timezone.utc) - timedelta(days=60)).isoformat()
+    removed["notifications"] = conn.execute(
+        "DELETE FROM notifications WHERE is_read=1 AND created_at < %s RETURNING id", (old,)).rowcount or 0
+    return removed
+
+
+def daily_cleanup(conn):
+    global _cleanup_day
+    today = datetime.now(timezone.utc).date()
+    if _cleanup_day == today:
+        return
+    _cleanup_day = today
+    r = cleanup_db(conn)
+    print(f"[CLEANUP] удалено старых объявлений: {r['cars']}, уведомлений: {r['notifications']}")
+
+
 def market_tick(conn):
     """Живой рынок: старые объявления уходят (их купил кто-то другой),
     новые выкладываются в случайные моменты."""
@@ -1077,7 +1120,8 @@ def market_tick(conn):
                        ("season_settle", empire_routes.season_settle),  # награды прошедших сезонов
                        ("buckets", ensure_buckets),                     # дешёвые машины для старта с 50 000 ₽
                        ("legends", ensure_market_legends),              # «Копейка за миллиард» всегда ждёт на рынке
-                       ("heal_legends", heal_legends)):                 # купленная легенда всегда на постаменте и в гараже
+                       ("heal_legends", heal_legends),                  # купленная легенда всегда на постаменте и в гараже
+                       ("cleanup", daily_cleanup)):                     # раз в сутки — чистка старого
         try:
             with conn.transaction():
                 step(conn)
@@ -2264,7 +2308,7 @@ PRICE_INTENT_WORDS = [
     # английский: игрок играет на английском (I18N) — торг тоже на английском
     "rub", "give", "for ", "price", "offer", "take it", "i'll take", "pay", "sell", "deal", "last", "final", "max",
     "lowest", "cheaper", "discount", "how about", "can do", "accept", "agree", "would you", "will you", "let's say",
-    "₽", "руб", "р.", "отдам", "отдадите", "отдашь", "продам", "продаю", "за ",
+    "₽", "руб", "р.", "отдам", "отдадите", "отдашь", "продам", "продаю", "за ", "беру", "заберу", "забира",
     "цена", "цену", "хочу", "давай", "могу", "прошу", "уступ", "минимум",
     "последн", "итог", "дадите", "дашь", "предлагаю", "согласен на", "возьмете",
     "возьмешь", "дешевле", "скинь", "скинете", "не меньше", "меньше не", "не ниже",
