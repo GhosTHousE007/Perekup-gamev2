@@ -5386,9 +5386,11 @@ em.ok { font-style: normal; color: var(--green); font-weight: 900; font-size: 13
 .mx-fade>div{text-align:center;color:#fff;transform:translateY(-6vh)}
 .mx-fade b{display:block;font-size:24px;font-weight:900;letter-spacing:.3px}
 .mx-fade small{display:block;margin-top:6px;color:#aeb4c2;font-size:14px}
-.mx-fade i{display:block;width:160px;height:4px;margin:16px auto 0;border-radius:3px;background:rgba(255,255,255,.1);overflow:hidden;position:relative}
-.mx-fade i::after{content:"";position:absolute;inset:0;width:40%;border-radius:3px;background:linear-gradient(90deg,#ff7a18,#ffd27a);animation:mxRoad 1.1s ease-in-out infinite}
-@keyframes mxRoad{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
+.mx-route{display:block;width:168px;height:auto;margin:16px auto 0;overflow:visible}
+.mx-rt-bg{fill:none;stroke:rgba(255,255,255,.1);stroke-width:8;stroke-linejoin:round}
+.mx-rt-go{fill:none;stroke:#ff8a1f;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 4px rgba(255,138,31,.75))}
+.mx-rt-flag{stroke:#fff;stroke-width:2;stroke-dasharray:2 2;opacity:.7}
+.mx-rt-car{fill:#fff;filter:drop-shadow(0 0 5px rgba(255,210,140,.95))}
 .mx-flash.on{animation:mxFlash .75s ease-out}
 @keyframes mxFlash{0%{opacity:0}10%{opacity:.9}100%{opacity:0}}
 

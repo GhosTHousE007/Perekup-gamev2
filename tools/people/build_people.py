@@ -631,7 +631,7 @@ def build(name, spec, top_off, bottom_off, sleeves="long", hair="short", jacket=
 
 MODELS = [
     build("male", [("caucasian-male-young", 1.0), ("universal-male-young-averagemuscle-maxweight", .12)],
-          top_off=.26, bottom_off=.18, hair="short", jacket=True),
+          top_off=.15, bottom_off=.16, hair="short", jacket=True),
     build("heavy", [("caucasian-male-young", .55), ("caucasian-male-old", .45), ("universal-male-young-averagemuscle-maxweight", .55)],
           top_off=.16, bottom_off=.18, sleeves="short", hair="short"),
     build("female", [("caucasian-female-young", 1.0)], top_off=.16, bottom_off=.15, hair="long"),

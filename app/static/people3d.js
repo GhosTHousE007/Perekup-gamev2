@@ -9,7 +9,7 @@ window.People = (() => {
   const GEO = new Map();
 
   function load() {
-    if (!loadP) loadP = fetch("/static/models/people.bin?v=1")
+    if (!loadP) loadP = fetch("/static/models/people.bin?v=2")
       .then(r => { if (!r.ok) throw new Error("people " + r.status); return r.arrayBuffer(); })
       .then(parse)
       .catch(e => { loadP = null; throw e; });

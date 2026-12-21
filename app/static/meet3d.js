@@ -292,9 +292,20 @@ window.Meet3D = (() => {
     beam.rotation.x = -Math.PI / 2; beam.position.set(5.4, .012, 0); root.add(beam);
     let engine = null;
     if (opts.engine) { engine = makeEngine(T); body.add(engine); }
+    // руль: основание по оси колонки (локальная X — вперёд-вниз), обод крутится вокруг неё
+    const steerBase = new T.Group(); steerBase.position.set(STEER.x, STEER.y, STEER.z); steerBase.rotation.z = -STEER.tilt; body.add(steerBase);
+    const steer = new T.Group(); steerBase.add(steer);
+    steer.add(new T.Mesh(steerGeometry(T), INTERIOR.mats.trim));
+    const ga = 1.08, grips = {L: new T.Vector3(0, Math.cos(ga) * STEER.r, -Math.sin(ga) * STEER.r), R: new T.Vector3(0, Math.cos(ga) * STEER.r, Math.sin(ga) * STEER.r)};
+    // ключ в замке справа от колонки
+    const key = new T.Group(); key.position.set(.15, -.045, .07); steerBase.add(key);
+    const kb = new T.Mesh(new T.BoxGeometry(.012, .03, .022), new T.MeshStandardMaterial({color: 0xc9ccd2, roughness: .3, metalness: .8})); key.add(kb);
+    const kf = new T.Mesh(new T.BoxGeometry(.016, .05, .03), INTERIOR.mats.trim); kf.position.set(-.01, -.035, 0); key.add(kf);
     let roll = 0;
     const car = {
-      root, body, hinge, doorH, doorLH, uni, mat, wheels, engine, x: 0, lights: 0,
+      root, body, hinge, doorH, doorLH, uni, mat, wheels, engine, x: 0, lights: 0, steer, steerBase, grips, key,
+      // поворот: передние колёса на угол d (влево +), руль — в 13 раз больше
+      steerTo(d) { wheels[0].piv.rotation.y = wheels[1].piv.rotation.y = d; steer.rotation.x = -d * 13; },
       setLights(k) {
         this.lights = k; uni.uLights.value = k;
         glows.forEach((sp, i) => { sp.material.opacity = k * (i % 2 ? .75 : .95) * (P.lightsI * .7 + .3); });
@@ -317,7 +328,20 @@ window.Meet3D = (() => {
   }
 
   // ---------------- салон: сиденья, торпедо, руль — видно через стёкла ----------------
-  let INTERIOR = null;
+  // руль: ступица (x, y, z), наклон колонки, радиус обода; хваты рук — «без десяти два»
+  const STEER = {x: .3, y: .955, z: -.37, tilt: .42, r: .185};
+  let INTERIOR = null, STEER_G = null;
+  function steerGeometry(T) {
+    if (STEER_G) return STEER_G;
+    const parts = [], e = new T.Euler(), q = new T.Quaternion(), sc = new T.Vector3(1, 1, 1), ps = new T.Vector3();
+    const add = (geo, x, y, z, rx = 0, ry = 0, rz = 0) => { e.set(rx, ry, rz); q.setFromEuler(e); ps.set(x, y, z); parts.push({geo, m: new T.Matrix4().compose(ps, q, sc)}); };
+    add(new T.TorusGeometry(STEER.r, .019, 10, 40), 0, 0, 0, 0, Math.PI / 2, 0);                 // обод в плоскости YZ
+    add(new T.CylinderGeometry(.058, .066, .07, 16), .03, 0, 0, 0, 0, Math.PI / 2);               // ступица
+    add(new T.BoxGeometry(.03, STEER.r - .05, .05), .015, -(STEER.r + .05) / 2, 0);                // нижняя спица
+    [-1, 1].forEach(sd => add(new T.BoxGeometry(.03, .045, STEER.r - .05), .015, -.02, sd * (STEER.r + .05) / 2, sd * .12, 0, 0));
+    STEER_G = mergeParts(T, parts);
+    return STEER_G;
+  }
   function makeInterior(T) {
     if (!INTERIOR) {
       const parts = {};
@@ -328,18 +352,18 @@ window.Meet3D = (() => {
       };
       const box = (w, h, d) => new T.BoxGeometry(w, h, d);
       for (const z of [-.37, .37]) {                      // передние сиденья: подушка, спинка, подголовник
-        add("seat", box(.5, .12, .48), -.12, .47, z);
-        add("seat", box(.13, .62, .48), -.42, .78, z, 0, 0, .22);
-        add("seat", box(.1, .16, .26), -.5, 1.14, z, 0, 0, .18);
+        add("seat", box(.5, .12, .48), -.1, .42, z, 0, 0, -.06);
+        add("seat", box(.13, .62, .48), -.43, .74, z, 0, 0, .24);
+        add("seat", box(.1, .16, .26), -.52, 1.1, z, 0, 0, .2);
       }
       add("seat", box(.5, .13, 1.3), -1.02, .5, 0);            // задний диван
       add("seat", box(.13, .55, 1.3), -1.3, .8, 0, 0, 0, .2);
       add("dash", box(.36, .2, 1.46), .66, .86, 0);            // торпедо
       add("dash", box(.5, .16, .2), .2, .55, 0);               // тоннель и консоль
       add("dash", box(.12, .3, .3), .48, .66, 0);
-      add("trim", new T.TorusGeometry(.18, .022, 8, 26), .36, .9, -.37, 0, Math.PI / 2, .45);   // руль
-      add("trim", new T.CylinderGeometry(.03, .03, .26, 10), .46, .83, -.37, 0, 0, Math.PI / 2 + .45);
-      add("trim", box(.02, .1, .26), .52, .97, -.37);           // приборы
+      const cx = Math.cos(STEER.tilt), cy = Math.sin(STEER.tilt);   // рулевая колонка: от ступицы вперёд-вниз
+      add("trim", new T.CylinderGeometry(.032, .04, .3, 10), STEER.x + cx * .16, STEER.y - cy * .16, STEER.z, 0, 0, Math.PI / 2 - STEER.tilt);
+      add("trim", box(.02, .1, .26), .53, .99, -.37);           // приборы
       add("floor", box(2.6, .02, 1.5), -.3, .32, 0);
       const M = (c, r) => new T.MeshStandardMaterial({color: c, roughness: r, metalness: 0});
       const mats = {seat: M("#2b2c31", .85), dash: M("#1c1d21", .7), trim: M("#0f1012", .5), floor: M("#141518", .95)};
@@ -581,44 +605,148 @@ window.Meet3D = (() => {
   }
 
   // ---------------- реалистичные люди (people3d.js): скелет, одежда, лицо ----------------
-  const Q0 = {q: null};
+  // Кости в покое без поворота (оси меша: вперёд +X, вверх +Y, вправо +Z). Рука и нога — звено из двух костей:
+  // первая задаёт направление и плоскость сгиба, вторая гнётся вокруг оси шарнира (локоть, колено).
+  // Поза — прямая кинематика; поверх неё с весом w — IK: кулак или щиколотка в точку (мир),
+  // локоть/колено — в сторону pole. Так руки точно лежат на руле, на ручке двери, ноги — на педалях.
+  const GRIP0 = [.09, -.052, .01];                // центр кулака от запястья (оси кисти, левая рука; у правой z со знаком минус)
+  function makeRig(T, B) {
+    const V = () => new T.Vector3();
+    const v = [...Array(14)].map(V), q = [...Array(7)].map(() => new T.Quaternion()), m4 = new T.Matrix4();
+    const limb = (b1, b2, b3, hint) => {
+      const u = B[b2].position.clone(), f = B[b3].position.clone(), b0 = u.clone().normalize();
+      const h0 = hint ? hint.clone() : V().crossVectors(u, f);
+      h0.addScaledVector(b0, -h0.dot(b0)).normalize();
+      const f0 = V().crossVectors(h0, b0), fd = f.clone().normalize();
+      return {b1: B[b1], b2: B[b2], b3: B[b3], L1: u.length(), L2: f.length(), b0, h0, f0,
+        beta0: Math.atan2(fd.dot(f0), fd.dot(b0)), M0t: new T.Matrix4().makeBasis(h0, b0, f0).transpose()};
+    };
+    const L = {
+      L: limb("armL", "forearmL", "handL"), R: limb("armR", "forearmR", "handR"),
+      fL: limb("thighL", "shinL", "footL", new T.Vector3(0, 0, -1)), fR: limb("thighR", "shinR", "footR", new T.Vector3(0, 0, -1)),
+    };
+    const sz = L.L.L2 / .262;                     // кисть женщины меньше
+    const GRIP = {L: new T.Vector3(GRIP0[0] * sz, GRIP0[1] * sz, GRIP0[2] * sz), R: new T.Vector3(GRIP0[0] * sz, GRIP0[1] * sz, -GRIP0[2] * sz)};
+    const THUMB = new T.Vector3(.49, .87, 0).normalize();   // ось хвата: предмет в кулаке смотрит сюда (за большой палец)
+    // звено по направлениям в мире: b — первая кость, f — куда гнётся вторая (⟂ b), flex — угол сгиба (0 — прямо)
+    function setLimb(Lb, b, f, flex) {
+      m4.makeBasis(v[0].crossVectors(b, f), b, f).multiply(Lb.M0t);
+      q[0].setFromRotationMatrix(m4);
+      Lb.b1.parent.updateWorldMatrix(true, false);
+      q[1].setFromRotationMatrix(Lb.b1.parent.matrixWorld);
+      Lb.b1.quaternion.copy(q[1].invert().multiply(q[0]));
+      Lb.b2.quaternion.setFromAxisAngle(Lb.h0, flex - Lb.beta0);
+    }
+    // конец звена (голова третьей кости) — в точку t; сгиб — в сторону pole (всё в мире)
+    function reach(Lb, t, pole) {
+      Lb.b1.updateWorldMatrix(true, false);
+      const S = v[1].setFromMatrixPosition(Lb.b1.matrixWorld);
+      const dir = v[2].subVectors(t, S);
+      let D = dir.length(); dir.divideScalar(D || 1);
+      D = clamp(D, Math.abs(Lb.L1 - Lb.L2) + .002, (Lb.L1 + Lb.L2) * .999);
+      const ca = clamp((Lb.L1 * Lb.L1 + D * D - Lb.L2 * Lb.L2) / (2 * Lb.L1 * D), -1, 1), sa = Math.sqrt(1 - ca * ca);
+      const pp = v[3].copy(pole).addScaledVector(dir, -pole.dot(dir));
+      if (pp.lengthSq() < 1e-6) pp.set(0, -1, 0).addScaledVector(dir, dir.y);
+      pp.normalize();
+      // первая кость отклонена от цели к pole на угол a; вторая гнётся в обратную сторону — плоскость сгиба задаёт pole,
+      // поэтому у почти прямой руки или ноги нет перекрута
+      const b = v[4].copy(dir).multiplyScalar(ca).addScaledVector(pp, sa);
+      const f = v[6].copy(dir).multiplyScalar(sa).addScaledVector(pp, -ca);
+      const w2 = v[5].copy(dir).multiplyScalar(D).addScaledVector(b, -Lb.L1).normalize();
+      setLimb(Lb, b, f, Math.atan2(w2.dot(f), w2.dot(b)));
+    }
+    // ключица берёт часть поворота руки к цели
+    function clavicle(side, t, k) {
+      const sh = B["shoulder" + side], Lb = L[side];
+      sh.quaternion.identity();
+      Lb.b1.updateWorldMatrix(true, false);
+      const S = v[9].setFromMatrixPosition(Lb.b1.matrixWorld);
+      q[6].setFromRotationMatrix(sh.parent.matrixWorld);
+      const rest = v[10].copy(Lb.b0).applyQuaternion(q[6]), want = v[11].subVectors(t, S).normalize();
+      q[4].setFromUnitVectors(rest, want);
+      q[5].copy(q[6]).invert().multiply(q[4]).multiply(q[6]);
+      sh.quaternion.slerp(q[5], k);
+    }
+    // кулак — в точку t; aim — куда повернуть ось хвата (мир), k — насколько; wrist — постоянный сгиб кисти
+    function handTo(side, t, pole, aim, k, wrist) {
+      const Lb = L[side], tw = v[7].copy(t);
+      for (let i = 0; i < 3; i++) {
+        reach(Lb, tw, pole);
+        Lb.b2.updateWorldMatrix(true, false);
+        q[2].setFromRotationMatrix(Lb.b2.matrixWorld);
+        q[3].copy(q[2]);
+        if (wrist) q[3].multiply(wrist);
+        if (aim) {
+          q[4].setFromUnitVectors(v[8].copy(THUMB).applyQuaternion(q[3]), aim);
+          q[5].identity().slerp(q[4], k);
+          q[3].premultiply(q[5]);
+        }
+        Lb.b3.quaternion.copy(q[2].invert().multiply(q[3]));
+        tw.copy(GRIP[side]).applyQuaternion(q[3]).negate().add(t);
+      }
+    }
+    // щиколотка — в точку t, стопа — носком в fwd, подошвой к up
+    function footTo(side, t, pole, fwd, up) {
+      const Lb = L["f" + side];
+      reach(Lb, t, pole);
+      const x = v[12].copy(fwd).addScaledVector(up, -fwd.dot(up)).normalize(), z = v[13].crossVectors(x, up).normalize();
+      m4.makeBasis(x, v[0].crossVectors(z, x), z);
+      q[2].setFromRotationMatrix(m4);
+      Lb.b2.updateWorldMatrix(true, false);
+      q[3].setFromRotationMatrix(Lb.b2.matrixWorld);
+      Lb.b3.quaternion.copy(q[3].invert().multiply(q[2]));
+    }
+    return {L, GRIP, THUMB, clavicle, handTo, footTo};
+  }
+
   function makeHuman(T, look) {
     const h = People.make(T, look);
     const B = h.bones, lift = h.lift;
     const root = new T.Group(); root.add(h.root);
+    const rig = makeRig(T, B);
     const M = (c, r = .6) => new T.MeshStandardMaterial({color: c, roughness: r, metalness: .05});
     const cyl = (r1, r2, hh, m, seg = 12) => new T.Mesh(new T.CylinderGeometry(r1, r2, hh, seg), m);
-    // хват в ладони: кисть висит вниз, пальцы согнуты
-    const grip = new T.Group(); grip.position.set(.016, -.082, 0); B.handR.add(grip);
-    const gripL = new T.Group(); gripL.position.set(.016, -.082, 0); B.handL.add(gripL);
-    // толщиномер
+    // хват: центр кулака, ось предмета (−Y) — за большой палец
+    const gq = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, -1, 0), rig.THUMB);
+    const grip = new T.Group(); grip.position.copy(rig.GRIP.R); grip.quaternion.copy(gq); B.handR.add(grip);
+    const gripL = new T.Group(); gripL.position.copy(rig.GRIP.L); gripL.quaternion.copy(gq); B.handL.add(gripL);
+    // толщиномер: щуп смотрит вперёд из кулака
     const gauge = new T.Group(); grip.add(gauge);
-    const gb = new T.Mesh(new T.BoxGeometry(.05, .13, .03), M("#f2b632", .5)); gb.position.y = -.01; gauge.add(gb);
-    const scr = new T.Mesh(new T.PlaneGeometry(.032, .045), new T.MeshBasicMaterial({color: 0x5dffb0}));
-    scr.position.set(.026, .008, 0); scr.rotation.y = Math.PI / 2; gauge.add(scr);
-    const probe = cyl(.008, .005, .07, M("#c9ced6", .3), 8); probe.position.y = -.11; gauge.add(probe);
+    const gb = new T.Mesh(new T.BoxGeometry(.03, .13, .05), M("#f2b632", .5)); gb.position.y = .01; gauge.add(gb);
+    const scr = new T.Mesh(new T.PlaneGeometry(.04, .045), new T.MeshBasicMaterial({color: 0x5dffb0}));
+    scr.position.set(.016, .03, 0); scr.rotation.y = Math.PI / 2; gauge.add(scr);
+    const probe = cyl(.007, .004, .06, M("#c9ced6", .3), 8); probe.position.y = -.085; gauge.add(probe);
     gauge.visible = false;
     // фонарик и луч
     const torch = new T.Group(); grip.add(torch);
-    const tb = cyl(.019, .022, .16, M("#23262d", .4), 10); tb.position.y = -.01; torch.add(tb);
-    const lens = new T.Mesh(new T.CircleGeometry(.02, 12), new T.MeshBasicMaterial({color: 0xfff6d8})); lens.rotation.x = Math.PI / 2; lens.position.y = -.091; torch.add(lens);
+    const tb = cyl(.019, .022, .17, M("#23262d", .4), 10); tb.position.y = -.02; torch.add(tb);
+    const lens = new T.Mesh(new T.CircleGeometry(.02, 12), new T.MeshBasicMaterial({color: 0xfff6d8})); lens.rotation.x = Math.PI / 2; lens.position.y = -.106; torch.add(lens);
     const beam = new T.Mesh(new T.ConeGeometry(.3, 1.15, 24, 1, true), new T.MeshBasicMaterial({color: 0xfff1c2, transparent: true, opacity: .13, blending: T.AdditiveBlending, depthWrite: false, side: T.DoubleSide}));
-    beam.position.y = -.67; torch.add(beam);
-    const torchLight = new T.PointLight(0xfff0d0, 0, 2.4, 1.5); torchLight.position.y = -.2; torch.add(torchLight);
+    beam.position.y = -.69; torch.add(beam);
+    const torchLight = new T.PointLight(0xfff0d0, 0, 2.4, 1.5); torchLight.position.y = -.25; torch.add(torchLight);
     torch.visible = false;
-    // сканер — в левой руке
+    // сканер — в левой руке, экраном к лицу
     const scan = new T.Group(); gripL.add(scan);
-    const sb = new T.Mesh(new T.BoxGeometry(.055, .14, .09), M("#2a2f3a", .5)); scan.add(sb);
-    const ss = new T.Mesh(new T.PlaneGeometry(.07, .08), new T.MeshBasicMaterial({color: 0x7fc4ff})); ss.position.set(.029, .01, 0); ss.rotation.y = Math.PI / 2; scan.add(ss);
+    const sb = new T.Mesh(new T.BoxGeometry(.032, .17, .1), M("#2a2f3a", .5)); sb.position.y = .03; scan.add(sb);
+    const ss = new T.Mesh(new T.PlaneGeometry(.08, .09), new T.MeshBasicMaterial({color: 0x7fc4ff})); ss.position.set(-.017, .06, 0); ss.rotation.y = -Math.PI / 2; scan.add(ss);
     scan.visible = false;
     const shadow = new T.Mesh(new T.CircleGeometry(.34, 24), new T.MeshBasicMaterial({map: glowTex(T), color: 0x000000, transparent: true, opacity: .5, depthWrite: false}));
-    shadow.rotation.x = -Math.PI / 2; shadow.position.y = .008 - 0; shadow.scale.set(1.25, 1.25, 1); root.add(shadow);
+    shadow.rotation.x = -Math.PI / 2; shadow.position.y = .008; shadow.scale.set(1.25, 1.25, 1); root.add(shadow);
     const hipsY = B.hips.position.y;
+    // середина тазобедренных суставов над корнем (для посадки в кресло)
+    const hipJoint = new T.Vector3(...B.thighL.userData.h).add(new T.Vector3(...B.thighR.userData.h)).multiplyScalar(.5);
     const I = new T.Quaternion(), q = new T.Quaternion(), qs = new T.Quaternion(), qi = new T.Quaternion(), eul = new T.Euler();
-    return {
-      root, head: B.head, bones: B, gauge, torch, beam, screen: scr, scan, scanScreen: ss, shadow, human: true, hipsY,
-      heading: 0, phase: 0, walk: 0, lean: 0, crouch: 0, nod: 0, look: 0, sit: 0,
+    const rq = new T.Quaternion(), pv = new T.Vector3(), fv = new T.Vector3(), uv = new T.Vector3();
+    const SAVE = {L: [0, 1, 2, 3].map(() => new T.Quaternion()), R: [0, 1, 2, 3].map(() => new T.Quaternion()), fL: [0, 1, 2].map(() => new T.Quaternion()), fR: [0, 1, 2].map(() => new T.Quaternion())};
+    const ARMB = s => [B["shoulder" + s], B["arm" + s], B["forearm" + s], B["hand" + s]], LEGB = s => [B["thigh" + s], B["shin" + s], B["foot" + s]];
+    const BONES = {L: ARMB("L"), R: ARMB("R"), fL: LEGB("L"), fR: LEGB("R")};
+    const POLE = {L: [-.35, -1, -.55], R: [-.35, -1, .55], fL: [1, .25, -.12], fR: [1, .25, .12]};
+    const val = x => typeof x === "function" ? x() : x;
+    const me = {
+      root, head: B.head, bones: B, gauge, torch, beam, screen: scr, scan, scanScreen: ss, shadow, human: true, hipsY, hipJoint, rig,
+      heading: 0, phase: 0, walk: 0, lean: 0, crouch: 0, nod: 0, look: 0, sit: 0, drop: 0, pelvis: 0, roll: 0, twist: 0, tilt: 0,
       armR: null, armL: null, shake: 0, watch: null, t: Math.random() * 10, ground: 0,
+      ik: {L: null, R: null, fL: null, fR: null},
       update(dt, time) {
         this.t += dt;
         if (this.watch && this.walk < .05 && !this.busy) {
@@ -630,36 +758,61 @@ window.Meet3D = (() => {
         root.rotation.y = this.heading;
         if (!this.seated) root.position.y = this.ground + lift;
         shadow.visible = !this.seated;
-        B.hips.position.y = hipsY - cr * .34 + Math.abs(Math.cos(ph)) * .028 * w;
-        B.hips.rotation.set(0, s * .07 * w, 0);
+        B.hips.position.y = hipsY - cr * .34 - this.drop + Math.abs(Math.cos(ph)) * .028 * w;
+        B.hips.rotation.set(0, s * .07 * w, this.pelvis);
         B.thighL.rotation.set(-.03 - st * .06, 0, s * .5 * w + cr * 1.2 + st * 1.6);
         B.thighR.rotation.set(.03 + st * .06, 0, -s * .5 * w + cr * 1.2 + st * 1.6);
-        B.shinL.rotation.z = -Math.max(0, -Math.sin(ph + 1.1)) * .9 * w - cr * 2.15 - st * .78;
-        B.shinR.rotation.z = -Math.max(0, Math.sin(ph + 1.1)) * .9 * w - cr * 2.15 - st * .78;
-        B.footL.rotation.z = cr * .95 - st * .45 - (s * .5 * w) * .3;
-        B.footR.rotation.z = cr * .95 - st * .45 + (s * .5 * w) * .3;
-        const lean = -this.lean - .05 * w - cr * .22 + st * .14 + Math.sin(this.t * 1.7) * .01, yaw = -s * .1 * w;
-        B.spine1.rotation.set(0, yaw * .3, lean * .3); B.spine2.rotation.set(0, yaw * .35, lean * .35); B.chest.rotation.set(0, yaw * .35, lean * .35);
+        B.shinL.rotation.set(0, 0, -Math.max(0, -Math.sin(ph + 1.1)) * .9 * w - cr * 2.15 - st * .78);
+        B.shinR.rotation.set(0, 0, -Math.max(0, Math.sin(ph + 1.1)) * .9 * w - cr * 2.15 - st * .78);
+        B.footL.rotation.set(0, 0, cr * .95 - st * .45 - (s * .5 * w) * .3);
+        B.footR.rotation.set(0, 0, cr * .95 - st * .45 + (s * .5 * w) * .3);
+        const lean = -this.lean - .05 * w - cr * .22 + st * .14 + Math.sin(this.t * 1.7) * .01, yaw = -s * .1 * w + this.twist, roll = this.roll;
+        B.spine1.rotation.set(roll * .3, yaw * .3, lean * .3); B.spine2.rotation.set(roll * .35, yaw * .35, lean * .35); B.chest.rotation.set(roll * .35, yaw * .35, lean * .35);
         const hz = -this.nod + this.lean * .35 + cr * .12 - st * .1 + Math.sin(this.t * .9) * .025, hy = this.look + Math.sin(this.t * .6) * .06;
-        B.neck.rotation.set(0, hy * .35, hz * .4); B.head.rotation.set(0, hy * .65, hz * .6);
+        B.neck.rotation.set(this.tilt * .4, hy * .35, hz * .4); B.head.rotation.set(this.tilt * .6, hy * .65, hz * .6);
         const sway = Math.sin(this.t * 1.4) * .03;
+        // руки: [мах вперёд, сгиб локтя (0 — прямая), поворот]
         const arm = (side, a, sg) => {
           let ey = 0, ez, el;
           if (a) { ey = a[2] || 0; ez = a[0]; el = a[1]; }
-          else { ez = sg * s * .42 * w + (sg > 0 ? -sway : sway); el = .22 + .25 * w; }
+          else { ez = sg * s * .42 * w + (sg > 0 ? -sway : sway); el = .2 + .28 * w; }
           eul.set(0, ey, ez, "XYZ"); q.setFromEuler(eul);
           qs.copy(I).slerp(q, .3);
           B["shoulder" + side].quaternion.copy(qs);
           qi.copy(qs).invert().multiply(q);
           B["arm" + side].quaternion.copy(qi);
-          B["forearm" + side].rotation.set(0, 0, el - .21);
+          const Lb = rig.L[side];
+          B["forearm" + side].quaternion.setFromAxisAngle(Lb.h0, el - Lb.beta0);
+          B["hand" + side].quaternion.identity();
         };
         arm("R", this.armR, 1); arm("L", this.armL, -1);
-        if (this.shake) B.forearmR.rotation.z += Math.sin(time * 19) * .16 * this.shake;
+        if (this.shake && !this.ik.R) B.forearmR.quaternion.multiply(qi.setFromAxisAngle(rig.L.R.h0, Math.sin(time * 19) * .16 * this.shake));
+        // IK поверх позы
+        const K = this.ik;
+        if ((K.L && K.L.w > .001) || (K.R && K.R.w > .001) || (K.fL && K.fL.w > .001) || (K.fR && K.fR.w > .001)) {
+          root.updateWorldMatrix(true, false);
+          rq.setFromRotationMatrix(root.matrixWorld);
+          for (const side of ["L", "R", "fL", "fR"]) {
+            const k = K[side]; if (!k || !(k.w > .001)) continue;
+            const bones = BONES[side], save = SAVE[side];
+            bones.forEach((b, i) => save[i].copy(b.quaternion));
+            const t = val(k.t), pole = pv.fromArray(k.pole || POLE[side]).normalize().applyQuaternion(rq);
+            if (side.length === 1) {
+              rig.clavicle(side, t, k.clav ?? .22);
+              rig.handTo(side, t, pole, k.aim ? val(k.aim) : null, k.k ?? 1, k.wrist || null);
+            } else {
+              const fwd = k.fwd ? val(k.fwd) : fv.set(1, 0, 0).applyQuaternion(rq);
+              const up = k.up ? val(k.up) : uv.set(0, 1, 0);
+              rig.footTo(side.slice(1), t, pole, fwd, up);
+            }
+            if (k.w < .999) bones.forEach((b, i) => b.quaternion.copy(save[i].slerp(b.quaternion, k.w)));
+          }
+        }
         beam.material.opacity = .11 + Math.sin(this.t * 29) * .012;
         torchLight.intensity = torch.visible ? 1.5 : 0;
       },
     };
+    return me;
   }
 
   // ---------------- город ----------------
@@ -792,7 +945,7 @@ window.Meet3D = (() => {
     buildCity(T, scene, P);
 
     let W = 0, H = 0, focusY = .4;
-    const lens = {tanU: .4, tanD: .6, tanH: .3};
+    const lens = {tanU: .4, tanD: .6, tanH: .3, zoom: 1};
     function resize() {
       const r = host.getBoundingClientRect(); if (!r.width) return;
       W = r.width; H = r.height;
@@ -803,7 +956,7 @@ window.Meet3D = (() => {
     function project() {
       const a = W / H;
       camera.aspect = a;
-      const vis = a < .75 ? 54 : a < 1.1 ? 46 : 36;          // видимый угол по вертикали
+      const vis = (a < .75 ? 54 : a < 1.1 ? 46 : 36) / lens.zoom;          // видимый угол по вертикали
       const full = H / (1 - Math.abs(.5 - focusY) * 2), off = full / 2 - focusY * H;
       camera.fov = 2 * Math.atan(Math.tan(vis * Math.PI / 360) * full / H) * 180 / Math.PI;
       const tv = Math.tan(vis * Math.PI / 360);
@@ -837,9 +990,17 @@ window.Meet3D = (() => {
     const api = {
       T, scene, camera, renderer, shared, pal: P, cars: {}, people: {}, fx: [], bubbles: [], time: 0, speed: 1.65, base: 1.65, onFrame: [],
       fit,
-      cut(s) { const v = shot(s); cam.pos.copy(v.pos); cam.look.copy(v.look); cam.from = cam.to = null; cam.follow = null; },
-      move(s, dur = 1.6) { const v = shot(s); cam.from = {pos: cam.pos.clone(), look: cam.look.clone()}; cam.to = v; cam.t0 = api.time; cam.dur = dur; cam.follow = null; },
-      follow(p, off, look, rate = 2.6) { cam.to = cam.from = null; cam.follow = {p, off: v3(T, off).multiplyScalar(far()), look: v3(T, look), rate}; },
+      cut(s) { const v = shot(s); cam.pos.copy(v.pos); cam.look.copy(v.look); cam.from = cam.to = null; cam.follow = cam.rig = null; },
+      move(s, dur = 1.6) { const v = shot(s); cam.from = {pos: cam.pos.clone(), look: cam.look.clone()}; cam.to = v; cam.t0 = api.time; cam.dur = dur; cam.follow = cam.rig = null; },
+      follow(p, off, look, rate = 2.6) { cam.to = cam.from = cam.rig = null; cam.follow = {p, off: v3(T, off).multiplyScalar(far()), look: v3(T, look), rate}; },
+      // кадр-функция: fn(t) → {pos, look} каждый кадр; blend — плавный переход из текущего кадра
+      rig(fn, blend = 0) { cam.to = cam.from = cam.follow = null; cam.rig = {fn, t0: api.time, blend, pos: cam.pos.clone(), look: cam.look.clone()}; },
+      // зум: 1 — обычный угол, больше — крупнее
+      zoom(z, dur = 0) {
+        const z0 = lens.zoom;
+        if (!dur) { lens.zoom = z; project(); return Promise.resolve(); }
+        return api.tween(dur, k => { lens.zoom = lerp(z0, z, ease(k)); project(); });
+      },
       wait(sec) { const until = api.time + sec; return new Promise(res => api.fx.push({until, done: res})); },
       tween(dur, fn) {
         const t0 = api.time;
@@ -863,7 +1024,10 @@ window.Meet3D = (() => {
       },
     };
     function place(dt) {
-      if (cam.follow) {
+      if (cam.rig) {
+        const r = cam.rig, v = r.fn(api.time - r.t0), k = r.blend > 0 ? ease(clamp((api.time - r.t0) / r.blend, 0, 1)) : 1;
+        cam.pos.lerpVectors(r.pos, v.pos, k); cam.look.lerpVectors(r.look, v.look, k);
+      } else if (cam.follow) {
         const f = cam.follow, p = f.p.root.position, k = 1 - Math.exp(-dt * f.rate);
         cam.pos.lerp(p.clone().add(f.off), k); cam.look.lerp(p.clone().add(f.look), k);
       } else if (cam.to) {
@@ -880,13 +1044,13 @@ window.Meet3D = (() => {
     function frame(rdt, draw) {
       const dt = rdt * api.speed;
       api.time += dt;
-      for (const p of Object.values(api.people)) p.update(dt, api.time);
       api.fx = api.fx.filter(f => {
         if (f.until !== undefined) { if (api.time >= f.until) { f.done(); return false; } return true; }
         if (f.tick()) { f.done && f.done(); return false; }
         return true;
       });
       api.onFrame.slice().forEach(fn => fn(dt));
+      for (const p of Object.values(api.people)) p.update(dt, api.time);
       if (!W) resize();
       if (W) { place(rdt * Math.min(api.speed, 3)); if (draw) renderer.render(scene, camera); }
       if (draw) bubbles();
@@ -989,7 +1153,41 @@ window.Meet3D = (() => {
     const from = p[key] || REST[side], dst = to || REST[side];
     return S.tween(dur, k => { const e = ease(k); p[key] = [0, 1, 2].map(i => lerp(from[i] || 0, dst[i] || 0, e)); }).then(() => { if (!to) p[key] = null; });
   }
-  const setv = (S, obj, key, to, dur = .4) => { const a = obj[key]; return S.tween(dur, k => { obj[key] = lerp(a, to, ease(k)); }); };
+  const val = x => typeof x === "function" ? x() : x;
+  // твин нескольких полей сразу: setp(S, I, {lean: .3, nod: .1}, .4)
+  const setp = (S, obj, to, dur = .4, fn = ease) => { const a = {}; for (const k in to) a[k] = obj[k]; return S.tween(dur, k => { const e = fn(k); for (const n in to) obj[n] = lerp(a[n], to[n], e); }); };
+  // точки на машине (в осях кузова при закрытой двери) → мир: кузов, левая дверь (крутится на петлях), обод руля, ключ
+  const onBody = (A, x, y, z) => { const p = new S.T.Vector3(x, y, z), o = new S.T.Vector3(); return () => { A.body.updateWorldMatrix(true, false); return o.copy(p).applyMatrix4(A.body.matrixWorld); }; };
+  const onHood = (A, x, y, z) => { const p = new S.T.Vector3(x - .9, y - .93, z), o = new S.T.Vector3(); return () => { A.hinge.updateWorldMatrix(true, false); return o.copy(p).applyMatrix4(A.hinge.matrixWorld); }; };
+  const onDoor = (A, x, y, z) => { const p = new S.T.Vector3(x - .86, y, z + .83), o = new S.T.Vector3(); return () => { A.doorLH.updateWorldMatrix(true, false); return o.copy(p).applyMatrix4(A.doorLH.matrixWorld); }; };
+  const onWheel = (A, side) => { const p = A.grips[side], o = new S.T.Vector3(); return () => { A.steer.updateWorldMatrix(true, false); return o.copy(p).applyMatrix4(A.steer.matrixWorld); }; };
+  const onKey = A => { const o = new S.T.Vector3(); return () => { A.key.updateWorldMatrix(true, false); return o.setFromMatrixPosition(A.key.matrixWorld); }; };
+  // направление в осях кузова → мир (для стоп на педалях)
+  const dirBody = (A, x, y, z) => { const p = new S.T.Vector3(x, y, z).normalize(), o = new S.T.Vector3(), q = new S.T.Quaternion(); return () => { A.body.updateWorldMatrix(true, false); q.setFromRotationMatrix(A.body.matrixWorld); return o.copy(p).applyQuaternion(q); }; };
+  // IK руки/ноги: spec — {t, pole, aim, k, wrist, fwd, up, arc}; null — вернуть в позу. Новая цель — плавно, по дуге arc
+  function ikTo(p, side, spec, dur = .3) {
+    if (!p.human) return Promise.resolve();
+    const cur = p.ik[side];
+    if (spec && cur && cur.w > .01) {
+      const fa = cur.t, fb = spec.t, a = new S.T.Vector3(), arc = spec.arc ? v3(S.T, spec.arc) : null, w0 = cur.w;
+      let k = 0;
+      const next = Object.assign({}, spec, {w: w0, t: () => { a.lerpVectors(val(fa), val(fb), ease(k)); if (arc) a.addScaledVector(arc, Math.sin(Math.PI * k)); return a; }});
+      p.ik[side] = next;
+      return S.tween(dur, kk => { k = kk; next.w = lerp(w0, 1, kk); }).then(() => { if (p.ik[side] === next) next.t = fb; });
+    }
+    if (spec) { const k = Object.assign({}, spec, {w: cur ? cur.w : 0}), w0 = k.w; p.ik[side] = k; return S.tween(dur, t => { k.w = lerp(w0, 1, ease(t)); }); }
+    if (!cur) return Promise.resolve();
+    const w0 = cur.w;
+    return S.tween(dur, t => { cur.w = lerp(w0, 0, ease(t)); }).then(() => { if (p.ik[side] === cur) p.ik[side] = null; });
+  }
+  // корень человека так, чтобы тазобедренные суставы были в точке hip (оси родителя), лицом по heading
+  function seatAt(p, hip, heading) {
+    const j = p.hipJoint || {x: 0, y: .93, z: 0}, c = Math.cos(heading), s = Math.sin(heading);
+    p.heading = heading;
+    p.root.position.set(hip[0] - (j.x * c + j.z * s), hip[1] - j.y, hip[2] - (-j.x * s + j.z * c));
+  }
+  // квадратичная кривая Безье по трём точкам [x, y, z]
+  const bez = (a, m, b, t) => { const u = 1 - t; return [0, 1, 2].map(i => u * u * a[i] + 2 * u * t * m[i] + t * t * b[i]); };
 
   // ---------------- оверлей ----------------
   let S = null, host = null, state = {};
@@ -1002,7 +1200,9 @@ window.Meet3D = (() => {
       <div class="mx-top"><div class="mx-pill"><span class="mx-ico">🤝</span><div><b class="mx-title"></b><small class="mx-sub"></small></div></div>
         <button class="mx-skip" type="button"><span>Пропустить</span><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5l9 7-9 7zM14 5l9 7-9 7z"/></svg></button></div>
       <div class="mx-card"></div><div class="mx-flash"></div>
-      <div class="mx-fade"><div><b>🏁 Тест-драйв</b><small>Круг по району…</small><i></i></div></div>`;
+      <div class="mx-fade"><div><b>🏁 Тест-драйв</b><small>Круг по району…</small>
+        <svg class="mx-route" viewBox="0 0 132 76" aria-hidden="true"><path class="mx-rt-bg" d="M66 62H108Q118 62 118 52V24Q118 14 108 14H24Q14 14 14 24V52Q14 62 24 62Z"/>
+        <path class="mx-rt-go" d="M66 62H108Q118 62 118 52V24Q118 14 108 14H24Q14 14 14 24V52Q14 62 24 62Z"/><path class="mx-rt-flag" d="M66 55V69"/><circle class="mx-rt-car" r="4.4" cx="66" cy="62"/></svg></div></div>`;
     document.body.appendChild(host);
     document.body.classList.add("locked");
     requestAnimationFrame(() => host && host.classList.add("on"));
@@ -1093,7 +1293,7 @@ window.Meet3D = (() => {
     G.root.position.set(start[0], 0, start[1]); G.heading = taxi ? Math.PI / 2 * -1 : 0; G.root.visible = true; G.ground = groundAt(start[1]);
     SND.play(taxi ? "door_open" : "door_close", .55);
     if (!taxi) B.setLights(0);
-    const meetG = [-2.85, 2.2], meetH = [-2.02, 2.28];
+    const meetG = [-2.8, 2.2], meetH = [-2.06, 2.28];
     const route = taxi ? [[bx - .2, 1.85], meetG] : [[bx + 2.9, -.95], [bx + 3.3, .5], [-3.4, 1.95], meetG];
     S.move({pos: [1.2, 1.8, 6.6], look: [-3.3, 1.05, 1.8]}, 3.2);
     const gw = walk(S, gk, route, 1.5);
@@ -1120,13 +1320,28 @@ window.Meet3D = (() => {
     S.move({pos: [-1.75, 1.6, 6.3], look: [-2.42, 1.42, 2.2]}, 1.4);
     await Promise.all([turnTo(S, gk, angTo(G.root.position, meetH[0], meetH[1])), turnTo(S, hk, angTo(H.root.position, meetG[0], meetG[1]))]);
     G.busy = H.busy = true;
-    const SHAKE = G.human ? [.42, .86, .3] : [1.02, .42, .34];
-    await Promise.all([arm(S, gk, "R", SHAKE, .42), arm(S, hk, "R", SHAKE, .42)]);
-    G.shake = H.shake = 1; buzz("light");
-    S.say(gk, buy ? "Добрый день! Смотрю машину 🤝" : "Здравствуйте! Посмотрим? 🤝", 2.0);
-    await S.wait(1.3);
-    G.shake = H.shake = 0;
-    await Promise.all([arm(S, gk, "R", null, .4), arm(S, hk, "R", null, .4)]);
+    if (G.human && H.human) {
+      // кисти встречаются посередине между людьми и качаются вместе
+      const shk = {v: 0};
+      const at = (P, Q) => { const o = new S.T.Vector3(), d = new S.T.Vector3(); return () => {
+        d.subVectors(P.root.position, Q.root.position).setY(0).normalize();
+        o.addVectors(P.root.position, Q.root.position).multiplyScalar(.5).addScaledVector(d, .03);
+        o.y = (P.ground + Q.ground) / 2 + .99 + Math.sin(S.time * 17) * .03 * shk.v; return o; }; };
+      await Promise.all([ikTo(G, "R", {t: at(G, H), pole: [-.3, -1, .45]}, .42), ikTo(H, "R", {t: at(H, G), pole: [-.3, -1, .45]}, .42), setp(S, G, {lean: .08}, .42), setp(S, H, {lean: .08}, .42)]);
+      shk.v = 1; buzz("light");
+      S.say(gk, buy ? "Добрый день! Смотрю машину 🤝" : "Здравствуйте! Посмотрим? 🤝", 2.0);
+      await S.wait(1.3);
+      await S.tween(.2, k => { shk.v = 1 - k; });
+      await Promise.all([ikTo(G, "R", null, .4), ikTo(H, "R", null, .4), setp(S, G, {lean: 0}, .4), setp(S, H, {lean: 0}, .4)]);
+    } else {
+      const SHAKE = [1.02, .42, .34];
+      await Promise.all([arm(S, gk, "R", SHAKE, .42), arm(S, hk, "R", SHAKE, .42)]);
+      G.shake = H.shake = 1; buzz("light");
+      S.say(gk, buy ? "Добрый день! Смотрю машину 🤝" : "Здравствуйте! Посмотрим? 🤝", 2.0);
+      await S.wait(1.3);
+      G.shake = H.shake = 0;
+      await Promise.all([arm(S, gk, "R", null, .4), arm(S, hk, "R", null, .4)]);
+    }
     G.busy = H.busy = false;
     unskip();
     host.classList.remove("bars");
@@ -1188,157 +1403,147 @@ window.Meet3D = (() => {
     I.root.position.set(2.15, 0, 1.95); I.ground = groundAt(1.95); I.heading = 0;
     S.cut({pos: [5.9, 2.3, 4.4], look: [2.3, .98, .45]});
     hud.begin("engine", "Под капотом");
-    await walk(S, ik, [[3.05, 1.15], [3.15, .12]], 1.8);
+    await walk(S, ik, [[3.05, 1.15], [2.74, .1]], 1.8);
     await turnTo(S, ik, Math.PI, .25);
 
-    // ---- капот: мотор и коробка ----
+    // ---- капот: поднимает руками за край, светит фонариком в мотор ----
+    S.move({pos: [4.95, 2.5, 3.35], look: [2.4, 1.0, .05]}, 1.2);
+    const hl = onHood(A, 2.25, .74, -.3), hr = onHood(A, 2.25, .74, .3);
+    await Promise.all([setp(S, I, {lean: .62, nod: .22}, .42), ikTo(I, "L", {t: hl, pole: [-.2, -1, -.7]}, .42), ikTo(I, "R", {t: hr, pole: [-.2, -1, .7]}, .42)]);
     SND.play("hood_open", .7);
     if (A.engine) A.engine.visible = true;
-    S.move({pos: [4.95, 2.5, 3.35], look: [2.4, 1.0, .05]}, 1.2);
-    await S.tween(.75, k => { A.hinge.rotation.z = 1.12 * easeOut(k); });
+    await S.tween(.75, k => { const e = ease(k); A.hinge.rotation.z = .7 * e; I.lean = lerp(.62, .12, e); I.nod = lerp(.22, -.18, e); });
+    ikTo(I, "L", null, .35); ikTo(I, "R", null, .35);
+    await S.tween(.4, k => { A.hinge.rotation.z = .7 + .32 * easeOut(k); });
     I.torch.visible = true;
-    await Promise.all([setv(S, I, "lean", .62, .38), setv(S, I, "nod", .25, .38), arm(S, ik, "R", [1.32, .45, .15], .38), arm(S, ik, "L", [.95, .55, -.25], .38)]);
+    const tp = new T.Vector3(), aim = new T.Vector3();
+    let sweep = 0;
+    const torchAt = () => tp.set(2.08, 1.2 + Math.sin(sweep * 2.1) * .03, .12 + Math.sin(sweep) * .12);
+    const torchAim = () => aim.set(1.5 + Math.sin(sweep * 1.3) * .18, .7, Math.sin(sweep) * .34 - .04).sub(torchAt()).normalize();
+    await Promise.all([setp(S, I, {lean: .56, nod: .36}, .42), ikTo(I, "R", {t: torchAt, aim: torchAim, k: 1, pole: [-.3, -1, .7]}, .42), ikTo(I, "L", {t: onBody(A, 2.18, .79, -.36), pole: [-.2, -1, -.7]}, .48)]);
     S.tween(.3, k => { A.uni.uGlow.value = k; });
     say(ik, "hood");
     const eng = new T.Vector3(1.45, 1.0, 0);
-    S.tween(2.2, k => { I.armR = [1.32 + Math.sin(k * 11) * .12, .45 + Math.sin(k * 7) * .1, .15 + Math.sin(k * 6) * .25]; });
+    S.tween(3.0, k => { sweep = k * 6.5; });
     await S.wait(.35); S.pop(eng.clone().add(new T.Vector3(.25, .1, -.32)), "🛢️");
     await S.wait(.4); S.pop(eng.clone().add(new T.Vector3(-.15, .16, .3)), "💧");
     say(hk, "hoodHost");
     await S.wait(.45);
     hud.done("engine");
     hud.begin("gearbox", "Коробка передач");
-    await setv(S, I, "lean", .82, .35);
+    await setp(S, I, {lean: .74, nod: .42}, .35);
     S.pop(eng.clone().add(new T.Vector3(-.35, -.05, -.1)), "⚙️");
     await S.wait(.6);
     hud.done("gearbox");
     S.tween(.3, k => { A.uni.uGlow.value = 1 - k; });
-    await Promise.all([setv(S, I, "lean", 0, .32), setv(S, I, "nod", 0, .32), arm(S, ik, "R", null, .3), arm(S, ik, "L", null, .3)]);
+    // закрывает: тянется к краю, опускает капот и отпускает — хлоп
+    await Promise.all([ikTo(I, "R", null, .28), ikTo(I, "L", null, .28), setp(S, I, {lean: .12, nod: -.2}, .3)]);
     I.torch.visible = false;
-    await S.tween(.42, k => { A.hinge.rotation.z = 1.12 * (1 - k * k); });
+    ikTo(I, "L", {t: hl, pole: [-.3, -1, -.7]}, .32); ikTo(I, "R", {t: hr, pole: [-.3, -1, .7]}, .32);
+    await S.tween(.34, k => { A.hinge.rotation.z = lerp(1.02, .7, ease(k)); });
+    await S.tween(.36, k => { const e = ease(k); A.hinge.rotation.z = lerp(.7, .26, e); I.lean = lerp(.12, .55, e); I.nod = lerp(-.2, .18, e); });
+    ikTo(I, "L", null, .25); ikTo(I, "R", null, .25);
+    await S.tween(.16, k => { A.hinge.rotation.z = .26 * (1 - k * k); });
+    A.hinge.rotation.z = 0;
     if (A.engine) A.engine.visible = false;
     SND.play("hood_close", .75);
     A.body.position.y = -.012; S.tween(.25, k => { A.body.position.y = -.012 * (1 - k); });
+    setp(S, I, {lean: 0, nod: 0}, .35);
 
-    // ---- подвеска: покачать машину за крыло ----
+    // ---- подвеска: ладони на крыло, качнуть машину ----
     hud.begin("suspension", "Подвеска и тормоза");
     S.move({pos: [4.3, 1.55, 4.9], look: [1.35, .78, .95]}, 1.2);
-    await walk(S, ik, [[2.7, 1.48], [1.6, 1.48]], 1.9);
+    await walk(S, ik, [[2.7, 1.48], [1.58, 1.4]], 1.9);
     await turnTo(S, ik, Math.PI / 2, .2);
     S.pop(new T.Vector3(1.54, .75, 1.15), "🛞", 1.0);
-    await Promise.all([setv(S, I, "lean", .55, .24), arm(S, ik, "R", [.95, .35, .25], .24), arm(S, ik, "L", [.95, .35, -.25], .24)]);
+    await Promise.all([setp(S, I, {lean: .5}, .28), ikTo(I, "L", {t: onBody(A, 1.3, .875, .72), pole: [-.5, -1, -.4]}, .3), ikTo(I, "R", {t: onBody(A, 1.86, .82, .7), pole: [-.5, -1, .4]}, .3)]);
     for (let i = 0; i < 2; i++) {
-      await Promise.all([setv(S, I, "lean", .72, .14), S.tween(.14, k => { A.body.position.y = -.05 * ease(k); A.body.rotation.x = .012 * ease(k); })]);
-      await Promise.all([setv(S, I, "lean", .55, .18), S.tween(.42, k => { const d = Math.cos(k * Math.PI * 2.5) * Math.exp(-k * 3.5); A.body.position.y = -.05 * d; A.body.rotation.x = .012 * d; })]);
+      await Promise.all([setp(S, I, {lean: .66, crouch: .08}, .14), S.tween(.14, k => { A.body.position.y = -.05 * ease(k); A.body.rotation.x = .012 * ease(k); })]);
+      await Promise.all([setp(S, I, {lean: .5, crouch: 0}, .18), S.tween(.42, k => { const d = Math.cos(k * Math.PI * 2.5) * Math.exp(-k * 3.5); A.body.position.y = -.05 * d; A.body.rotation.x = .012 * d; })]);
     }
     A.body.position.y = 0; A.body.rotation.x = 0;
     hud.done("suspension");
-    await Promise.all([setv(S, I, "lean", 0, .25), arm(S, ik, "R", null, .25), arm(S, ik, "L", null, .25)]);
+    await Promise.all([setp(S, I, {lean: 0}, .25), ikTo(I, "L", null, .25), ikTo(I, "R", null, .25)]);
 
-    // ---- кузов: толщиномер по правому борту, приставным шагом ----
+    // ---- кузов: толщиномер по правому борту — щуп касается краски ----
     hud.begin("body", gauge ? "Толщиномер по кузову" : "Осмотр кузова");
     if (gauge) I.gauge.visible = true;
     S.follow(I, [2.4, 1.5, 2.9], [-.6, .82, -.9], 2.6);
-    const spots = [[.45, .78], [-.6, .78], [-1.6, .8]];
+    const spots = [[.45, .78, .846], [-.6, .78, .861], [-1.6, .8, .826]], into = new T.Vector3(0, 0, -1);
     for (let i = 0; i < spots.length; i++) {
-      const [x, y] = spots[i];
-      await walk(S, ik, [[x, 1.42]], 1.9, Math.PI / 2);
+      const [x, y, z] = spots[i];
+      await walk(S, ik, [[x - .14, 1.42]], 1.9, Math.PI / 2);
       if (gauge) {
-        await Promise.all([setv(S, I, "lean", .3, .16), arm(S, ik, "R", [.72, .32, .02], .18)]);
-        ring(S, A, x, y, .895, 0x5dffb0);
+        await Promise.all([setp(S, I, {lean: .26, nod: .2}, .2), ikTo(I, "R", {t: onBody(A, x, y, z + .118), aim: into, k: 1, pole: [-.4, -1, .5]}, .22)]);
+        ring(S, A, x, y, z + .008, 0x5dffb0);
         SND.beep(2050 + i * 140, .08);
         I.screen.material.color.setHex(0xffd166);
         S.pop(new T.Vector3(x, y + .42, 1.0), "замер…", .65, "g");
         await S.wait(.3);
         I.screen.material.color.setHex(0x5dffb0);
-        await Promise.all([setv(S, I, "lean", 0, .14), arm(S, ik, "R", null, .14)]);
+        await Promise.all([setp(S, I, {lean: 0, nod: 0}, .14), ikTo(I, "R", null, .16)]);
       } else {
-        await Promise.all([setv(S, I, "lean", .35, .18), setv(S, I, "nod", .2, .18), arm(S, ik, "R", [.8, .4, 0], .2)]);
+        await Promise.all([setp(S, I, {lean: .35, nod: .2}, .18), ikTo(I, "R", {t: onBody(A, x, y + .05, z + .06), pole: [-.4, -1, .5]}, .2)]);
         S.pop(new T.Vector3(x, y + .45, 1.0), "👀", .7);
         await S.wait(.28);
-        await Promise.all([setv(S, I, "lean", 0, .16), setv(S, I, "nod", 0, .16), arm(S, ik, "R", null, .16)]);
+        await Promise.all([setp(S, I, {lean: 0, nod: 0}, .16), ikTo(I, "R", null, .16)]);
       }
     }
     I.gauge.visible = false;
     hud.done("body");
 
-    // ---- за руль: вокруг машины к водительской двери ----
+    // ---- за руль: подходит к водительской двери, открывает, садится ----
     hud.begin("electric", scanner ? "Сканер и электрика" : "Электрика");
-    // монтажная склейка: он уже у водительской двери
-    I.root.position.set(-1.4, 0, -1.62); I.ground = groundAt(-1.62); I.heading = 0;
-    S.cut({pos: [-1.6, 1.6, -4.9], look: [.0, .95, -.8]});
-    S.move({pos: [-1.35, 1.55, -4.7], look: [.15, .95, -.75]}, 1.6);
-    await walk(S, ik, [[-.5, -1.52]], 1.7);
-    await turnTo(S, ik, angTo(I.root.position, 0, -.9), .18);
-    await arm(S, ik, "R", [.95, .2, -.2], .18);
-    SND.play("door_open", .7);
-    await S.tween(.5, k => { A.doorLH.rotation.y = -1.02 * easeOut(k); });
-    arm(S, ik, "R", null, .16);
-    await walk(S, ik, [[.1, -1.4]], 1.5, -Math.PI / 2);
-    // садится: корпус уходит в кресло, ноги — под руль
-    A.body.attach(I.root);
-    I.seated = true; I.watch = null;
-    const st0 = {x: I.root.position.x, y: I.root.position.y, z: I.root.position.z, h: I.heading};
-    const seatY = .56 - (I.hipsY || .93);
-    await S.tween(.75, k => {
-      const e = ease(k);
-      I.root.position.set(lerp(st0.x, -.1, e), lerp(st0.y, seatY, e), lerp(st0.z, -.37, e));
-      I.heading = lerp(st0.h, 0, e); I.sit = e;
-    });
-    await Promise.all([arm(S, ik, "R", [.95, .75, .22], .3), arm(S, ik, "L", [.95, .75, -.22], .3)]);
-    SND.play("door_close", .75);
-    await S.tween(.38, k => { A.doorLH.rotation.y = -1.02 * (1 - k * k); });
-    // сканер в разъём под рулём, взгляд по салону
+    const drv = await driverIn(S, A, I, ik, H);
+    // ---- в салоне при открытой двери: руль, сканер в разъём, взгляд по салону ----
+    await S.tween(.62, k => { A.steerTo(Math.sin(k * Math.PI * 2) * .045 * (1 - k * .3)); });
+    A.steerTo(0);
     if (scanner) {
       I.scan.visible = true;
-      await arm(S, ik, "L", [.75, 1.0, .1], .25);
+      await ikTo(I, "L", {t: onBody(A, .4, .62, -.58), pole: [-.1, -1, -.7], arc: [0, -.06, -.04]}, .44);
       SND.play("connector", .6);
-      S.pop(new T.Vector3(.45, 1.05, -.37), "🔌", .9);
-      for (let i = 0; i < 3; i++) { await S.wait(.18); SND.beep(1500 + i * 300, .05, .03); I.scanScreen.material.color.setHex(i % 2 ? 0x7fc4ff : 0xb9f5ff); }
+      S.pop(new T.Vector3(.4, .82, -.62), "🔌", .9);
+      await S.wait(.2);
+      await Promise.all([ikTo(I, "L", {t: onBody(A, .1, 1.0, -.5), pole: [-.4, -1, -.5], aim: dirBody(A, -.3, .85, .3), k: .85, arc: [0, .05, -.05]}, .45), setp(S, I, {nod: .26, look: .1}, .45)]);
+      for (let i = 0; i < 3; i++) { await S.wait(.17); SND.beep(1500 + i * 300, .05, .03); I.scanScreen.material.color.setHex(i % 2 ? 0x7fc4ff : 0xb9f5ff); }
     } else { S.pop(new T.Vector3(.45, 1.05, -.37), "💡", .9); await S.wait(.5); }
     hud.done("electric");
     hud.begin("interior", "Салон");
-    S.tween(.9, k => { I.look = Math.sin(k * Math.PI * 2) * .7; });
-    await S.wait(.35); S.pop(new T.Vector3(-.9, 1.15, -.1), "💺", .9);
-    await S.wait(.55);
-    I.look = 0; I.scan.visible = false;
+    // взгляд по салону: вправо, назад через плечо и обратно
+    await setp(S, I, {nod: -.05, look: -1.05, twist: -.25}, .42);
+    S.pop(new T.Vector3(-.95, 1.12, .1), "💺", .9);
+    await S.wait(.25);
+    await setp(S, I, {look: .15, twist: 0, nod: .05}, .38);
+    I.scan.visible = false;
+    await ikTo(I, "L", {t: onWheel(A, "L"), pole: [-.35, -1, -.55], arc: [0, .06, -.05]}, .36);
     hud.done("interior");
-    // ключ — мотор заводится, загораются фары
+    // ---- закрывает дверь, ключ — мотор заводится, фары ----
+    await driverCloseDoor(S, A, I, drv);
     hud.begin("drive", "Тест-драйв");
-    await arm(S, ik, "L", [.95, .75, -.22], .2);
+    // спереди слева, на дальней половине полосы: фары загораются, отсюда же провожаем машину
+    S.cut({pos: [4.75, .96, -3.62], look: [.55, .88, -.4], abs: true});
+    S.move({pos: [4.55, .95, -3.55], look: [.6, .88, -.4], abs: true}, 2.4);
+    await ikTo(I, "R", {t: onKey(A), pole: [-.25, -1, .5], arc: [0, .05, .02]}, .34);
+    await S.tween(.16, k => { A.key.rotation.x = 1.1 * k; });
     SND.engine(true);
-    await S.wait(.45);
+    A.body.position.y = -.01; S.tween(.3, k => { A.body.position.y = -.01 * (1 - k); });
+    await S.wait(.3);
     A.setLights(1);
-    const stopIdle = idle(S, A);
+    let stopIdle = idle(S, A);
+    drv.stopEngine = () => { stopIdle(); stopIdle = () => {}; };
     buzz("medium");
     say(hk, "start");
-    await S.wait(.4);
+    await S.wait(.15);
+    await ikTo(I, "R", {t: onWheel(A, "R"), pole: [-.35, -1, .55], arc: [0, .05, 0]}, .32);
     await testDrive(S, A, I, ik);
     hud.done("drive");
-
-    // ---- выходит, закрывает дверь и обходит машину спереди к тротуару ----
-    SND.play("door_open", .65);
-    await S.tween(.45, k => { A.doorLH.rotation.y = -1.02 * easeOut(k); });
-    await Promise.all([arm(S, ik, "R", null, .2), arm(S, ik, "L", null, .2)]);
-    const st1 = {x: I.root.position.x, y: I.root.position.y, z: I.root.position.z};
-    await S.tween(.7, k => {
-      const e = ease(k);
-      I.root.position.set(lerp(st1.x, .1, e), lerp(st1.y, groundAt(-1.4) + (I.human ? .024 : 0), e), lerp(st1.z, -1.4, e));
-      I.heading = lerp(0, -Math.PI / 2, e); I.sit = 1 - e;
-    });
-    I.sit = 0; I.seated = false; I.ground = groundAt(-1.4);
-    S.scene.attach(I.root);
-    await walk(S, ik, [[-.45, -1.55]], 1.5);
-    await turnTo(S, ik, angTo(I.root.position, 0, -.9), .16);
-    await arm(S, ik, "R", [.9, .2, -.2], .18);
-    await S.tween(.38, k => { A.doorLH.rotation.y = -1.02 * (1 - k * k); });
-    SND.play("door_close", .8);
-    arm(S, ik, "R", null, .18);
+    // ---- выходит: дверь, разворот, встаёт, захлопывает дверь ----
+    await driverOut(S, A, I, ik, drv);
     const finalPts = [[2.45, 0, -.9], [2.45, 1.0, -.9], [2.45, 0, .9], [-2.4, 0, .9], [-2.4, 1.45, .9], [-2.4, 1.45, -.9], [1.15, 0, 2.15], [1.15, 1.95, 2.15], [.3, 0, 2.62], [.3, 1.95, 2.62]];
     S.move({pos: [7.2, 2.4, -3.2], look: [1.6, .9, -.2]}, 1.6);           // камера уходит вперёд машины, не сквозь неё
     H.watch = null;
     walk(S, hk, [[-1.2, 2.9], [.3, 2.62]], 1.5).then(() => { H.watch = I; });
-    const w1 = walk(S, ik, [[2.95, -1.25], [3.25, 1.5], [1.15, 2.15]], 2.1);
+    const w1 = walk(S, ik, [[1.2, -1.5], [2.95, -1.2], [3.25, 1.5], [1.15, 2.15]], 2.1);
     await S.wait(1.5);
     S.move(S.fit({pts: finalPts, az: .62, el: .17, pad: .06}), 2.0);
     await w1;
@@ -1358,60 +1563,266 @@ window.Meet3D = (() => {
     return shot;
   }
 
-  // ---------------- тест-драйв ----------------
-  // "away": уезжает из кадра, затемнение, вернулся и стоит на месте. "inplace": проезжает вперёд и сдаёт назад в кадре.
-  const DRIVE_MODE = "away";
-  async function testDrive(S, A, I, ik) {
-    const mode = window.__meetDrive || DRIVE_MODE;
-    const R = A.root;
-    let px = R.position.x, pz = R.position.z;
-    const place = (x, z, yaw) => {
-      const d = Math.hypot(x - px, z - pz);
-      A.roll(d * (A.uni.uReverse.value > .5 ? -1 : 1));
-      R.position.x = x; R.position.z = z; if (yaw != null) R.rotation.y = yaw;
-      px = x; pz = z;
-    };
-    if (mode === "inplace") {
-      S.move({pos: [12.5, 2.0, -3.8], look: [2.6, .75, .1]}, 1.4);
-      await S.wait(.3);
-      SND.rev(1);
-      await S.tween(2.3, k => { place(5.6 * ease(k), 0, 0); });
-      SND.rev(0); A.uni.uBrake.value = 1; A.body.rotation.z = .012;
-      await S.tween(.35, k => { A.body.rotation.z = .012 * (1 - k); });
-      await S.wait(.35);
-      A.uni.uBrake.value = 0; A.uni.uReverse.value = 1;
-      I.look = -.9;
-      SND.rev(.6);
-      await S.tween(2.5, k => { place(5.6 * (1 - ease(k)), 0, 0); });
-      SND.rev(0); A.uni.uBrake.value = 1; A.uni.uReverse.value = 0; I.look = 0;
-      A.body.rotation.z = -.012;
-      await S.tween(.35, k => { A.body.rotation.z = -.012 * (1 - k); });
-      await S.wait(.3);
-      A.uni.uBrake.value = 0;
-      S.move({pos: [-1.35, 1.55, -4.7], look: [.15, .95, -.75]}, 1.0);
-      await S.wait(.6);
+  // ---------------- водительская дверь: посадка и высадка ----------------
+  // Дверь на петлях (x .86, z −.83), открыта на OPEN. Человек садится спиной к сиденью: опускается на край,
+  // пригибается под проём и разворачивается, занося ноги через порог; руки — на стойку и руль.
+  const OPEN = -.72, WIDE = -1.0;              // открыта для посадки (дотянуться изнутри) и на выходе — шире
+  const SEAT = [-.15, .555, -.37], EDGE = [-.06, .575, -.63];          // таз в кресле и на краю сиденья (оси кузова)
+  const PEDAL = {R: [.66, .43, -.27], L: [.6, .41, -.53]};             // щиколотки: газ и подставка
+  const PILLAR = [-.15, .98, -.8];                                       // край стойки у проёма — опора левой руке
+  // кресло «под рост»: у кого ноги короче — сидит ближе к педалям и рулю
+  const seatFit = I => { const L = I.rig && I.rig.L.fL, dx = L ? clamp(.87 - (L.L1 + L.L2), 0, .16) : 0; return {seat: [SEAT[0] + dx, SEAT[1], SEAT[2]], edge: [EDGE[0] + dx * .5, EDGE[1], EDGE[2]]}; };
+  const pedalFoot = (A, side) => ({t: onBody(A, ...PEDAL[side]), fwd: dirBody(A, Math.cos(.5), Math.sin(.5), 0), up: dirBody(A, -Math.sin(.5), Math.cos(.5), 0)});
+  async function driverIn(S, A, I, ik, H) {
+    const T = S.T;
+    if (!I.human) {
+      I.root.position.set(-.5, 0, -1.5); I.ground = groundAt(-1.5); I.heading = 0;
+      S.cut({pos: [-3.85, 1.3, -3.12], look: [-.25, .94, -1.0], abs: true});
+      SND.play("door_open", .7);
+      await S.tween(.5, k => { A.doorLH.rotation.y = OPEN * easeOut(k); });
+      A.body.attach(I.root); I.seated = true; I.watch = null;
+      const p0 = I.root.position.clone();
+      await S.tween(.75, k => { const e = ease(k); I.root.position.set(lerp(p0.x, -.1, e), lerp(p0.y, .56 - .93, e), lerp(p0.z, -.37, e)); I.heading = lerp(0, 0, e); I.sit = e; });
+      S.move({pos: [-1.2, 1.34, -2.12], look: [.18, 1.0, -.44], abs: true}, 1.3);
+      return {};
+    }
+    // камера спереди слева: он подходит вдоль машины, правой рукой берётся за ручку
+    I.root.position.set(-1.55, 0, -1.33); I.ground = groundAt(-1.33); I.heading = 0;
+    S.cut({pos: [3.45, 1.36, -3.75], look: [-.32, .97, -1.15], abs: true});
+    S.move({pos: [3.15, 1.32, -3.55], look: [-.28, .96, -1.12], abs: true}, 3.0);
+    await walk(S, ik, [[-.22, -1.27]], 1.45, 0);
+    await Promise.all([ikTo(I, "R", {t: onDoor(A, -.05, .9, -.835), pole: [-.3, -1, .35]}, .32), setp(S, I, {lean: .1, nod: .12}, .32)]);
+    // тянет дверь на себя и отступает, потом отпускает — дверь доходит сама
+    SND.play("door_open", .7);
+    const p0 = I.root.position.clone();
+    await S.tween(.5, k => {
+      const e = ease(k);
+      A.doorLH.rotation.y = OPEN * .3 * e;
+      I.root.position.x = lerp(p0.x, -.44, e); I.root.position.z = lerp(p0.z, -1.4, e);
+      I.phase -= .045; I.walk = Math.sin(k * Math.PI) * .3;
+    });
+    I.walk = 0;
+    ikTo(I, "R", null, .3); setp(S, I, {lean: 0, nod: 0}, .3);
+    S.tween(.6, k => { A.doorLH.rotation.y = OPEN * (.3 + .7 * easeOut(k)); });
+    await S.wait(.25);
+    // шаг в проём, разворот спиной к сиденью; камера сзади слева, сверху — видно проём и как он садится
+    S.cut({pos: [-2.95, 2.02, -3.65], look: [-.1, .95, -.95], abs: true});
+    S.move({pos: [-2.05, 1.62, -3.12], look: [-.03, .9, -.85], abs: true}, 2.9);
+    await walk(S, ik, [[-.1, -1.2]], 1.2);
+    ikTo(I, "L", {t: onBody(A, ...PILLAR), pole: [-.7, -.6, -.5]}, .45);
+    await turnTo(S, ik, Math.PI / 2, .5);
+    // садится на край: стопы стоят, таз назад и вниз, голова под проём
+    const {seat: SEAT, edge: EDGE} = seatFit(I);
+    A.body.attach(I.root);
+    I.seated = true; I.watch = null;
+    const wp = (b, v) => { I.bones[b].updateWorldMatrix(true, false); return A.body.worldToLocal(v.setFromMatrixPosition(I.bones[b].matrixWorld)); };
+    const sL = wp("footL", new T.Vector3()).toArray(), sR = wp("footR", new T.Vector3()).toArray();
+    const hip0 = A.body.worldToLocal(I.root.localToWorld(I.hipJoint.clone())).toArray();
+    const fR = new T.Vector3(...sR), fL = new T.Vector3(...sL);
+    const fw = {L: new T.Vector3(), R: new T.Vector3()}, up = {L: new T.Vector3(), R: new T.Vector3()};
+    const footDir = (side, h, p) => { fw[side].set(Math.cos(h) * Math.cos(p), Math.sin(p), -Math.sin(h) * Math.cos(p)); up[side].set(-Math.cos(h) * Math.sin(p), Math.cos(p), Math.sin(h) * Math.sin(p)); };
+    footDir("L", Math.PI / 2, 0); footDir("R", Math.PI / 2, 0);
+    const bodyQ = () => { A.body.updateWorldMatrix(true, false); return new T.Quaternion().setFromRotationMatrix(A.body.matrixWorld); };
+    const toW = (v, o) => o.copy(v).applyMatrix4(A.body.matrixWorld);
+    const wR = new T.Vector3(), wL = new T.Vector3(), dR = new T.Vector3(), dL = new T.Vector3(), uR = new T.Vector3(), uL = new T.Vector3();
+    const bq = bodyQ();
+    I.ik.fR = {t: () => toW(fR, wR), w: 1, fwd: () => dR.copy(fw.R).applyQuaternion(bq), up: () => uR.copy(up.R).applyQuaternion(bq)};
+    I.ik.fL = {t: () => toW(fL, wL), w: 1, fwd: () => dL.copy(fw.L).applyQuaternion(bq), up: () => uL.copy(up.L).applyQuaternion(bq)};
+    I.drop = 0;
+    S.wait(.4).then(() => ikTo(I, "R", {t: onWheel(A, "L"), pole: [-.3, -1, .6]}, .5));
+    await S.tween(1.0, k => {
+      const e = ease(k), zk = smooth(0, .85, k);
+      seatAt(I, [lerp(hip0[0], EDGE[0], e), lerp(hip0[1], EDGE[1], e) - Math.sin(k * Math.PI) * .03, lerp(hip0[2], EDGE[2], zk)], Math.PI / 2);
+      I.lean = .48 * smooth(0, .7, k); I.nod = .32 * smooth(.1, .8, k); I.pelvis = -.1 * e;
+    });
+    // разворот: ноги через порог — правая первой; корпус выпрямляется уже под крышей
+    const mR = [.3, .62, -.9], mL = [.14, .58, -.94];
+    const pR = PEDAL.R, pL = PEDAL.L;
+    ikTo(I, "L", {t: onWheel(A, "L"), pole: [-.35, -1, -.55], arc: [.05, .1, .05]}, .55);
+    S.wait(.35).then(() => ikTo(I, "R", {t: onWheel(A, "R"), pole: [-.35, -1, .55], arc: [0, .08, 0]}, .45));
+    await S.tween(1.25, k => {
+      const e = ease(k), h = lerp(Math.PI / 2, 0, e);
+      seatAt(I, [lerp(EDGE[0], SEAT[0], e), lerp(EDGE[1], SEAT[1], e), lerp(EDGE[2], SEAT[2], smooth(.1, 1, k))], h);
+      const kr = smooth(0, .8, k), kl = smooth(.16, 1, k);
+      fR.fromArray(bez(sR, mR, pR, kr)); fL.fromArray(bez(sL, mL, pL, kl));
+      footDir("R", lerp(Math.PI / 2, 0, kr), .5 * kr); footDir("L", lerp(Math.PI / 2, 0, kl), .5 * kl);
+      I.lean = lerp(.48, -.2, smooth(.42, 1, k)); I.nod = lerp(.32, .02, smooth(.45, 1, k)); I.pelvis = lerp(-.1, -.06, e);
+    });
+    I.ik.fR = Object.assign({w: 1, pole: [1, .45, .1]}, pedalFoot(A, "R"));
+    I.ik.fL = Object.assign({w: 1, pole: [1, .45, -.1]}, pedalFoot(A, "L"));
+    I.sit = 1;
+    // через лобовое стекло: водитель за рулём, руки на ободе
+    S.cut({pos: [2.4, 1.37, -.98], look: [-.05, 1.1, -.4], abs: true});
+    S.move({pos: [2.12, 1.34, -.9], look: [-.05, 1.1, -.4], abs: true}, 4.5);
+    await S.wait(.1);
+    return {};
+  }
+  async function driverCloseDoor(S, A, I) {
+    // тянется к двери, подтягивает и захлопывает; камера сзади слева
+    S.cut({pos: [-2.15, 1.62, -3.15], look: [.08, .95, -.95], abs: true});
+    S.move({pos: [-1.95, 1.56, -3.0], look: [.1, .95, -.9], abs: true}, 2.0);
+    const pull = onDoor(A, .14, .8, -.68);
+    await Promise.all([ikTo(I, "L", {t: pull, pole: [-.3, -1, -.7], arc: [0, .05, -.05]}, .45), setp(S, I, {roll: -.32, lean: .12, look: .55}, .45)]);
+    const a0 = A.doorLH.rotation.y;
+    await S.tween(.38, k => { A.doorLH.rotation.y = lerp(a0, OPEN * .42, ease(k)); });
+    ikTo(I, "L", {t: onWheel(A, "L"), pole: [-.35, -1, -.55], arc: [0, .06, .08]}, .4);
+    setp(S, I, {roll: 0, lean: -.2, look: 0}, .4);
+    const a1 = A.doorLH.rotation.y;
+    await S.tween(.2, k => { A.doorLH.rotation.y = a1 * (1 - k * k); });
+    A.doorLH.rotation.y = 0;
+    SND.play("door_close", .8);
+    S.tween(.3, k => { A.body.rotation.x = Math.sin(k * Math.PI * 3) * .006 * (1 - k); }).then(() => { A.body.rotation.x = 0; });
+    await S.wait(.2);
+  }
+  async function driverOut(S, A, I, ik, drv) {
+    const T = S.T, {seat: SEAT, edge: EDGE} = seatFit(I);
+    if (!I.human) {
+      if (drv.stopEngine) drv.stopEngine();
+      A.setLights(0);
+      SND.play("door_open", .65);
+      await S.tween(.45, k => { A.doorLH.rotation.y = OPEN * easeOut(k); });
+      const p0 = I.root.position.clone();
+      await S.tween(.7, k => { const e = ease(k); I.root.position.set(lerp(p0.x, .1, e), lerp(p0.y, groundAt(-1.4), e), lerp(p0.z, -1.4, e)); I.heading = lerp(0, -Math.PI / 2, e); I.sit = 1 - e; });
+      I.sit = 0; I.seated = false; I.ground = groundAt(-1.4); S.scene.attach(I.root);
+      await walk(S, ik, [[-.45, -1.55]], 1.5);
+      await S.tween(.38, k => { A.doorLH.rotation.y = OPEN * (1 - k * k); });
+      SND.play("door_close", .8);
       return;
     }
-    // уезжает: выруливает в полосу и разгоняется прочь
-    S.move({pos: [6.2, 1.7, 5.4], look: [6, .8, -1.2]}, 3.2);
+    // мотор глушит: ключ, фары гаснут
+    await ikTo(I, "R", {t: onKey(A), pole: [-.25, -1, .5], arc: [0, .05, .02]}, .34);
+    await S.tween(.15, k => { A.key.rotation.x = 1.1 * (1 - k); });
+    if (drv.stopEngine) drv.stopEngine();
+    S.tween(.35, k => { A.setLights(1 - k); });
+    await S.wait(.15);
+    // открывает дверь изнутри
+    const pull = onDoor(A, .14, .8, -.68);
+    ikTo(I, "R", {t: onWheel(A, "R"), pole: [-.35, -1, .55], arc: [0, .05, 0]}, .3);
+    await Promise.all([ikTo(I, "L", {t: pull, pole: [-.3, -1, -.7], arc: [0, .04, -.04]}, .36), setp(S, I, {roll: -.12, look: .35}, .36)]);
+    SND.play("door_open", .65);
+    await S.tween(.42, k => { A.doorLH.rotation.y = OPEN * .45 * easeOut(k); });
+    S.tween(.55, k => { A.doorLH.rotation.y = lerp(OPEN * .45, WIDE, easeOut(k)); });
+    ikTo(I, "L", {t: onBody(A, ...PILLAR), pole: [-.7, -.6, -.5], arc: [0, .06, -.06]}, .45);
+    setp(S, I, {roll: 0, look: 0}, .4);
+    // разворот наружу: ноги через порог — левая первой
+    const gR = [.12, .072 + .024, -1.25], gL = [-.24, .072 + .024, -1.27];
+    const mR = [.3, .62, -.9], mL = [.12, .58, -.94];
+    const fR = new T.Vector3(...PEDAL.R), fL = new T.Vector3(...PEDAL.L);
+    const fw = {L: new T.Vector3(), R: new T.Vector3()}, up = {L: new T.Vector3(), R: new T.Vector3()};
+    const footDir = (side, h, p) => { fw[side].set(Math.cos(h) * Math.cos(p), Math.sin(p), -Math.sin(h) * Math.cos(p)); up[side].set(-Math.cos(h) * Math.sin(p), Math.cos(p), Math.sin(h) * Math.sin(p)); };
+    footDir("L", 0, .5); footDir("R", 0, .5);
+    A.body.updateWorldMatrix(true, false);
+    const bq = new T.Quaternion().setFromRotationMatrix(A.body.matrixWorld);
+    const toW = (v, o) => o.copy(v).applyMatrix4(A.body.matrixWorld);
+    const wR = new T.Vector3(), wL = new T.Vector3(), dR = new T.Vector3(), dL = new T.Vector3(), uR = new T.Vector3(), uL = new T.Vector3();
+    I.ik.fR = {t: () => toW(fR, wR), w: 1, fwd: () => dR.copy(fw.R).applyQuaternion(bq), up: () => uR.copy(up.R).applyQuaternion(bq)};
+    I.ik.fL = {t: () => toW(fL, wL), w: 1, fwd: () => dL.copy(fw.L).applyQuaternion(bq), up: () => uL.copy(up.L).applyQuaternion(bq)};
+    S.wait(.3).then(() => ikTo(I, "R", {t: onWheel(A, "L"), pole: [-.3, -1, .6], arc: [0, .08, -.05]}, .5));
+    await S.tween(1.2, k => {
+      const e = ease(k), h = lerp(0, Math.PI / 2, e);
+      seatAt(I, [lerp(SEAT[0], EDGE[0], e), lerp(SEAT[1], EDGE[1], e), lerp(SEAT[2], EDGE[2], smooth(0, .9, k))], h);
+      const kl = smooth(0, .82, k), kr = smooth(.16, 1, k);
+      fR.fromArray(bez(PEDAL.R, mR, gR, kr)); fL.fromArray(bez(PEDAL.L, mL, gL, kl));
+      footDir("R", lerp(0, Math.PI / 2, kr), .5 * (1 - kr)); footDir("L", lerp(0, Math.PI / 2, kl), .5 * (1 - kl));
+      I.lean = lerp(-.2, .46, smooth(0, .55, k)); I.nod = lerp(.02, .3, smooth(0, .55, k)); I.pelvis = lerp(-.06, -.1, e);
+    });
+    I.sit = 0;
+    // встаёт: таз вверх и наружу, стопы на месте
+    const hip1 = [-.08, .933 + .024, -1.22];
+    ikTo(I, "R", null, .5);
+    await S.tween(.95, k => {
+      const e = ease(k);
+      seatAt(I, [lerp(EDGE[0], hip1[0], e), lerp(EDGE[1], hip1[1], e), lerp(EDGE[2], hip1[2], smooth(0, .7, k))], Math.PI / 2);
+      I.lean = lerp(.46, .05, smooth(.35, 1, k)); I.nod = lerp(.3, 0, smooth(.4, 1, k)); I.pelvis = lerp(-.1, 0, e);
+    });
+    ikTo(I, "L", null, .3); ikTo(I, "fL", null, .25); ikTo(I, "fR", null, .25);
+    await S.wait(.1);
+    S.scene.attach(I.root);
+    I.seated = false; I.lean = 0; I.nod = 0; I.pelvis = 0; I.ground = groundAt(I.root.position.z);
+    // выходит из проёма, разворачивается к двери и захлопывает её правой рукой; камера спереди слева
+    S.cut({pos: [2.75, 1.42, -3.95], look: [-.32, 1.02, -1.72], abs: true});
+    S.move({pos: [2.5, 1.4, -3.8], look: [-.3, 1.02, -1.7], abs: true}, 2.2);
+    await walk(S, ik, [[-.12, -1.62], [-.28, -1.95]], 1.3);
+    await turnTo(S, ik, angTo(I.root.position, .3, -1.6), .25);
+    const edge = onDoor(A, -.12, .94, -.845);
+    await Promise.all([ikTo(I, "R", {t: edge, pole: [-.3, -1, .4]}, .3), setp(S, I, {lean: .12}, .3)]);
+    const a0 = A.doorLH.rotation.y;
+    const st = I.root.position.clone();
+    await S.tween(.34, k => { const e = ease(k); A.doorLH.rotation.y = lerp(a0, a0 * .5, e); I.root.position.x = lerp(st.x, st.x + .12, e); I.root.position.z = lerp(st.z, st.z + .1, e); });
+    ikTo(I, "R", null, .3); setp(S, I, {lean: 0}, .3);
+    const a1 = A.doorLH.rotation.y;
+    await S.tween(.22, k => { A.doorLH.rotation.y = a1 * (1 - k * k); });
+    A.doorLH.rotation.y = 0;
+    SND.play("door_close", .8);
+    S.tween(.3, k => { A.body.rotation.x = Math.sin(k * Math.PI * 3) * .006 * (1 - k); }).then(() => { A.body.rotation.x = 0; });
+    await S.wait(.15);
+  }
+
+  // ---------------- тест-драйв ----------------
+  // Выруливает из кармана в полосу (руль и колёса поворачиваются, руки на руле), разгоняется мимо камеры и уезжает.
+  // Затемнение: на карточке «круг по району» — точка бежит по кварталу. Потом он уже на месте: докатывается, глушит мотор, выходит.
+  const ZL = -2.2;                                         // середина полосы
+  const smoother = u => { u = clamp(u, 0, 1); return u * u * u * (u * (u * 6 - 15) + 10); };
+  async function testDrive(S, A, I, ik) {
+    const T = S.T, R = A.root;
+    const pz = x => ZL * smoother((x - .5) / 10.5);
+    // длина дуги по x — чтобы скорость была честной
+    const N = 1800, SX = new Float32Array(N + 1);
+    for (let i = 1; i <= N; i++) { const x0 = (i - 1) * .05, x1 = i * .05; SX[i] = SX[i - 1] + Math.hypot(.05, pz(x1) - pz(x0)); }
+    const xAt = s => { let lo = 0, hi = N; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (SX[m] < s) lo = m; else hi = m; } return (lo + (s - SX[lo]) / Math.max(1e-6, SX[hi] - SX[lo])) * .05; };
+    let lx = 0, lz = 0, st = 0;
+    const place = x => {
+      const z = pz(x), d1 = (pz(x + .05) - pz(x - .05)) / .1, d2 = (pz(x + .1) - 2 * z + pz(x - .1)) / .01;
+      const kap = -d2 / Math.pow(1 + d1 * d1, 1.5);
+      st = lerp(st, Math.atan(2.79 * kap), .25);
+      A.steerTo(st);
+      A.roll(Math.hypot(x - lx, z - lz));
+      R.position.set(x, 0, z); R.rotation.y = -Math.atan(d1);
+      lx = x; lz = z;
+    };
+    // та же камера: машина выруливает к ней, проходит совсем рядом, камера поворачивается вслед
+    const camP = new T.Vector3(4.55, .95, -3.55), look = new T.Vector3(), tmp = new T.Vector3(), cp = new T.Vector3();
+    S.rig(() => {
+      tmp.set(Math.cos(R.rotation.y), 0, -Math.sin(R.rotation.y));
+      look.set(R.position.x, .8, R.position.z).addScaledVector(tmp, .8);
+      return {pos: cp.copy(camP).setX(camP.x + clamp(R.position.x - 2.5, 0, 9) * .22), look};
+    }, .6);
+    // глянул в зеркало — и поехал
+    await setp(S, I, {look: .75}, .35);
     SND.rev(1);
-    let yaw = 0;
-    await S.tween(3.0, k => {
-      const x = 26 * k * k, z = -2.7 * smooth(0, .45, k);
-      const dz = z - pz, dx = x - px;
-      if (dx > .001) yaw = lerp(yaw, Math.atan2(-dz, dx), .3);
-      place(x, z, yaw);
+    setp(S, I, {look: 0}, .9);
+    await S.tween(3.3, k => {
+      const t = k * 3.3, s = .5 * 2.7 * t * t;
+      place(xAt(s));
+      A.uni.uBrake.value = 0;
     });
     // затемнение: «круг по району»
-    const fade = host.querySelector(".mx-fade");
-    await S.tween(.6, k => { fade.style.opacity = k; });
+    const fade = host.querySelector(".mx-fade"), path = fade.querySelector(".mx-rt-go"), car = fade.querySelector(".mx-rt-car");
+    const len = path ? path.getTotalLength() : 0;
+    if (path) path.style.strokeDasharray = String(len);
+    const route = k => {
+      if (!path) return;
+      path.style.strokeDashoffset = String(len * (1 - k));
+      const p = path.getPointAtLength(len * k); car.setAttribute("cx", p.x.toFixed(1)); car.setAttribute("cy", p.y.toFixed(1));
+    };
+    route(0);
+    await S.tween(.5, k => { fade.style.opacity = k; });
     SND.rev(.5);
-    R.position.set(0, 0, 0); R.rotation.y = 0; px = 0; pz = 0;
-    S.cut({pos: [-1.35, 1.55, -4.7], look: [.15, .95, -.75]});
-    await S.wait(1.6);
+    // он уже вернулся: стоит чуть позади места, камера — у водительской двери
+    A.steerTo(0); R.rotation.y = 0; R.position.set(-.6, 0, 0); lx = -.6; lz = 0;
+    S.cut({pos: [-2.85, 1.95, -3.6], look: [-.08, .95, -.92], abs: true});
+    await S.tween(1.85, k => route(ease(k)));
+    S.move({pos: [-2.6, 1.85, -3.45], look: [-.08, .95, -.95], abs: true}, 6);
+    SND.rev(.15);
+    // экран светлеет, машина докатывается на место и встаёт
+    S.tween(.7, k => { fade.style.opacity = 1 - k; }).then(() => { fade.style.opacity = ""; });
+    A.uni.uBrake.value = 1;
+    let x0 = -.6;
+    await S.tween(.85, k => { const x = -.6 * (1 - easeOut(k)); A.roll(x - x0); x0 = x; R.position.x = x; });
     SND.rev(0);
-    await S.tween(.7, k => { fade.style.opacity = 1 - k; });
-    fade.style.opacity = "";
+    A.body.rotation.z = -.012;
+    await S.tween(.35, k => { A.body.rotation.z = -.012 * (1 - k) * Math.cos(k * Math.PI * 1.5); });
+    A.body.rotation.z = 0; A.uni.uBrake.value = 0;
   }
 
   // холостой ход: дрожь кузова и дым из трубы
