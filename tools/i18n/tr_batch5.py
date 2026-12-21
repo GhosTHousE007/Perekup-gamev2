@@ -119,6 +119,7 @@ EXACT = {
     "Повторная прозвонка — без опыта": "Repeat check — no XP",
     "К ремонту": "To repair",
     "Не тот режим": "Wrong mode",
+    "Подсказка: нужная точка мигает ярче": "Hint: the right spot blinks brighter",
     "Не туда 😅": "Wrong spot 😅",
     "масса": "ground",
     "клемма": "clamp",

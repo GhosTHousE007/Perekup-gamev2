@@ -22,6 +22,8 @@ window.Electric3D = (() => {
     F8: "🚨 Светодиод сигнализации мигает без остановки",
   };
   const STEPS = 5;
+  // снятая минусовая клемма: подняли и отвели назад-вбок, чтобы точка «клемма» не сливалась с выводом «−»
+  const CLAMP_OFF = {dx: -.07, dy: .2, dz: .05, rx: .6};
   // положения переключателя: угол от «12 часов» по часовой
   const DIAL = [{k: "off", a: -100, t: "OFF"}, {k: "V", a: -35, t: "V⎓"}, {k: "A", a: 35, t: "A⎓"}, {k: "ohm", a: 100, t: "Ω"}];
   // кадры камеры (оси кузова: X — вперёд, Y — вверх, Z — вправо)
@@ -30,7 +32,7 @@ window.Electric3D = (() => {
     bay: {pos: [3.25, 2.0, 1.15], look: [1.35, .62, .08]},
     battery: {pos: [1.74, 1.6, -.06], look: [1.08, .7, .38]},
     start: {pos: [2.5, 1.98, -.42], look: [1.32, .64, .12]},
-    ground: {pos: [2.2, 1.82, -.42], look: [1.38, .78, .25]},
+    ground: {pos: [2.26, 1.84, -.46], look: [1.44, .8, .21]},
     fuses: {pos: [1.86, 1.52, .08], look: [1.16, .72, -.34]},
     end: {pos: [3.6, 1.9, 2.3], look: [1.0, .62, .1]},
   };
@@ -444,9 +446,9 @@ window.Electric3D = (() => {
       return `<button type="button" class="ex-dl" data-k="${d.k}" style="left:calc(50% + ${x.toFixed(1)}px);top:calc(50% + ${y.toFixed(1)}px)">${d.t}</button>`;
     }).join("");
     host.innerHTML = `<canvas class="mx-cv"></canvas><div class="ex-vig"></div><div class="ex-marks"></div><div class="mx-bubbles"></div>
-      <div class="ex-top"><div class="ex-pill"><span class="ex-ico">⚡</span><div><b>Прозвонка электрики</b><small class="ex-sub">${esc(title)}</small></div><em class="ex-step"></em></div>
+      <div class="ex-head"><div class="ex-top"><div class="ex-pill"><span class="ex-ico">⚡</span><div><b>Прозвонка электрики</b><small class="ex-sub">${esc(title)}</small></div><em class="ex-step"></em></div>
         <button class="ex-x" type="button" aria-label="Закрыть">✕</button></div>
-      <div class="ex-chips"></div>
+      <div class="ex-chips"></div></div>
       <div class="ex-sheet">
         <div class="ex-fuses"></div>
         <div class="ex-row"><div class="ex-hint"><div class="ex-hh"><i class="ex-dot"></i><b class="ex-h"></b></div><span class="ex-t"></span><div class="ex-acts"></div></div><div class="ex-gap"></div></div>
@@ -466,6 +468,7 @@ window.Electric3D = (() => {
       root: host, marks: q(".ex-marks"), chips: q(".ex-chips"), sub: q(".ex-sub"), step: q(".ex-step"), hint: q(".ex-hint"), dot: q(".ex-dot"),
       h: q(".ex-h"), t: q(".ex-t"), acts: q(".ex-acts"), fuses: q(".ex-fuses"), card: q(".ex-card"), jacks: q(".ex-jacks"),
       plugR: q(".ex-plug.r"), plugB: q(".ex-plug.b"), lcd: q(".ex-lcd"), unit: q(".unit"), knob: q(".ex-kn"), sheet: q(".ex-sheet"),
+      head: q(".ex-head"), row: q(".ex-row"),
       dg: [...host.querySelectorAll(".dg")].map(g => ({segs: [...g.querySelectorAll(".sg")], dp: g.querySelector(".dp")})),
       ann: Object.fromEntries([...host.querySelectorAll("[data-a]")].map(e => [e.dataset.a, e])),
     };
@@ -491,6 +494,7 @@ window.Electric3D = (() => {
     let el = ui.chips.querySelector(`[data-k="${key}"]`);
     if (!el) { el = document.createElement("span"); el.dataset.k = key; ui.chips.appendChild(el); }
     el.className = `ex-chip ${state}`; el.textContent = text;
+    if (ui.head.offsetHeight !== st.headH) { st.headH = ui.head.offsetHeight; refocus(); }
   }
   // автопрогон для проверки: кружок там, куда «нажали»
   function autoFx(at) {
@@ -527,14 +531,33 @@ window.Electric3D = (() => {
   // точка на машине: верная → дальше, другая из списка → искры
   function pick(right, list, color, wrong) {
     marks(list, color);
+    st.pickRight = right; st.reframes = 0;
+    let misses = 0;
     return wait((finish, w) => {
       st.onTap = id => {
         if (id === right) { finish(id); return; }
+        misses++;
         sparks(targetWorld(id, _n()));
         nope(wrong || "Не туда 😅");
+        const m = st.marks.find(x => x.id === right);
+        if (misses >= 2 && m) { m.el.classList.add("hl"); ui.t.textContent = "Подсказка: нужная точка мигает ярче"; }
+        if (misses >= 4) S.wait(.6).then(() => st && st.onTap && st.onTap(right));
       };
-      w.cleanup.push(() => { st.onTap = null; marks([], ""); });
-      if (window.__elecAuto) S.wait(.8).then(() => { const m = st && st.marks.find(x => x.id === right); if (m) autoFx({x: m.sx, y: m.sy}); st && st.onTap && st.onTap(right); });
+      w.cleanup.push(() => { st.onTap = null; st.pickRight = null; marks([], ""); });
+      if (window.__elecAuto) (async () => {
+        // автопрогон ждёт, как человек: пока камера встанет, и записывает, где была нужная точка
+        await S.wait(.8);
+        for (let i = 0; i < 50 && st && S.time < (st.camUntil || 0) + .7; i++) await S.wait(.1);
+        const m = st && st.marks.find(x => x.id === right);
+        if (window.__elecLog && m) {
+          const b = st.band || band();
+          window.__elecLog.push({right, x: Math.round(m.sx), y: Math.round(m.sy), vis: m.vis, top: Math.round(b.top), bottom: Math.round(b.bottom), w: Math.round(b.W),
+            near: Math.min(999, ...st.marks.filter(x => x !== m).map(x => Math.round(Math.hypot(x.sx - m.sx, x.sy - m.sy))))});
+        }
+        if (window.__elecShot) await S.wait(.3);
+        if (m) autoFx({x: m.sx, y: m.sy});
+        st && st.onTap && st.onTap(right);
+      })();
     });
   }
   async function place(key, right, list, h, t, wrong) {
@@ -547,18 +570,67 @@ window.Electric3D = (() => {
     const want = ui.root.querySelector(`.ex-dl[data-k="${k}"]`);
     want.classList.add("want");
     return wait((finish, w) => {
-      const btns = [...ui.root.querySelectorAll(".ex-dl")];
+      const btns = [...ui.root.querySelectorAll(".ex-dl")], knob = ui.root.querySelector(".ex-knob");
       btns.forEach(b => { b.onclick = () => { if (b.dataset.k === k) finish(k); else { thud("medium"); nope("Не тот режим"); } }; });
-      w.cleanup.push(() => { want.classList.remove("want"); btns.forEach(b => { b.onclick = null; }); });
+      knob.onclick = () => finish(k);
+      ui.root.classList.add("dialing");
+      w.cleanup.push(() => { want.classList.remove("want"); ui.root.classList.remove("dialing"); knob.onclick = null; btns.forEach(b => { b.onclick = null; }); });
       if (window.__elecAuto) S.wait(.7).then(() => { autoFx(want); want.click(); });
     }).then(() => setMode(k));
   }
   function onCanvasTap(ev) {
     if (!st || !st.onTap || !st.marks.length) return;
     const r = host.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
-    let best = null, bd = 54;
-    for (const m of st.marks) { if (!m.vis) continue; const d = Math.hypot(m.sx - x, m.sy - y); if (d < bd) { bd = d; best = m; } }
+    let best = null, bd = 56;
+    for (const m of st.marks) {
+      if (!m.vis) continue;
+      const d = Math.hypot(m.sx - x, m.sy - y);
+      if (m.id === st.pickRight && d < 40) { best = m; break; }
+      if (d < bd) { bd = d; best = m; }
+    }
     if (best) st.onTap(best.id);
+  }
+
+  // ---------------- видимая полоса: между шапкой и нижней панелью ----------------
+  // На телефонах с высокой шапкой Telegram сверху остаётся меньше места: точку, на которую смотрит
+  // камера, ставим в середину свободной полосы и отодвигаем кадр, если полоса узкая.
+  function band() {
+    const H = host.clientHeight || 1, W = host.clientWidth || 1;
+    const top = ui.head.offsetTop + ui.head.offsetHeight + 10;
+    let bottom = H - 10;
+    if (host.classList.contains("meter-on") && !host.classList.contains("card-on")) {
+      const first = host.classList.contains("fuses-on") ? ui.fuses : ui.row;
+      bottom = H - ui.sheet.offsetHeight + first.offsetTop - 10;
+    }
+    return {top, bottom: Math.max(top + 100, bottom), H, W};
+  }
+  function refocus(dur = .45) {
+    if (!S || !host) return;
+    const b = band();
+    const fy = K.clamp((b.top + b.bottom) / 2 / b.H, .25, .62), zm = K.clamp((b.bottom - b.top) / b.H / .5, .74, 1.05);
+    const f0 = st.focus, z0 = st.zoom;
+    st.focus = fy; st.zoom = zm; st.band = b;
+    if (!dur) { S.focusAt(fy); S.zoom(zm); return; }
+    S.tween(dur, k => { const e = K.ease(k); S.focusAt(K.lerp(f0, fy, e)); S.zoom(K.lerp(z0, zm, e)); });
+  }
+  function cam(shot, dur) {
+    st.shot = shot; st.camUntil = S.time + dur;
+    S.move(shot, dur);
+  }
+  // нужная точка ушла под панель или за край — сдвигаем кадр на точки и, если надо, отъезжаем
+  function reframe() {
+    if (!st.marks.length) return;
+    const b = st.band || band(), pts = st.marks.map(m => targetWorld(m.id, _n()));
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (const p of pts) { toScreen(p, SP); x0 = Math.min(x0, SP.x); x1 = Math.max(x1, SP.x); y0 = Math.min(y0, SP.y); y1 = Math.max(y1, SP.y); }
+    // точка на глубине точек, которая сейчас видна в середине рамки → её ставим туда, куда смотрит камера
+    const c = pts.reduce((a, p) => a.add(p), _n()).multiplyScalar(1 / pts.length);
+    const depth = _n().subVectors(c, S.camera.position).dot(S.camera.getWorldDirection(FWD));
+    const mid = screenPoint((x0 + x1) / 2, (y0 + y1) / 2, depth, _n()), want = screenPoint(b.W / 2, (b.top + b.bottom) / 2, depth, _n());
+    const sh = st.shot || SHOT.battery, d = _n().subVectors(mid, want);
+    const need = Math.max(1, (y1 - y0) / ((b.bottom - b.top) * .7), (x1 - x0) / (b.W * .8));
+    if (need > 1) { st.zoom = Math.max(.45, st.zoom / need); S.zoom(st.zoom, .6); }
+    cam({pos: sh.pos.map((v, i) => v + d.getComponent(i)), look: sh.look.map((v, i) => v + d.getComponent(i))}, .7);
   }
 
   // ---------------- кадр: щупы, провода, метки на экране ----------------
@@ -567,13 +639,20 @@ window.Electric3D = (() => {
     if (!st || !ui) return;
     for (const L of Object.values(st.leads)) { leadPose(L); if (L.at || L.fly) leadCable(L); else L.cable.mesh.visible = false; }
     B.updMinus();
-    const tw = _n();
+    const tw = _n(), b = st.band || band();
+    let hidden = false;
     for (const m of st.marks) {
       toScreen(targetWorld(m.id, tw), SP);
       m.sx = SP.x; m.sy = SP.y; m.vis = SP.vis;
       m.el.style.transform = `translate(${SP.x.toFixed(1)}px, ${SP.y.toFixed(1)}px)`;
       m.el.style.opacity = SP.vis ? "" : "0";
+      if (!SP.vis || SP.y < b.top + 12 || SP.y > b.bottom - 22 || SP.x < 18 || SP.x > b.W - 18) hidden = true;
     }
+    // какую-то точку закрывает панель — через полсекунды сдвигаем кадр
+    if (hidden && st.marks.length && S.time > (st.camUntil || 0) && st.reframes < 3) {
+      if (st.outSince == null) st.outSince = S.time;
+      else if (S.time - st.outSince > .45) { st.outSince = null; st.reframes++; reframe(); }
+    } else st.outSince = null;
   }
   function onFrame(dt) {
     meter.frame();
@@ -606,7 +685,7 @@ window.Electric3D = (() => {
     }
     if (show) ui.fuses.querySelector(".ex-fb-s").textContent = sub;
     ui.root.classList.toggle("fuses-on", show);
-    S.focusAt(show ? .3 : .4);
+    refocus();
   }
   function fuse3D(i, out) {
     const f = B.fuses[i], y0 = f.y, y1 = out ? f.y + .022 : f.y;
@@ -622,22 +701,23 @@ window.Electric3D = (() => {
   // ---------------- весь прогон ----------------
   async function play() {
     const sc = st.sc;
-    S.cut(SHOT.wide);
+    st.shot = SHOT.wide; S.cut(SHOT.wide);
     await S.wait(.45);
     K.SND.play("hood_open", .7);
     A.engine.visible = true; B.g.visible = true;
-    S.move(SHOT.bay, 2.2);
+    cam(SHOT.bay, 2.2);
     await S.tween(1.05, k => { A.hinge.rotation.z = 1.02 * K.ease(k); });
     K.SND.click();
     await S.tween(.35, k => { B.lampLight.intensity = .6 * k; B.glow.material.opacity = .55 * k; });
     A.uni.uGlow.value = .7;
     await S.wait(.5);
     ui.root.classList.add("meter-on");
+    refocus(.6);
     await S.wait(.55);
 
     // ---- 1. аккумулятор в покое ----
     stepNo(1, "Аккумулятор");
-    S.move(SHOT.battery, 1.4);
+    cam(SHOT.battery, 1.4);
     await dial("V", "Включи мультиметр", "Поверни переключатель на V⎓ — постоянное напряжение");
     await place("red", "bplus", ["bplus", "bminus"], "Красный щуп — на «+»", "Плюсовая клемма аккумулятора", "Не туда 😅 Красный — на плюс");
     await place("black", "bminus", ["bplus", "bminus"], "Чёрный щуп — на «−»", "Минусовая клемма", "Там уже красный 😅");
@@ -650,7 +730,7 @@ window.Electric3D = (() => {
 
     // ---- 2. запуск: просадка при прокрутке и зарядка ----
     stepNo(2, "Запуск мотора");
-    S.move(SHOT.start, 1.2);
+    cam(SHOT.start, 1.2);
     hint("Заведи мотор", "Следи за цифрами: при прокрутке напряжение просядет", "key");
     await button("🔑 Завести");
     const ns = sc.nostart, crankMode = ns === "battery" ? "slow" : ns === "ground_strap" ? "click" : "ok";
@@ -689,8 +769,8 @@ window.Electric3D = (() => {
     // ---- 3. масса: потери между минусом и мотором ----
     stepNo(3, "Масса");
     await home("red", "black");
-    S.move(SHOT.ground, 1.2);
-    await place("red", "bminus", ["bplus", "bminus", "eye"], "Красный — на «−» аккумулятора", "Меряем потери между минусом и мотором", "Не туда 😅 Нужен минус");
+    cam(SHOT.ground, 1.2);
+    await place("red", "bminus", ["bminus", "eye"], "Красный — на «−» аккумулятора", "Меряем потери между минусом и мотором", "Не туда 😅 Нужен минус");
     await place("black", "eye", ["eye", "bplus"], "Чёрный — на мотор", "Голый металл: рым-болт на головке блока", "Не туда 😅 Нужен мотор");
     if (st.running) {
       meter.read(sc.drop, .6);
@@ -718,13 +798,13 @@ window.Electric3D = (() => {
     // ---- 4. предохранители ----
     stepNo(4, "Предохранители");
     await home("red", "black");
-    S.move(SHOT.fuses, 1.3);
+    cam(SHOT.fuses, 1.3);
     hint("Открой блок предохранителей", "Нажми на крышку", "fuse");
     await pick("lid", ["lid"], "fuse");
     K.SND.click();
     await S.tween(.45, k => { B.lid.rotation.x = -1.95 * K.easeOut(k); });
-    fusePanel(true, "Прозвоним каждый: на целом — 12 В с двух сторон");
     await place("black", "stud", ["stud"], "Чёрный — на массу", "Шпилька массы у блока");
+    fusePanel(true, "Прозвоним каждый: на целом — 12 В с двух сторон");
     hint("Прозвони предохранители", "Красный щуп пройдёт по контактам каждого", "red");
     await button("▶ Прозвонить");
     hint("Прозваниваем…", "", "red");
@@ -761,20 +841,21 @@ window.Electric3D = (() => {
 
     // ---- 5. утечка тока в разрыв минуса ----
     stepNo(5, "Утечка тока");
-    S.move(SHOT.battery, 1.3);
+    cam(SHOT.battery, 1.3);
     hint("Сними клемму «−»", "Утечку меряют в разрыв минусовой клеммы", "tool");
     await pick("clamp", ["clamp"], "tool");
     K.SND.click();
-    await S.tween(.55, k => { const e = K.ease(k); B.minus.position.set(.995, .757 + .085 * e, .45 + .06 * e); B.minus.rotation.x = .6 * e; });
+    await S.tween(.6, k => { const e = K.ease(k), c = CLAMP_OFF; B.minus.position.set(.995 + c.dx * e, .757 + c.dy * e + .03 * Math.sin(Math.PI * e), .45 + c.dz * e); B.minus.rotation.x = c.rx * e; });
     await dial("A", "Режим амперметра", "Поверни переключатель на A⎓");
     hint("Переставь красный провод", "В гнездо 10A — иначе сгорит предохранитель в мультиметре", "red");
     const j10 = ui.root.querySelector(".ex-jack.j10");
-    j10.classList.add("want");
-    await wait(finish => {
-      j10.onclick = () => finish(true);
-      if (window.__elecAuto) S.wait(.7).then(() => { if (j10.onclick) { autoFx(j10); j10.onclick(); } });
+    j10.classList.add("want"); ui.jacks.classList.add("pick");
+    await wait((finish, w) => {
+      ui.jacks.onclick = () => finish(true);
+      w.cleanup.push(() => { ui.jacks.onclick = null; });
+      if (window.__elecAuto) S.wait(.7).then(() => { if (ui.jacks.onclick) { autoFx(j10); ui.jacks.onclick(); } });
     });
-    j10.onclick = null; j10.classList.remove("want");
+    ui.jacks.onclick = null; ui.jacks.classList.remove("pick"); j10.classList.remove("want");
     ui.jacks.classList.add("a10"); K.SND.click(); thud("light");
     await S.wait(.35);
     await place("red", "clamp", ["clamp", "post"], "Красный — на снятую клемму", "Ток пойдёт через мультиметр", "Наоборот 😅 Красный — на клемму");
@@ -792,18 +873,18 @@ window.Electric3D = (() => {
       hint(`Утечка ${comma(sc.leak, 3)} А!`, "Норма — до 0,05 А. Ищем цепь: вынимай предохранители по одному и смотри на ток", "bad");
       hap("warning");
       await S.wait(1.4);
-      S.move(SHOT.fuses, 1.2);
+      cam(SHOT.fuses, 1.2);
       fusePanel(true, "Нажми на предохранитель — вынем и посмотрим на ток");
       pulls = await puzzle();
       fusePanel(false);
-      S.move(SHOT.battery, 1.2);
+      cam(SHOT.battery, 1.2);
     }
 
     // ---- собираем всё обратно ----
     hint("Собираем обратно", "Клемма на место, мультиметр — в OFF", "ok");
     await home("red", "black");
     ui.jacks.classList.remove("a10");
-    await S.tween(.5, k => { const e = 1 - K.ease(k); B.minus.position.set(.995, .757 + .085 * e, .45 + .06 * e); B.minus.rotation.x = .6 * e; });
+    await S.tween(.5, k => { const e = 1 - K.ease(k), c = CLAMP_OFF; B.minus.position.set(.995 + c.dx * e, .757 + c.dy * e, .45 + c.dz * e); B.minus.rotation.x = c.rx * e; });
     K.SND.click();
     await setMode("off");
     meter.mode = "off";
@@ -869,10 +950,11 @@ window.Electric3D = (() => {
       ${res && res.xp ? `<div class="ex-cd-xp">+${Number(res.xp)} XP</div>` : res && !res.first && !err ? `<div class="ex-cd-xp dim">Повторная прозвонка — без опыта</div>` : ""}
       <button type="button" class="primary-button full ex-cd-go">${found.length ? "К ремонту" : "Готово"}</button></div>`;
     ui.card.classList.add("on"); host.classList.add("card-on");
+    refocus(.8);
     const go = ui.card.querySelector(".ex-cd-go");
     go.onclick = () => close(true);
     if (window.__elecAuto) S.wait(1.5).then(() => { window.__elecDone = true; });
-    S.move(SHOT.end, 2.2);
+    cam(SHOT.end, 2.2);
     const fl = host.querySelector(".ex-flash"); fl.classList.remove("on"); void fl.offsetWidth; fl.classList.add("on");
     K.SND.play("success", .45);
     hap(err ? "error" : "success");
@@ -889,11 +971,14 @@ window.Electric3D = (() => {
     T = window.THREE;
     V1 = new T.Vector3(); V2 = new T.Vector3(); V3 = new T.Vector3(); FWD = new T.Vector3(); UP = new T.Vector3(0, 1, 0);
     st = {sc: data.scenario, title: opts.title || data.car?.name || "", waits: new Set(), marks: [], leads: {}, onTap: null, running: false, runT: 0,
-      shakeUntil: 0, shakeAmp: 0, dialA: DIAL[0].a, fuseEls: [], result: null, resolve: null};
+      shakeUntil: 0, shakeAmp: 0, dialA: DIAL[0].a, fuseEls: [], result: null, resolve: null,
+      focus: .4, zoom: 1, band: null, shot: null, camUntil: 0, pickRight: null, outSince: null, headH: 0, reframes: 0};
     mount(st.title);
     K.SND.unlock(); K.SND.load();
     try { S = K.build(T, host, K.PAL.garage); } catch (e) { close(); throw e; }
     S.speed = S.base = 1;
+    refocus(0);
+    st.ro = new ResizeObserver(() => refocus(0)); st.ro.observe(host);
     A = K.makeCar(T, S, data.car?.color_hex || "#c43a31", {engine: true}); S.scene.add(A.root);
     B = makeBay();
     makeLeads();
@@ -928,6 +1013,7 @@ window.Electric3D = (() => {
     host = null; S = null; ui = null; st = null;
     try { K.SND.engine(false); } catch (e) {}
     if (me) {
+      try { me.ro && me.ro.disconnect(); } catch (e) {}
       me.waits.forEach(w => { w.cleanup.forEach(f => { try { f(); } catch (e) {} }); w.rej(new Error("closed")); });
       me.resolve && me.resolve(me.result);
     }
@@ -939,5 +1025,5 @@ window.Electric3D = (() => {
     if (animated) { h.classList.add("leave"); setTimeout(go, 420); } else go();
   }
 
-  return {run, close, get active() { return !!host; }, _debug: () => S};
+  return {run, close, get active() { return !!host; }, _debug: () => S, _st: () => st};
 })();

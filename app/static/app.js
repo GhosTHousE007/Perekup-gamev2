@@ -3922,7 +3922,7 @@ function loadElectric3D() {
     if (window.Electric3D) return Promise.resolve();
     if (!elecLoad) elecLoad = new Promise((res, rej) => {
         const s = document.createElement("script");
-        s.src = "/static/electric3d.js?v=1"; s.onload = res; s.onerror = () => { elecLoad = null; rej(new Error("Не загрузилось — проверь интернет")); };
+        s.src = "/static/electric3d.js?v=2"; s.onload = res; s.onerror = () => { elecLoad = null; rej(new Error("Не загрузилось — проверь интернет")); };
         document.head.appendChild(s);
     });
     return elecLoad;

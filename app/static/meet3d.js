@@ -975,7 +975,7 @@ window.Meet3D = (() => {
     };
     const rnd = (a, b) => a + Math.random() * (b - a);
     const concrete = tex(512, 512, (x, w, h) => {
-      x.fillStyle = "#74767a"; x.fillRect(0, 0, w, h);
+      x.fillStyle = "#68696d"; x.fillRect(0, 0, w, h);
       for (let i = 0; i < 12000; i++) { const g = Math.random() < .5 ? 0 : 255; x.fillStyle = `rgba(${g},${g},${g},${Math.random() * .06})`; x.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
       for (let i = 0; i < 6; i++) {
         const gx = Math.random() * w, gy = Math.random() * h, r = rnd(20, 70), g = x.createRadialGradient(gx, gy, 0, gx, gy, r);
@@ -983,7 +983,7 @@ window.Meet3D = (() => {
       }
       x.strokeStyle = "rgba(0,0,0,.28)"; x.lineWidth = 2; x.strokeRect(1, 1, w - 2, h - 2);
     }, [7, 5]);
-    const floor = new T.Mesh(new T.PlaneGeometry(14, 10), new T.MeshStandardMaterial({map: concrete, roughness: .85, metalness: 0}));
+    const floor = new T.Mesh(new T.PlaneGeometry(14, 10), new T.MeshStandardMaterial({map: concrete, roughness: .94, metalness: 0}));
     floor.rotation.x = -Math.PI / 2; scene.add(floor);
     const wallTex = tex(512, 512, (x, w, h) => {
       x.fillStyle = "#b9b6ad"; x.fillRect(0, 0, w, h);
@@ -992,10 +992,11 @@ window.Meet3D = (() => {
       for (let i = 0; i < w; i += 32) { x.fillStyle = (i / 32) % 2 ? "#1f2126" : "#f2c230"; x.beginPath(); x.moveTo(i, h * .66); x.lineTo(i + 32, h * .66); x.lineTo(i + 16, h * .7); x.lineTo(i - 16, h * .7); x.fill(); }
       for (let i = 0; i < 3000; i++) { x.fillStyle = `rgba(0,0,0,${Math.random() * .04})`; x.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
     }, [4, 1]);
+    // коробка комнаты без пола: низ коробки ушёл бы в одну плоскость с полом и мерцал
     const walls = new T.Mesh(new T.BoxGeometry(14, 4.2, 10), [0, 1, 2, 3, 4, 5].map(i => i === 2 || i === 3
-      ? new T.MeshStandardMaterial({color: i === 2 ? 0x2a2c31 : 0x3a3c41, roughness: .95, side: T.BackSide})
+      ? new T.MeshStandardMaterial({color: 0x2a2c31, roughness: .95, side: T.BackSide, visible: i === 2})
       : new T.MeshStandardMaterial({map: wallTex, roughness: .9, side: T.BackSide})));
-    walls.position.y = 2.1; scene.add(walls);
+    walls.position.y = 2.1 - .03; scene.add(walls);
     // щит с инструментом на стене за машиной
     const board = tex(512, 256, (x, w, h) => {
       x.fillStyle = "#c59a5f"; x.fillRect(0, 0, w, h);
