@@ -12,7 +12,8 @@ cars=json.load(open(os.path.join(os.path.dirname(__file__), 'cars_en.json')))
 sys.path.insert(0, os.path.join(ROOT, 'app'))
 import empire as E
 leg_en={"kopeika":"2101 «The Billion-Ruble Kopeika»","oom500":"M5 E34 «OOM 500»","supra":"Supra A80 «10 seconds»","detochkin":"21 Volga of Detochkin",
-        "vladivostok":"Mark II JZX100 «Vladivostok»","stalin":"115S «Stalin's armoured car»","smotra":"M5 E60 «Smotra»"}
+        "vladivostok":"Mark II JZX100 «Vladivostok»","stalin":"115S «Stalin's armoured car»","smotra":"M5 E60 «Smotra»",
+        "w140":"S600 W140 «The Six-Hundred»","e38":"750iL E38 «Boomer»"}
 BR={"ВАЗ":"VAZ","ГАЗ":"GAZ","ЗИС":"ZIS"}
 for lg in E.LEGENDS:
     en_model = leg_en[lg["key"]]

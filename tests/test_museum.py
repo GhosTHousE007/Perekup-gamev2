@@ -1,0 +1,97 @@
+"""Музей легенд: убранные легенды переезжают на замену, API отдаёт всё для 3D-зала."""
+import json
+
+from conftest import needs_db
+
+
+def _stalin_car(M, pid, paid):
+    """Старая легенда в гараже и на постаменте — как было до обновления."""
+    with M.db() as conn:
+        car = conn.execute("""
+            INSERT INTO cars (owner_id, name, year, mileage, condition, price, min_price, status, seller_name, description,
+                              hidden_defects, brand, model, body, gearbox, color, color_hex, city, owners, photos, tag,
+                              market_price, purchase_price, known_defects, price_city, legend)
+            VALUES (%s,'ЗИС-115С «Сталинский броневик»',1949,18000,'Отличное',250000000,250000000,'owned','Онлайн-торги','',
+                    '[]','ЗИС','115С «Сталинский броневик»','sedan','Механика','Чёрный','#26282d','Москва',1,8,'',
+                    250000000,%s,'[]','Москва','stalin')
+            RETURNING id""", (pid, paid)).fetchone()["id"]
+        conn.execute("INSERT INTO museum (player_id, legend, car_id, placed_at) VALUES (%s,'stalin',%s,%s)",
+                     (pid, car, M.now()))
+    return car
+
+
+def _balance(M, pid):
+    with M.db() as conn:
+        return int(conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"])
+
+
+@needs_db
+def test_retired_legend_moves_to_replacement_with_refund(client, M, player):
+    from app import empire_routes as R
+    pid, h = player
+    car = _stalin_car(M, pid, 100_000_000)
+    before = _balance(M, pid)
+    with M.db() as conn:
+        R.retire_legends(conn)
+        row = conn.execute("SELECT legend, name, brand, market_price FROM cars WHERE id=%s", (car,)).fetchone()
+        mus = {r["legend"] for r in conn.execute("SELECT legend FROM museum WHERE player_id=%s", (pid,)).fetchall()}
+        R.retire_legends(conn)                           # второй раз ничего не меняет
+    assert row["legend"] == "w140" and row["brand"] == "Mercedes-Benz" and int(row["market_price"]) == 40_000_000
+    assert mus == {"w140"}
+    assert _balance(M, pid) == before + 100_000_000 - 40_000_000
+
+    m = client.get("/api/museum", headers=h).json()
+    slot = m["slots"][5]
+    assert slot["have"] and slot["key"] == "w140" and slot["restoring"] is True and slot["m3d"] is None
+    assert len(slot["placed"]) == 10 and m["count"] == 1
+    assert m["legends_ready"] == 8 and m["total"] == 10
+    assert all(not s["known"] for s in m["slots"][8:])
+
+
+@needs_db
+def test_retired_legend_goes_to_next_new_one_if_replacement_owned(client, M, player):
+    from app import admin
+    from app import empire_routes as R
+    pid, h = player
+    r, err = admin.give_legend(str(pid), "w140")
+    assert r and not err
+    car = _stalin_car(M, pid, 0)                         # подарок за сезон — компенсации нет
+    before = _balance(M, pid)
+    with M.db() as conn:
+        R.retire_legends(conn)
+        legend = conn.execute("SELECT legend FROM cars WHERE id=%s", (car,)).fetchone()["legend"]
+        mus = sorted(r["legend"] for r in conn.execute("SELECT legend FROM museum WHERE player_id=%s", (pid,)).fetchall())
+    assert legend != "w140" and legend != "stalin" and legend in {lg["key"] for lg in R.E.AUCTION_LEGENDS}
+    assert mus == sorted(["w140", legend])
+    assert _balance(M, pid) == before
+
+
+@needs_db
+def test_hidden_auction_lot_with_retired_legend_is_swapped(client, M):
+    from app import empire_routes as R
+    hour, _ = R.mp_hours()
+    with M.db() as conn:
+        row = R.mp_session(conn, hour)
+        lots, old = json.loads(row["lots"]), row["lots"]
+        lots[-1].update({"legend": "stalin", "name": "ЗИС-115С «Сталинский броневик»", "brand": "ЗИС"})
+        conn.execute("UPDATE mp_sessions SET lots=%s WHERE hour=%s", (json.dumps(lots, ensure_ascii=False), hour))
+        R.retire_legends(conn)
+        got = json.loads(conn.execute("SELECT lots FROM mp_sessions WHERE hour=%s", (hour,)).fetchone()["lots"])
+        conn.execute("UPDATE mp_sessions SET lots=%s WHERE hour=%s", (old, hour))
+    last = got[-1]
+    assert last["legend"] == "w140" and last["brand"] == "Mercedes-Benz" and last["value"] == 40_000_000
+
+
+@needs_db
+def test_guest_museum_counts_visit_and_hides_missing(client, M, player):
+    from app import admin
+    owner, _ = player
+    admin.give_legend(str(owner), "oom500")
+    guest = {"X-Telegram-Init-Data": "dev:" + str(owner + 1)}
+    assert client.get("/api/state", headers=guest).status_code == 200
+    m = client.get(f"/api/museum?pid={owner}", headers=guest).json()
+    assert m["mine"] is False and m["visits"] >= 1
+    s = m["slots"][1]
+    assert s["have"] and s["m3d"] and s["m3d"]["hd"].startswith("e34.bin") and s["restoring"] is False
+    hidden = m["slots"][2]
+    assert not hidden["have"] and hidden["name"] is None and hidden["where"] == "auction"

@@ -1080,6 +1080,8 @@ def heal_legends(conn):
     conn.execute("UPDATE cars SET status='owned' WHERE status='museum' AND owner_id IS NOT NULL")
     for r in conn.execute("""SELECT id, owner_id, legend FROM cars
                              WHERE legend IS NOT NULL AND owner_id IS NOT NULL AND status IN ('owned', 'listed')""").fetchall():
+        if r["legend"] in empire_routes.E.RETIRED:
+            continue                              # её переносит retire_legends
         if not conn.execute("SELECT 1 FROM museum WHERE player_id=%s AND legend=%s", (r["owner_id"], r["legend"])).fetchone():
             empire_routes.put_in_museum(conn, r["owner_id"], r["legend"], r["id"])
 
@@ -1155,6 +1157,7 @@ def market_tick(conn):
                        ("season_settle", empire_routes.season_settle),  # награды прошедших сезонов
                        ("buckets", ensure_buckets),                     # дешёвые машины для старта с 50 000 ₽
                        ("legends", ensure_market_legends),              # «Копейка за миллиард» всегда ждёт на рынке
+                       ("retire_legends", empire_routes.retire_legends),  # убранные из музея легенды → замена
                        ("heal_legends", heal_legends),                  # купленная легенда всегда на постаменте и в гараже
                        ("cleanup", daily_cleanup),                      # раз в сутки — чистка старого
                        ("money_watch", guard.money_watch)):             # подозрительный рост денег → сообщение владельцу

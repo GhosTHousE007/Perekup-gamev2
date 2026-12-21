@@ -1,0 +1,10 @@
+{
+  "_": "Настройки моделей легенд для build_model.py. length — длина машины в метрах; front — где нос после загрузки (+x/-x); rotate — поворот [x,y,z] в градусах, если модель лежит; roles — «регулярка по имени материала»: роль (paint, glass, head, tail, tire, rim, chrome, trim, interior, other); drop — что выкинуть (подставки, люди, номера с чужими буквами); hd/ld — сколько треугольников оставить; keep_border — детали меньше этого числа треугольников упрощаются без дыр по краям.",
+  "kopeika": {"length": 4.073},
+  "supra": {"length": 4.52},
+  "detochkin": {"length": 4.81},
+  "vladivostok": {"length": 4.76},
+  "w140": {"length": 5.213},
+  "smotra": {"length": 4.855},
+  "e38": {"length": 5.124}
+}

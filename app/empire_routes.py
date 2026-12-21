@@ -162,6 +162,73 @@ def museum_count(conn, pid):
     return int(conn.execute("SELECT COUNT(*) AS n FROM museum WHERE player_id=%s", (pid,)).fetchone()["n"])
 
 
+def retire_legends(conn):
+    """Легенды, которые убрали из музея (E.RETIRED): машины, постаменты и ещё не раскрытые лоты торгов
+    переезжают на легенду-замену. Если её у игрока уже нет места — на любую другую новую, иначе машина
+    становится обычной (её можно продать). Заплатил за старую больше, чем стоит новая, — разницу возвращаем."""
+    old = list(E.RETIRED)
+    if not old:
+        return
+    # 1) лоты торгов этого и следующего часа: под покрывалом легенда ещё не раскрыта — меняем молча
+    for hour in mp_hours():
+        row = conn.execute("SELECT lots, state FROM mp_sessions WHERE hour=%s", (hour,)).fetchone()
+        if not row or not any(f'"{k}"' in row["lots"] for k in old):
+            continue
+        row = conn.execute("SELECT lots, state FROM mp_sessions WHERE hour=%s FOR UPDATE", (hour,)).fetchone()
+        lots, st, changed = json.loads(row["lots"]), json.loads(row["state"]), False
+        for lot in lots:
+            if lot.get("legend") in E.RETIRED and st["lots"][lot["i"]]["status"] not in ("sold", "unsold"):
+                lot.update(E.legend_lot(E.LEGEND_BY_KEY[E.RETIRED[lot["legend"]]]))
+                changed = True
+        if changed:
+            conn.execute("UPDATE mp_sessions SET lots=%s WHERE hour=%s", (json.dumps(lots, ensure_ascii=False), hour))
+    # 2) машины-легенды и постаменты
+    cars = conn.execute("SELECT id, owner_id, legend, purchase_price FROM cars WHERE legend = ANY(%s) AND owner_id IS NOT NULL",
+                        (old,)).fetchall()
+    rows = conn.execute("SELECT player_id, legend, car_id FROM museum WHERE legend = ANY(%s)", (old,)).fetchall()
+    if not cars and not rows:
+        return
+    fresh = [k for k in dict.fromkeys(list(E.RETIRED.values()) + [lg["key"] for lg in E.AUCTION_LEGENDS])]
+    done = set()
+    for r in [*({"pid": c["owner_id"], "legend": c["legend"], "car": c} for c in cars),
+              *({"pid": m["player_id"], "legend": m["legend"], "car": None} for m in rows)]:
+        pid, key = int(r["pid"]), r["legend"]
+        if (pid, key) in done:
+            continue
+        done.add((pid, key))
+        car = r["car"] or conn.execute("SELECT id, owner_id, legend, purchase_price FROM cars WHERE owner_id=%s AND legend=%s LIMIT 1",
+                                       (pid, key)).fetchone()
+        have = {x["legend"] for x in conn.execute("SELECT legend FROM museum WHERE player_id=%s", (pid,)).fetchall()}
+        pref = [E.RETIRED[key]] + [k for k in fresh if k != E.RETIRED[key]]
+        new = next((k for k in pref if k not in have), None)
+        was = E.RETIRED_NAMES.get(key, key)
+        conn.execute("DELETE FROM museum WHERE player_id=%s AND legend=%s", (pid, key))
+        if new is None:
+            if car:
+                conn.execute("UPDATE cars SET legend=NULL WHERE id=%s", (car["id"],))
+            M.add_notification(conn, pid, f"🏛️ {was} больше не экспонат музея — машина осталась в гараже, её можно продать")
+            continue
+        lg = E.LEGEND_BY_KEY[new]
+        v = int(lg["value"])
+        car_id = None
+        if car:
+            car_id = car["id"]
+            conn.execute("""UPDATE cars SET name=%s, brand=%s, model=%s, year=%s, mileage=%s, body=%s, gearbox=%s, color=%s,
+                                   color_hex=%s, price=%s, min_price=%s, market_price=%s, description=%s, legend=%s
+                            WHERE id=%s""",
+                         (lg["name"], lg["brand"], lg["model"], lg["year"], lg["mileage"], lg["body"],
+                          "Механика" if lg["year"] < 2000 else "Автомат", lg["color"], lg["color_hex"], v, v, v,
+                          "🏛️ " + lg["story"], new, car_id))
+        conn.execute("INSERT INTO museum (player_id, legend, car_id, placed_at) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                     (pid, new, car_id, M.now()))
+        comp = max(0, int((car or {}).get("purchase_price") or 0) - v)
+        if comp:
+            conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (comp, pid))
+            M.log_transaction(conn, pid, "legend", f"Музей: компенсация за {was}", comp, car_id=car_id)
+        M.add_notification(conn, pid, f"🏛️ {was} ушёл из коллекции музея. На его постаменте теперь {lg['name']}"
+                                      + (f" и {rub(comp)} компенсации" if comp else ""))
+
+
 def district_owner(conn, season, city, district):
     r = conn.execute("""SELECT player_id FROM season_points WHERE season=%s AND city=%s AND district=%s AND points >= %s
                         ORDER BY points DESC, player_id LIMIT 1""", (season, city, district, E.DISTRICT_MIN)).fetchone()
@@ -574,12 +641,16 @@ def api_museum(pid: int = Query(default=0), x_telegram_init_data: str | None = H
         for i in range(E.MUSEUM_SLOTS):
             lg = E.LEGENDS[i] if i < len(E.LEGENDS) else None
             got = bool(lg and lg["key"] in have)
+            m3d = E.legend_model(lg["key"]) if got else None
             slots.append({"n": i + 1, "known": bool(lg), "have": got, "key": lg["key"] if got else None,
                           "name": lg["name"] if got else None, "story": lg.get("story") if got else None,
                           "year": lg["year"] if got else None, "color_hex": lg["color_hex"] if got else None,
                           "plate": lg.get("plate") if got else None, "value": lg["value"] if got else None,
                           "brand": lg["brand"] if got else None, "model": lg["model"] if got else None,
-                          "body": lg["body"] if got else None,
+                          "body": lg["body"] if got else None, "mileage": lg["mileage"] if got else None,
+                          "placed": (have[lg["key"]]["placed_at"] or "")[:10] if got else None,
+                          "m3d": m3d, "restoring": got and not m3d,
+                          "where": lg["where"] if lg else None,
                           "hint": (lg.get("hint") if lg else None)})
         if owner != me:
             conn.execute("INSERT INTO museum_visits (owner_id, player_id, day) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",

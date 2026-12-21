@@ -366,16 +366,71 @@ window.Empire = (() => {
     // =================================================================
     const SIL = `<svg viewBox="0 0 120 46" class="em-sil"><path d="M8 34c0-5 3-8 9-9l14-3 12-9c3-2 6-3 10-3h22c5 0 8 1 11 4l9 8 13 2c5 1 7 4 7 8v4H8z"/><circle cx="31" cy="37" r="7"/><circle cx="91" cy="37" r="7"/></svg>`;
 
+    // 3D-зал (museum3d.js): скрипт подгружаем при первом заходе; без WebGL или по выбору игрока — прежний зал карточками
+    let mu3dP = null, museumCtl = null, museumOpts = {};
+    function loadMuseum3D() {
+        if (window.Museum3D) return Promise.resolve();
+        if (!mu3dP) mu3dP = new Promise((res, rej) => {
+            const s = document.createElement("script");
+            s.src = "/static/museum3d.js?v=1"; s.onload = res; s.onerror = () => { mu3dP = null; rej(new Error("3D-музей не загрузился")); };
+            document.head.appendChild(s);
+        });
+        return mu3dP;
+    }
+    const flat = v => { try { if (v !== undefined) localStorage.setItem("mu-2d", v ? "1" : "0"); return localStorage.getItem("mu-2d") === "1"; } catch (e) { return !!v; } };
+    const can3D = () => { try { return !!(window.Meet3D && Meet3D.supported()); } catch (e) { return false; } };
+    function museumMode(m) { flat(m === "2d"); if (window.Museum3D) Museum3D.destroy(); museumCtl = null; loadMuseum(null, true); }
+
+    const howtoHTML = m => `
+            <div class="em-howto" id="em-howto">
+                <b>Где искать легенды</b>
+                <div><span>🌐</span><p>Онлайн-аукцион: в каждой часовой партии с шансом <b>${m.legend_chance}%</b> под покрывалом — экспонат музея</p></div>
+                <div><span>🛒</span><p>Обычный авторынок: одна легенда продаётся там за <b>1 000 000 000 ₽</b> — заработай и забери</p></div>
+                <div><span>🏁</span><p>Сезон: лучший перекуп города в конце недели получает <b>случайную легенду</b>, которой у него ещё нет</p></div>
+                <div><span>📜</span><p>У каждой легенды своя история — нажми на постамент, когда поставишь её в музей</p></div>
+                <small>Купленная легенда сразу встаёт на постамент: продать её нельзя.${m.total > m.legends_ready ? ` Ещё ${m.total - m.legends_ready} ${plural(m.total - m.legends_ready, "легенда", "легенды", "легенд")} — скоро.` : ""}</small>
+            </div>`;
+    const listHTML = (m, list) => list ? `<div class="tk-sec"><b>🏛️ Музеи игроков</b><small>заходи в гости и ставь лайки</small></div>
+                <div class="em-list">${list.rows.length ? list.rows.slice(0, 15).map((r, i) => `<button class="em-row" style="--r:${i}" onclick="Empire.openMuseum(${r.pid})">
+                    ${ava(r.nick, r.pid, "", r.online)}<div><b>${esc(r.nick)}${crown(r)}</b><small>${r.level} ур. · ${esc(cityName(r.city || ""))}</small></div>
+                    <em><b>${r.count}/${list.total}</b><span class="em-sub">❤️ ${r.likes} · 👁 ${r.visits}</span></em></button>`).join("")
+                    : `<p class="muted em-empty">Пока никого — позови друзей в игру.</p>`}</div>` : "";
+
     async function loadMuseum(pid, anim = true) {
         if (pid !== undefined && pid !== null) page.museum.pid = pid || 0;
         const box = $("museum-body");
-        box.innerHTML = box.innerHTML || `<p class="muted">Открываем музей…</p>`;
+        const use3D = can3D() && !flat();
+        if (use3D && !box.querySelector(".mu-stage")) box.innerHTML = `<div class="mu-stage"><div class="mu-load"><i></i><span>Открываем музей…</span></div></div>`;
+        else box.innerHTML = box.innerHTML || `<p class="muted">Открываем музей…</p>`;
         let m, list = null;
         try {
             m = await api(`/api/museum?pid=${page.museum.pid}`);
             lastMuseum = m;
             if (m.mine) list = await api("/api/museums");
         } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+        if (use3D) {
+            const o = m.owner || {};
+            box.innerHTML = `
+                <div class="mu-stage" id="mu-stage"></div>
+                <div class="mu-under"><span>${m.mine ? "Твоя коллекция легенд рынка" : `Коллекция игрока ${esc(o.nick || "")}${crown(o)}${o.online ? ` · <span class="em-live-on">в игре</span>` : ""}`}</span>
+                    <button class="mu-switch" onclick="Empire.museumMode('2d')">🗂 Списком</button></div>
+                ${m.mine ? "" : `<button class="secondary-button em-wide mu-guest-back" onclick="Empire.openMuseum(0)">‹ В свой музей</button>`}
+                ${howtoHTML(m)}${listHTML(m, list)}`;
+            const unveil = museumOpts.unveil;
+            museumOpts = {};
+            try {
+                await loadMuseum3D();
+                if (currentScreen !== "museum" || !$("mu-stage")) return;
+                museumCtl = await Museum3D.mount($("mu-stage"), m, {
+                    unveil, startSlot: unveil,
+                    onLike: el => like(o.pid, el),
+                    onHint: s => { toast(`🔍 ${s.hint || "Легенды ищут на онлайн-торгах"}`, "info", 4000); $("em-howto")?.scrollIntoView({behavior: "smooth", block: "center"}); },
+                    onSoon: () => toast("Эта легенда появится в следующих обновлениях", "info", 3000),
+                    onFail: () => { flat(true); museumCtl = null; loadMuseum(null, false); },
+                });
+            } catch (e) { console.warn(e); flat(true); loadMuseum(null, false); }
+            return;
+        }
         const o = m.owner || {};
         box.innerHTML = `
             <div class="em-hero museum">
@@ -389,30 +444,22 @@ window.Empire = (() => {
                     <div><b>${m.count ? "#" + m.rank : "—"}</b><small>место</small></div>
                 </div>
                 ${m.mine ? "" : `<button class="em-like ${m.liked ? "on" : ""}" id="em-like" onclick="Empire.like(${o.pid})">${m.liked ? "❤️ Тебе нравится" : "🤍 Нравится музей"}</button>`}
+                ${can3D() ? `<button class="mu-switch big" onclick="Empire.museumMode('3d')">🏛️ Открыть 3D-зал</button>` : ""}
             </div>
             <div class="em-hall">${m.slots.map((s, i) => `<div class="em-ped ${s.have ? "have" : ""}" style="--i:${i}${s.have ? `;--car:${s.color_hex}` : ""}" onclick="Empire.legend(${i})">
                 <div class="em-spot" style="animation-delay:${(i * 0.37) % 2.2}s"></div>
                 <div class="em-ped-car">${s.have && window.CarArt ? CarArt.svg({ ...s, price: s.value }) : SIL}<span style="animation-delay:${(i * 0.29) % 2.4}s">${s.have ? "" : "?"}</span></div>
                 <div class="em-ped-base"><small>Легенда №${s.n}</small><b>${s.have ? esc(s.name) : s.known ? "Не найдена" : "Скоро"}</b></div>
             </div>`).join("")}</div>
-            <div class="em-howto">
-                <b>Где искать легенды</b>
-                <div><span>🌐</span><p>Онлайн-аукцион: в каждой часовой партии с шансом <b>${m.legend_chance}%</b> под покрывалом — экспонат музея</p></div>
-                <div><span>🛒</span><p>Обычный авторынок: одна легенда продаётся там за <b>1 000 000 000 ₽</b> — заработай и забери</p></div>
-                <div><span>🏁</span><p>Сезон: лучший перекуп города в конце недели получает <b>случайную легенду</b>, которой у него ещё нет</p></div>
-                <div><span>📜</span><p>У каждой легенды своя история — нажми на постамент, когда поставишь её в музей</p></div>
-                <small>Купленная легенда сразу встаёт на постамент: продать её нельзя. Ещё 3 легенды — скоро.</small>
-            </div>
-            ${list ? `<div class="tk-sec"><b>🏛️ Музеи игроков</b><small>заходи в гости и ставь лайки</small></div>
-                <div class="em-list">${list.rows.length ? list.rows.slice(0, 15).map((r, i) => `<button class="em-row" style="--r:${i}" onclick="Empire.openMuseum(${r.pid})">
-                    ${ava(r.nick, r.pid, "", r.online)}<div><b>${esc(r.nick)}${crown(r)}</b><small>${r.level} ур. · ${esc(cityName(r.city || ""))}</small></div>
-                    <em><b>${r.count}/${list.total}</b><span class="em-sub">❤️ ${r.likes} · 👁 ${r.visits}</span></em></button>`).join("")
-                    : `<p class="muted em-empty">Пока никого — позови друзей в игру.</p>`}</div>` : `<button class="secondary-button em-wide" onclick="Empire.openMuseum(0)">‹ В свой музей</button>`}`;
+            ${howtoHTML(m)}
+            ${list ? listHTML(m, list) : `<button class="secondary-button em-wide" onclick="Empire.openMuseum(0)">‹ В свой музей</button>`}`;
         if (anim) stagger(box);
         if (anim) countUps(box);
     }
     let lastMuseum = null;
     function legend(i, tries = 0) {
+        // новая легенда в 3D: открываем зал и торжественно снимаем чехол
+        if (can3D() && !flat() && !tries) { openMuseum(0, {unveil: i}); return; }
         const s = lastMuseum?.slots?.[i];
         // музей ещё грузится (сразу после покупки) — подождём
         if ((!s || !s.have) && tries > 0 && tries < 12) { setTimeout(() => legend(i, tries + 1), 400); return; }
@@ -433,15 +480,22 @@ window.Empire = (() => {
         try { haptic("success"); } catch (e) {}
     }
     async function preloadMuseum() { try { lastMuseum = await api("/api/museum?pid=0"); } catch (e) {} }
-    function openMuseum(pid) { closeCard(); page.museum.pid = pid || 0; lastMuseum = null; if (currentScreen !== "museum") showScreen("museum"); else loadMuseum(); }
-    async function like(pid) {
-        const [x, y] = center($("em-like"));
+    function openMuseum(pid, o) {
+        closeCard(); page.museum.pid = pid || 0; lastMuseum = null; museumOpts = o || {};
+        if (window.Museum3D) Museum3D.destroy();
+        museumCtl = null;
+        if (currentScreen !== "museum") showScreen("museum"); else loadMuseum();
+    }
+    async function like(pid, el) {
+        const btn = el || $("em-like");
+        const [x, y] = btn ? center(btn) : [innerWidth / 2, innerHeight / 3];
         try {
             const r = await post("/api/museum/like", { car_id: pid });
             hapt("medium");
             if (r.liked) burst(x, y, { emoji: ["❤️", "💖", "✨"], n: 16 });
+            if (museumCtl && lastMuseum) { lastMuseum.liked = r.liked; lastMuseum.likes = r.likes; museumCtl.update(lastMuseum); return; }
             await loadMuseum(null, false);
-            const el = $("em-likes"); if (el) { el.classList.remove("em-pop"); void el.offsetWidth; el.classList.add("em-pop"); }
+            const e2 = $("em-likes"); if (e2) { e2.classList.remove("em-pop"); void e2.offsetWidth; e2.classList.add("em-pop"); }
         } catch (e) { toast(e.message, "error"); }
     }
 
@@ -805,6 +859,7 @@ window.Empire = (() => {
         if (name !== "leaders" && name !== "season") clearInterval(live);
         if (name === "story") loadStory();
         if (name === "life") loadLife();
+        if (name !== "museum" && window.Museum3D && Museum3D.active) { Museum3D.destroy(); museumCtl = null; }
         if (name === "museum") loadMuseum();
         if (name === "leaders") { loadLeaders(); startLive("leaders"); }
         if (name === "season") { loadSeason(); startLive("season"); }
@@ -814,7 +869,7 @@ window.Empire = (() => {
     return {
         applyState, profileHTML, onScreen, plateHTML, burst,
         claim, repay, buyBiz, collect, house, plate, pickCar,
-        openMuseum, legend, preloadMuseum, like, lb, card, closeCard, pickDistrict, seasonCity, focus,
+        openMuseum, legend, preloadMuseum, like, museumMode, lb, card, closeCard, pickDistrict, seasonCity, focus,
         aucTab: setAucTab, openMp, backToMenu, mpPick, mpBuy, mpEnter, mpRefresh,
     };
 })();

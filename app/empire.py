@@ -154,7 +154,7 @@ def prestige_title(points):
 MUSEUM_SLOTS = 10
 # Легенды: где появляются (where: market — обычный авторынок, auction — скрытый лот онлайн-торгов),
 # машина (brand/model/year/body/цвет/value/plate), история и подсказка, где искать.
-# Постаментов 10: 7 легенд готовы, ещё 3 — «Скоро».
+# Постаментов 10: готовые легенды стоят по порядку, остальные постаменты — «Скоро».
 LEGENDS = [
     {"key": "kopeika", "where": "market", "name": "ВАЗ-2101 «Копейка за миллиард»", "brand": "ВАЗ",
      "model": "2101 «Копейка за миллиард»", "year": 1970, "body": "sedan", "color": "Белый", "color_hex": "#e9ecef",
@@ -187,11 +187,12 @@ LEGENDS = [
      "story": "Правый руль, 1JZ-GTE и паром из Японии. Королева дрифта на набережной Владивостока, "
               "пережившая три «закона о правом руле» и ни одного ремонта кузова.",
      "hint": "Скрытый лот онлайн-торгов"},
-    {"key": "stalin", "where": "auction", "name": "ЗИС-115С «Сталинский броневик»", "brand": "ЗИС",
-     "model": "115С «Сталинский броневик»", "year": 1949, "body": "sedan", "color": "Чёрный", "color_hex": "#26282d",
-     "value": 250_000_000, "plate": "", "mileage": 18_000,
-     "story": "Бронированный лимузин вождя: стёкла 7,5 см, броня 8 мм, весит больше семи тонн. "
-              "Двери такие тяжёлые, что их закрывали вдвоём. Сделано всего несколько штук.",
+    {"key": "w140", "where": "auction", "name": "Mercedes-Benz S600 W140 «Шестисотый»", "brand": "Mercedes-Benz",
+     "model": "S600 W140 «Шестисотый»", "year": 1995, "body": "sedan", "color": "Чёрный", "color_hex": "#1d1f24",
+     "value": 40_000_000, "plate": "", "mileage": 87_000,
+     "story": "Главная машина девяностых: V12 на шесть литров, двойные стёкла и доводчики дверей. "
+              "Про «шестисотый» сочиняли анекдоты, а на авторынке перед ним снимали шапки. "
+              "Этот почти тридцать лет простоял в тёплом гараже и выглядит так, будто его только что пригнали из Штутгарта.",
      "hint": "Скрытый лот онлайн-торгов"},
     {"key": "smotra", "where": "auction", "name": "BMW M5 E60 «Smotra»", "brand": "BMW", "model": "M5 E60 «Smotra»",
      "year": 2006, "body": "sedan", "color": "Чёрный", "color_hex": "#26282d", "value": 20_000_000, "plate": "",
@@ -199,10 +200,43 @@ LEGENDS = [
      "story": "V10 на 507 сил и эпоха ночных заездов по Москве. Машина, с которой для целого поколения "
               "начался русский автоютуб.",
      "hint": "Скрытый лот онлайн-торгов"},
+    {"key": "e38", "where": "auction", "name": "BMW 750iL E38 «Бумер»", "brand": "BMW", "model": "750iL E38 «Бумер»",
+     "year": 1999, "body": "sedan", "color": "Чёрный", "color_hex": "#1b1d22", "value": 30_000_000, "plate": "",
+     "mileage": 140_000,
+     "story": "Чёрная длинная «семёрка» с V12 — та самая, после которой все BMW в стране стали «бумерами». "
+              "Ксенон, телефон в подлокотнике и репутация машины, которую на трассе лучше пропустить вперёд.",
+     "hint": "Скрытый лот онлайн-торгов"},
 ]
 LEGEND_BY_KEY = {lg["key"]: lg for lg in LEGENDS}
 AUCTION_LEGENDS = [lg for lg in LEGENDS if lg["where"] == "auction"]
 LEGEND_CHANCE = 0.2            # шанс, что в часовой партии онлайн-аукциона будет легенда
+# Легенды, которые убрали из музея, и на что их меняем у тех, кто уже успел их собрать.
+RETIRED = {"stalin": "w140"}
+RETIRED_NAMES = {"stalin": "ЗИС-115С «Сталинский броневик»"}
+
+# 3D-модели экспонатов (файлы в static/models). hd — полная модель для осмотра, ld — лёгкая для зала.
+# credit — автор и лицензия (для CC BY подпись обязательна, её видно на табличке в музее).
+# Легенда без модели стоит под чехлом с табличкой «На реставрации», её история открывается как раньше.
+LEGEND_MODELS = {
+    "oom500": {"hd": "e34.bin?v=2"},      # та же E34, что в меню и мастерской: уже в кэше у игрока
+}
+
+
+def legend_model(key):
+    m = LEGEND_MODELS.get(key)
+    return dict(m) if m else None
+
+
+def legend_lot(lg):
+    """Поля лота онлайн-торгов, когда под покрывалом легенда."""
+    v = lg["value"]
+    step = min([50_000, 100_000, 250_000, 500_000, 1_000_000, 5_000_000], key=lambda s: abs(s - v * 0.02))
+    return {"name": lg["name"], "brand": lg["brand"], "model": lg["model"], "legend": lg["key"],
+            "year": lg["year"], "mileage": lg["mileage"], "condition": "Отличное", "body": lg["body"],
+            "gearbox": "Механика" if lg["year"] < 2000 else "Автомат", "color": lg["color"],
+            "color_hex": lg["color_hex"], "owners": 1, "value": v, "step": step,
+            "start": max(step, _nice(v * 0.45, step)), "est": [_nice(v * 0.8, step), _nice(v * 1.05, step)],
+            "source": "Из коллекции", "defects": []}
 
 
 # ---------------- сезоны и районы ----------------
@@ -371,15 +405,7 @@ def mp_catalog(hour_key, condition_factor, defects, make_listing, segments, sour
         })
         if lots[-1]["legend"]:
             # Под покрывалом — легенда музея: подменяем машину целиком.
-            lg = LEGEND_BY_KEY[legend]
-            v = lg["value"]
-            step = min([50_000, 100_000, 250_000, 500_000, 1_000_000, 5_000_000], key=lambda s: abs(s - v * 0.02))
-            lots[-1].update({"name": lg["name"], "brand": lg["brand"], "model": lg["model"],
-                             "year": lg["year"], "mileage": lg["mileage"], "condition": "Отличное", "body": lg["body"],
-                             "gearbox": "Механика" if lg["year"] < 2000 else "Автомат", "color": lg["color"],
-                             "color_hex": lg["color_hex"], "owners": 1, "value": v, "step": step,
-                             "start": max(step, _nice(v * 0.45, step)), "est": [_nice(v * 0.8, step), _nice(v * 1.05, step)],
-                             "source": "Из коллекции", "defects": []})
+            lots[-1].update(legend_lot(LEGEND_BY_KEY[legend]))
     return lots
 
 
