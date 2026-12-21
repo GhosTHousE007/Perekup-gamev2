@@ -1040,31 +1040,6 @@ def ensure_buckets(conn):
             generate_market_car(conn, city=name, cheap=True)
 
 
-ADMIN_GIFT = ("Подарок от разработчика", 1_000_000_000)
-
-
-def heal_legends(conn):
-    """Купленная легенда — всегда на постаменте и в гараже (раньше уезжала только в музей)."""
-    conn.execute("UPDATE cars SET status='owned' WHERE status='museum' AND owner_id IS NOT NULL")
-    for r in conn.execute("""SELECT id, owner_id, legend FROM cars
-                             WHERE legend IS NOT NULL AND owner_id IS NOT NULL AND status IN ('owned', 'listed')""").fetchall():
-        if not conn.execute("SELECT 1 FROM museum WHERE player_id=%s AND legend=%s", (r["owner_id"], r["legend"])).fetchone():
-            empire_routes.put_in_museum(conn, r["owner_id"], r["legend"], r["id"])
-
-
-def admin_gift(conn):
-    """Разово: 1 млрд ₽ только владельцу игры (ADMIN_ID из настроек Render). Повторно не начисляется."""
-    aid = telegram_admin.ADMIN_ID
-    if not aid or not conn.execute("SELECT 1 FROM players WHERE id=%s", (aid,)).fetchone():
-        return
-    title, amount = ADMIN_GIFT
-    if conn.execute("SELECT 1 FROM transactions WHERE player_id=%s AND title=%s LIMIT 1", (aid, title)).fetchone():
-        return
-    conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (amount, aid))
-    log_transaction(conn, aid, "gift", title, amount)
-    add_notification(conn, aid, f"🎁 {title}: +{money_text(amount)} ₽ на баланс")
-
-
 def ensure_market_legends(conn):
     """Легенды музея, которые продаются на обычном рынке (у каждого игрока свой экземпляр — см. fork_listing)."""
     for lg in empire_routes.E.LEGENDS:
@@ -1094,7 +1069,6 @@ def market_tick(conn):
             empire_routes.season_settle(conn)      # награды прошедших сезонов
             ensure_buckets(conn)                   # дешёвые машины для старта с 50 000 ₽
             ensure_market_legends(conn)            # «Копейка за миллиард» всегда ждёт на рынке
-            admin_gift(conn)                       # разовый подарок владельцу игры
             heal_legends(conn)                     # купленная легенда всегда на постаменте
     except Exception as error:
         print(f"[EMPIRE TICK] {type(error).__name__}: {error}")
@@ -1398,6 +1372,12 @@ def init_db():
                          (sel["id"], sel["name"], row["id"]))
 
         add_column(conn, "players", "nickname", "TEXT")
+        add_column(conn, "players", "banned", "TEXT")            # причина бана (NULL — не забанен)
+        add_column(conn, "players", "joined_at", "TIMESTAMPTZ")
+        conn.execute("ALTER TABLE players ALTER COLUMN joined_at SET DEFAULT now()")
+        BANNED.clear()
+        BANNED.update({int(r["id"]): r["banned"] for r in conn.execute(
+            "SELECT id, banned FROM players WHERE banned IS NOT NULL").fetchall()})
         add_column(conn, "players", "level", "INTEGER NOT NULL DEFAULT 1")
         add_column(conn, "players", "xp", "INTEGER NOT NULL DEFAULT 0")
         add_column(conn, "players", "total_xp", "BIGINT NOT NULL DEFAULT 0")
@@ -2142,8 +2122,14 @@ def ensure_player(player_id):
         _known_players.add(player_id)
 
 
+BANNED = {}      # id → причина; грузится при старте, меняется админ-командами /ban и /unban
+
+
 def player_id_from_header(init_data):
     player_id = get_player_id(init_data)
+    if player_id in BANNED:
+        reason = BANNED.get(player_id) or ""
+        raise HTTPException(403, "⛔ Аккаунт заблокирован администрацией" + (f": {reason}" if reason.strip() else ""))
 
     if BOT_TOKEN:
         try:
@@ -2835,6 +2821,40 @@ def get_ai_reply(system_prompt, history, user_message, ai_sender="seller", fallb
 # APP
 # ---------------------------------------------------------
 
+# ---------------------------------------------------------
+# ПИНГ: бесплатный Render усыпляет сервер после 15 минут тишины,
+# и первый вход из Telegram тогда грузится до минуты. Стучимся к себе каждые 10 минут.
+# ---------------------------------------------------------
+KEEPALIVE_EVERY = 10 * 60
+
+
+def keepalive_url():
+    url = os.getenv("KEEPALIVE_URL") or os.getenv("RENDER_EXTERNAL_URL")
+    if not url and os.getenv("RENDER"):
+        url = "https://perekup-game.onrender.com"
+    return url.rstrip("/") + "/api/health" if url else None
+
+
+async def keepalive_loop():
+    url = keepalive_url()
+    if not url:
+        print("[KEEPALIVE] не на Render — пинг выключен")
+        return
+    print(f"[KEEPALIVE] пингую {url} каждые {KEEPALIVE_EVERY // 60} мин")
+
+    def ping():
+        req = urllib.request.Request(url, headers={"User-Agent": "PerekupKeepAlive/1.0"})
+        with urllib.request.urlopen(req, timeout=30, context=ssl.create_default_context()) as r:
+            return r.status
+
+    while True:
+        await asyncio.sleep(KEEPALIVE_EVERY)
+        try:
+            await asyncio.to_thread(ping)
+        except Exception as error:
+            print(f"[KEEPALIVE] {type(error).__name__}: {error}")
+
+
 @asynccontextmanager
 async def lifespan(_app):
     open_pool()
@@ -2857,8 +2877,11 @@ async def lifespan(_app):
     except Exception as error:
         print(f"[MAINTENANCE ERROR] {type(error).__name__}: {error}")
 
+    keepalive = asyncio.create_task(keepalive_loop())
+
     yield
 
+    keepalive.cancel()
     maintenance.stop()
 
     try:

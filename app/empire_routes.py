@@ -116,6 +116,32 @@ def er_row(conn, pid, lock=False):
     return conn.execute(q, (pid,)).fetchone()
 
 
+def grant_legend(conn, pid, key=None, source="Подарок"):
+    """Выдать легенду: машина в гараж (родной город) + постамент в музее. key=None — случайная из тех, что ещё нет."""
+    have = {r["legend"] for r in conn.execute("SELECT legend FROM museum WHERE player_id=%s", (pid,)).fetchall()}
+    if key:
+        pool = [E.LEGEND_BY_KEY[key]] if key in E.LEGEND_BY_KEY and key not in have else []
+    else:
+        pool = [lg for lg in E.AUCTION_LEGENDS if lg["key"] not in have]   # «Копейку» не дарим — её покупают за миллиард
+    if not pool:
+        return None
+    lg = random.choice(pool)
+    p = conn.execute("SELECT home_city, city FROM players WHERE id=%s", (pid,)).fetchone()
+    city = (p and (p["home_city"] or p["city"])) or "Москва"
+    v = int(lg["value"])
+    car = conn.execute("""
+        INSERT INTO cars (owner_id, name, year, mileage, condition, price, min_price, status, seller_name, description,
+                          hidden_defects, brand, model, body, gearbox, color, color_hex, city, owners, photos, tag,
+                          market_price, purchase_price, known_defects, price_city, legend)
+        VALUES (%s,%s,%s,%s,'Отличное',%s,%s,'owned',%s,%s,'[]',%s,%s,%s,%s,%s,%s,%s,1,10,'legend',%s,0,'[]',%s,%s)
+        RETURNING id
+    """, (pid, lg["name"], lg["year"], lg["mileage"], v, v, source, "🏛️ " + lg["story"], lg["brand"], lg["model"],
+          lg["body"], "Механика" if lg["year"] < 2000 else "Автомат", lg["color"], lg["color_hex"], city, v, city, lg["key"])).fetchone()
+    M.log_transaction(conn, pid, "legend", f"{source}: {lg['name']}", 0, car_id=car["id"])
+    put_in_museum(conn, pid, lg["key"], car["id"])
+    return lg
+
+
 def legend_slot(key):
     return next((i for i, lg in enumerate(E.LEGENDS) if lg["key"] == key), None)
 
@@ -746,6 +772,14 @@ def season_settle(conn):
             label = "🥇 Топ перекуп" if rank == 1 else f"топ-{rank}"
             crown = " и корона 👑 рядом с ником на всю неделю" if rank == 1 else ""
             M.add_notification(conn, pid, f"🏁 Сезон {s} завершён: ты {label} г. {t['city']}! +{rub(prize)}{crown}")
+            if rank == 1:
+                # Победителю города — случайная легенда, которой у него ещё нет
+                lg = grant_legend(conn, pid, source=f"Награда за сезон {s}")
+                if not lg:
+                    bonus = E.SEASON_LEGEND_FALLBACK
+                    conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (bonus, pid))
+                    M.log_transaction(conn, pid, "season", f"Сезон {s}: все легенды уже собраны — бонус", bonus)
+                    M.add_notification(conn, pid, f"🏛️ Все легенды у тебя уже есть — вместо экспоната +{rub(bonus)}")
         for (city, district), (pid, _) in owned_districts(conn, s).items():
             conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (E.DISTRICT_PRIZE, pid))
             M.log_transaction(conn, pid, "season", f"Сезон {s}: район {district} ({city})", E.DISTRICT_PRIZE)
@@ -902,14 +936,15 @@ def mp_close(conn, hour, lot, ls):
     car = conn.execute("""
         INSERT INTO cars (owner_id, name, year, mileage, condition, price, min_price, status, seller_name, description,
                           hidden_defects, brand, model, body, gearbox, color, color_hex, city, owners, photos, tag,
-                          market_price, purchase_price, known_defects, price_city)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'Онлайн-торги',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'',%s,%s,'[]',%s)
+                          market_price, purchase_price, known_defects, price_city, legend)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'Онлайн-торги',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'',%s,%s,'[]',%s,%s)
         RETURNING id
     """, (pid, lot["name"], lot["year"], lot["mileage"], lot["condition"], lot["value"], M.round_price(lot["value"] * 0.85, 5000),
           "owned",
           f"Куплен на онлайн-торгах ({lot['source'].lower()}). Продавался как есть, без осмотра.",
           json.dumps(lot["defects"], ensure_ascii=False), lot["brand"], lot["model"], lot["body"], lot["gearbox"],
-          lot["color"], lot["color_hex"], city, lot["owners"], 8, lot["value"], price, city)).fetchone()
+          lot["color"], lot["color_hex"], city, lot["owners"], 8, lot["value"], price, city,
+          lot["legend"] if to_museum else None)).fetchone()
     ls["status"], ls["result"], ls["car_id"] = "sold", {"winner": pid, "price": price}, car["id"]
     M.log_transaction(conn, pid, "buy", f"Онлайн-торги: {lot['name']}", -price, car_id=car["id"])
     progress.track(conn, pid, "buy")

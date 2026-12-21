@@ -150,6 +150,206 @@ def build_dispatcher(bot):
             parse_mode="HTML",
         )
 
+    # ---------------- АДМИН-КОМАНДЫ (только владелец игры, ADMIN_ID) ----------------
+    def args_of(message):
+        parts = (message.text or "").split(maxsplit=1)
+        return parts[1].strip() if len(parts) > 1 else ""
+
+    async def guard(message):
+        if is_admin(message.from_user.id):
+            return True
+        await message.answer("⛔ Эта команда доступна только администратору.")
+        return False
+
+    def rub(v):
+        from . import main as M
+        return f"{M.money_text(int(v))} ₽"
+
+    def who(r):
+        nick = html.escape(r.get("nick") or "без ника")
+        return f"<b>{nick}</b> <code>{r['id']}</code>"
+
+    async def run(fn, *a):
+        try:
+            return await asyncio.to_thread(fn, *a)
+        except Exception as error:
+            print(f"[ADMIN CMD ERROR] {type(error).__name__}: {error}")
+            return None, f"Ошибка: {type(error).__name__}: {error}"
+
+    @dp.message(Command("admin"))
+    async def admin_help(message: Message):
+        if not await guard(message):
+            return
+        await message.answer(
+            "🛠 <b>Админка ПЕРЕКУПа</b>\n\n"
+            "/stats — статистика игры\n"
+            "/player <code>ID или ник</code> — карточка игрока\n"
+            "/give <code>ID|ник сумма [за что]</code> — выдать деньги (500к, 2.5м, 1млрд)\n"
+            "/take <code>ID|ник сумма</code> — списать деньги\n"
+            "/legend <code>ID|ник [ключ]</code> — подарить легенду (без ключа — случайную)\n"
+            "/legends — ключи легенд\n"
+            "/ban <code>ID|ник [причина]</code> · /unban <code>ID|ник</code>\n"
+            "/msg <code>ID|ник текст</code> — уведомление игроку в игре\n"
+            "/all <code>текст</code> — уведомление всем игрокам\n"
+            "/post — пост в канал · /tex — техработы",
+            parse_mode="HTML")
+
+    @dp.message(Command("stats"))
+    async def admin_stats(message: Message):
+        if not await guard(message):
+            return
+        from . import admin
+        st = await run(admin.stats)
+        if isinstance(st, tuple):
+            await message.answer(st[1])
+            return
+        top = "\n".join(f"{i + 1}. {html.escape(t['nickname'] or str(t['id']))} — {rub(t['balance'])} · {t['level']} ур."
+                        for i, t in enumerate(st["top"]))
+        await message.answer(
+            "📊 <b>Статистика</b>\n\n"
+            f"👥 Игроков: <b>{st['players']}</b> (с ником {st['named']})\n"
+            f"🆕 Новых за сутки: <b>{st['new_day']}</b>\n"
+            f"🟢 Сейчас в игре: <b>{st['online']}</b>\n"
+            f"📅 Заходили за сутки: <b>{st['active_day']}</b>\n"
+            f"🚗 Покупок за сутки: <b>{st['buys_day']}</b> · продаж: <b>{st['sells_day']}</b>\n"
+            f"💰 Денег у всех: <b>{rub(st['money'])}</b>\n"
+            f"⛔ В бане: {st['banned']}\n\n"
+            f"🏆 <b>Самые богатые</b>\n{top}",
+            parse_mode="HTML")
+
+    @dp.message(Command("player", "find"))
+    async def admin_player(message: Message):
+        if not await guard(message):
+            return
+        from . import admin
+        q = args_of(message)
+        r, err = await run(admin.player_info, q)
+        if not r:
+            await message.answer(f"⚠️ {err}")
+            return
+        seen = r["seen"].strftime("%d.%m %H:%M UTC") if r["seen"] else "—"
+        await message.answer(
+            f"👤 {who(r)}{' · 🟢 в игре' if r['online'] else ''}\n\n"
+            f"⭐ Уровень: {r['level']}\n"
+            f"💰 Баланс: <b>{rub(r['balance'])}</b>\n"
+            + (f"🧾 Долг: {rub(r['debt'])}\n" if r["debt"] else "")
+            + f"📍 Город: {html.escape(r['city'] or '—')} (родной: {html.escape(r['home'] or '—')})\n"
+            f"🚗 В гараже: {r['garage']} (на продаже {r['listed']})\n"
+            f"🤝 Продаж: {r['deals']} · прибыль {rub(r['profit'])}\n"
+            f"🏛️ Музей: {r['museum']}/10\n"
+            f"🕐 Был в игре: {seen}\n"
+            + (f"⛔ <b>Забанен</b>{': ' + html.escape(r['banned']) if r['banned'] else ''}\n" if r["banned"] is not None else ""),
+            parse_mode="HTML")
+
+    async def money_cmd(message, sign):
+        if not await guard(message):
+            return
+        from . import admin
+        parts = args_of(message).split(maxsplit=2)
+        amount = admin.parse_amount(parts[1]) if len(parts) > 1 else None
+        if not parts or amount is None or amount == 0:
+            await message.answer("Формат: /give <code>ID|ник сумма [за что]</code>\nНапример: /give 123456 500к за конкурс",
+                                 parse_mode="HTML")
+            return
+        note = parts[2].strip()[:80] if len(parts) > 2 else None
+        r, err = await run(admin.give_money, parts[0], sign * abs(amount), note)
+        if not r:
+            await message.answer(f"⚠️ {err}")
+            return
+        verb = "Выдал" if r["amount"] >= 0 else "Списал"
+        await message.answer(f"✅ {verb} {rub(abs(r['amount']))} игроку {who(r)}\nБаланс теперь: <b>{rub(r['balance'])}</b>",
+                             parse_mode="HTML")
+
+    @dp.message(Command("give"))
+    async def admin_give(message: Message):
+        await money_cmd(message, 1)
+
+    @dp.message(Command("take"))
+    async def admin_take(message: Message):
+        await money_cmd(message, -1)
+
+    @dp.message(Command("legends"))
+    async def admin_legends(message: Message):
+        if not await guard(message):
+            return
+        from . import admin
+        where = {"market": "рынок", "auction": "онлайн-торги"}
+        lines = [f"<code>{k}</code> — {html.escape(n)} ({where.get(w, w)})" for k, n, w in admin.legends()]
+        await message.answer("🏛️ <b>Легенды</b>\n\n" + "\n".join(lines) + "\n\nПодарить: /legend <code>ID|ник ключ</code>",
+                             parse_mode="HTML")
+
+    @dp.message(Command("legend"))
+    async def admin_legend(message: Message):
+        if not await guard(message):
+            return
+        from . import admin
+        parts = args_of(message).split()
+        if not parts:
+            await message.answer("Формат: /legend <code>ID|ник [ключ]</code> · ключи: /legends", parse_mode="HTML")
+            return
+        r, err = await run(admin.give_legend, parts[0], parts[1] if len(parts) > 1 else None)
+        if not r:
+            await message.answer(f"⚠️ {err}")
+            return
+        await message.answer(f"🏛️ {who(r)} получил легенду «{html.escape(r['legend'])}» — она в гараже и в музее",
+                             parse_mode="HTML")
+
+    @dp.message(Command("ban"))
+    async def admin_ban(message: Message):
+        if not await guard(message):
+            return
+        from . import admin
+        parts = args_of(message).split(maxsplit=1)
+        if not parts:
+            await message.answer("Формат: /ban <code>ID|ник [причина]</code>", parse_mode="HTML")
+            return
+        r, err = await run(admin.set_ban, parts[0], (parts[1].strip()[:150] if len(parts) > 1 else ""))
+        if not r:
+            await message.answer(f"⚠️ {err}")
+            return
+        await message.answer(f"⛔ {who(r)} заблокирован. Снять — /unban {r['id']}", parse_mode="HTML")
+
+    @dp.message(Command("unban"))
+    async def admin_unban(message: Message):
+        if not await guard(message):
+            return
+        from . import admin
+        r, err = await run(admin.set_ban, args_of(message), None)
+        if not r:
+            await message.answer(f"⚠️ {err}")
+            return
+        await message.answer(f"✅ {who(r)} разблокирован", parse_mode="HTML")
+
+    @dp.message(Command("msg"))
+    async def admin_msg(message: Message):
+        if not await guard(message):
+            return
+        from . import admin
+        parts = args_of(message).split(maxsplit=1)
+        if len(parts) < 2:
+            await message.answer("Формат: /msg <code>ID|ник текст</code>", parse_mode="HTML")
+            return
+        r, err = await run(admin.notify, parts[0], parts[1].strip()[:300])
+        if not r:
+            await message.answer(f"⚠️ {err}")
+            return
+        await message.answer(f"✉️ Отправил {who(r)} уведомление в игре", parse_mode="HTML")
+
+    @dp.message(Command("all"))
+    async def admin_all(message: Message):
+        if not await guard(message):
+            return
+        from . import admin
+        text = args_of(message)[:300]
+        if not text:
+            await message.answer("Формат: /all <code>текст</code>", parse_mode="HTML")
+            return
+        n = await run(admin.notify_all, text)
+        if isinstance(n, tuple):
+            await message.answer(f"⚠️ {n[1]}")
+            return
+        await message.answer(f"📢 Уведомление получили {n} игроков")
+
     @dp.message(F.chat.type == "private")
     async def receive_post(message: Message):
         if not is_admin(message.from_user.id):
@@ -315,6 +515,26 @@ async def start_bot():
 
     _bot = Bot(BOT_TOKEN)
     _dp = build_dispatcher(_bot)
+    if ADMIN_ID is not None:
+        # Меню команд видно только владельцу игры
+        try:
+            from aiogram.types import BotCommand, BotCommandScopeChat
+            await _bot.set_my_commands([
+                BotCommand(command="admin", description="Все админ-команды"),
+                BotCommand(command="stats", description="Статистика игры"),
+                BotCommand(command="player", description="Карточка игрока"),
+                BotCommand(command="give", description="Выдать деньги"),
+                BotCommand(command="take", description="Списать деньги"),
+                BotCommand(command="legend", description="Подарить легенду"),
+                BotCommand(command="ban", description="Забанить"),
+                BotCommand(command="unban", description="Разбанить"),
+                BotCommand(command="msg", description="Уведомление игроку"),
+                BotCommand(command="all", description="Уведомление всем"),
+                BotCommand(command="post", description="Пост в канал"),
+                BotCommand(command="tex", description="Техработы вкл/выкл"),
+            ], scope=BotCommandScopeChat(chat_id=ADMIN_ID))
+        except Exception as error:
+            print(f"[TELEGRAM BOT] меню админа не установлено: {type(error).__name__}: {error}")
     allowed = _dp.resolve_used_update_types()
 
     if BOT_MODE == "webhook":
