@@ -2157,7 +2157,7 @@ def player_id_from_header(init_data):
 # PRICE PARSING AND NEGOTIATION
 # ---------------------------------------------------------
 
-MILEAGE_UNIT = r"(?:тыс\w*\.?|т\.?|к)?"
+MILEAGE_UNIT = r"(?:тыс\w*\.?|т\.?|к|k|thousand)?"
 
 
 def clean_price_text(text):
@@ -2168,8 +2168,10 @@ def clean_price_text(text):
         .replace("ё", "е")
     )
 
-    # «150 тыс км», «150000 км»
-    value = re.sub(r"\d+(?:[.,]\d+)?\s*" + MILEAGE_UNIT + r"\s*км\b", " ", value)
+    # «150 тыс км», «150000 км», «150k km», «150,000 miles»
+    value = re.sub(r"\d+(?:[.,]\d+)*\s*" + MILEAGE_UNIT + r"\s*(?:км|km|kms|miles?|mi)\b", " ", value)
+    # «mileage 160k», «only 160,000 on the clock»
+    value = re.sub(r"(?:mileage|odometer|clock)\w*\s*(?:is|of|only|about|almost|under|just)?\s*\d+(?:[.,]\d+)*\s*" + MILEAGE_UNIT, " ", value)
     # «пробег 160 тыс», «пробег почти 160000»
     value = re.sub(
         r"пробег\w*\s*(?:у\s+нее|у\s+нeе|всего|около|почти|меньше|больше|под|до|чуть|примерно)?\s*"
@@ -2181,8 +2183,9 @@ def clean_price_text(text):
         r"\d+(?:[.,]\d+)?\s*" + MILEAGE_UNIT + r"\s*(?:[а-я]+\s+){0,2}пробег\w*",
         " ", value
     )
-    # «2014 года», «2014 г.»
-    value = re.sub(r"\b(?:19|20)\d{2}\s*(?:г\.|г\b|год\w*)", " ", value)
+    # «2014 года», «2014 г.», «2014 year», «a 2014»
+    value = re.sub(r"\b(?:19|20)\d{2}\s*(?:г\.|г\b|год\w*|year\w*|yr\w*)", " ", value)
+    value = re.sub(r"\b(?:from|in|since|built in|made in)\s+(?:19|20)\d{2}\b", " ", value)
 
     return value
 
@@ -2203,8 +2206,10 @@ def price_spans(text):
 
     patterns = [
         (r"(\d+(?:[.,]\d+)?)\s*(?:млн|миллион)\w*", 1_000_000),
+        (r"(\d+(?:[.,]\d+)?)\s*(?:mln|million|mil|m)(?![a-zа-я])", 1_000_000),
         (r"(\d+(?:[.,]\d+)?)\s*тыс\w*", 1000),
-        (r"(\d+(?:[.,]\d+)?)\s*к(?![а-яa-z])", 1000),
+        (r"(\d+(?:[.,]\d+)?)\s*(?:thousand|grand)", 1000),
+        (r"(\d+(?:[.,]\d+)?)\s*[кk](?![а-яa-z])", 1000),
     ]
 
     for pattern, multiplier in patterns:
@@ -2219,7 +2224,7 @@ def price_spans(text):
 
             value = value[:match.start()] + " " * (match.end() - match.start()) + value[match.end():]
 
-    for match in re.finditer(r"(?<!\d)(\d{1,3}(?: \d{3})+|\d{4,9})(?!\d)", value):
+    for match in re.finditer(r"(?<![\d.,])(\d{1,3}(?: \d{3})+|\d{1,3}(?:,\d{3})+|\d{4,9})(?![\d])", value):
         amount = int(re.sub(r"\D", "", match.group(1)))
 
         # Машины не стоят меньше 10 000 ₽ — меньшие числа это не цена.
@@ -2245,6 +2250,9 @@ def parse_price(text, ref=None):
 
 
 PRICE_INTENT_WORDS = [
+    # английский: игрок играет на английском (I18N) — торг тоже на английском
+    "rub", "give", "for ", "price", "offer", "take it", "i'll take", "pay", "sell", "deal", "last", "final", "max",
+    "lowest", "cheaper", "discount", "how about", "can do", "accept", "agree", "would you", "will you", "let's say",
     "₽", "руб", "р.", "отдам", "отдадите", "отдашь", "продам", "продаю", "за ",
     "цена", "цену", "хочу", "давай", "могу", "прошу", "уступ", "минимум",
     "последн", "итог", "дадите", "дашь", "предлагаю", "согласен на", "возьмете",
@@ -2256,7 +2264,7 @@ def has_price_intent(text):
     """Отличает предложение цены от упоминания числа в разговоре."""
     value = str(text or "").lower().replace("ё", "е").strip()
 
-    if re.fullmatch(r"(?:(?:ну|ок|окей|а|и|ладно|хорошо|тогда|может|итого|всего|последняя|последнее)[\s,]+)*[\d\s.,]+(?:к|тыс\w*|млн\w*|₽|руб\w*|р)?\.?[?!]?", value):
+    if re.fullmatch(r"(?:(?:ну|ок|окей|а|и|ладно|хорошо|тогда|может|итого|всего|последняя|последнее|ok|okay|so|well|then|maybe|total|and|fine|alright)[\s,]+)*[\d\s.,]+(?:к|тыс\w*|млн\w*|₽|руб\w*|р|k|m|mln|thousand|grand|million|rub\w*)?\.?[?!]?", value):
         return True
 
     return any(word in value for word in PRICE_INTENT_WORDS)
@@ -2281,6 +2289,7 @@ def reply_mentions_wrong_price(reply, allowed):
 BARGAIN_WORDS = [
     "скинь", "скинете", "уступи", "уступите", "дешевле", "торг",
     "дорого", "меньше", "снизь", "снизите", "заберу за",
+    "cheaper", "discount", "lower", "too much", "expensive", "less", "bargain", "haggle", "knock off", "drop the price",
 ]
 
 

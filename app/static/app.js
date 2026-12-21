@@ -2489,7 +2489,8 @@ function toGameDate(value) {
 }
 
 function fmtGame(date, options) {
-    return date.toLocaleString("ru-RU", { timeZone: GAME_TZ, ...options });
+    const en = window.I18N && I18N.lang === "en";
+    return date.toLocaleString(en ? "en-GB" : "ru-RU", { timeZone: GAME_TZ, ...(en && options && options.hour ? { hourCycle: "h23" } : {}), ...options });
 }
 
 function renderClock() {

@@ -84,6 +84,25 @@ def build_dispatcher(bot):
             [InlineKeyboardButton(text="🚘 Играть", web_app=WebAppInfo(url=WEBAPP_URL))]
         ])
 
+        lang = (message.from_user.language_code or "ru").lower()
+        if not lang.startswith(("ru", "uk", "be", "kk")):
+            keyboard = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🚘 Play", web_app=WebAppInfo(url=WEBAPP_URL))]
+            ])
+            await message.answer(
+                f"👋 Hi, {name}!\n\n"
+                "🚗 <b>PEREKUP</b> — start your journey in the car business!\n\n"
+                "💰 Buy cars from sellers and resell them for more.\n"
+                "🔍 Inspect cars — many have hidden faults.\n"
+                "🤝 Haggle with AI sellers and AI buyers.\n"
+                "📈 Gain XP and level up.\n\n"
+                "🇬🇧 English is in the game settings: ⚙️ → Language.\n\n"
+                "Tap «Play» 👇",
+                reply_markup=keyboard,
+                parse_mode="HTML"
+            )
+            return
+
         await message.answer(
             f"👋 Привет, {name}!\n\n"
             "🚗 <b>ПЕРЕКУП</b> — начни свой путь в автобизнесе!\n\n"

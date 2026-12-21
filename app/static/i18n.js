@@ -4,12 +4,14 @@ window.I18N = (() => {
 const KEY = "ui-lang";
 let lang = "ru";
 try { lang = localStorage.getItem(KEY) || "ru"; } catch (e) {}
-if (lang === "en") document.write('<script src="/static/i18n_en.js?v=9"><\/script>');
+if (lang === "en") document.write('<script src="/static/i18n_en.js?v=10"><\/script>');
 
 const CY = /[А-Яа-яЁё]/;
 const TR = {а:"a",б:"b",в:"v",г:"g",д:"d",е:"e",ё:"yo",ж:"zh",з:"z",и:"i",й:"y",к:"k",л:"l",м:"m",н:"n",о:"o",п:"p",р:"r",с:"s",т:"t",у:"u",ф:"f",х:"kh",ц:"ts",ч:"ch",ш:"sh",щ:"shch",ъ:"",ы:"y",ь:"",э:"e",ю:"yu",я:"ya"};
 const cache = new Map();
-let exact = null, re = null;
+let exact = null, re = null, pats = null;
+const SENT = /(?<=(?:[А-Яа-яЁёA-Za-z0-9»")]{4,}[.]|[!?…]))\s+(?=[«"А-ЯЁA-Z0-9🚗💥🔧⏰])/;
+const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 function prepare() {
     if (exact || !window.I18N_EN) return !!exact;
@@ -20,9 +22,52 @@ function prepare() {
         if (!/[<>"'(){}]/.test(ru)) parts.push(ru);
     }
     parts.sort((a, b) => b.length - a.length);
-    const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    re = new RegExp("(?<![А-Яа-яЁё])(?:" + parts.map(esc).join("|") + ")(?![А-Яа-яЁё])", "g");
+    re = new RegExp("(?<![А-Яа-яЁё])(?:" + parts.map(escRe).join("|") + ")(?![А-Яа-яЁё])", "g");
+    // Шаблоны с подстановками: «Ты купил {} за {} ₽» → «You bought {1} for {2} ₽»
+    // {} — любой текст, {#} — число (1 234,5), {t} — время 09:30
+    const GROUP = { "{}": "(.+?)", "{#}": "([+\\-−]?\\d(?:[\\d \\u00a0\\u202f.,]*\\d)?)", "{t}": "(\\d{1,2}:\\d{2})" };
+    pats = Object.entries(window.I18N_EN_P || {}).map(([ru, en]) => {
+        const r = norm(ru);
+        const parts = r.split(/\{[#t]?\}/), holes = r.match(/\{[#t]?\}/g) || [];
+        let src = "^";
+        parts.forEach((p, i) => { src += escRe(p); if (i < holes.length) src += GROUP[holes[i]]; });
+        return { rx: new RegExp(src + "$", "s"), en, w: r.replace(/\{[#t]?\}/g, "").length + holes.filter(h => h !== "{}").length * 3, dot: r.includes("·"), multi: SENT.test(r) };
+    }).sort((a, b) => b.w - a.w);
     return true;
+}
+// Числа по-английски: «1,5» → «1.5», «450 000» → «450,000»
+function numFix(s) {
+    return s.replace(/(?<=\d),(?=\d{1,2}(?!\d))/g, ".").replace(/(?<=\d)[ \u00a0\u202f](?=\d{3}(?!\d))/g, ",");
+}
+let depth = 0;
+// Несколько предложений: переводим каждое отдельно (у каждого больше шансов на точное совпадение или шаблон)
+function bySentences(n) {
+    const parts = n.split(SENT);
+    if (parts.length < 2) return undefined;
+    depth++;
+    try { return parts.map(p => CY.test(p) ? t(p) : p).join(" "); } finally { depth--; }
+}
+function byPattern(n) {
+    for (const p of pats) {
+        const m = p.rx.exec(n);
+        if (!m) continue;
+        // «·» делит строку на части — их переводит шаблон «{} · {}», а не шаблон единиц вроде «{} машин»
+        if (!p.dot && m.slice(1).some(v => v && v.includes(" · "))) continue;
+        // в подстановку попало несколько предложений — пусть их разберёт перевод по предложениям
+        if (!p.multi && m.slice(1).some(v => v && SENT.test(v))) continue;
+        depth++;
+        try {
+            return p.en.replace(/\{(\d)(?:\|([^|}]*)\|([^}]*))?\}/g, (_, i, one, many) => {
+                const v = m[+i] ?? "";
+                if (one !== undefined) {                 // {1|car|cars} — форма слова по числу
+                    const num = parseFloat(v.replace(/[ \u00a0\u202f]/g, "").replace(",", "."));
+                    return num === 1 ? one : many;
+                }
+                return depth < 4 && CY.test(v) ? t(v) : v;
+            });
+        } finally { depth--; }
+    }
+    return null;
 }
 function norm(s) { return s.replace(/\s+/g, " ").trim(); }
 function translit(s) {
@@ -37,24 +82,31 @@ function t(s) {
     if (hit !== undefined) return hit;
     const n = norm(s);
     let out = exact.get(n);
+    if (out === undefined) out = byPattern(n) ?? undefined;
+    if (out === undefined && depth < 4) out = bySentences(n);
     if (out !== undefined) {
         // сохраняем пробелы по краям исходного текста
         const lead = s.match(/^\s*/)[0], tail = s.match(/\s*$/)[0];
         out = lead + out + tail;
     } else {
+        (window.__i18nFrag = window.__i18nFrag || new Set()).add(n);
         out = s.replace(re, m => exact.get(m) ?? m);
         if (CY.test(out)) { (window.__i18nMiss = window.__i18nMiss || new Set()).add(n); out = translit(out); }
     }
+    out = numFix(out);
     if (cache.size > 20000) cache.clear();
     cache.set(s, out);
     return out;
 }
 
 const ATTRS = ["placeholder", "title", "aria-label"];
+// Короткие подписи полей «от/до» — только в атрибутах (одна буква «С» в тексте — это инициал на аватарке)
+const ATTR_ONLY = { "От": "From", "До": "To", "С": "From", "По": "To", "от": "from", "до": "to", "с": "from", "по": "to" };
 function walk(node) {
     if (node.nodeType === 3) {
         const v = node.nodeValue;
         if (v && CY.test(v)) { const n = t(v); if (n !== v) node.nodeValue = n; }
+        else if (v && lang === "en" && /\d[ \u00a0\u202f]\d{3}|\d,\d/.test(v)) { const n = numFix(v); if (n !== v) node.nodeValue = n; }
         return;
     }
     if (node.nodeType !== 1) return;
@@ -62,7 +114,7 @@ function walk(node) {
     if (tag === "SCRIPT" || tag === "STYLE" || tag === "TEXTAREA") return;
     for (const a of ATTRS) {
         const v = node.getAttribute && node.getAttribute(a);
-        if (v && CY.test(v)) node.setAttribute(a, t(v));
+        if (v && CY.test(v)) node.setAttribute(a, ATTR_ONLY[v] || t(v));
     }
     if (tag === "INPUT" && (node.type === "button" || node.type === "submit") && CY.test(node.value)) node.value = t(node.value);
     for (let c = node.firstChild; c; c = c.nextSibling) walk(c);
