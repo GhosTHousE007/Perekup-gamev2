@@ -3133,6 +3133,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             SELECT c.id, c.name, c.year, c.mileage, c.condition,
                    c.description, c.status, c.purchase_price,
                    c.hidden_defects, c.known_defects, c.city, c.arrive_at, COALESCE(c.spot, 'garage') AS spot, c.legend,
+                   c.brand, c.model, c.body, c.color, c.color_hex, c.market_price,
                    CASE WHEN sl.id IS NULL THEN 0 ELSE 1 END AS is_listed,
                    sl.price AS listing_price
             FROM cars c

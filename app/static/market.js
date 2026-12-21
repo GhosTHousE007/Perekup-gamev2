@@ -101,7 +101,8 @@
     const colorOf = c => c.color_hex || LEGACY_COLORS[(Number(c.id || 0) * 7) % LEGACY_COLORS.length];
     function ph(c, extra = "", shift = 0) {
         const bg = BG[(hash(c.id) + shift) % BG.length];
-        return `<span class="mk-ph" style="background:radial-gradient(120% 80% at 50% 110%,${bg[1]},${bg[0]})">${carSVG(colorOf(c), c.body)}${extra}</span>`;
+        const art = window.CarArt ? CarArt.svg({ ...c, color_hex: colorOf(c) }) : carSVG(colorOf(c), c.body);
+        return `<span class="mk-ph" style="background:radial-gradient(120% 80% at 50% 110%,${bg[1]},${bg[0]})">${art}${extra}</span>`;
     }
     window.marketCarPhoto = ph;
 

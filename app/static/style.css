@@ -5307,3 +5307,5 @@ em.ok { font-style: normal; color: var(--green); font-weight: 900; font-size: 13
 .ride-paid{margin:-4px 0 12px;padding:8px 12px;border-radius:12px;background:rgba(60,207,122,.10);border:1px solid rgba(60,207,122,.3);color:#bff0d4;font-size:13px}
 .ride-paid b{color:#7dffb0}
 .ride.enroute .ride-eta{opacity:.0;transform:translateY(20px)}
+.em-ped-car .mk-car { width: 92%; display: block; margin: 0 auto; filter: drop-shadow(0 0 10px rgba(212, 167, 44, .35)); }
+.em-leg-sil .mk-car { width: 92%; display: block; margin: 0 auto; filter: drop-shadow(0 0 16px rgba(212, 167, 44, .4)); }

@@ -323,7 +323,7 @@ window.Empire = (() => {
             </div>`).join("")}</div>
             <div class="tk-sec"><b>🚘 Личная тачка</b><small>стоит в главном меню</small></div>
             ${L.cars.length ? `<div class="em-cars">${L.cars.map(c => `<button class="em-car ${c.id === L.car_id ? "on" : ""}" data-car="${c.id}" onclick="Empire.pickCar(${c.id === L.car_id ? "null" : c.id})">
-                <div class="em-car-ph">${window.marketCarPhoto ? marketCarPhoto({ id: c.id, color_hex: c.color_hex, body: c.body || "sedan" }) : ""}</div>
+                <div class="em-car-ph">${window.marketCarPhoto ? marketCarPhoto(c) : ""}</div>
                 <b>${esc(c.name)}</b><small>${c.year} · ${esc(c.color || "")}</small>${c.id === L.car_id ? `<em>✓ личная</em>` : ""}</button>`).join("")}</div>`
                 : `<p class="muted em-empty">В гараже пока пусто — купи машину, и сможешь ездить на ней сам.</p>`}`;
         if (anim) stagger(box);
@@ -392,7 +392,7 @@ window.Empire = (() => {
             </div>
             <div class="em-hall">${m.slots.map((s, i) => `<div class="em-ped ${s.have ? "have" : ""}" style="--i:${i}${s.have ? `;--car:${s.color_hex}` : ""}" onclick="Empire.legend(${i})">
                 <div class="em-spot" style="animation-delay:${(i * 0.37) % 2.2}s"></div>
-                <div class="em-ped-car">${SIL}<span style="animation-delay:${(i * 0.29) % 2.4}s">${s.have ? "" : "?"}</span></div>
+                <div class="em-ped-car">${s.have && window.CarArt ? CarArt.svg({ ...s, price: s.value }) : SIL}<span style="animation-delay:${(i * 0.29) % 2.4}s">${s.have ? "" : "?"}</span></div>
                 <div class="em-ped-base"><small>Легенда №${s.n}</small><b>${s.have ? esc(s.name) : s.known ? "Не найдена" : "Скоро"}</b></div>
             </div>`).join("")}</div>
             <div class="em-howto">
@@ -423,7 +423,7 @@ window.Empire = (() => {
         el.className = "em-leg-card";
         el.innerHTML = `<div class="em-leg-in" style="--car:${s.color_hex}">
             <small class="em-kicker">ЛЕГЕНДА №${s.n} · ${s.year}</small>
-            <div class="em-leg-sil">${SIL}</div>${plate}
+            <div class="em-leg-sil">${window.CarArt ? CarArt.svg({ ...s, price: s.value }) : SIL}</div>${plate}
             <h3>${esc(s.name)}</h3>
             <p>${esc(s.story || "")}</p>
             <div class="em-leg-val">Оценка: <b>${Number(s.value).toLocaleString("ru-RU")} ₽</b></div>
@@ -717,7 +717,7 @@ window.Empire = (() => {
     function lotCard(l, i, s) {
         const hid = l.hidden;
         const ph = hid ? `<div class="mp-myst">${SIL}<span style="${phase(2400)}">?</span><small>${esc(yrs(l.years))} · ${esc(BODY[l.body] || "")}</small></div>`
-            : (window.marketCarPhoto ? marketCarPhoto({ id: i + 11, color_hex: l.color_hex, body: l.body }) : "");
+            : (window.marketCarPhoto ? marketCarPhoto({ ...l, id: i + 11, market_price: l.est && l.est[0] }) : "");
         const now = s.phase === "live" && (l.status === "live" || l.status === "intro");
         const res = l.status === "sold" ? `<div class="mp-res ${l.mine ? "mine" : ""}">🔨 ${l.mine ? "Твой лот" : `Продано: ${esc(l.winner)}`} · ${rub(l.price)}</div>`
             : l.status === "unsold" ? `<div class="mp-res un">Без ставок — снят с торгов</div>`

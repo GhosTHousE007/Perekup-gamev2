@@ -578,6 +578,8 @@ def api_museum(pid: int = Query(default=0), x_telegram_init_data: str | None = H
                           "name": lg["name"] if got else None, "story": lg.get("story") if got else None,
                           "year": lg["year"] if got else None, "color_hex": lg["color_hex"] if got else None,
                           "plate": lg.get("plate") if got else None, "value": lg["value"] if got else None,
+                          "brand": lg["brand"] if got else None, "model": lg["model"] if got else None,
+                          "body": lg["body"] if got else None,
                           "hint": (lg.get("hint") if lg else None)})
         if owner != me:
             conn.execute("INSERT INTO museum_visits (owner_id, player_id, day) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",

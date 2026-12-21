@@ -9,7 +9,7 @@ window.Auction = (() => {
     const kms = n => `${num(n)} км`;
     const CITY_SHORT = { "Санкт-Петербург": "Петербург" };
     const cityName = c => CITY_SHORT[c] || c;
-    const photo = c => window.marketCarPhoto ? marketCarPhoto({ id: c.i + 1, color_hex: c.color_hex, body: c.body }) : "";
+    const photo = c => window.marketCarPhoto ? marketCarPhoto({ ...c, id: c.i + 1, market_price: c.value || (c.est && c.est[0]) || c.start }) : "";
     const SEG_CLS = ["s1", "s2", "s3", "s4", "s5"];
     const hapt = k => { try { Telegram.WebApp.HapticFeedback.impactOccurred(k || "light"); } catch (e) {} };
 

@@ -179,7 +179,7 @@ function carIllustration(car) {
 }
 
 function carImageHTML(car, size = "") {
-    if (car && (car.body || car.color_hex) && window.marketCarPhoto) {
+    if (car && window.marketCarPhoto) {
         return `<div class="car-photo-wrap mk-wrap ${size}">${window.marketCarPhoto(car)}</div>`;
     }
 
@@ -1677,7 +1677,7 @@ function chatHeader(prefix, person, name, car) {
     const strip = document.getElementById(prefix + "-item");
     if (strip) strip.onclick = car && car.id && window.Market ? () => Market.openAd(car.id) : null;
     const thumb = document.getElementById(prefix + "-thumb");
-    if (thumb && window.marketCarPhoto) thumb.innerHTML = window.marketCarPhoto({ id: car.id, body: car.body, color_hex: car.color_hex });
+    if (thumb && window.marketCarPhoto) thumb.innerHTML = window.marketCarPhoto(car);
 }
 
 const AVATAR_COLORS = ["#e07a3f", "#3f8fe0", "#4caf7a", "#a35ed1", "#d9534f", "#2fa5a5", "#c9a227"];
@@ -2103,7 +2103,7 @@ function renderMessages() {
         const name = chat.kind === "sell" ? (chat.buyer_name || "Покупатель") : (chat.seller_name || "Продавец");
         const prefix = chat.last_sender === "player" ? "<span class='preview-me'>Вы:</span> " : "";
         const photo = window.marketCarPhoto
-            ? window.marketCarPhoto({ id: chat.car_id, body: chat.body, color_hex: chat.color_hex })
+            ? window.marketCarPhoto({ ...chat, id: chat.car_id, name: chat.car_name || chat.name })
             : "";
         const sel = msgSelected.has(key);
         return `
