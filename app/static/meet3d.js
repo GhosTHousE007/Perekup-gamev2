@@ -1128,7 +1128,7 @@ window.Meet3D = (() => {
         begun.add(key);
         const d = dot(key); d && d.classList.add("pending");
         rows.insertAdjacentHTML("beforeend", row(s, "pending"));
-        const el = rows.lastElementChild; requestAnimationFrame(() => el.classList.add("in"));
+        const el = rows.lastElementChild; void el.offsetWidth; el.classList.add("in");
         while (rows.children.length > 3) rows.firstElementChild.remove();
       },
       done(key) {
