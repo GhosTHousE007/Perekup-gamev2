@@ -4607,6 +4607,7 @@ function applyProgressState(state) {
     }
 
     if ((state.levelups || []).length) showLevelUp(state.levelups);
+    if (window.Unlock) Unlock.apply(state);
 }
 
 function applyWorldState(state) {

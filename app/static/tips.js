@@ -7,7 +7,7 @@ const en = () => window.I18N && I18N.lang === "en";
 const STEPS = {
     menu: [
         ["#menu-story", "📖 Сюжет «С нуля до империи»: у тебя 50 000 ₽ и долг 200 000 ₽ Ашоту. Здесь текущая глава и цель.", "📖 Story «From zero to empire»: you have 50,000 ₽ and a 200,000 ₽ debt to Ashot. Here are your chapter and goal."],
-        [".menu-phone", "📱 Телефон — главное в игре: авторынок, банк, магазин, аукцион и уведомления.", "📱 The phone is the heart of the game: car market, bank, shop, auction and notifications."],
+        [".menu-phone", "📱 Телефон — главное в игре: авторынок, банк и уведомления. Новые приложения и разделы будут открываться по мере роста.", "📱 The phone is the heart of the game: car market, bank and notifications. New apps and sections unlock as you grow."],
         [".menu-tasks", "🎯 Задания дают опыт и деньги. Новичку проще всего расти через них.", "🎯 Tasks give XP and money. The easiest way for a newbie to level up."],
         ["#screen-menu [onclick*=\"'garage'\"]", "🚗 Гараж — твои машины. Отсюда их выставляют на продажу.", "🚗 Garage — your cars. List them for sale from here."],
         ["#screen-menu [onclick*=\"'workshop'\"]", "🔧 Мастерская: чинишь и красишь машины своими руками — так они дорожают.", "🔧 Workshop: repair and paint cars yourself — that's how they gain value."],
