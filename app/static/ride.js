@@ -49,6 +49,10 @@
         document.body.classList.add("locked");
         requestAnimationFrame(() => el.classList.add("on"));
 
+        // 3D-встреча после приезда: пока едем, подгружаем сцену
+        const meet3d = !!(window.Meet3D && Meet3D.supported());
+        if (meet3d) Meet3D.preload().catch(() => {});
+
         const box = $("ride-map");
         const iso = IsoCity.mount(box, { city: W.city, cinematic: true });
         box.style.pointerEvents = "none";
@@ -73,10 +77,19 @@
             ctrl.finished.then(() => {
                 haptic("success");
                 el.classList.add("arrived");
-                setTimeout(() => {
-                    showCard();
-                    box.style.pointerEvents = "";
-                }, 950);
+                const ready = meet3d
+                    ? Promise.race([Meet3D.preload().then(() => true, () => false), new Promise(r => setTimeout(() => r(false), 5000))])
+                    : Promise.resolve(false);
+                setTimeout(() => ready.then(ok => {
+                    if (!ok) { showCard(); box.style.pointerEvents = ""; return; }
+                    // дальше — сцена встречи поверх карты; карту убираем, когда сцена проявилась
+                    resolve("meet");
+                    setTimeout(() => {
+                        iso.destroy();
+                        el.remove();
+                        if (typeof currentScreen !== "undefined" && currentScreen === "map") World.render();
+                    }, 900);
+                }), 1150);
             });
 
             function showCard() {

@@ -36,7 +36,8 @@ function load() {
   return loading;
 }
 
-// Геометрия всей машины. keep(id) — оставить только нужные треугольники (необязательно).
+// Геометрия всей машины. keep(id, t) — оставить только нужные треугольники (необязательно);
+// t — номер треугольника, его центр даёт center(t).
 function geometry(T, keep) {
   const g = new T.BufferGeometry();
   g.setAttribute("position", new T.BufferAttribute(data.pos, 3));
@@ -45,12 +46,18 @@ function geometry(T, keep) {
   let idx = data.idx;
   if (keep) {
     const out = [];
-    for (let t = 0; t < data.tid.length; t++) if (keep(data.tid[t])) out.push(idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]);
+    for (let t = 0; t < data.tid.length; t++) if (keep(data.tid[t], t)) out.push(idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]);
     idx = new Uint32Array(out);
   }
   g.setIndex(new T.BufferAttribute(idx, 1));
   g.computeBoundingSphere(); g.computeBoundingBox();
   return g;
+}
+
+// Центр треугольника t: [x, y, z].
+function center(t) {
+  const p = data.pos, i = data.idx, a = i[t * 3] * 3, b = i[t * 3 + 1] * 3, c = i[t * 3 + 2] * 3;
+  return [(p[a] + p[b] + p[c]) / 3, (p[a + 1] + p[b + 1] + p[c + 1]) / 3, (p[a + 2] + p[b + 2] + p[c + 2]) / 3];
 }
 
 // Точки силуэта для кадрирования камерой.
@@ -67,5 +74,5 @@ const VS = `
     gl_Position = projectionMatrix * viewMatrix * wp;
   }`;
 
-return {load, geometry, corners, VS, get meta() { return data ? data.meta : null; }, get ready() { return !!data; }};
+return {load, geometry, center, corners, VS, get meta() { return data ? data.meta : null; }, get ready() { return !!data; }};
 })();

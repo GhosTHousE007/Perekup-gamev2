@@ -2888,7 +2888,8 @@ function openInspection(item, opts = {}) {
     // Приехали на осмотр: сначала заставка на карте города, потом — сам осмотр.
     if (!opts.noRide && window.Ride && Ride.should(item)) {
         Ride.play(item).then(result => {
-            if (result === "go") openInspection(item, { noRide: true, autoStart: true });
+            if (result === "go") openInspection(item, { noRide: true, autoStart: true, noCine: true });
+            else if (result === "meet") cinematicInspection(item);
         });
         return;
     }
@@ -2900,7 +2901,17 @@ function openInspection(item, opts = {}) {
     const isSell = item.kind === "sell";
 
     document.getElementById("insp-title").textContent = isSell ? "Осмотр покупателем" : "Осмотр у продавца";
-    document.getElementById("insp-car").innerHTML = `
+    const shot = opts.pre && opts.pre.shot;
+    modal.classList.toggle("cine", !!shot);
+    document.getElementById("insp-car").innerHTML = shot
+        ? `<div class="insp-hero">
+               <img src="${shot}" alt="">
+               <div class="insp-hero-info">
+                   <div><h3>${safe(item.car?.name || "")}</h3><p>${safe(item.car?.year || "")} год · ${km(item.car?.mileage)}</p></div>
+                   <div class="insp-hero-who">${avatarHTML(item.person)}<span>${safe(item.person || "")}<small>${isSell ? "покупатель" : "продавец"}</small></span></div>
+               </div>
+           </div>`
+        : `
         ${carImageHTML(item.car || {}, "small")}
         <div class="insp-car-row">
             <div>
@@ -2927,6 +2938,9 @@ function openInspection(item, opts = {}) {
         : `<p>Ты приехал к продавцу <strong>${safe(item.person)}</strong>. Проверь машину по всем узлам перед покупкой.</p>`;
 
     document.getElementById("insp-stages").innerHTML = "";
+    document.getElementById("insp-stages").classList.remove("tiles");
+    document.getElementById("insp-verdict").innerHTML = "";
+    ["stages", "tools", "chat"].forEach(k => document.getElementById(`insp-sec-${k}`).classList.add("hidden"));
     document.getElementById("insp-tools").innerHTML = "";
     document.getElementById("insp-progress-fill").style.width = "0%";
     document.getElementById("insp-progress-text").textContent = "0%";
@@ -2945,9 +2959,37 @@ function openInspection(item, opts = {}) {
     modal.classList.remove("hidden");
     document.body.classList.add("locked");
 
-    // Повторное открытие после осмотра — сразу к торгу.
-    if (item.status === "inspecting") startInspection(true);
-    else if (opts.autoStart) startInspection();
+    // Повторное открытие после осмотра — сразу к торгу; после 3D-осмотра — сразу итоги.
+    if (opts.pre) startInspection(true, { pre: opts.pre });
+    else if (item.status === "inspecting") startInspection(true);
+    else if (opts.autoStart) startInspection(false, { noCine: opts.noCine });
+}
+
+// Осмотр в 3D: встреча и рукопожатие (после поездки), потом капот, подвеска, толщиномер,
+// сканер в салоне и запуск мотора; итоги — в обычном окне осмотра. Механика та же.
+async function cinematicInspection(item, quick = false) {
+    let out;
+    try {
+        out = await Meet3D.run(item, {
+            quick,
+            begin: () => api(`/api/appointments/${item.id}/inspect`, { method: "POST" })
+        });
+    } catch (error) {
+        console.warn("3D-осмотр не запустился:", error);
+        Meet3D.close();
+        if (quick && inspection.open) return startInspection(false, { noCine: true });
+        return openInspection(item, { noRide: true, autoStart: true, noCine: true });
+    }
+
+    if (!out || out.later) { loadAppointments(); return; }
+    if (out.error) {
+        toast(out.error, "error");
+        loadAppointments();
+        return;
+    }
+
+    openInspection(item, { noRide: true, pre: out });
+    Meet3D.close(true);
 }
 
 function closeInspection() {
@@ -2979,17 +3021,24 @@ function stageRowHTML(stage, state) {
     `;
 }
 
-async function startInspection(skipAnimation = false) {
+async function startInspection(skipAnimation = false, opts = {}) {
     if (inspection.running) return;
 
     const item = inspection.item;
+
+    // Новый осмотр — в 3D-сцене (если устройство тянет WebGL).
+    if (!skipAnimation && !opts.pre && !opts.noCine && window.Meet3D && Meet3D.supported() && !awayFrom(item)) {
+        cinematicInspection(item, true);
+        return;
+    }
+
     inspection.running = true;
 
     document.getElementById("insp-start-block").classList.add("hidden");
     document.getElementById("insp-progress-block").classList.remove("hidden");
 
     try {
-        const result = await api(`/api/appointments/${item.id}/inspect`, { method: "POST" });
+        const result = opts.pre ? opts.pre.result : await api(`/api/appointments/${item.id}/inspect`, { method: "POST" });
         const stages = result.stages || [];
         const list = document.getElementById("insp-stages");
         const fill = document.getElementById("insp-progress-fill");
@@ -3018,9 +3067,22 @@ async function startInspection(skipAnimation = false) {
         renderInspectionTools(item, result);
 
         const problems = stages.filter(stage => !stage.ok && stage.key !== "drive").length;
-        document.getElementById("insp-verdict").innerHTML = problems
-            ? `<div class="verdict bad">⚠️ Найдено проблем: ${(result.defects || []).length}</div>`
-            : `<div class="verdict good">✅ Серьёзных проблем не найдено</div>`;
+        const fine = stages.filter(stage => stage.ok).length;
+        document.getElementById("insp-verdict").innerHTML = `
+            <div class="verdict ${problems ? "bad" : "good"}">
+                <span class="verdict-ic">${problems ? "⚠️" : "✅"}</span>
+                <div>
+                    <b>${problems ? `Найдено проблем: ${(result.defects || []).length}` : "Серьёзных проблем не найдено"}</b>
+                    <small>${fine} из ${stages.length} узлов в порядке</small>
+                </div>
+            </div>`;
+        // итоги: плитки узлов, свои инструменты, разговор
+        list.classList.add("tiles");
+        document.getElementById("insp-sec-stages").classList.remove("hidden");
+        document.getElementById("insp-sec-tools").classList.toggle("hidden", !document.getElementById("insp-tools").innerHTML.trim());
+        const chatSec = document.getElementById("insp-sec-chat");
+        chatSec.textContent = item.kind === "sell" ? "💬 Разговор с покупателем" : "💬 Разговор с продавцом";
+        chatSec.classList.remove("hidden");
 
         if (result.message) inspectionSay(result.message);
 
