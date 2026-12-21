@@ -306,10 +306,11 @@
             const P = { garage: "гаража", workshop: "мастерской", home: "дома", station: "вокзала" };
             const T = { garage: "в гараж", workshop: "в мастерскую", home: "домой", station: "на вокзал" };
             sheet(`🚗 ${esc(q.car)} → ${T[to] || to}`, `
-                <p class="wm-note">${q.options[0]?.mode === "here" ? `Машина рядом с тобой — садись и езжай ${T[to]}.` : `Машина стоит у ${P[q.spot] || q.spot}. Добираешься до неё, садишься за руль и едешь ${T[to]} (${q.drive} мин за рулём, бензин ${rub(q.fuel)}).`}</p>
+                <p class="wm-note">${q.tow ? `🚫 Машина не заводится — ${T[to]} её отвезёт эвакуатор (${q.drive} мин, ${rub(q.fuel)}). Тебе нужно только встретить его у машины.`
+                    : q.options[0]?.mode === "here" ? `Машина рядом с тобой — садись и езжай ${T[to]}.` : `Машина стоит у ${P[q.spot] || q.spot}. Добираешься до неё, садишься за руль и едешь ${T[to]} (${q.drive} мин за рулём, бензин ${rub(q.fuel)}).`}</p>
                 <div class="wm-sub">Как добраться до машины</div>
                 <div class="wm-opts">${q.options.map(o => `<button class="wm-opt" onclick="World._fetchGo(${carId}, '${to}', '${o.mode}')">
-                    <i>${o.icon}</i><b>${esc(o.title)}${o.mode === "here" ? "" : " + за рулём"}</b><span>${o.minutes} мин</span><em>${o.price ? rub(o.price) : "бесплатно"}</em></button>`).join("")}</div>`);
+                    <i>${o.icon}</i><b>${esc(o.title)}${o.mode === "here" ? "" : q.tow ? " + эвакуатор" : " + за рулём"}</b><span>${o.minutes} мин</span><em>${o.price ? rub(o.price) : "бесплатно"}</em></button>`).join("")}</div>`);
         } catch (e) { toast(e.message, "error"); }
     }
     async function fetchGo(carId, to, mode) {

@@ -3616,6 +3616,22 @@ function renderInspectionTools(item, result) {
         `;
     }
 
+    if (result.volt) {
+        html += `
+            <div class="tool-block">
+                <div class="tool-title">📟 Мультиметр</div>
+                <div class="volt-rows">${result.volt.map(r => `
+                    <div class="volt-row ${safe(r.state)}"><span>${safe(r.title)}</span><b>${safe(r.value)}</b><small>${safe(r.note)}</small></div>`).join("")}</div>
+            </div>`;
+    } else if (!tools.includes("multimeter")) {
+        html += `
+            <div class="tool-block locked">
+                <div class="tool-title">📟 Мультиметр</div>
+                <p class="muted small">Без мультиметра не понять, что с электрикой: сажает ли что-то аккумулятор и заряжает ли генератор. Купи его в приложении «Магазин».</p>
+            </div>
+        `;
+    }
+
     if (result.scan) {
         inspection.scan = result.scan;
         html += `<div class="tool-block" id="scan-tool-block">${scanToolHTML(item)}</div>`;
@@ -3807,14 +3823,16 @@ function workshopListHTML(car) {
             </div>` + bodySectionHTML(car);
     }
 
-    const jobs = workshopJobs(car);
+    const jobs = workshopJobs(car).filter(j => !j.blind);
     const left = jobs.filter(j => !j.done);
     const missing = left.filter(j => !j.qty);
     const ready = left.filter(j => j.qty);
     const sum = missing.reduce((s, j) => s + (j.price || 0), 0);
+    const blindLeft = (car.groups || []).some(g => g.blind);
 
-    const summary = !left.length && !(car.groups || []).some(g => !g.fixable)
+    const summary = !left.length && !blindLeft && !(car.groups || []).some(g => !g.fixable)
         ? `<div class="ws-ok">✅ Машина полностью исправна</div>`
+        : !left.length && blindLeft ? ""
         : `<div class="ws-summary">
                <div><b>${left.length}</b><small>нужно<br>запчастей</small></div>
                <div><b class="g">${ready.length}</b><small>есть<br>на складе</small></div>
@@ -3829,10 +3847,14 @@ function workshopListHTML(car) {
                 <p class="ws-note">Пробег уже не вернуть — учитывай при продаже.</p>
             </div>`;
         const doneN = g.jobs.filter(j => j.done).length;
+        const elecNote = !g.elec ? "" : g.blind
+            ? `<p class="ws-note ws-elec-note">⚡ Причина неизвестна — без прозвонки меняешь наугад. Поможет только нужная деталь</p>`
+            : g.cause ? `<p class="ws-note ws-elec-note ok">🔎 ${safe(g.cause)}</p>` : "";
         return `
-            <div class="ws-group">
-                <div class="ws-group-head"><span>${g.wreck ? "💥 " : ""}${safe(g.defect)}</span><em>${doneN}/${g.jobs.length}</em></div>
-                <div class="ws-progress"><i style="width:${Math.round(doneN / g.jobs.length * 100)}%"></i></div>
+            <div class="ws-group${g.elec ? " elec" : ""}">
+                <div class="ws-group-head"><span>${g.wreck ? "💥 " : g.elec ? "⚡ " : ""}${safe(g.defect)}</span><em>${g.blind ? "наугад" : `${doneN}/${g.jobs.length}`}</em></div>
+                ${g.blind ? "" : `<div class="ws-progress"><i style="width:${Math.round(doneN / g.jobs.length * 100)}%"></i></div>`}
+                ${elecNote}
                 ${g.jobs.map(j => {
                     let state, cls;
                     const lacking = j.missing || [];
@@ -3853,8 +3875,8 @@ function workshopListHTML(car) {
                         <div class="ws-part ${cls}" ${tap}>
                             <div class="ws-part-icon">${j.icon}</div>
                             <div class="ws-part-body">
-                                <b>${safe(j.title)}</b>
-                                <span>${j.done ? "установлено" : j.removed ? `снято — место пустое · ${j.qty ? `на складе: ${Number(j.qty)}` : `купить · ${money(j.price)}`}` : j.qty ? `на складе: ${Number(j.qty)}` : `нет на складе · ${money(j.price)}`}</span>
+                                <b>${safe(j.title)}${j.blind && !j.done ? ` <i class="ws-blind">наугад</i>` : ""}</b>
+                                <span>${j.done ? (j.blind ? "поставили — не помогло" : "установлено") : j.removed ? `снято — место пустое · ${j.qty ? `на складе: ${Number(j.qty)}` : `купить · ${money(j.price)}`}` : j.qty ? `на складе: ${Number(j.qty)}` : `нет на складе · ${money(j.price)}`}</span>
                                 ${toolsRow}
                                 ${alsoRow}
                             </div>
@@ -3866,7 +3888,71 @@ function workshopListHTML(car) {
 
     const cnt = document.getElementById("ws-store-count");
     if (cnt) cnt.textContent = car.storage_count ? String(Number(car.storage_count)) : "";
-    return value + summary + bodySectionHTML(car) + comboHTML(car) + groups;
+    return value + summary + elecHTML(car) + bodySectionHTML(car) + comboHTML(car) + groups;
+}
+
+// ---------- Электрика: прозвонка мультиметром ----------
+function elecHTML(car) {
+    const e = car.elec;
+    if (!e || !(e.issues || []).length) return "";
+    const lv = featureLevel();
+    let txt, btn;
+    if (e.diagnosed) {
+        txt = "Причина найдена — в списке ровно та деталь, что нужна";
+        btn = `<button class="ws-diag-btn ghost" onclick="runElectric()">Ещё раз</button>`;
+    } else if (!e.multimeter) {
+        txt = "Без мультиметра — только наугад: меняешь детали по очереди";
+        btn = lv < Number(e.level || 1)
+            ? `<button class="ws-diag-btn" onclick="showLocked(${Number(e.level)}, 'Мультиметр')">🔒 ${Number(e.level)} ур.</button>`
+            : `<button class="ws-diag-btn" onclick="openToolShop('multimeter')">📟 ${money(e.price)}</button>`;
+    } else {
+        txt = "Прозвони мультиметром — найдёшь точную причину";
+        btn = `<button class="ws-diag-btn" onclick="runElectric()">Прозвонка</button>`;
+    }
+    return `
+        <div class="ws-diag ws-elec${e.diagnosed ? " done" : ""}">
+            <div class="ws-diag-icon">${e.diagnosed ? "✅" : "⚡"}</div>
+            <div class="ws-diag-text"><b>Электрика</b><span>${safe(txt)}</span></div>
+            ${btn}
+        </div>`;
+}
+
+let elecLoad = null;
+function loadElectric3D() {
+    if (window.Electric3D) return Promise.resolve();
+    if (!elecLoad) elecLoad = new Promise((res, rej) => {
+        const s = document.createElement("script");
+        s.src = "/static/electric3d.js?v=1"; s.onload = res; s.onerror = () => { elecLoad = null; rej(new Error("Не загрузилось — проверь интернет")); };
+        document.head.appendChild(s);
+    });
+    return elecLoad;
+}
+
+async function runElectric() {
+    const car = workshopCar;
+    if (!car || repairBusy) return;
+    if (!car.elec?.multimeter) return openToolShop("multimeter");
+    repairBusy = true;
+    try {
+        await loadElectric3D();
+        if (!window.Meet3D || !Meet3D.supported()) throw new Error("Прозвонке нужен 3D — на этом устройстве он не работает");
+        Workshop3D.pause();
+        const res = await Electric3D.run({
+            title: `${car.name} · ${car.year}`,
+            load: () => api(`/api/electric/${car.id}`),
+            finish: pulls => api(`/api/electric/${car.id}/done`, { method: "POST", body: JSON.stringify({ pulls }) })
+        });
+        if (res && res.car) {
+            workshopCar = res.car;
+            Workshop3D.update(workshopOpts(workshopCar));
+            loadState().catch(() => {});
+        }
+    } catch (error) {
+        toast(error.message, "error");
+    } finally {
+        Workshop3D.resume();
+        repairBusy = false;
+    }
 }
 
 // ---------- Несколько работ в одном месте — за один заход ----------
@@ -3908,7 +3994,8 @@ const PART_ZONES = {
     crank_seal: ["hood"], gearbox_kit: ["hood"], gearbox_oil: ["hood"], ac_compressor: ["hood", "front"],
     arm_l: ["wheel_fl"], strut_l: ["wheel_fl"], arm_r: ["wheel_fr"], strut_r: ["wheel_fr"],
     brake_disc: ["wheel_fl", "wheel_fr"], brake_pads: ["wheel_fl", "wheel_fr"],
-    tire: ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]
+    tire: ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"],
+    battery: ["hood"], alternator: ["hood"], relay: ["hood"], fuse: ["hood"], ground_strap: ["hood"]
 };
 
 function workshopIssues(car) {
@@ -3923,7 +4010,7 @@ function workshopIssues(car) {
                 : j.part === "brake_disc" ? ["wheel_" + (idx % 2 ? "fr" : "fl")] : (PART_ZONES[j.part] || [j.part]);
             for (const zone of zonesOf) {
                 const z = (zones[zone] = zones[zone] || {});
-                const d = (z[g.defect] = z[g.defect] || { need: {}, done: [], tire: false, hood: (PART_ZONES[j.part] || [])[0] === "hood" });
+                const d = (z[g.defect] = z[g.defect] || { need: {}, done: [], tire: false, hood: (PART_ZONES[j.part] || [])[0] === "hood", blind: !!g.blind });
                 const title = j.title.toLowerCase();
                 if (j.done) { if (!d.done.includes(title)) d.done.push(title); }
                 else { d.need[title] = (d.need[title] || 0) + 1; if (j.part === "tire") d.tire = true; }
@@ -3938,6 +4025,7 @@ function workshopIssues(car) {
             const need = Object.entries(d.need).map(([t, n]) => n > 1 ? `${t} ×${n}` : t);
             if (need.length) {
                 if (!diagnosed && d.hood) issues[zone].push({ state: "warn", text: "Под капотом что-то не так — сделай диагностику" });
+                else if (d.blind) issues[zone].push({ state: "warn", text: `⚡ ${defect} — причина неизвестна, прозвони мультиметром` });
                 else issues[zone].push({ state: "bad", tire: d.tire, text: `${defect}. Нужно: ${need.join(", ")}` });
             }
             if (d.done.length) issues[zone].push({ state: "done", text: `✓ Заменено: ${d.done.join(", ")}` });
@@ -4103,8 +4191,8 @@ async function startRepair(jobId) {
 }
 
 function applyRepairResult(result) {
-    toast(result.message, "success");
-    haptic("success");
+    toast(result.message, result.missed ? "error" : "success");
+    haptic(result.missed ? "warning" : "success");
     workshopCar = result.car;
     Workshop3D.update(workshopOpts(workshopCar));
     shopData = null;
@@ -4186,7 +4274,7 @@ let shopNeed = null;
 function goPartsShop(focusPart = null) {
     if (workshopCar) {
         const count = {};
-        workshopJobs(workshopCar).filter(j => !j.done).forEach(j => { count[j.part] = (count[j.part] || 0) + 1; });
+        workshopJobs(workshopCar).filter(j => !j.done && !j.blind).forEach(j => { count[j.part] = (count[j.part] || 0) + 1; });
         shopNeed = { carId: workshopCar.id, carName: workshopCar.name, parts: count, focus: focusPart };
     }
     Workshop3D.close();

@@ -44,7 +44,7 @@ def level_title(level):
 # Что открывается на уровне (текст для игрока).
 UNLOCKS = {
     1: ["🚘 Авторынок: машины до 1 млн", "🅿️ 2 места в гараже", "🛒 Магазин запчастей и инструмента"],
-    2: ["🔧 Мастерская: колёса, тормоза, подвеска"],
+    2: ["🔧 Мастерская: колёса, тормоза, подвеска", "📟 Мультиметр и ремонт электрики"],
     3: ["📏 Толщиномер в магазине", "🚗 Ремонт кузова: двери, крылья, бампера, фары, капот"],
     4: ["🩺 Диагностический сканер в магазине", "⚙️ Ремонт под капотом: свечи, катушки, прокладки, сальник, кондиционер"],
     5: ["🚙 Авторынок: машины 1–3 млн", "🅿️ 3-е место в гараже"],
@@ -66,12 +66,13 @@ def level_reward(level):
 
 PRICE_CAPS = [(15, None), (12, 30_000_000), (8, 10_000_000), (5, 3_000_000), (1, 1_000_000)]
 GARAGE_SLOTS = [(15, 8), (12, 6), (10, 5), (8, 4), (5, 3), (1, 2)]
-TOOL_LEVEL = {"thickness": 3, "scanner": 4, "us_bath": 6}
+TOOL_LEVEL = {"thickness": 3, "scanner": 4, "us_bath": 6, "multimeter": 2}
 WORKSHOP_LEVEL = 2
 STORAGE_LEVEL = 6
 
 PART_LEVEL = {
-    **{p: 2 for p in ["tire", "brake_disc", "brake_pads", "arm_l", "arm_r", "strut_l", "strut_r"]},
+    **{p: 2 for p in ["tire", "brake_disc", "brake_pads", "arm_l", "arm_r", "strut_l", "strut_r",
+                      "battery", "alternator", "relay", "fuse", "ground_strap"]},
     **{p: 3 for p in ["fl_door", "fr_door", "rl_door", "rr_door", "fl_fender", "fr_fender", "rl_fender",
                       "rr_fender", "fbumper", "rbumper", "headlight_l", "headlight_r", "hood"]},
     **{p: 4 for p in ["spark_plugs", "ignition_coil", "valve_gasket", "oil_pan_gasket", "crank_seal",
@@ -209,6 +210,8 @@ ACHIEVEMENTS = [
     {"id": "a_profit10m", "icon": "👑", "title": "Заработай 10 000 000 ₽ прибыли", "key": "profit", "goal": 10_000_000,
      "xp": 1500, "money": 500_000},
     {"id": "a_repair50", "icon": "🔧", "title": "Замени 50 деталей", "key": "repair", "goal": 50, "xp": 400, "money": 50_000},
+    {"id": "a_elec10", "icon": "⚡", "title": "Электрик: найди мультиметром 10 неисправностей", "key": "elec_found", "goal": 10,
+     "xp": 300, "money": 30_000},
     {"id": "a_buy10m", "icon": "🏎️", "title": "Купи машину дороже 10 млн", "key": "buy_price", "goal": 10_000_000,
      "xp": 400, "money": 0},
     {"id": "a_buy30m", "icon": "🚀", "title": "Купи суперкар дороже 30 млн", "key": "buy_price", "goal": 30_000_000,

@@ -111,7 +111,38 @@ window.Meet3D = (() => {
       o1.frequency.setTargetAtTime(41 + 70 * k, t, k ? .45 : .25); o2.frequency.setTargetAtTime(20.5 + 35 * k, t, k ? .45 : .25);
       eng.out.gain.setTargetAtTime(.06 + .05 * k, t, .3);
     }
-    return {load, play, beep, engine, rev, unlock: ac};
+    const noise = (c, dur, f, q, vol, t0, type = "bandpass") => {
+      const n = Math.max(1, Math.floor(c.sampleRate * dur)), buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0);
+      for (let k = 0; k < n; k++) d[k] = (Math.random() * 2 - 1) * Math.pow(1 - k / n, 2);
+      const s = c.createBufferSource(), fl = c.createBiquadFilter(), g = c.createGain();
+      s.buffer = buf; fl.type = type; fl.frequency.value = f; fl.Q.value = q; g.gain.value = vol;
+      s.connect(fl); fl.connect(g); g.connect(c.destination); s.start(t0);
+    };
+    // стартер крутит, а мотор не схватывает. mode: "slow" — аккумулятор почти сел, "click" — только щелчки реле
+    function crank(sec = 1.6, mode = "ok") {
+      const c = ac(); if (!on() || !c) return;
+      const t = c.currentTime;
+      if (mode === "click") { for (let i = 0; i < Math.max(2, Math.round(sec / .34)); i++) noise(c, .03, 2600, 4, .2, t + i * .34, "highpass"); return; }
+      const step = mode === "slow" ? .3 : .13, n = Math.floor(sec / step);
+      for (let i = 0; i < n; i++) noise(c, mode === "slow" ? .16 : .09, (mode === "slow" ? 420 : 700) + (i % 2) * 160, 1.4, .1 * (1 - i / n * .4), t + i * step);
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = "sawtooth"; o.frequency.setValueAtTime(58, t); o.frequency.linearRampToValueAtTime(50, t + sec);
+      g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.035, t + .1); g.gain.setValueAtTime(.035, t + sec - .1); g.gain.exponentialRampToValueAtTime(.0001, t + sec);
+      const lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 400;
+      o.connect(lp); lp.connect(g); g.connect(c.destination); o.start(t); o.stop(t + sec + .05);
+    }
+    // искра: треск и короткий «пш»
+    function spark() {
+      const c = ac(); if (!on() || !c) return;
+      const t = c.currentTime;
+      for (let i = 0; i < 6; i++) noise(c, .012 + Math.random() * .02, 3000 + Math.random() * 3000, 2, .22, t + i * .025 + Math.random() * .01, "highpass");
+      noise(c, .25, 5000, .7, .06, t + .05, "highpass");
+    }
+    function click() {
+      const c = ac(); if (!on() || !c) return;
+      noise(c, .018, 1800, 3, .25, c.currentTime);
+    }
+    return {load, play, beep, engine, rev, crank, spark, click, unlock: ac};
   })();
 
   // ---------------- время суток: днём ясно, вечером — закат и фонари ----------------
@@ -128,6 +159,13 @@ window.Meet3D = (() => {
       amb: [.62, .6, .86], sun: [1.12, .9, .76], stars: .7, lamps: true, asphalt: "#4a4a55", walk: "#77737a",
       facade: ["#4a4550", "#3c3a46", "#55505a", "#433f4c", "#5a4a4a"], winLit: .42, lightsI: 1, exposure: 1,
     },
+  };
+  // мастерская: тёплый свет ламп под потолком, серые стены
+  PAL.garage = {
+    zen: "#3a3d44", mid: "#5d6068", hor: "#8d8f94", fog: "#26282d", sunC: "#fff1d6", sunDir: [.3, .9, .2],
+    key: [.25, .9, -.35], keyC: "#fff4e4", keyI: .95, rimC: "#cfe2ff", rimI: .35, hemiS: "#f4efe6", hemiG: "#4a4640", hemiI: .95,
+    amb: [.72, .72, .74], sun: [1.02, 1.0, .96], stars: 0, lamps: false, asphalt: "#5b5d61", walk: "#77746f", lightsI: .6,
+    facade: ["#8d8f94"], winLit: 0, exposure: 1, garage: true,
   };
   function palette(force) {
     if (force && PAL[force]) return PAL[force];
@@ -929,20 +967,79 @@ window.Meet3D = (() => {
     [-17, 11].forEach(lx => lamp(lx, 1.8, -1));
   }
 
+  // ---------------- мастерская: бетонный пол, стены с полосой, щит с инструментом, лампы ----------------
+  function buildGarage(T, scene, P) {
+    const tex = (w, h, draw, rep) => {
+      const c = document.createElement("canvas"); c.width = w; c.height = h; draw(c.getContext("2d"), w, h);
+      const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; if (rep) t.repeat.set(rep[0], rep[1]); t.anisotropy = 4; return t;
+    };
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const concrete = tex(512, 512, (x, w, h) => {
+      x.fillStyle = "#74767a"; x.fillRect(0, 0, w, h);
+      for (let i = 0; i < 12000; i++) { const g = Math.random() < .5 ? 0 : 255; x.fillStyle = `rgba(${g},${g},${g},${Math.random() * .06})`; x.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+      for (let i = 0; i < 6; i++) {
+        const gx = Math.random() * w, gy = Math.random() * h, r = rnd(20, 70), g = x.createRadialGradient(gx, gy, 0, gx, gy, r);
+        g.addColorStop(0, "rgba(20,18,16,.35)"); g.addColorStop(1, "rgba(20,18,16,0)"); x.fillStyle = g; x.beginPath(); x.arc(gx, gy, r, 0, 7); x.fill();
+      }
+      x.strokeStyle = "rgba(0,0,0,.28)"; x.lineWidth = 2; x.strokeRect(1, 1, w - 2, h - 2);
+    }, [7, 5]);
+    const floor = new T.Mesh(new T.PlaneGeometry(14, 10), new T.MeshStandardMaterial({map: concrete, roughness: .85, metalness: 0}));
+    floor.rotation.x = -Math.PI / 2; scene.add(floor);
+    const wallTex = tex(512, 512, (x, w, h) => {
+      x.fillStyle = "#b9b6ad"; x.fillRect(0, 0, w, h);
+      x.fillStyle = "rgba(0,0,0,.05)"; for (let i = 0; i < w; i += 64) x.fillRect(i, 0, 3, h);
+      x.fillStyle = "#3e4148"; x.fillRect(0, h * .7, w, h * .3);
+      for (let i = 0; i < w; i += 32) { x.fillStyle = (i / 32) % 2 ? "#1f2126" : "#f2c230"; x.beginPath(); x.moveTo(i, h * .66); x.lineTo(i + 32, h * .66); x.lineTo(i + 16, h * .7); x.lineTo(i - 16, h * .7); x.fill(); }
+      for (let i = 0; i < 3000; i++) { x.fillStyle = `rgba(0,0,0,${Math.random() * .04})`; x.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+    }, [4, 1]);
+    const walls = new T.Mesh(new T.BoxGeometry(14, 4.2, 10), [0, 1, 2, 3, 4, 5].map(i => i === 2 || i === 3
+      ? new T.MeshStandardMaterial({color: i === 2 ? 0x2a2c31 : 0x3a3c41, roughness: .95, side: T.BackSide})
+      : new T.MeshStandardMaterial({map: wallTex, roughness: .9, side: T.BackSide})));
+    walls.position.y = 2.1; scene.add(walls);
+    // щит с инструментом на стене за машиной
+    const board = tex(512, 256, (x, w, h) => {
+      x.fillStyle = "#c59a5f"; x.fillRect(0, 0, w, h);
+      x.fillStyle = "rgba(60,40,20,.55)"; for (let i = 8; i < w; i += 16) for (let j = 8; j < h; j += 16) { x.beginPath(); x.arc(i, j, 2.2, 0, 7); x.fill(); }
+      const tool = (cx, cy, len, ang, color, head) => { x.save(); x.translate(cx, cy); x.rotate(ang); x.fillStyle = color;
+        x.fillRect(-4, 0, 8, len); if (head === "ring") { x.beginPath(); x.arc(0, -6, 11, 0, 7); x.fill(); x.fillStyle = "#c59a5f"; x.beginPath(); x.arc(0, -6, 5, 0, 7); x.fill(); }
+        else if (head === "box") x.fillRect(-14, -12, 28, 14); else { x.fillStyle = "#e4473c"; x.fillRect(-6, len - 30, 12, 30); } x.restore(); };
+      for (let i = 0; i < 7; i++) tool(40 + i * 26, 40, 70 + i * 6, 0, "#9aa1a9", "ring");
+      tool(250, 40, 110, 0, "#5f646b", "box"); tool(285, 40, 90, 0, "#7d838b", "box");
+      for (let i = 0; i < 5; i++) tool(330 + i * 22, 50, 90, 0, "#b8bdc4", "screw");
+      x.fillStyle = "#2b63c9"; x.fillRect(450, 150, 50, 70); x.fillStyle = "#1d2230"; x.fillRect(458, 160, 34, 22);
+    });
+    const pb = new T.Mesh(new T.PlaneGeometry(3.4, 1.7), new T.MeshStandardMaterial({map: board, roughness: .8}));
+    pb.position.set(-.6, 2.15, 4.97); pb.rotation.y = Math.PI; scene.add(pb);
+    // красный инструментальный ящик, стопка шин, верстак
+    const M = (c, r = .6, m = .2) => new T.MeshStandardMaterial({color: c, roughness: r, metalness: m});
+    const chest = new T.Mesh(new T.BoxGeometry(1.1, 1.0, .55), M(0xb8231d, .45, .35)); chest.position.set(3.4, .5, 4.6); scene.add(chest);
+    for (let i = 0; i < 5; i++) { const d = new T.Mesh(new T.BoxGeometry(1.0, .012, .02), M(0xd0d4da, .3, .8)); d.position.set(3.4, .2 + i * .16, 4.32); scene.add(d); }
+    for (let i = 0; i < 4; i++) { const t = new T.Mesh(new T.TorusGeometry(.3, .11, 10, 24), M(0x16171a, .9, 0)); t.rotation.x = Math.PI / 2; t.position.set(-4.6, .11 + i * .22, 4.2); scene.add(t); }
+    const bench = new T.Mesh(new T.BoxGeometry(2.4, .08, .8), M(0x6b4a2e, .8, 0)); bench.position.set(5.2, .92, 1.4); bench.rotation.y = Math.PI / 2; scene.add(bench);
+    for (const dz of [-1, 1]) { const leg = new T.Mesh(new T.BoxGeometry(.06, .9, .7), M(0x2c2f35)); leg.position.set(5.2, .45, 1.4 + dz * 1.05); scene.add(leg); }
+    // лампы дневного света под потолком
+    const tube = new T.MeshBasicMaterial({color: 0xfff6e6});
+    for (const x of [-2.5, 0, 2.5]) {
+      const l = new T.Mesh(new T.BoxGeometry(1.6, .05, .12), tube); l.position.set(x, 4.1, 0); scene.add(l);
+      const gl = new T.Sprite(new T.SpriteMaterial({map: glowTex(T), color: 0xfff1d8, transparent: true, opacity: .35, blending: T.AdditiveBlending, depthWrite: false, fog: false}));
+      gl.scale.set(3.2, 1.2, 1); gl.position.set(x, 4.05, 0); scene.add(gl);
+    }
+  }
+
   // ---------------- сцена ----------------
   function build(T, host, P) {
     const cv = host.querySelector("canvas");
     const renderer = new T.WebGLRenderer({canvas: cv, antialias: true, alpha: false, powerPreference: "high-performance"});
     renderer.setClearColor(new T.Color(P.hor), 1);
     const scene = new T.Scene();
-    scene.fog = new T.Fog(new T.Color(P.fog), 22, 95);
+    scene.fog = P.garage ? new T.Fog(new T.Color(P.fog), 14, 40) : new T.Fog(new T.Color(P.fog), 22, 95);
     const camera = new T.PerspectiveCamera(40, 1, .1, 400);
     const keyDir = v3(T, P.key).normalize(), sunDir = v3(T, P.sunDir).normalize();
     const shared = {uLight: {value: keyDir}, uCam: {value: new T.Vector3()}, uSunDir: {value: sunDir}};
     scene.add(new T.HemisphereLight(col(T, P.hemiS), col(T, P.hemiG), P.hemiI));
     const key = new T.DirectionalLight(col(T, P.keyC), P.keyI); key.position.copy(keyDir).multiplyScalar(20); scene.add(key);
     const rim = new T.DirectionalLight(col(T, P.rimC), P.rimI); rim.position.copy(sunDir).multiplyScalar(20); scene.add(rim);
-    buildCity(T, scene, P);
+    if (P.garage) buildGarage(T, scene, P); else buildCity(T, scene, P);
 
     let W = 0, H = 0, focusY = .4;
     const lens = {tanU: .4, tanD: .6, tanH: .3, zoom: 1};
@@ -990,6 +1087,8 @@ window.Meet3D = (() => {
     const api = {
       T, scene, camera, renderer, shared, pal: P, cars: {}, people: {}, fx: [], bubbles: [], time: 0, speed: 1.65, base: 1.65, onFrame: [],
       fit,
+      // где на экране (доля высоты сверху) окажется точка, на которую смотрит камера
+      focusAt(y) { focusY = clamp(y, .2, .6); project(); },
       cut(s) { const v = shot(s); cam.pos.copy(v.pos); cam.look.copy(v.look); cam.from = cam.to = null; cam.follow = cam.rig = null; },
       move(s, dur = 1.6) { const v = shot(s); cam.from = {pos: cam.pos.clone(), look: cam.look.clone()}; cam.to = v; cam.t0 = api.time; cam.dur = dur; cam.follow = cam.rig = null; },
       follow(p, off, look, rate = 2.6) { cam.to = cam.from = cam.rig = null; cam.follow = {p, off: v3(T, off).multiplyScalar(far()), look: v3(T, look), rate}; },
@@ -1524,18 +1623,38 @@ window.Meet3D = (() => {
     S.cut({pos: [4.75, .96, -3.62], look: [.55, .88, -.4], abs: true});
     S.move({pos: [4.55, .95, -3.55], look: [.6, .88, -.4], abs: true}, 2.4);
     await ikTo(I, "R", {t: onKey(A), pole: [-.25, -1, .5], arc: [0, .05, .02]}, .34);
-    await S.tween(.16, k => { A.key.rotation.x = 1.1 * k; });
-    SND.engine(true);
-    A.body.position.y = -.01; S.tween(.3, k => { A.body.position.y = -.01 * (1 - k); });
-    await S.wait(.3);
-    A.setLights(1);
-    let stopIdle = idle(S, A);
-    drv.stopEngine = () => { stopIdle(); stopIdle = () => {}; };
-    buzz("medium");
-    say(hk, "start");
-    await S.wait(.15);
-    await ikTo(I, "R", {t: onWheel(A, "R"), pole: [-.35, -1, .55], arc: [0, .05, 0]}, .32);
-    await testDrive(S, A, I, ik);
+    let stopIdle = () => {};
+    if (result.nostart) {
+      // стартер крутит, мотор не схватывает: две попытки, и тест-драйва не будет
+      for (let i = 0; i < 2; i++) {
+        await S.tween(.16, k => { A.key.rotation.x = .8 + .3 * k; });
+        SND.crank(1.25);
+        await S.tween(1.25, k => { const w = Math.sin(k * 70) * (1 - k * .5); A.body.position.y = -.003 + w * .0025; A.body.rotation.x = w * .0016; });
+        A.body.position.y = 0; A.body.rotation.x = 0;
+        await S.tween(.14, k => { A.key.rotation.x = 1.1 - .3 * k; });
+        if (!i) { S.pop(new T.Vector3(.45, 1.25, -.37), "…", .8); await S.wait(.55); }
+      }
+      A.key.rotation.x = 1.1;
+      S.pop(new T.Vector3(.45, 1.28, -.37), "🚫", 1.2);
+      buzz("warning");
+      S.say(ik, "Не заводится… 🤷", 1.8);
+      await S.wait(1.75);
+      S.say(hk, buy ? "Вчера ещё заводилась…" : "Ну… вчера заводилась", 1.9);
+      await S.wait(1.2);
+    } else {
+      await S.tween(.16, k => { A.key.rotation.x = 1.1 * k; });
+      SND.engine(true);
+      A.body.position.y = -.01; S.tween(.3, k => { A.body.position.y = -.01 * (1 - k); });
+      await S.wait(.3);
+      A.setLights(1);
+      stopIdle = idle(S, A);
+      drv.stopEngine = () => { stopIdle(); stopIdle = () => {}; };
+      buzz("medium");
+      say(hk, "start");
+      await S.wait(.15);
+      await ikTo(I, "R", {t: onWheel(A, "R"), pole: [-.35, -1, .55], arc: [0, .05, 0]}, .32);
+      await testDrive(S, A, I, ik);
+    }
     hud.done("drive");
     // ---- выходит: дверь, разворот, встаёт, захлопывает дверь ----
     await driverOut(S, A, I, ik, drv);
@@ -1963,5 +2082,6 @@ window.Meet3D = (() => {
     return {result, shot};
   }
 
-  return {supported, preload, run, close, get active() { return !!host; }, _debug: () => S};
+  const kit = () => ({preload, build, makeCar, SND, PAL, glowTex, puffTex, mergeParts, clamp, lerp, ease, easeOut, smooth});
+  return {supported, preload, run, close, kit, get active() { return !!host; }, _debug: () => S};
 })();

@@ -1944,7 +1944,156 @@ async function putOn(rig, el, title, sub, c, from, guide) {
 }
 const pl = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c;
 
+
+// ---------- электрика: аккумулятор, генератор, провод массы, предохранитель, реле ----------
+const ELEC_BAY = `<rect x="-20" y="-20" width="460" height="600" fill="url(#r-bay)"/>
+  <rect x="24" y="58" width="372" height="66" rx="18" fill="#2b2e34"/>
+  <path d="M20,470 C120,440 300,450 400,486" stroke="#0e0f11" stroke-width="12" fill="none"/>`;
+const BATT = {
+  body: fresh => `<rect x="92" y="196" width="236" height="200" rx="14" fill="#24262b" stroke="#0d0e10" stroke-width="3"/>
+    <rect x="100" y="204" width="220" height="46" rx="9" fill="#30333a"/>
+    ${[0, 1, 2, 3, 4].map(i => `<circle cx="${162 + i * 24}" cy="227" r="6" fill="#18191c"/>`).join("")}
+    <rect x="92" y="302" width="236" height="20" fill="${fresh ? "#ff9f32" : "#6e6047"}"/>
+    <path d="M118,262 L106,288 L116,288 L110,306 L130,276 L120,276 L127,262 Z" fill="${fresh ? "#ffcf3a" : "#7d725c"}"/>
+    <text x="222" y="290" text-anchor="middle" font-size="27" font-weight="900" fill="${fresh ? "#fff" : "#8e949c"}">ПЕРЕКУП</text>
+    <text x="210" y="352" text-anchor="middle" font-size="14" font-weight="800" fill="#aeb5c0">12V · 60Ah · 540A</text>
+    <circle cx="128" cy="213" r="13" fill="#1d1f24"/><circle cx="292" cy="213" r="13" fill="#c62828"/>
+    <circle cx="128" cy="213" r="8" fill="#a3a8ae"/><circle cx="292" cy="213" r="8" fill="#a3a8ae"/>
+    ${fresh ? "" : `<g fill="#e3eadf" opacity=".85"><circle cx="117" cy="206" r="6"/><circle cx="140" cy="205" r="5"/><circle cx="302" cy="204" r="5"/><circle cx="281" cy="223" r="4"/><circle cx="135" cy="224" r="3.5"/></g>`}`,
+  outline: "M92,210 Q92,196 106,196 H314 Q328,196 328,210 V382 Q328,396 314,396 H106 Q92,396 92,382 Z",
+  clamps: `<path d="M112,210 C70,200 30,170 -24,158" stroke="#141518" stroke-width="13" fill="none" stroke-linecap="round"/>
+    <path d="M308,210 C350,200 390,170 444,158" stroke="#b71c1c" stroke-width="13" fill="none" stroke-linecap="round"/>
+    <rect x="108" y="198" width="40" height="30" rx="6" fill="url(#r-alu)" stroke="#5f666e"/>
+    <rect x="272" y="198" width="40" height="30" rx="6" fill="url(#r-alu)" stroke="#5f666e"/>
+    <path d="M268,200 Q268,190 278,190 H306 Q316,190 316,200 V204 H268 Z" fill="#d32f2f"/>`,
+  bolts: [[128, 213], [292, 213]],
+};
+const ALT = {
+  alt: fresh => `<g><circle cx="242" cy="278" r="92" fill="url(#r-alu)" stroke="#59606a" stroke-width="2"/>
+    ${Array.from({length: 18}, (_, i) => { const [x0, y0] = P(242, 278, 62, i * 20), [x1, y1] = P(242, 278, 88, i * 20); return `<path d="M${f1(x0)},${f1(y0)} L${f1(x1)},${f1(y1)}" stroke="rgba(0,0,0,.28)" stroke-width="5"/>`; }).join("")}
+    <circle cx="242" cy="278" r="58" fill="#3a3f46"/><circle cx="242" cy="278" r="38" fill="#1d1f23"/>
+    <circle cx="242" cy="278" r="31" fill="none" stroke="#3a3e45" stroke-width="6" stroke-dasharray="2 4"/><circle cx="242" cy="278" r="11" fill="url(#r-alu)"/>
+    <rect x="322" y="196" width="28" height="22" rx="6" fill="#c62828"/><path d="M336,196 C340,170 370,150 410,140" stroke="#b71c1c" stroke-width="8" fill="none" stroke-linecap="round"/>
+    ${fresh ? "" : `<path d="M196,214 q14,10 6,24 M290,330 q10,-12 22,-6" stroke="#4a2a12" stroke-width="5" fill="none" stroke-linecap="round"/><circle cx="214" cy="330" r="9" fill="rgba(40,20,8,.55)"/>`}</g>`,
+  outline: `M150,278 a92,92 0 1,0 184,0 a92,92 0 1,0 -184,0 Z`,
+  bolts: [[168, 206], [316, 350]],
+};
+const GND = {
+  bg: `${ELEC_BAY}<rect x="252" y="150" width="200" height="320" rx="26" fill="#30343b" stroke="#454a52" stroke-width="3"/>
+    <rect x="-30" y="170" width="152" height="280" rx="10" fill="#22252a" stroke="#2f333a" stroke-width="3"/>
+    <path d="M-30,250 H122 M-30,370 H122" stroke="#2b2f36" stroke-width="5"/>`,
+  strap: fresh => `<path d="M98,310 C150,250 226,346 290,300" stroke="${fresh ? "#cdd2d8" : "#55705a"}" stroke-width="20" fill="none" stroke-linecap="round"/>
+    <path d="M98,310 C150,250 226,346 290,300" stroke="${fresh ? "#8d939b" : "#2e4a36"}" stroke-width="20" fill="none" stroke-dasharray="2.5 3" stroke-linecap="round"/>
+    <circle cx="98" cy="310" r="17" fill="url(#r-alu)" stroke="#5f666e"/><circle cx="290" cy="300" r="17" fill="url(#r-alu)" stroke="#5f666e"/>
+    ${fresh ? "" : `<g fill="#8fd6a8" opacity=".75"><circle cx="150" cy="284" r="6"/><circle cx="212" cy="322" r="7"/><circle cx="252" cy="316" r="5"/><circle cx="110" cy="298" r="4"/></g>`}`,
+  outline: "M78,312 C140,236 230,352 310,298",
+  bolts: [[98, 310], [290, 300]],
+};
+// блок предохранителей сверху: 2 ряда по 5 и три реле
+const FUSE_C = ["#2f6fd6", "#2fae62", "#d8343a", "#2f6fd6", "#2fae62", "#2f6fd6", "#a0662f", "#d8343a", "#f2c230", "#e9e4d4"];
+const FBOX = {
+  box: `${ELEC_BAY}<rect x="56" y="132" width="308" height="300" rx="24" fill="#1e2024" stroke="#2c2f35" stroke-width="3"/>
+    ${Array.from({length: 10}, (_, i) => `<rect x="${78 + (i % 5) * 54}" y="${(i < 5 ? 176 : 250)}" width="40" height="22" rx="4" fill="#060607"/>`).join("")}
+    ${[0, 1, 2].map(i => `<rect x="${90 + i * 84}" y="330" width="64" height="62" rx="8" fill="#060607"/>`).join("")}`,
+  fuse: (i, fresh) => `<g><rect x="${80 + (i % 5) * 54}" y="${(i < 5 ? 150 : 224)}" width="36" height="34" rx="5" fill="${FUSE_C[i]}" stroke="rgba(0,0,0,.3)"/>
+    <rect x="${80 + (i % 5) * 54}" y="${(i < 5 ? 150 : 224)}" width="36" height="12" rx="5" fill="rgba(255,255,255,.35)"/>
+    ${fresh === false ? `<path d="M${88 + (i % 5) * 54},${(i < 5 ? 172 : 246)} l8,-6 l6,6 l8,-6" stroke="#1a0d05" stroke-width="4" fill="none"/>` : ""}</g>`,
+  relay: (i, fresh) => `<g><rect x="${92 + i * 84}" y="306" width="60" height="70" rx="8" fill="#15161a" stroke="#2f333a" stroke-width="2"/>
+    <rect x="${100 + i * 84}" y="316" width="44" height="14" rx="3" fill="${fresh === false ? "#5a3a1a" : "#2a2d33"}"/><text x="${122 + i * 84}" y="356" text-anchor="middle" font-size="11" font-weight="900" fill="#7d838b">12V</text></g>`,
+  lid: `<rect x="48" y="124" width="324" height="316" rx="26" fill="#26292f" stroke="#3a3e45" stroke-width="3"/>
+    <path d="M222,214 L190,282 L212,282 L200,338 L240,262 L218,262 L232,214 Z" fill="rgba(255,210,80,.85)"/>`,
+};
+
+async function boxScene(rig, o, kind) {
+  const relay = kind === "relay", idx = relay ? 1 : 1;
+  const others = relay ? [0, 1, 2].filter(i => i !== idx) : Array.from({length: 10}, (_, i) => i).filter(i => i !== idx);
+  rig.mount(`${FBOX.box}${others.map(i => relay ? FBOX.relay(i) : FBOX.fuse(i)).join("")}
+    ${relay ? Array.from({length: 10}, (_, i) => FBOX.fuse(i)).join("") : [0, 1, 2].map(i => FBOX.relay(i)).join("")}
+    <g class="part">${relay ? FBOX.relay(idx, false) : FBOX.fuse(idx, false)}</g><g class="lid">${FBOX.lid}</g>${label(210, 112, "БЛОК ПРЕДОХРАНИТЕЛЕЙ")}`, {defs: ENGINE_DEFS});
+  rig.plan(4);
+  const lid = rig.q(".lid"), part = rig.q(".part");
+  const c = relay ? [122 + idx * 84, 341] : [98 + (idx % 5) * 54, idx < 5 ? 167 : 241];
+  T(lid, {cx: 210, cy: 282}); T(part, {cx: c[0], cy: c[1]});
+  await rig.step("Открой крышку блока", "Нажми на крышку — защёлки отщёлкнутся");
+  await rig.tapAt(210, 282, 60);
+  SFX.lift(); hap("light");
+  await tween(420, k => { T(lid, {y: -340 * k, r: -12 * k}); lid.setAttribute("opacity", f1(1 - k)); });
+  part.insertAdjacentHTML("beforeend", bad(relay ? `M${c[0] - 34},${c[1] - 39} h68 v78 h-68 Z` : `M${c[0] - 22},${c[1] - 21} h44 v42 h-44 Z`));
+  await takeOff(rig, part, relay ? "Вынь залипшее реле" : "Вынь сгоревший предохранитель", "Потяни его вверх", [c[0], c[1], c[0], c[1] - 150], [0, -380, 10]);
+  part.innerHTML = (relay ? FBOX.relay(idx, true) : FBOX.fuse(idx, true)) + tag(c[0], c[1] - (relay ? 50 : 32), 0, "НОВОЕ");
+  part.style.opacity = "";
+  await putOn(rig, part, relay ? "Вставь новое реле" : "Вставь новый предохранитель", "Вдави его в гнездо до щелчка", c, {x: 0, y: -300}, [c[0], c[1] - 150, c[0], c[1]]);
+  await rig.step("Закрой крышку", "Нажми — крышка встанет на место");
+  await rig.tapAt(210, 282, 60);
+  await tween(420, k => { T(lid, {y: -340 * (1 - k), r: -12 * (1 - k)}); lid.setAttribute("opacity", f1(k)); });
+  SFX.place(); hap("medium");
+  return relay ? {title: "Реле заменено", sub: "Новое реле щёлкает как надо"} : {title: "Предохранитель заменён", sub: "Новый предохранитель на месте"};
+}
+
 const NEW_SCENES = {
+  async battery(rig) {
+    rig.mount(`${ELEC_BAY}<rect x="70" y="170" width="280" height="250" rx="18" fill="#15171a"/>
+      <g class="batt">${BATT.body(false)}${bad(BATT.outline)}</g><g class="clamps">${BATT.clamps}</g>${label(210, 150, "АККУМУЛЯТОР")}`, {defs: ENGINE_DEFS});
+    rig.plan(6);
+    const batt = rig.q(".batt"), clamps = rig.q(".clamps"), lb = rig.q(".lbl");
+    T(batt, {cx: 210, cy: 296}); T(clamps);
+    const bl = BATT.bolts.map(([x, y]) => ({x, y, size: 10, r: 7, hit: 18}));
+    rig.addBolts(bl);
+    lb.style.display = "none";
+    await unscrew(rig, bl, 10, "Ослабь клеммы", null);
+    await rig.step("Сними клеммы", "Сначала минус, потом плюс — нажми на клемму «−»");
+    await rig.tapAt(128, 213, 34);
+    SFX.lift(); hap("light");
+    await tween(420, k => T(clamps, {y: -70 * k}));
+    rig.hideBolts(bl);
+    await takeOff(rig, batt, "Вынь старый аккумулятор", "Он тяжёлый — тяни вверх", [210, 300, 210, 120], [0, -420, 0]);
+    batt.innerHTML = BATT.body(true) + tag(210, 186, 0);
+    await putOn(rig, batt, "Поставь новый аккумулятор", "Опусти его на площадку", [210, 296], {x: 0, y: -330}, [210, 120, 210, 290]);
+    await rig.step("Надень клеммы", "Сначала плюс, потом минус — нажми на «+»");
+    await rig.tapAt(292, 213, 34);
+    await tween(420, k => T(clamps, {y: -70 * (1 - k)}));
+    SFX.place(); hap("medium");
+    rig.addBolts(bl);
+    await screwIn(rig, bl, 10, "Затяни клеммы", null);
+    return {title: "Аккумулятор заменён", sub: "Новый аккумулятор: 12,7 В — заведётся в любой мороз"};
+  },
+  async alternator(rig) {
+    rig.mount(`${COMP.bay}<g class="belt">${COMP.belt()}</g><g class="alt">${ALT.alt(false)}${bad(ALT.outline)}</g>${label(243, 168, "ГЕНЕРАТОР")}`, {defs: ENGINE_DEFS});
+    rig.plan(6);
+    const alt = rig.q(".alt"), belt = rig.q(".belt"), lb = rig.q(".lbl");
+    T(alt, {cx: 242, cy: 278});
+    await rig.step("Сними приводной ремень", "Нажми на ремень — ослабим натяжитель");
+    await rig.tapAt(160, 380, 34);
+    SFX.lift(); await tween(380, k => belt.setAttribute("opacity", f1(1 - k)));
+    lb.style.display = "none";
+    const bl = ALT.bolts.map(([x, y]) => ({x, y, size: 13, r: 8, hit: 18}));
+    rig.addBolts(bl);
+    await unscrew(rig, bl, 13, "Открути 2 болта генератора", [242, 278]);
+    await takeOff(rig, alt, "Сними старый генератор", "Потяни его на себя", [242, 278, 150, 440]);
+    alt.innerHTML = ALT.alt(true) + tag(242, 176, 0);
+    await putOn(rig, alt, "Поставь новый генератор", "Подтащи его на кронштейн", [242, 278], {x: -300, y: 130}, [130, 420, 238, 290]);
+    await screwIn(rig, bl, 13, "Закрути 2 болта", [242, 278]);
+    await rig.step("Надень ремень", "Нажми на шкив генератора");
+    await rig.tapAt(242, 278, 40);
+    SFX.place(); await tween(380, k => belt.setAttribute("opacity", f1(k)));
+    return {title: "Генератор заменён", sub: "Новый генератор на месте"};
+  },
+  async ground_strap(rig) {
+    rig.mount(`${GND.bg}<g class="strap">${GND.strap(false)}${bad(GND.outline)}</g>${label(352, 136, "ДВИГАТЕЛЬ")}${label(46, 156, "КУЗОВ")}`, {defs: ENGINE_DEFS});
+    rig.plan(4);
+    const strap = rig.q(".strap");
+    T(strap, {cx: 194, cy: 302});
+    const bl = GND.bolts.map(([x, y]) => ({x, y, size: 10, r: 7.5, hit: 18}));
+    rig.addBolts(bl);
+    await unscrew(rig, bl, 10, "Открути провод массы", [194, 302]);
+    await takeOff(rig, strap, "Сними окисленный провод", "Он позеленел — потяни", [194, 300, 194, 460], [0, 380, 0]);
+    strap.innerHTML = GND.strap(true) + tag(194, 250, 0, "НОВЫЙ");
+    await putOn(rig, strap, "Поставь новый провод", "Подтащи его к болтам", [194, 302], {x: 0, y: 300}, [194, 460, 194, 310]);
+    await screwIn(rig, bl, 10, "Затяни оба болта", [194, 302]);
+    return {title: "Провод массы заменён", sub: "Новый провод массы — без окислов"};
+  },
+  fuse: rig => boxScene(rig, {}, "fuse"),
+  relay: rig => boxScene(rig, {}, "relay"),
   async oil_pan_gasket(rig) {
     rig.mount(`${UNDER_BG}<g class="lift"><g>${PAN.block}</g><g class="gk">${PAN.gasket(false)}${bad(ring(80, 180, 340, 356, 14, 14))}</g><g class="pan">${PAN.pan(false)}${bad("M80,194 Q80,180 94,180 H326 Q340,180 340,194 V342 Q340,356 326,356 H94 Q80,356 80,342 Z")}</g>${label(210, 150, "ПОДДОН ДВИГАТЕЛЯ")}</g>${UNDER_FLOOR}`, {defs: ENGINE_DEFS});
     rig.plan(8);
@@ -2112,6 +2261,7 @@ function sceneFor(job) {
   if (p === "fbumper") return ["front", {variant: "bumper", title: t, zone: "front", removed}];
   if (p === "rbumper") return ["front", {variant: "bumper", rear: true, title: t, zone: "rear", removed}];
   if (p === "hood") return ["front", {variant: "hood", title: t, zone: "hood", removed}];
+  if (["battery", "alternator", "ground_strap", "fuse", "relay"].includes(p)) return ["uni", {part: p, title: t, zone: "hood"}];
   if (UNI[p]) return ["uni", {part: p, removed, title: t, zone: {roof: "roof", trunk: "rear", windshield: "hood", ac_compressor: "hood"}[p] || "under"}];
   return ["uni", {part: "oil_pan_gasket", title: t, zone: "under"}];
 }
