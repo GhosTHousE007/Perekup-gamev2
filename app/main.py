@@ -30,6 +30,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
 
 from . import telegram_admin
+from . import guard
 from . import maintenance
 from . import reviews
 from . import car_specs
@@ -1121,7 +1122,8 @@ def market_tick(conn):
                        ("buckets", ensure_buckets),                     # дешёвые машины для старта с 50 000 ₽
                        ("legends", ensure_market_legends),              # «Копейка за миллиард» всегда ждёт на рынке
                        ("heal_legends", heal_legends),                  # купленная легенда всегда на постаменте и в гараже
-                       ("cleanup", daily_cleanup)):                     # раз в сутки — чистка старого
+                       ("cleanup", daily_cleanup),                      # раз в сутки — чистка старого
+                       ("money_watch", guard.money_watch)):             # подозрительный рост денег → сообщение владельцу
         try:
             with conn.transaction():
                 step(conn)
@@ -2941,6 +2943,7 @@ async def lifespan(_app):
     except Exception as error:
         print(f"[MAINTENANCE ERROR] {type(error).__name__}: {error}")
 
+    guard.setup(asyncio.get_running_loop(), telegram_admin.notify_admin_threadsafe)
     keepalive = asyncio.create_task(keepalive_loop())
 
     yield
@@ -3065,6 +3068,12 @@ async def tg_webhook(secret: str, request: Request):
 # ---------------------------------------------------------
 
 NO_CACHE = {"Cache-Control": "no-cache, must-revalidate"}
+
+
+@app.middleware("http")
+async def guard_requests(request: Request, call_next):
+    # Лимиты запросов, одно действие игрока за раз, уведомления об ошибках — см. guard.py
+    return await guard.middleware(request, call_next)
 
 
 @app.middleware("http")
