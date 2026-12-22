@@ -5,15 +5,19 @@
 Чистая логика и данные — в empire.py.
 """
 import json
+import os
 import random
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from . import auction, car_catalog, progress
 from . import empire as E
 from . import main as M
+
+STATIC_MODELS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "models")
 
 router = APIRouter()
 
@@ -1058,8 +1062,12 @@ def mp_hall_view(conn, me, hour, lots, st, t, paddle):
     for ls in st["lots"]:
         lot = lots[ls["i"]]
         res = ls.get("result")
-        out.append({**E.mp_public(lot, reveal=ls["status"] in ("sold", "unsold")), "status": ls["status"], "price": ls["price"],
-                    "winner": who(res["winner"]) if res else None, "failed": False, "car_id": ls.get("car_id")})
+        item = {**E.mp_public(lot, reveal=ls["status"] in ("sold", "unsold")), "status": ls["status"], "price": ls["price"],
+                "winner": who(res["winner"]) if res else None, "failed": False, "car_id": ls.get("car_id")}
+        if item.get("hidden"):
+            # под покрывалом — сама машина: зал берёт её модель по номеру лота, имени в ответе нет
+            item["cover"] = f"/api/mp/cover?hour={hour}&i={ls['i']}"
+        out.append(item)
     cur = E.mp_current(st)
     live = None
     if cur:
@@ -1164,6 +1172,19 @@ def api_mp_hall(hour: str = Query(default=""), x_telegram_init_data: str | None 
                                             f"купить можно в приложении «Аукцион» → «Онлайн».")
         lots, st, t = mp_sync(conn, hour)
         return mp_hall_view(conn, me, hour, lots, st, t, int(reg["paddle"]))
+
+
+@router.get("/api/mp/cover")
+def api_mp_cover(hour: str = Query(...), i: int = Query(...)):
+    """3D-модель «тёмной лошадки» для покрывала в зале: только пока лот скрыт, без названия машины."""
+    with M.db() as conn:
+        row = conn.execute("SELECT lots FROM mp_sessions WHERE hour=%s", (hour,)).fetchone()
+    lots = json.loads(row["lots"]) if row else []
+    if not (0 <= i < len(lots)) or not lots[i].get("hidden"):
+        raise HTTPException(404, "Нет такого лота")
+    lot = lots[i]
+    path = os.path.join(STATIC_MODELS, E.game_model_file(lot.get("brand"), lot.get("model"), lot.get("legend")))
+    return FileResponse(path, media_type="application/octet-stream", headers={"Cache-Control": "private, max-age=7200"})
 
 
 @router.post("/api/mp/bid")

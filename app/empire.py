@@ -5,6 +5,7 @@
 import hashlib
 import math
 import random
+import re
 from datetime import datetime, timedelta, timezone
 
 MSK = timezone(timedelta(hours=3))
@@ -235,6 +236,20 @@ LEGEND_MODELS = {
     "smotra": _sf("smotra", "lostbobcat4952812", "f4e5d063bbd9473c89b5fc5f17283982"),
     "e38": _sf("e38", "DisneyCars", "327493267ab348ce98d60c5385798bd7"),
 }
+
+
+# Своя 3D-модель машины в игре — как CarModel.keyFor в app/static/carmodel.js: легенда или марка + модель
+GAME_MODELS = ("kopeika", "supra", "detochkin", "vladivostok", "w140", "smotra", "e38")
+_MODEL_MAP = [(r"^ваз$", r"^2101\b", "kopeika"), (r"^газ$", r"^21\b", "detochkin"), (r"^toyota$", r"mark\s*ii.*(x100|jzx100)", "vladivostok"),
+              (r"^toyota$", r"supra.*a80", "supra"), (r"^mercedes", r"w140", "w140"), (r"^bmw$", r"\be38\b", "e38"),
+              (r"^bmw$", r"\be60\b", "smotra")]
+
+
+def game_model_file(brand, model, legend=None):
+    """Файл 3D-модели машины в app/static/models/ (средняя версия) или E34, если своей нет."""
+    key = legend if legend in GAME_MODELS else next(
+        (k for rb, rm, k in _MODEL_MAP if re.search(rb, brand or "", re.I) and re.search(rm, model or "", re.I)), None)
+    return f"legends/{key}_md.bin" if key else "e34.bin"
 
 
 def legend_model(key):

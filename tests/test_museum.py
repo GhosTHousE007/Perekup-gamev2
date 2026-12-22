@@ -97,3 +97,30 @@ def test_guest_museum_counts_visit_and_hides_missing(client, M, player):
     assert s["have"] and s["m3d"] and s["m3d"]["hd"].startswith("e34.bin") and s["restoring"] is False
     hidden = m["slots"][2]
     assert not hidden["have"] and hidden["name"] is None and hidden["where"] == "auction"
+
+
+@needs_db
+def test_dark_horse_cover_serves_its_own_model_without_name(client, M):
+    """Под покрывалом «тёмной лошадки» — сама машина: зал берёт её модель по номеру лота, имени в ответе нет."""
+    from app import empire as E, empire_routes as R
+    hour, _ = R.mp_hours()
+    with M.db() as conn:
+        row = R.mp_session(conn, hour)
+        lots, old = json.loads(row["lots"]), row["lots"]
+        lots[-1].update({**E.legend_lot(E.LEGEND_BY_KEY["detochkin"]), "hidden": True, "legend": "detochkin"})
+        conn.execute("UPDATE mp_sessions SET lots=%s WHERE hour=%s", (json.dumps(lots, ensure_ascii=False), hour))
+    try:
+        r = client.get(f"/api/mp/cover?hour={hour}&i={len(lots) - 1}")
+        assert r.status_code == 200
+        import os
+        want = os.path.join(R.STATIC_MODELS, "legends", "detochkin_md.bin")
+        assert r.content == open(want, "rb").read()
+        assert client.get(f"/api/mp/cover?hour={hour}&i=0").status_code == 404        # открытый лот — модель и так видна
+        pub = E.mp_public(lots[-1])
+        assert pub["hidden"] and pub["name"] == "Тёмная лошадка" and not pub["brand"] and not pub["model"]
+    finally:
+        with M.db() as conn:
+            conn.execute("UPDATE mp_sessions SET lots=%s WHERE hour=%s", (old, hour))
+    assert E.game_model_file("ВАЗ", "2101 «Копейка»") == "legends/kopeika_md.bin"
+    assert E.game_model_file("BMW", "M5 E34 «ООМ 500»", "oom500") == "e34.bin"
+    assert E.game_model_file("Lada", "Vesta") == "e34.bin"

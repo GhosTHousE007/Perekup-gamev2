@@ -266,12 +266,26 @@ window.Auction = (() => {
             car.ctl.frame = frame;
             car.start();
             // машина уже должна стоять на подиуме (зашли посреди лота) — ставим её
-            if (hall.presented >= 0 && hall.lot) { car.setColor(hall.lot.color_hex); lotModel(hall.lot); if (hall.mode === "hidden") { hall.mode = "show"; hall.t0 = performance.now(); hall.yawAt = BASE_YAW; } }
+            if (hall.presented >= 0 && hall.lot) { dress(hall.lot); if (hall.mode === "hidden") { hall.mode = "show"; hall.t0 = performance.now(); hall.yawAt = BASE_YAW; } }
         } catch (e) { console.warn(e); fallback2D(); }
     }
-    // своя 3D-модель лота («копейка», W140…); скрытый лот — под обычным силуэтом, чтобы не выдать легенду
+    // своя 3D-модель лота («копейка», W140…)
     function lotModel(lot) {
         if (hall && hall.car && hall.car.setModelFor) hall.car.setModelFor(lot && !lot.hidden ? lot : null);
+    }
+    // машина на подиуме: цвет и модель; «тёмная лошадка» стоит под покрывалом, а под ним — она сама (форма ткани — её)
+    const CLOTH = {c: "#1d0b2e", s: "#b78cf0"};
+    function dress(lot) {
+        const car = hall && hall.car;
+        if (!car || !lot) return;
+        if (lot.hidden) {
+            car.setColor("#0b0b10");
+            if (car.cover) car.cover(true, CLOTH);
+            if (lot.cover && car.setModelUrl) car.setModelUrl(lot.cover); else lotModel(null);
+        } else {
+            if (car.cover && car.covered) car.cover(false);         // лежит покрывало от прошлого лота — убрать (слетающее пусть долетит)
+            car.setColor(lot.color_hex); lotModel(lot);
+        }
     }
     function fallback2D() {
         if (!hall) return;
@@ -384,7 +398,7 @@ window.Auction = (() => {
         clearTimeout(hall.hideTimer);
         plate(null);
         mystery(lot.hidden);
-        if (hall.car) { hall.car.setColor(lot.hidden ? "#0b0b10" : lot.color_hex); lotModel(lot); }
+        if (hall.car) { if (hall.car.cover) hall.car.cover(false); dress(lot); }
         if (animate) {
             hall.mode = "hidden";
             openCurtain(true);
@@ -441,7 +455,8 @@ window.Auction = (() => {
     function reveal(l) {
         const m = $("auc-myst");
         if (m) { m.classList.add("out"); setTimeout(() => $("auc-stage")?.classList.remove("mystery"), 650); }
-        if (hall.car) { hall.car.setColor(l.color_hex); lotModel(l); }
+        // сдёргиваем покрывало — под ним уже стоит сама машина
+        if (hall.car) { hall.car.setColor(l.color_hex); if (hall.car.covered) { hall.car.uncover(); S.swoosh(); } else lotModel(l); }
         if (hall.flat) $("auc-2d").innerHTML = `<div class="auc-flat-car">${photo(l)}</div>`;
         flashPodium();
         S.fanfare();

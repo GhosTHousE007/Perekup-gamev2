@@ -16,6 +16,98 @@ function buildCar(T, stage, cv, opts = {}) {
   let fixedOn = false;
   const lerp = (a, b, t) => a + (b - a) * t;
 
+  // ---------- покрывало: шейдеры и геометрия (как чехол в музее) ----------
+  const CLOTH_VS = `
+    attribute float aHem;
+    uniform float uLift, uTime;
+    varying vec3 vPos; varying vec3 vNrm; varying float vHem;
+    void main() {
+      vec3 p = position;
+      if (uLift > 0.0) {
+        float k = uLift * uLift;
+        p.y += k * (2.4 + aHem * 1.1) + sin(p.x * 2.0 + uTime * 9.0) * .12 * uLift;
+        p.xz *= 1.0 - .5 * k;
+        p.x -= k * 1.6;
+      }
+      vec4 wp = modelMatrix * vec4(p, 1.0);
+      vPos = wp.xyz; vNrm = normalize(mat3(modelMatrix) * normal); vHem = aHem;
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }`;
+  const CLOTH_FS = `
+    uniform float uMode, uFade; uniform vec3 uLight, uCam, uColor, uSheen;
+    varying vec3 vPos; varying vec3 vNrm; varying float vHem;
+    void main() {
+      vec3 n = normalize(vNrm); if (!gl_FrontFacing) n = -n;
+      if (uMode > 0.5) { if (uFade < .6) discard; gl_FragColor = vec4(n * 0.5 + 0.5, 120.0 / 255.0); return; }
+      vec3 V = normalize(uCam - vPos), H = normalize(uLight + V);
+      float dif = max(dot(n, uLight), 0.0) * .8 + .2, nv = clamp(dot(n, V), 0.0, 1.0);
+      vec3 col = uColor * (.16 + dif * 1.05) + uSheen * (pow(1.0 - nv, 3.0) * .38 + pow(max(dot(n, H), 0.0), 36.0) * .42);
+      float hem = smoothstep(.935, .945, vHem) * (1.0 - smoothstep(.965, .975, vHem));
+      col = mix(col, vec3(.75, .58, .26) * (.3 + dif * 1.1) + pow(max(dot(n, H), 0.0), 40.0) * .6, hem);
+      gl_FragColor = vec4(col, uFade);
+    }`;
+  const clampN = (v, a, b) => Math.max(a, Math.min(b, v)), lerpN = (a, b, k) => a + (b - a) * k;
+  // карта высот машины сверху, сглаженная, как ляжет ткань
+  function heightField(d) {
+    const NX = 56, NZ = 28, p = d.pos, lo = d.head.lo, hi = d.head.hi;
+    const L = hi[0] - lo[0], W = hi[2] - lo[2], g = new Float32Array(NX * NZ).fill(-1);
+    for (let i = 0; i < p.length; i += 3) {
+      const x = Math.min(NX - 1, Math.floor((p[i] - lo[0]) / L * NX)), z = Math.min(NZ - 1, Math.floor((p[i + 2] - lo[2]) / W * NZ));
+      const k = z * NX + x; if (p[i + 1] > g[k]) g[k] = p[i + 1];
+    }
+    const base = g.slice();
+    for (let it = 0; it < 5; it++) {
+      const o = g.slice();
+      for (let z = 0; z < NZ; z++) for (let x = 0; x < NX; x++) {
+        let mx = -1, sum = 0, n = 0;
+        for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx, zz = z + dz; if (xx < 0 || zz < 0 || xx >= NX || zz >= NZ) continue;
+          const v = o[zz * NX + xx]; if (v >= 0) { sum += v; n++; mx = Math.max(mx, v); }
+        }
+        g[z * NX + x] = n ? Math.max(base[z * NX + x], it < 2 ? mx * .985 : sum / n) : -1;
+      }
+    }
+    return {L, W, cx: (lo[0] + hi[0]) / 2, cz: (lo[2] + hi[2]) / 2, f: (u, w) => {
+      const x = clampN((u * .5 + .5) * (NX - 1), 0, NX - 1), z = clampN((w * .5 + .5) * (NZ - 1), 0, NZ - 1);
+      const x0 = Math.floor(x), z0 = Math.floor(z), x1 = Math.min(NX - 1, x0 + 1), z1 = Math.min(NZ - 1, z0 + 1), fx = x - x0, fz = z - z0;
+      const v = k => Math.max(0, g[k]);
+      return lerpN(lerpN(v(z0 * NX + x0), v(z0 * NX + x1), fx), lerpN(v(z1 * NX + x0), v(z1 * NX + x1), fx), fz);
+    }};
+  }
+  function clothGeometry(T, d) {
+    const hf = heightField(d), L = hf.L, W = hf.W, ns = 120, nt = 46, tEdge = 30, spe = 5;
+    const bh = (x, z) => hf.f(clampN(x / (L / 2), -1, 1), clampN(z / (W / 2), -1, 1)) + .05;
+    const pos = [], hem = [], idx = [];
+    for (let j = 0; j <= nt; j++) {
+      const t = j / tEdge;
+      for (let i = 0; i <= ns; i++) {
+        const a = i / ns * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+        const k = Math.pow(Math.pow(Math.abs(ca), spe) + Math.pow(Math.abs(sa), spe), -1 / spe);
+        const ex = ca * k, ez = sa * k;
+        let x, y, z, h;
+        if (t <= 1) {
+          const tt = Math.sin(t * Math.PI / 2);
+          x = ex * tt * (L / 2 + .06); z = ez * tt * (W / 2 + .06);
+          y = bh(x, z) + .03; h = t * .8;
+        } else {
+          const q = (t - 1) / ((nt - tEdge) / tEdge);
+          const yEdge = bh(ex * (L / 2 + .06) * .999, ez * (W / 2 + .06) * .999) * .55 + .2;
+          const fold = Math.sin(a * 19 + Math.sin(a * 5) * 1.6) * .05 * Math.pow(q, 1.3) + Math.sin(a * 43) * .012 * q;
+          const flare = 1 + .075 * Math.pow(q, 1.6) + fold;
+          x = ex * (L / 2 + .06) * flare; z = ez * (W / 2 + .06) * flare;
+          y = Math.max(.012, yEdge * (1 - Math.pow(q, 1.25))); h = .8 + q * .2;
+        }
+        pos.push(x + hf.cx, y, z + hf.cz); hem.push(h);
+      }
+    }
+    for (let j = 0; j < nt; j++) for (let i = 0; i < ns; i++) { const a = j * (ns + 1) + i, b = a + ns + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
+    g.setAttribute("aHem", new T.Float32BufferAttribute(hem, 1));
+    g.setIndex(idx); g.computeVertexNormals(); g.computeBoundingSphere();
+    return g;
+  }
+
   // ---------- шейдеры: id детали и цвет из текстур лежат в вершинах модели ----------
   const VS = CarModel.VS;
   const FS = `
@@ -208,6 +300,7 @@ function buildCar(T, stage, cv, opts = {}) {
     if (shadowMesh) { shadowMesh.position.x = ctl.x; shadowMesh.material.opacity = Math.max(0, 1 - Math.abs(ctl.x) / 7); }
     if (podium && podium.userData.led) podium.userData.led.material.color.setHSL(.08, 1, .5 + .12 * Math.sin(now / 260));
     zoom = ctl.zoom;
+    stepCloth(now);
     if (!W) resize();
     if (W && !fixedZ) fixedZ = baseZoom();
     fitZ = fixedZ; render(); requestAnimationFrame(loop);
@@ -218,9 +311,37 @@ function buildCar(T, stage, cv, opts = {}) {
     D = d;
     const old = carMesh.geometry; carMesh.geometry = CarModel.geometryOf(T, d); old.dispose();
     setCorners(); fixedZ = 0; fitZ = 0;
+    if (cloth && !clothAnim) cover(true, clothStyle);   // покрывало ложится по новой машине
+  }
+
+  // ---------- покрывало («тёмная лошадка» на аукционе): ткань ложится по форме машины под ней ----------
+  let cloth = null, clothU = null, clothAnim = null, clothStyle = null;
+  function cover(on, style) {
+    if (cloth) { car.remove(cloth); cloth.geometry.dispose(); cloth.material.dispose(); cloth = null; }
+    clothAnim = null;
+    if (!on) return;
+    clothStyle = style || clothStyle || {c: "#3a0a13", s: "#e0909a"};
+    clothU = {uMode: shared.uMode, uLight: shared.uLight, uCam: shared.uCam, uLift: {value: 0}, uFade: {value: 1}, uTime: {value: 0},
+              uColor: {value: new T.Color(clothStyle.c)}, uSheen: {value: new T.Color(clothStyle.s)}};
+    cloth = new T.Mesh(clothGeometry(T, D), new T.ShaderMaterial({uniforms: clothU, vertexShader: CLOTH_VS, fragmentShader: CLOTH_FS, side: T.DoubleSide, transparent: true}));
+    cloth.frustumCulled = false; cloth.renderOrder = 2;
+    car.add(cloth);
+  }
+  // сдёрнуть: ткань взлетает назад и тает
+  function uncover() { if (cloth && !clothAnim) clothAnim = {t0: performance.now()}; }
+  function stepCloth(now) {
+    if (!cloth) return;
+    clothU.uTime.value = now / 1000;
+    if (!clothAnim) return;
+    const k = Math.min(1, (now - clothAnim.t0) / 1700), e = 1 - Math.pow(1 - k, 3);
+    clothU.uLift.value = e; clothU.uFade.value = 1 - Math.max(0, (k - .55) / .45);
+    if (k >= 1) cover(false);
   }
   return {
-    ctl, setColor, setModel, setModelFor: c => { wantD = CarModel.urlFor(c); return CarModel.fetchModel(wantD).then(d => { if (wantD === CarModel.urlFor(c)) setModel(d); }, () => {}); },
+    ctl, setColor, setModel, cover, uncover, get covered() { return !!cloth && !clothAnim; },
+    setModelFor: c => { const u = wantD = CarModel.urlFor(c); return CarModel.fetchModel(u).then(d => { if (wantD === u) setModel(d); }, () => {}); },
+    // модель по адресу (машина под покрывалом приходит без названия — по номеру лота)
+    setModelUrl: u => { wantD = u; return CarModel.fetchModel(u).then(d => { if (wantD === u) setModel(d); return true; }, () => false); },
     start() { active = true; if (!running) { running = true; requestAnimationFrame(loop); } },
     stop() { active = false; },
     dispose() {
