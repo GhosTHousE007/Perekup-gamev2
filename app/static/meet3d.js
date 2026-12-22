@@ -188,8 +188,8 @@ window.Meet3D = (() => {
       gl_Position = projectionMatrix * viewMatrix * wp;
     }`;
   const CAR_FS = `
-    uniform vec3 uLight, uCam, uBody, uSunDir, uSun, uAmb, uRim, uZen, uHor, uGround;
-    uniform float uGlow, uLights, uBrake, uEngine, uGlassMode, uReverse;
+    uniform vec3 uLight, uCam, uBody, uSunDir, uSun, uAmb, uRim, uZen, uHor, uGround, uBody2;
+    uniform float uGlow, uLights, uBrake, uEngine, uGlassMode, uReverse, uWipe, uRust;
     varying vec3 vPos; varying vec3 vNrm; varying vec3 vCol; varying float vId; varying vec3 vLoc;
     void main() {
       vec3 n = normalize(vNrm);
@@ -203,9 +203,20 @@ window.Meet3D = (() => {
       bool paint = v < 0.5 && (b < 13.5 || b == 27.0 || b == 32.0 || b == 34.0 || b == 36.0);
       bool glass = b == 20.0;
       vec3 c0 = vCol * 0.3, c1 = vCol * 1.05;
+      // перекраска (пролог): за линией uWipe кузов уже нового цвета uBody2; uRust — ржавое матовое «ведро»
+      float wk = smoothstep(uWipe - .05, uWipe + .05, vLoc.x), rust = uRust * (1.0 - wk);
+      vec3 bodyC = mix(uBody, uBody2, wk);
       if (paint) {
-        c0 = uBody * 0.34; c1 = min(uBody * 1.08 + 0.04, vec3(1.0));
+        c0 = bodyC * 0.34; c1 = min(bodyC * 1.08 + 0.04, vec3(1.0));
         if (b == 27.0 || b == 34.0 || b == 36.0) { c0 *= 0.78; c1 *= 0.78; }
+        if (rust > 0.0) {
+          vec3 q = floor(vLoc * vec3(7.0, 9.0, 7.0));
+          float n = fract(sin(dot(q, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+          float n2 = fract(sin(dot(floor(vLoc * 23.0), vec3(39.3, 11.7, 83.1))) * 24634.63);
+          vec3 rc = mix(vec3(.30, .14, .07), vec3(.48, .25, .11), n2);
+          float spot = smoothstep(.55, .75, n) * (0.55 + 0.45 * smoothstep(.62, .35, vLoc.y));
+          c0 = mix(c0, rc * .35, rust * spot); c1 = mix(c1 * (1.0 - .35 * rust), rc, rust * spot);
+        }
       }
       else if (glass) { c0 = vec3(0.01, 0.012, 0.02); c1 = vec3(0.07, 0.08, 0.11); }
       else if (b == 21.0 || b == 22.0) { c0 = vCol * 0.5 + vec3(0.25, 0.22, 0.16); c1 = vCol * 0.6 + vec3(0.6, 0.56, 0.45); }
@@ -220,11 +231,13 @@ window.Meet3D = (() => {
         vec3 R = reflect(-V, n);
         vec3 env = R.y > 0.0 ? mix(uHor, uZen, pow(clamp(R.y, 0.0, 1.0), 0.55)) : mix(uHor * 0.55, uGround, clamp(-R.y * 5.0, 0.0, 1.0));
         float k = glass ? 0.3 + fr * 0.6 : b == 30.0 ? 0.25 : 0.1 + fr * 0.55;
+        if (paint) k *= 1.0 - .85 * rust;
         col = mix(col, env, k);
-        col += pow(max(dot(R, uLight), 0.0), 60.0) * uSun * (glass ? 0.9 : 0.7);
+        col += pow(max(dot(R, uLight), 0.0), 60.0) * uSun * (glass ? 0.9 : 0.7) * (paint ? 1.0 - .9 * rust : 1.0);
         col += pow(max(dot(R, uSunDir), 0.0), 24.0) * uRim * 0.45;
       }
       col += fr * max(dot(n, uSunDir) + 0.25, 0.0) * uRim * 0.35;
+      if (paint && uWipe < 50.0) col += vec3(1.0, .62, .25) * (1.0 - smoothstep(0.0, .07, abs(vLoc.x - uWipe))) * 1.3;
       if (b == 21.0) col = mix(col, vec3(1.9, 1.8, 1.55), uLights);
       if (b == 25.0) col = mix(col, vec3(1.6, 0.12, 0.08), max(uLights * 0.75, uBrake));
       if (b == 25.0 && uReverse > 0.5 && abs(vLoc.z) < 0.62) col = mix(col, vec3(1.8, 1.8, 1.7), 0.7);
@@ -346,6 +359,7 @@ window.Meet3D = (() => {
       uSun: {value: v3(T, P.sun)}, uAmb: {value: v3(T, P.amb)}, uRim: {value: colV(T, P.rimC).multiplyScalar(P.rimI)},
       uZen: {value: colV(T, P.zen)}, uHor: {value: colV(T, P.hor)}, uGround: {value: colV(T, P.asphalt).multiplyScalar(.5)},
       uBody: {value: colV(T, hex || "#8a8f99")}, uGlow: {value: 0}, uLights: {value: 0}, uBrake: {value: 0}, uEngine: {value: opts.engine ? 1 : 0}, uGlassMode: {value: 0}, uReverse: {value: 0},
+      uBody2: {value: new T.Vector3()}, uWipe: {value: 99}, uRust: {value: 0},
     };
     // цвет кузова как в меню: линейный, чуть темнее
     const c = new T.Color(hex || "#8a8f99"); uni.uBody.value.set(Math.pow(c.r, 1.25), Math.pow(c.g, 1.25), Math.pow(c.b, 1.25));
@@ -1074,8 +1088,8 @@ window.Meet3D = (() => {
     const chest = new T.Mesh(new T.BoxGeometry(1.1, 1.0, .55), M(0xb8231d, .45, .35)); chest.position.set(3.4, .5, 4.6); scene.add(chest);
     for (let i = 0; i < 5; i++) { const d = new T.Mesh(new T.BoxGeometry(1.0, .012, .02), M(0xd0d4da, .3, .8)); d.position.set(3.4, .2 + i * .16, 4.32); scene.add(d); }
     for (let i = 0; i < 4; i++) { const t = new T.Mesh(new T.TorusGeometry(.3, .11, 10, 24), M(0x16171a, .9, 0)); t.rotation.x = Math.PI / 2; t.position.set(-4.6, .11 + i * .22, 4.2); scene.add(t); }
-    const bench = new T.Mesh(new T.BoxGeometry(2.4, .08, .8), M(0x6b4a2e, .8, 0)); bench.position.set(5.2, .92, 1.4); bench.rotation.y = Math.PI / 2; scene.add(bench);
-    for (const dz of [-1, 1]) { const leg = new T.Mesh(new T.BoxGeometry(.06, .9, .7), M(0x2c2f35)); leg.position.set(5.2, .45, 1.4 + dz * 1.05); scene.add(leg); }
+    const bench = new T.Mesh(new T.BoxGeometry(2.4, .08, .8), M(0x6b4a2e, .8, 0)); bench.position.set(5.2, .92, 1.4); bench.rotation.y = Math.PI / 2; bench.name = "bench"; scene.add(bench);
+    for (const dz of [-1, 1]) { const leg = new T.Mesh(new T.BoxGeometry(.06, .9, .7), M(0x2c2f35)); leg.position.set(5.2, .45, 1.4 + dz * 1.05); leg.name = "bench"; scene.add(leg); }
     // лампы дневного света под потолком
     const tube = new T.MeshBasicMaterial({color: 0xfff6e6});
     for (const x of [-2.5, 0, 2.5]) {
@@ -1226,7 +1240,10 @@ window.Meet3D = (() => {
     const tmp = new T.Vector3();
     let topY = 120;
     function bubbles() {
-      if (api.bubbles.length) { const t = host.querySelector(".mx-top"); topY = t ? t.getBoundingClientRect().bottom : 120; }
+      if (api.bubbles.length) {
+        const t = host.querySelector(".mx-top");
+        topY = typeof api.topInset === "function" ? api.topInset() : t ? t.getBoundingClientRect().bottom : 120;
+      }
       for (const b of api.bubbles) {
         b.anchor(tmp); tmp.project(camera);
         if (!b.w) { b.w = b.el.offsetWidth || 120; b.h = b.el.offsetHeight || 36; }
@@ -2147,6 +2164,24 @@ window.Meet3D = (() => {
     return {result, shot};
   }
 
-  const kit = () => ({preload, build, makeCar, SND, PAL, glowTex, puffTex, mergeParts, clamp, lerp, ease, easeOut, smooth});
-  return {supported, preload, run, close, kit, get active() { return !!host; }, _debug: () => S};
+  // ---------------- кино (пролог): тот же город или гараж, люди и машины, но режиссура снаружи — prologue.js ----------------
+  // P — палитра (PAL.eve, PAL.garage…). Возвращает сцену S (камера, твины, реплики) и кто есть кто для людей.
+  async function cine(P, ok) {
+    await preload();
+    let human = false;
+    try { if (window.People) { await People.load(); human = true; } } catch (e) { console.warn("люди не загрузились", e); }
+    if (ok && !ok()) return null;
+    const T = window.THREE;
+    close();
+    mount();
+    host.classList.add("cine");
+    SND.unlock(); SND.load();
+    try { S = build(T, host, P); } catch (e) { close(); throw e; }
+    state = {cine: true};
+    return {T, S, host, human, person: human ? makeHuman : makePerson};
+  }
+
+  const kit = () => ({preload, build, makeCar, SND, PAL, glowTex, puffTex, mergeParts, clamp, lerp, ease, easeOut, smooth,
+                      cine, walk, turnTo, arm, setp, angTo, groundAt, looks, glows: glowTex});
+  return {supported, preload, run, close, cine, kit, get active() { return !!host; }, get isCine() { return !!(host && state && state.cine); }, _debug: () => S};
 })();

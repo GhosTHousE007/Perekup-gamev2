@@ -165,8 +165,11 @@ function current() {
     if (k === "auction" && document.getElementById("mp-body") && !document.getElementById("mp-body").classList.contains("hidden")) return "mp";
     return k;
 }
+// новичок сначала смотрит пролог, выбирает ник и город — подсказки ждут
+const isOpen = id => { const e = document.getElementById(id); return !!e && !e.classList.contains("hidden") && getComputedStyle(e).display !== "none"; };
 setInterval(() => {
-    if (off || active || document.body.classList.contains("locked")) return;
+    const B = document.body.classList;
+    if (off || active || B.contains("locked") || B.contains("plg-on") || B.contains("entering") || isOpen("nick-modal") || isOpen("world-pick")) return;
     const k = current();
     if (k !== lastKey) { lastKey = k; since = Date.now(); return; }
     // ждём, пока экран дорисуется

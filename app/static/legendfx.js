@@ -59,7 +59,7 @@ window.LegendFX = (() => {
         // не посреди торгов и не в музее: туда игрок сам пошёл смотреть легенду — следующий праздник после выхода
         if (typeof currentScreen !== "undefined" && (currentScreen === "auction" || currentScreen === "museum")) return false;
         for (const m of [window.Meet3D, window.Museum3D, window.Electric3D]) if (m && m.active) return false;
-        if (document.querySelector(".lvlpop:not(.hidden), .em-modal.on, .em-leg-card, .p3:not(.hidden)")) return false;
+        if (document.querySelector(".lvlpop:not(.hidden), .em-modal.on, .em-leg-card, .p3:not(.hidden), #plg")) return false;
         return true;
     }
     function tick() {

@@ -810,9 +810,13 @@ async function enterGame() {
     // Даём анимации входа доиграть, потом проверяем осмотры и сообщения.
     await wait(700);
 
-    // Новичок сначала выбирает ник.
+    // Новичок сначала смотрит пролог, потом выбирает ник (а потом — город).
     const state = await loadState().catch(() => null);
-    if (state && !state.nickname) openNickname(true);
+    if (state && !state.nickname) {
+        // пролог не держит игру: пульс и обновления идут, пока он показывается
+        const pro = window.Prologue && !Prologue.seen() ? Prologue.play().catch(e => console.warn(e)) : null;
+        Promise.resolve(pro).then(() => openNickname(true));
+    }
 
     startHeartbeat();
     startLiveUpdates();

@@ -94,7 +94,7 @@ window.Unlock = (() => {
     function later() {
         if (shown || !queue.length) return;
         const hiddenEl = id => { const e = document.getElementById(id); return !e || e.classList.contains("hidden"); };
-        const busy = !hiddenEl("lvlpop") || !hiddenEl("nick-modal") || !hiddenEl("world-pick") || document.querySelector(".tip-ov, #ride, .em-leg-card, .ride");
+        const busy = !hiddenEl("lvlpop") || !hiddenEl("nick-modal") || !hiddenEl("world-pick") || document.querySelector(".tip-ov, #ride, .em-leg-card, .ride, #plg");
         if (busy) { setTimeout(later, 900); return; }
         card(queue.splice(0));
     }
