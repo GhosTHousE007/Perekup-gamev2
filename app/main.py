@@ -57,7 +57,10 @@ GIGACHAT_TOKEN_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 GIGACHAT_CHAT_URL = "https://api.giga.chat/v1/chat/completions"
 
 # Сколько машин ИИ-продавцов всегда должно быть на рынке.
-MARKET_SIZE = int(os.getenv("MARKET_TARGET", "300"))
+# Сколько объявлений держим на общем рынке. Меньше MARKET_FLOOR — сразу доливаем до MARKET_SIZE.
+MARKET_SIZE = max(800, int(os.getenv("MARKET_TARGET") or 800))
+MARKET_FLOOR = max(700, int(MARKET_SIZE * 0.875))
+MARKET_LIFE_MIN = 330          # средняя жизнь объявления, минут (1–12 ч, часть уходит за 8–35 мин)
 DB_POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "10"))
 
 # Кеш подписки: подписанных проверяем раз в 10 минут,
@@ -981,11 +984,15 @@ def generate_market_car(conn, listed_at=None, city=None, cheap=False):
     wreck = make_wreck(car["price"]) if random.random() < WRECK_CHANCE and car["price"] >= 150_000 else None
     if wreck:
         car["tag"] = "wreck"
-    listed_at = listed_at or datetime.now(timezone.utc)
+    now_dt = datetime.now(timezone.utc)
+    listed_at = listed_at or now_dt
     expires_at = listed_at + timedelta(hours=random.uniform(*LISTING_LIFETIME_HOURS))
     # Часть машин уходит быстро: выгодные разбирают за минуты, кто-то передумал продавать.
     if random.random() < (0.35 if car.get("tag") in ("deal", "wreck") else 0.12):
         expires_at = listed_at + timedelta(minutes=random.uniform(8, 35))
+    # Выложена «задним числом» (дозаполнение рынка) — пусть ещё повисит, а не исчезнет на следующем шаге.
+    if listed_at < now_dt and expires_at < now_dt + timedelta(minutes=20):
+        expires_at = now_dt + timedelta(minutes=random.uniform(20, 240))
     condition = car["condition"]
     seller = reviews.pick_seller(conn)
     defects, description = reviews.adjust_listing(
@@ -1053,7 +1060,8 @@ def ensure_market(conn):
         want = int(MARKET_SIZE * c["pop"] / total_pop)
         for _ in range(max(0, want - per.get(name, 0))):
             generate_market_car(conn, listed_at=now_dt - timedelta(minutes=6 * 60 * random.random() ** 1.6), city=name)
-    if count >= MARKET_SIZE * 0.6:
+    count = market_count(conn)
+    if count >= MARKET_FLOOR:
         return
 
     for _ in range(MARKET_SIZE - count):
@@ -1118,6 +1126,25 @@ def cleanup_db(conn, days=CLEANUP_DAYS, batch=5000):
     торгом, избранным и отчётами по ним. Купленные игроками машины, банк и отзывы не трогаем.
     Плюс прочитанные уведомления старше 60 дней. Возвращает, сколько удалено."""
     removed = {"cars": 0, "notifications": 0}
+    # Ушедшие объявления, которых не касался ни один игрок (без торга, чата, избранного, отчётов, записей),
+    # не храним месяц: рынок большой, их тысячи в день.
+    while True:
+        n = conn.execute("""
+            DELETE FROM cars c WHERE c.id IN (
+                SELECT id FROM cars x
+                WHERE x.status='gone' AND x.owner_id IS NULL AND COALESCE(x.expires_at, x.listed_at) < NOW() - INTERVAL '3 days'
+                  AND NOT EXISTS (SELECT 1 FROM car_negotiations t WHERE t.car_id = x.id)
+                  AND NOT EXISTS (SELECT 1 FROM chat_messages t WHERE t.car_id = x.id)
+                  AND NOT EXISTS (SELECT 1 FROM favorites t WHERE t.car_id = x.id)
+                  AND NOT EXISTS (SELECT 1 FROM car_reports t WHERE t.car_id = x.id)
+                  AND NOT EXISTS (SELECT 1 FROM appointments t WHERE t.car_id = x.id)
+                  AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.car_id = x.id)
+                  AND NOT EXISTS (SELECT 1 FROM reviews t WHERE t.car_id = x.id)
+                LIMIT %s)
+        """, (batch,)).rowcount or 0
+        removed["cars"] += n
+        if n < batch:
+            break
     while True:
         ids = [r["id"] for r in conn.execute("""
             SELECT id FROM cars
@@ -1211,18 +1238,22 @@ def market_tick(conn):
     """)
 
     count = market_count(conn)
-    if count < MARKET_SIZE * 0.6:
+    if count < MARKET_FLOOR:
         ensure_market(conn)
         return
 
-    # В среднем ~1 новая машина в минуту, быстрее если рынок поредел.
+    # Новые объявления: столько, сколько в среднем уходит (≈2,5 в минуту при 800 машинах),
+    # и быстрее, если рынок поредел. Приходят «пачками» случайно, как в жизни.
     deficit = max(0, MARKET_SIZE - count)
-    chance = min(1.0, (MARKET_REFILL_INTERVAL / 60) * (0.6 + deficit / 40))
-    new = 0
-    while random.random() < chance and new < 3:
-        generate_market_car(conn)
+    lam = MARKET_SIZE / MARKET_LIFE_MIN * (MARKET_REFILL_INTERVAL / 60) * (1 + deficit / (MARKET_SIZE * 0.05))
+    new, p, edge = 0, 1.0, math.exp(-lam)
+    while new < 25:
+        p *= random.random()
+        if p <= edge:
+            break
         new += 1
-        chance *= 0.5
+    for _ in range(new):
+        generate_market_car(conn)
 
 
 # ---------------------------------------------------------

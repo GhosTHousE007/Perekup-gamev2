@@ -87,20 +87,22 @@ SEGMENTS = {
 
 
 def _weight(t):
+    # Доли на рынке ~800 машин: вёдра ~14%, бюджет ~25%, средний ~22%, премиум ~17%, люкс ~12%,
+    # суперкары, гиперкары и шедевры — по ~3–4% (по 25–30 машин каждого, а не по 2–3).
     p = t["p2"]
     if p <= 1_000_000:
         return 6.0
     if p <= 3_000_000:
-        return 5.0
+        return 4.6
     if p <= 10_000_000:
-        return 3.0
+        return 3.4
     if p <= 50_000_000:
-        return 1.4
+        return 2.1
     if p <= 100_000_000:
-        return 0.9
+        return 3.0
     if p <= 300_000_000:
-        return 0.6
-    return 0.4
+        return 2.6
+    return 1.9
 
 
 _WEIGHTS = [_weight(t) for t in CATALOG]
