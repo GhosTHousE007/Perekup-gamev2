@@ -1,4 +1,4 @@
-// Бета-мастерская: машина игрока в 3D на белом фоне, в своём цвете, со всеми косяками.
+// Мастерская: машина игрока в 3D на белом фоне, в своём цвете, со всеми косяками.
 window.Workshop3D = (() => {
 const PID = {hood:1, roof:2, trunk:3, fbumper:4, rbumper:5, fl_fender:6, fr_fender:7, fl_door:8, fr_door:9, rl_door:10, rr_door:11, rl_fender:12, rr_fender:13};
 const KEY_BY_ID = Object.fromEntries(Object.entries(PID).map(([k, v]) => [v, k]));
