@@ -909,6 +909,14 @@ window.Museum3D = (() => {
       root.userData.parts.push({k: p.k, piv, inner, axis: new T.Vector3().fromArray(p.a).normalize(), ang: p.ang, box, t: 0, want: 0, anim: null});
     });
     root.userData.meta = d.meta || {};
+    // номер легенды: на кузове или на крышке багажника (поднимается вместе с ней)
+    const plateTxt = ex.slot && ex.slot.plate;
+    if (plateTxt) CarModel.platesOf(d).forEach(sp => {
+      const pm = plateMesh(S, ex, plateTxt, sp);
+      if (!pm) return;
+      const part = sp[4] && root.userData.parts.find(p => p.k === sp[4]);
+      (part ? part.inner : root).add(pm);
+    });
     // фары: ореолы (включаются кнопкой в осмотре)
     const m = d.meta || {}, dims = m.dims || [4.72, 1.42, 1.75];
     const heads = m.heads || [[dims[0] / 2 - .08, .6, -.56], [dims[0] / 2 - .08, .6, .56]];
@@ -920,6 +928,23 @@ window.Museum3D = (() => {
     };
     heads.forEach(p => add(p, 0xfff1d0, 1.0)); tails.forEach(p => add(p, 0xff2a18, .55));
     return root;
+  }
+  // номерной знак с тем же светом, туманом и затуханием, что у машины (шейдер машины с текстурой номера)
+  function plateMesh(S, ex, txt, sp) {
+    const T = S.T, cv = CarModel.plateCanvas(txt);
+    if (!cv) return null;
+    S.plateTex = S.plateTex || {};
+    let tex = S.plateTex[txt];
+    if (!tex) { tex = S.plateTex[txt] = new T.CanvasTexture(cv); tex.anisotropy = 4; }
+    const g = new T.PlaneGeometry(CarModel.PLATE[0], CarModel.PLATE[1]);
+    const ci = new Uint8Array(16);
+    for (let i = 0; i < 4; i++) ci.set([255, 255, 255, 100], i * 4);
+    g.setAttribute("aCI", new T.BufferAttribute(ci, 4, true));
+    const mat = carMaterial(S, ex, {meta: {}}, false);
+    mat.uniforms.uTex.value = tex; mat.uniforms.uHasTex.value = 1;
+    const m = new T.Mesh(g, mat);
+    m.position.set(sp[0], sp[1], sp[2]); m.rotation.y = sp[3] > 0 ? Math.PI / 2 : -Math.PI / 2;
+    return m;
   }
   function placeCar(S, ex, d, hd) {
     const root = carMesh(S, ex, d);

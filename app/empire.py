@@ -225,10 +225,11 @@ def _sf(key, author, uid, lic="CC BY 4.0"):
             "credit": {"author": author, "license": lic + ", изменена", "url": f"https://sketchfab.com/3d-models/{uid}"}}
 
 
-MODELS_V = 1
+MODELS_V = 2
 LEGEND_MODELS = {
     "kopeika": _sf("kopeika", "ivantrevojny", "906d7cb2312f43f1bfd302da56d7d34c", "Sketchfab Free Standard"),
-    "oom500": {"hd": "e34.bin?v=2"},      # та же E34, что в меню и мастерской: уже в кэше у игрока
+    # та же E34, что во всей игре, но целиком: салон, мотор, двери, капот и багажник открываются
+    "oom500": {"hd": f"legends/oom500.bin?v={MODELS_V}", "ld": f"legends/oom500_ld.bin?v={MODELS_V}"},
     "supra": _sf("supra", "sudhakar2378", "172e4b0b890a463e80e4dc483fffe7a6"),
     "detochkin": _sf("detochkin", "Nieve5677", "1ff56d18e9bb4af78cefbe8212711956"),
     "vladivostok": _sf("vladivostok", "own.guest", "383483429d0e43378b7e049804b08fc4"),
@@ -239,10 +240,10 @@ LEGEND_MODELS = {
 
 
 # Своя 3D-модель машины в игре — как CarModel.keyFor в app/static/carmodel.js: легенда или марка + модель
-GAME_MODELS = ("kopeika", "supra", "detochkin", "vladivostok", "w140", "smotra", "e38")
+GAME_MODELS = ("kopeika", "supra", "detochkin", "vladivostok", "w140", "smotra", "e38", "oom500")
 _MODEL_MAP = [(r"^ваз$", r"^2101\b", "kopeika"), (r"^газ$", r"^21\b", "detochkin"), (r"^toyota$", r"mark\s*ii.*(x100|jzx100)", "vladivostok"),
               (r"^toyota$", r"supra.*a80", "supra"), (r"^mercedes", r"w140", "w140"), (r"^bmw$", r"\be38\b", "e38"),
-              (r"^bmw$", r"\be60\b", "smotra")]
+              (r"^bmw$", r"\be60\b", "smotra"), (r"^bmw$", r"\be34\b", "oom500")]
 
 
 def game_model_file(brand, model, legend=None):
@@ -261,7 +262,7 @@ def legend_lot(lg):
     """Поля лота онлайн-торгов, когда под покрывалом легенда."""
     v = lg["value"]
     step = min([50_000, 100_000, 250_000, 500_000, 1_000_000, 5_000_000], key=lambda s: abs(s - v * 0.02))
-    return {"name": lg["name"], "brand": lg["brand"], "model": lg["model"], "legend": lg["key"],
+    return {"name": lg["name"], "brand": lg["brand"], "model": lg["model"], "legend": lg["key"], "plate": lg.get("plate") or "",
             "year": lg["year"], "mileage": lg["mileage"], "condition": "Отличное", "body": lg["body"],
             "gearbox": "Механика" if lg["year"] < 2000 else "Автомат", "color": lg["color"],
             "color_hex": lg["color_hex"], "owners": 1, "value": v, "step": step,

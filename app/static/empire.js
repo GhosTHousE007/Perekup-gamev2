@@ -134,6 +134,7 @@ window.Empire = (() => {
         }
         if (window.MenuCar && MenuCar.setColor) MenuCar.setColor(e.car ? e.car.color_hex : null);
         if (window.MenuCar && MenuCar.setCar) MenuCar.setCar(e.car || null);     // своя 3D-модель, если она есть
+        if (window.MenuCar && MenuCar.setPlate) MenuCar.setPlate(e.car ? (e.car.plate || e.plate) : null);   // у легенды — её номер
         const badge = $("badge-story");
         if (badge) badge.classList.toggle("hidden", !(e.ready || e.biz_ready >= 1000));
         // блок «Онлайн»
@@ -373,7 +374,7 @@ window.Empire = (() => {
         if (window.Museum3D) return Promise.resolve();
         if (!mu3dP) mu3dP = new Promise((res, rej) => {
             const s = document.createElement("script");
-            s.src = "/static/museum3d.js?v=3"; s.onload = res; s.onerror = () => { mu3dP = null; rej(new Error("3D-музей не загрузился")); };
+            s.src = "/static/museum3d.js?v=4"; s.onload = res; s.onerror = () => { mu3dP = null; rej(new Error("3D-музей не загрузился")); };
             document.head.appendChild(s);
         });
         return mu3dP;

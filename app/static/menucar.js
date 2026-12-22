@@ -38,7 +38,7 @@ function buildCar(T, stage, cv, opts = {}) {
     varying vec3 vPos; varying vec3 vNrm; varying float vHem;
     void main() {
       vec3 n = normalize(vNrm); if (!gl_FrontFacing) n = -n;
-      if (uMode > 0.5) { if (uFade < .6) discard; gl_FragColor = vec4(n * 0.5 + 0.5, 120.0 / 255.0); return; }
+      if (uMode > 0.5) { if (uFade < .6) discard; gl_FragColor = vec4(0.5, 1.0, 0.5, 120.0 / 255.0); return; }
       vec3 V = normalize(uCam - vPos), H = normalize(uLight + V);
       float dif = max(dot(n, uLight), 0.0) * .8 + .2, nv = clamp(dot(n, V), 0.0, 1.0);
       vec3 col = uColor * (.16 + dif * 1.05) + uSheen * (pow(1.0 - nv, 3.0) * .38 + pow(max(dot(n, H), 0.0), 36.0) * .42);
@@ -166,6 +166,35 @@ function buildCar(T, stage, cv, opts = {}) {
   const carMesh = new T.Mesh(CarModel.geometryOf(T, D), new T.ShaderMaterial({uniforms: shared, vertexShader: VS, fragmentShader: FS, side: T.DoubleSide}));
   car.add(carMesh);
 
+  // ---------- номерной знак: у легенды свой, у личной тачки — номер игрока ----------
+  const PLATE_VS = `varying vec2 vUv; varying vec3 vN;
+    void main() { vUv = uv; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+  const PLATE_FS = `uniform float uMode; uniform sampler2D map; uniform vec3 uLight; varying vec2 vUv; varying vec3 vN;
+    void main() {
+      vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
+      if (uMode > 0.5) { gl_FragColor = vec4(n * 0.5 + 0.5, 101.0 / 255.0); return; }
+      gl_FragColor = vec4(texture2D(map, vUv).rgb * (.62 + .3 * max(dot(n, uLight), 0.0)), 1.0);
+    }`;
+  const plates = new T.Group(); car.add(plates);
+  let plateTxt = opts.plate || null;
+  function setPlate(txt) {
+    plateTxt = txt || null;
+    while (plates.children.length) {
+      const o = plates.children.pop();
+      o.geometry.dispose(); o.material.uniforms.map.value.dispose(); o.material.dispose();
+    }
+    const cv = plateTxt && CarModel.plateCanvas(plateTxt);
+    if (!cv) return;
+    CarModel.platesOf(D).forEach(sp => {
+      const tex = new T.CanvasTexture(cv); tex.anisotropy = 4;
+      const m = new T.Mesh(new T.PlaneGeometry(CarModel.PLATE[0], CarModel.PLATE[1]),
+                           new T.ShaderMaterial({uniforms: {uMode: shared.uMode, uLight: shared.uLight, map: {value: tex}}, vertexShader: PLATE_VS, fragmentShader: PLATE_FS, side: T.DoubleSide}));
+      m.position.set(sp[0], sp[1], sp[2]); m.rotation.y = sp[3] > 0 ? Math.PI / 2 : -Math.PI / 2;
+      plates.add(m);
+    });
+  }
+  setPlate(plateTxt);
+
   // мягкая тень на полу (только в цветном проходе)
   {
     const sc = document.createElement("canvas"); sc.width = 256; sc.height = 128;
@@ -277,9 +306,12 @@ function buildCar(T, stage, cv, opts = {}) {
     placeCamera();
     shared.uCam.value.copy(camera.position);
     shared.uLight.value.set(-.35, .8, .5).normalize().applyQuaternion(camera.quaternion);
+    // покрывало в id-проходе — без смешивания: иначе сквозь ткань проступают контуры машины под ней
+    if (cloth) cloth.material.transparent = false;
     shared.uMode.value = 1; camera.layers.set(0);
     renderer.setRenderTarget(idTarget); renderer.clear(); renderer.render(scene, camera);
     shared.uMode.value = 0; camera.layers.enableAll();
+    if (cloth) cloth.material.transparent = clothU.uFade.value < .999;
     renderer.setRenderTarget(null); renderer.clear(); renderer.render(scene, camera);
     renderer.render(edgeScene, orthoCam);
   }
@@ -311,6 +343,7 @@ function buildCar(T, stage, cv, opts = {}) {
     D = d;
     const old = carMesh.geometry; carMesh.geometry = CarModel.geometryOf(T, d); old.dispose();
     setCorners(); fixedZ = 0; fitZ = 0;
+    setPlate(plateTxt);                                  // у каждой модели номера на своих местах
     if (cloth && !clothAnim) cover(true, clothStyle);   // покрывало ложится по новой машине
   }
 
@@ -319,16 +352,17 @@ function buildCar(T, stage, cv, opts = {}) {
   function cover(on, style) {
     if (cloth) { car.remove(cloth); cloth.geometry.dispose(); cloth.material.dispose(); cloth = null; }
     clothAnim = null;
+    carMesh.visible = plates.visible = !on;   // под тканью машины не видно: ничего не торчит и не просвечивает
     if (!on) return;
     clothStyle = style || clothStyle || {c: "#3a0a13", s: "#e0909a"};
     clothU = {uMode: shared.uMode, uLight: shared.uLight, uCam: shared.uCam, uLift: {value: 0}, uFade: {value: 1}, uTime: {value: 0},
               uColor: {value: new T.Color(clothStyle.c)}, uSheen: {value: new T.Color(clothStyle.s)}};
-    cloth = new T.Mesh(clothGeometry(T, D), new T.ShaderMaterial({uniforms: clothU, vertexShader: CLOTH_VS, fragmentShader: CLOTH_FS, side: T.DoubleSide, transparent: true}));
+    cloth = new T.Mesh(clothGeometry(T, D), new T.ShaderMaterial({uniforms: clothU, vertexShader: CLOTH_VS, fragmentShader: CLOTH_FS, side: T.DoubleSide}));
     cloth.frustumCulled = false; cloth.renderOrder = 2;
     car.add(cloth);
   }
   // сдёрнуть: ткань взлетает назад и тает
-  function uncover() { if (cloth && !clothAnim) clothAnim = {t0: performance.now()}; }
+  function uncover() { if (cloth && !clothAnim) { clothAnim = {t0: performance.now()}; carMesh.visible = plates.visible = true; } }
   function stepCloth(now) {
     if (!cloth) return;
     clothU.uTime.value = now / 1000;
@@ -338,14 +372,14 @@ function buildCar(T, stage, cv, opts = {}) {
     if (k >= 1) cover(false);
   }
   return {
-    ctl, setColor, setModel, cover, uncover, get covered() { return !!cloth && !clothAnim; },
+    ctl, setColor, setModel, setPlate, cover, uncover, get covered() { return !!cloth && !clothAnim; },
     setModelFor: c => { const u = wantD = CarModel.urlFor(c); return CarModel.fetchModel(u).then(d => { if (wantD === u) setModel(d); }, () => {}); },
     // модель по адресу (машина под покрывалом приходит без названия — по номеру лота)
     setModelUrl: u => { wantD = u; return CarModel.fetchModel(u).then(d => { if (wantD === u) setModel(d); return true; }, () => false); },
     start() { active = true; if (!running) { running = true; requestAnimationFrame(loop); } },
     stop() { active = false; },
     dispose() {
-      active = false;
+      active = false; setPlate(null);
       scene.traverse(o => { o.geometry && o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose(); } });
       idTarget.dispose(); renderer.dispose();
       try { renderer.forceContextLoss(); } catch (e) {}
@@ -354,15 +388,16 @@ function buildCar(T, stage, cv, opts = {}) {
 }
 
 
-let wantColor = null, wantCar = null;   // цвет и модель личной тачки игрока
+let wantColor = null, wantCar = null, wantPlate = null;   // цвет, модель и номер личной тачки игрока
 function setColor(hex) { wantColor = hex || null; if (car) car.setColor(wantColor); }
 function setCar(c) { wantCar = c || null; if (car) car.setModelFor(wantCar); }
+function setPlate(t) { wantPlate = t || null; if (car) car.setPlate(wantPlate); }
 async function start() {
   wanted = true;
   try {
     await Promise.all([loadThree(), CarModel.load()]);
     // сцена — только область над плашками «живу» и номером: машину ничего не закрывает
-    if (!car) { car = buildCar(window.THREE, document.getElementById("menu-car-stage") || document.getElementById("menu-car"), document.getElementById("menu-car-cv"), {color: wantColor}); car.setModelFor(wantCar); }
+    if (!car) { car = buildCar(window.THREE, document.getElementById("menu-car-stage") || document.getElementById("menu-car"), document.getElementById("menu-car-cv"), {color: wantColor, plate: wantPlate}); car.setModelFor(wantCar); }
     if (wanted) car.start();
   } catch (e) { console.error(e); }
 }
@@ -372,5 +407,5 @@ async function create(stage, cv, opts) {
   await Promise.all([loadThree(), CarModel.load()]);
   return buildCar(window.THREE, stage, cv, opts);
 }
-return {start, stop, create, setColor, setCar};
+return {start, stop, create, setColor, setCar, setPlate};
 })();

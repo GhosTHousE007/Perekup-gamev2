@@ -1298,6 +1298,7 @@ async function loadState() {
         applyProgressState(gameState);
         applyWorldState(gameState);
         if (window.Empire) Empire.applyState(gameState);
+        if (window.LegendFX) LegendFX.offer(gameState.empire?.new_legends);   // выбил легенду — праздник
         renderHomeAppointments();
         const aucBadge = document.getElementById("badge-auction");
         const aucToday = (gameState.auction?.regs || []).filter(r => r.today && r.phase !== "early").length + (gameState.empire?.mp_ticket ? 1 : 0);
@@ -1900,8 +1901,8 @@ async function buyCar() {
         await loadState();
         showScreen("garage");
         if (result.museum != null && window.Empire) {
-            // Легенда: в гараже + на постаменте — покажем её карточку
-            Empire.preloadMuseum().then(() => Empire.legend(result.museum));
+            // Легенда: в гараже + на постаменте. Праздник «Новая легенда!» уже пришёл с loadState, оттуда — в музей
+            if (!window.LegendFX) Empire.preloadMuseum().then(() => Empire.legend(result.museum));
             return;
         }
         if (result.review_seller && window.Rating) Rating.askReview(result.review_seller);
@@ -3208,7 +3209,7 @@ async function inspectionAccept() {
         document.getElementById("insp-deal-block").classList.add("hidden");
         document.getElementById("insp-closed-text").textContent = result.message || "Сделка завершена!";
         document.getElementById("insp-closed-block").classList.remove("hidden");
-        if (result.museum != null && window.Empire) setTimeout(() => Empire.preloadMuseum().then(() => Empire.legend(result.museum)), 1400);
+        if (result.museum != null && window.Empire && !window.LegendFX) setTimeout(() => Empire.preloadMuseum().then(() => Empire.legend(result.museum)), 1400);
         if (result.review_seller && window.Rating) Rating.askReview(result.review_seller);
 
         await loadState().catch(() => {});

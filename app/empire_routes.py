@@ -46,6 +46,11 @@ def init_tables(conn):
             player_id BIGINT NOT NULL, legend TEXT NOT NULL, car_id BIGINT, placed_at TEXT,
             PRIMARY KEY (player_id, legend)
         )""")
+    # seen — игрок уже видел праздник «Новая легенда!» (новые экспонаты встают с FALSE)
+    if "seen" not in M.columns(conn, "museum"):
+        M.add_column(conn, "museum", "seen", "BOOLEAN NOT NULL DEFAULT TRUE")
+        # кто выбил легенду за пару дней до обновления — праздник тоже покажем
+        conn.execute("UPDATE museum SET seen=FALSE WHERE placed_at > %s", ((utcnow() - timedelta(days=2)).isoformat(),))
     conn.execute("""
         CREATE TABLE IF NOT EXISTS museum_likes (
             owner_id BIGINT NOT NULL, player_id BIGINT NOT NULL, at TEXT, PRIMARY KEY (owner_id, player_id)
@@ -153,13 +158,26 @@ def legend_slot(key):
 def put_in_museum(conn, pid, legend, car_id):
     """Легенда на постаменте: машина остаётся в гараже (можно сделать личной), но продать её нельзя."""
     lg = E.LEGEND_BY_KEY.get(legend)
-    new = conn.execute("INSERT INTO museum (player_id, legend, car_id, placed_at) VALUES (%s,%s,%s,%s) "
+    new = conn.execute("INSERT INTO museum (player_id, legend, car_id, placed_at, seen) VALUES (%s,%s,%s,%s,FALSE) "
                        "ON CONFLICT DO NOTHING RETURNING legend", (pid, legend, car_id, M.now())).fetchone()
     if not new:
         return False
     n = museum_count(conn, pid)
     M.add_notification(conn, pid, f"🏛️ Новый экспонат: {lg['name'] if lg else legend}. В музее {n} из {E.MUSEUM_SLOTS}")
     return True
+
+
+def new_legends(conn, pid):
+    """Легенды, которые игрок выбил, но праздник «Новая легенда!» ещё не видел (по порядку, как выбивал)."""
+    rows = conn.execute("SELECT legend FROM museum WHERE player_id=%s AND NOT seen ORDER BY placed_at", (pid,)).fetchall()
+    out = []
+    for r in rows:
+        lg = E.LEGEND_BY_KEY.get(r["legend"])
+        if lg:
+            out.append({"key": lg["key"], "slot": legend_slot(lg["key"]), "name": lg["name"], "year": lg["year"],
+                        "brand": lg["brand"], "model": lg["model"], "legend": lg["key"], "color_hex": lg["color_hex"],
+                        "plate": lg.get("plate") or "", "mileage": lg["mileage"], "value": lg["value"], "story": lg["story"]})
+    return out
 
 
 def museum_count(conn, pid):
@@ -257,7 +275,10 @@ def car_brief(conn, car_id, pid):
         return None
     c = conn.execute("""SELECT id, name, year, color, color_hex, brand, model, body, legend FROM cars
                         WHERE id=%s AND owner_id=%s AND status IN ('owned','listed')""", (car_id, pid)).fetchone()
-    return dict(c) if c else None
+    if not c:
+        return None
+    lg = E.LEGEND_BY_KEY.get(c["legend"] or "")
+    return {**dict(c), "plate": (lg or {}).get("plate") or None}       # у легенды свой номер (ООМ 500)
 
 
 def biz_view(er):
@@ -334,7 +355,7 @@ def brief_and_extra(conn, pid):
             "debt": st["debt"], "debt_total": st["debt_total"], **s,
             "biz_ready": biz_view(er)["ready"], "online": online_count(conn),
             "season": season["n"], "season_days": days_left(season["end"]),
-            "districts": len(owned), "mp_ticket": mp_brief(conn, pid)}
+            "districts": len(owned), "mp_ticket": mp_brief(conn, pid), "new_legends": new_legends(conn, pid)}
     extra = {"@balance": bal, "@districts": len(owned),
              "@city_full": int(any(n >= len(E.districts(c)) for c, n in by_city.items())),
              "@house": E.HOUSE_IDX.get(er["house"], 0), "@plate": E.plate_tier(er["plate"]), "@museum": mus}
@@ -670,6 +691,22 @@ def api_museum(pid: int = Query(default=0), x_telegram_init_data: str | None = H
         return {"owner": info, "mine": owner == me, "slots": slots, "count": len(have), "total": E.MUSEUM_SLOTS,
                 "likes": likes, "visits": visits, "liked": liked, "rank": int(rank), "title": "Легенда рынка",
                 "legends_ready": len(E.LEGENDS), "legend_chance": int(E.LEGEND_CHANCE * 100)}
+
+
+class LegendSeenInput(BaseModel):
+    key: str = ""
+
+
+@router.post("/api/museum/seen")
+def api_museum_seen(data: LegendSeenInput, x_telegram_init_data: str | None = Header(default=None)):
+    """Праздник «Новая легенда!» показан: больше не всплывает."""
+    me = M.player_id_from_header(x_telegram_init_data)
+    with M.db() as conn:
+        if data.key:
+            conn.execute("UPDATE museum SET seen=TRUE WHERE player_id=%s AND legend=%s", (me, data.key))
+        else:
+            conn.execute("UPDATE museum SET seen=TRUE WHERE player_id=%s", (me,))
+        return {"ok": True}
 
 
 @router.post("/api/museum/like")

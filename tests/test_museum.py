@@ -94,7 +94,8 @@ def test_guest_museum_counts_visit_and_hides_missing(client, M, player):
     m = client.get(f"/api/museum?pid={owner}", headers=guest).json()
     assert m["mine"] is False and m["visits"] >= 1
     s = m["slots"][1]
-    assert s["have"] and s["m3d"] and s["m3d"]["hd"].startswith("e34.bin") and s["restoring"] is False
+    assert s["have"] and s["m3d"] and s["m3d"]["hd"].startswith("legends/oom500.bin") and s["restoring"] is False
+    assert s["plate"] == "ООМ 500"
     hidden = m["slots"][2]
     assert not hidden["have"] and hidden["name"] is None and hidden["where"] == "auction"
 
@@ -122,5 +123,21 @@ def test_dark_horse_cover_serves_its_own_model_without_name(client, M):
         with M.db() as conn:
             conn.execute("UPDATE mp_sessions SET lots=%s WHERE hour=%s", (old, hour))
     assert E.game_model_file("ВАЗ", "2101 «Копейка»") == "legends/kopeika_md.bin"
-    assert E.game_model_file("BMW", "M5 E34 «ООМ 500»", "oom500") == "e34.bin"
+    assert E.game_model_file("BMW", "M5 E34 «ООМ 500»", "oom500") == "legends/oom500_md.bin"
+    assert E.game_model_file("BMW", "5 серии E34") == "legends/oom500_md.bin"
+    assert E.game_model_file("ВАЗ", "2107") == "e34.bin"
     assert E.game_model_file("Lada", "Vesta") == "e34.bin"
+
+
+@needs_db
+def test_new_legend_celebration_shows_once(client, M, player):
+    """Выбил легенду — в состоянии игры она в new_legends (праздник «Новая легенда!»), после показа — больше нет."""
+    from app import admin
+    owner, headers = player
+    admin.give_legend(str(owner), "oom500")
+    st = client.get("/api/state", headers=headers).json()
+    new = st["empire"]["new_legends"]
+    assert [n["key"] for n in new] == ["oom500"]
+    assert new[0]["plate"] == "ООМ 500" and new[0]["slot"] == 1 and new[0]["brand"] == "BMW"
+    assert client.post("/api/museum/seen", json={"key": "oom500"}, headers=headers).json()["ok"]
+    assert client.get("/api/state", headers=headers).json()["empire"]["new_legends"] == []

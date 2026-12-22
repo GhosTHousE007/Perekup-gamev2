@@ -278,6 +278,7 @@ window.Auction = (() => {
     function dress(lot) {
         const car = hall && hall.car;
         if (!car || !lot) return;
+        if (car.setPlate) car.setPlate(lot.hidden ? null : lot.plate);   // номер легенды — только когда её видно
         if (lot.hidden) {
             car.setColor("#0b0b10");
             if (car.cover) car.cover(true, CLOTH);
@@ -456,7 +457,10 @@ window.Auction = (() => {
         const m = $("auc-myst");
         if (m) { m.classList.add("out"); setTimeout(() => $("auc-stage")?.classList.remove("mystery"), 650); }
         // сдёргиваем покрывало — под ним уже стоит сама машина
-        if (hall.car) { hall.car.setColor(l.color_hex); if (hall.car.covered) { hall.car.uncover(); S.swoosh(); } else lotModel(l); }
+        if (hall.car) {
+            hall.car.setColor(l.color_hex); if (hall.car.setPlate) hall.car.setPlate(l.plate);
+            if (hall.car.covered) { hall.car.uncover(); S.swoosh(); } else lotModel(l);
+        }
         if (hall.flat) $("auc-2d").innerHTML = `<div class="auc-flat-car">${photo(l)}</div>`;
         flashPodium();
         S.fanfare();

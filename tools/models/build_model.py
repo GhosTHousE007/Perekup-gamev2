@@ -659,6 +659,67 @@ def components(pos, tri):
 HINGE = {"hood": 50, "trunk": 62, "door_fl": 62, "door_fr": 62, "door_rl": 58, "door_rr": 58}
 
 
+def _split_plane(p, n, c):
+    """Режем треугольники куска плоскостью n·x = c: каждый пересекающий — на три, каждый по одну сторону.
+    Цвет, нормаль, uv новых вершин — по ребру; метка детали (p["_mk"]) переходит кусочкам."""
+    pos, tri = p["pos"], p["tri"]
+    d = pos @ n - c
+    side = d[tri] > 0
+    cross = side.any(1) & (~side).any(1)
+    if not cross.any():
+        return
+    newv, new_t, new_mk = [], [], []
+    nv, mk = len(pos), p.get("_mk")
+    for t in np.nonzero(cross)[0]:
+        s3 = side[t]
+        li = int(np.argmax(s3)) if s3.sum() == 1 else int(np.argmin(s3))      # вершина, что по свою сторону одна
+        v = tri[t]
+        L, P, Q = int(v[li]), int(v[(li + 1) % 3]), int(v[(li + 2) % 3])
+        i1, i2 = nv + len(newv), nv + len(newv) + 1
+        newv += [(L, P, d[L] / (d[L] - d[P])), (L, Q, d[L] / (d[L] - d[Q]))]
+        new_t += [(L, i1, i2), (i1, P, Q), (i1, Q, i2)]
+        if mk is not None:
+            new_mk += [mk[t]] * 3
+    a = np.array([x[0] for x in newv]); b = np.array([x[1] for x in newv]); k = np.array([x[2] for x in newv])[:, None]
+    lerp = lambda A: A[a] * (1 - k) + A[b] * k
+    p["pos"] = np.concatenate([pos, lerp(pos)])
+    if p["nrm"] is not None:
+        nn = lerp(p["nrm"]); p["nrm"] = np.concatenate([p["nrm"], nn / np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-12)])
+    for key in ("uv", "col", "_col"):
+        if p.get(key) is not None and len(p[key]) == nv:
+            p[key] = np.concatenate([p[key], lerp(p[key])])
+    p["tri"] = np.concatenate([tri[~cross], np.array(new_t, dtype=tri.dtype).reshape(-1, 3)])
+    if mk is not None:
+        p["_mk"] = np.concatenate([mk[~cross], np.array(new_mk, dtype=mk.dtype)])
+
+
+def clip_movables(parts, rules, gid):
+    """Правила с clip — деталь вырезается из цельного кузова: область — пересечение полупространств n·x ≤ c
+    ([nx, ny, nz, c]). Треугольники на границе режутся по ней, линия разреза ровная, как зазор настоящей двери."""
+    for r in rules:
+        if not r.get("clip"):
+            continue
+        planes = [(np.array(pl[:3], float) / np.linalg.norm(pl[:3]), float(pl[3]) / np.linalg.norm(pl[:3])) for pl in r["clip"]]
+        for p in parts:
+            if "mat" in r and not re.search(r["mat"], p["info"]["mat"], re.I):
+                continue
+            if "node" in r and not re.search(r["node"], p["info"].get("node", ""), re.I):
+                continue
+            if "role" in r and p["role"] not in r["role"]:
+                continue
+            if any((p["pos"] @ n - c).min() > 0 for n, c in planes):
+                continue                              # кусок целиком снаружи
+            if p.get("_mk") is None:
+                p["_mk"] = np.zeros(len(p["tri"]), np.uint8)
+            for n, c in planes:
+                _split_plane(p, n, c)
+            cen = p["pos"][p["tri"]].mean(1)
+            inside = np.ones(len(cen), bool)
+            for n, c in planes:
+                inside &= cen @ n <= c + 1e-6
+            p["_mk"][inside & (p["_mk"] == 0)] = gid[r["key"]]
+
+
 def assign_movables(parts, cfg):
     """Правила cfg["open"]: какие куски — капот, багажник, двери. На выходе у кусков p["grp"] (номер для каждого
     треугольника, 0 — неподвижное) и описание петель для meta.parts."""
@@ -671,9 +732,10 @@ def assign_movables(parts, cfg):
             if k not in keys:
                 keys.append(k)
     gid = {k: i + 1 for i, k in enumerate(keys)}
+    clip_movables(parts, rules, gid)
     comps = []                                    # (part, mask треугольников, lo, hi, центр)
     for p in parts:
-        p["grp"] = np.zeros(len(p["tri"]), np.uint8)
+        p["grp"] = p.pop("_mk", None) if p.get("_mk") is not None else np.zeros(len(p["tri"]), np.uint8)
         lab, k = components(p["pos"], p["tri"])
         tp = p["pos"][p["tri"]]
         for c in range(k):
@@ -707,6 +769,8 @@ def assign_movables(parts, cfg):
     for p, m, lo, hi in comps:
         nd, mat = p["info"].get("node", ""), p["info"]["mat"]
         for r in rules:
+            if r.get("clip"):
+                continue
             if "node" in r and not re.search(r["node"], nd, re.I):
                 continue
             if "mat" in r and not re.search(r["mat"], mat, re.I):
@@ -820,7 +884,7 @@ def _cyl(c, r, length, axis="y", seg=20, R=None, r2=None):
 
 def make_engine(e):
     """Простой, но узнаваемый мотор в пустой моторный отсек: блок, головка, крышки, фильтр, радиатор, АКБ, бачки, шланги.
-    e: {"x": [зад, перед], "y": пол, "w": ширина отсека, "kind": "i4" | "v12"}."""
+    e: {"x": [зад, перед], "y": пол, "w": ширина отсека, "kind": "i4" | "i6" | "v12"}."""
     x0, x1 = e["x"]; y0 = e["y"]; w = e.get("w", 1.2); L = x1 - x0
     cx = x0 + L * .44
     out = {}
@@ -844,6 +908,22 @@ def make_engine(e):
             add("black", _cyl([x1 - .28, y0 + .5, s * (w * .32)], .11, .26, "x", 18), black)
             add("rust", _box([cx, y0 + .25, s * .34], [.66, .07, .07]), rust)
         add("black", _box([cx - .05, y0 + .6, 0], [.46, .04, .16]), black)
+    elif e.get("kind") == "i6":
+        # рядная «шестёрка» с турбонаддувом (1JZ/2JZ): длинный блок, серебристая крышка, шесть катушек, интеркулер
+        add("block", _box([cx, y0 + .2, 0], [.8, .34, .3]), (.25, .26, .28))
+        add("block", _box([cx, y0 + .02, 0], [.72, .08, .26]), dark)
+        add("head", _box([cx, y0 + .42, 0], [.8, .11, .27]), (.3, .31, .33))
+        add("cover", _box([cx, y0 + .51, -.03], [.76, .07, .19]), alu, "chrome")
+        add("black", _box([cx, y0 + .555, -.03], [.5, .02, .07]), black)
+        for i in range(6):
+            add("black", _cyl([cx - .3 + i * .12, y0 + .57, -.03], .016, .05, "y"), black)
+        add("intake", _box([cx, y0 + .5, .17], [.66, .12, .1]), alu, "chrome")
+        for i in range(6):
+            add("intake", _cyl([cx - .3 + i * .12, y0 + .44, .12], .02, .1, "z"), alu, "chrome")
+        add("filter", _cyl([cx + .3, y0 + .44, -.3], .12, .22, "z", 24), (.12, .12, .14))
+        add("rust", _box([cx - .05, y0 + .32, -.21], [.7, .08, .08]), rust)
+        add("rust", _cyl([cx - .3, y0 + .3, -.3], .08, .14, "y", 18), (.45, .3, .2))       # турбина
+        add("intake", _cyl([x1 - .22, y0 + .2, 0], .05, w * .55, "z", 14), alu, "chrome")
     else:
         add("block", _box([cx, y0 + .19, 0], [.62, .34, .32]), (.24, .29, .26))
         add("block", _box([cx, y0 + .02, 0], [.55, .08, .26]), dark)
@@ -1113,12 +1193,23 @@ def reduce_groups(groups, budget, keep_border=2500, lod="hd"):
     return [dedupe(g) for g in _reduce_groups(groups, total, budget, keep_border, lod)]
 
 
+SMOOTH_CFG = {}                                        # smooth из legends.json: роли, которым пересчитать нормали
+
+
 def _reduce_groups(groups, total, budget, keep_border, lod):
     out = []
+    sm = SMOOTH_CFG.get("smooth") or {}
     for g in groups:
         nt = len(g["tri"])
         if total <= budget:
             nrm = g["nrm"]
+            if g["role"] in sm.get("roles", []):
+                # у исходника нормали «пятнами» (блики на краске рябят): сшиваем вершины и считаем заново
+                first, t = weld(g["pos"], g["tri"], g["uv"] if g["tex"] is not None else None)
+                vi, nrm, t2 = smooth_normals(g["pos"][first], t, sm.get("crease", 40))
+                vi = first[vi]
+                out.append({**g, "pos": g["pos"][vi], "nrm": nrm, "col": g["col"][vi], "uv": g["uv"][vi], "tri": t2})
+                continue
             if not np.any(nrm):
                 vi, nrm, t = smooth_normals(g["pos"], g["tri"])
                 out.append({**g, "pos": g["pos"][vi], "nrm": nrm, "col": g["col"][vi], "uv": g["uv"][vi], "tri": t})
@@ -1311,6 +1402,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     hd_budget, ld_budget = a.hd or cfg.get("hd", 120_000), a.ld or cfg.get("ld", 14_000)
     WHEELS_CFG["wheels"] = cfg.get("wheels")
+    SMOOTH_CFG["smooth"] = cfg.get("smooth")
     log(f"{a.key}: читаю {a.src}")
     cfg = dict(cfg, _src_dir=os.path.dirname(os.path.abspath(a.src)))
     parts, src_meta = load_any(a.src)
@@ -1360,7 +1452,7 @@ def main():
             meta["parts"] = panel_boxes(gs)
             if meta.get("wheels"):
                 meta["arch"] = [round(meta["wheels"][0][3] + .045, 3), round(meta["wheels"][2][3] + .045, 3)]
-            for k in ("heads", "tails", "seat", "steer"):
+            for k in ("heads", "tails", "seat", "steer", "plates"):
                 if cfg.get(k):
                     meta[k] = cfg[k]
             return meta
