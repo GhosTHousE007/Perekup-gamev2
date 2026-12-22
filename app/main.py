@@ -2123,6 +2123,20 @@ def get_player_id(init_data):
         )
 
 
+class SubscriptionCheckError(RuntimeError):
+    """Telegram не ответил по делу. transient — сбой связи/лимит (повторить), иначе — настройка бота/канала."""
+    def __init__(self, message, transient=True, retry_after=0):
+        super().__init__(message)
+        self.transient = transient
+        self.retry_after = retry_after
+
+
+# Так Telegram отвечает про человека, которого нет в канале и которого бот ещё «не видел»
+# (открыл игру по ссылке, не нажимая /start). Это «не подписан», а не ошибка.
+_NOT_MEMBER_ERRORS = ("user not found", "participant_id_invalid", "user_id_invalid", "member not found",
+                      "user_not_participant", "participant not found")
+
+
 def is_channel_subscribed(user_id):
     query = urllib.parse.urlencode({
         "chat_id": CHANNEL_USERNAME,
@@ -2137,24 +2151,35 @@ def is_channel_subscribed(user_id):
 
     try:
         with urllib.request.urlopen(
-            request, timeout=15, context=ssl.create_default_context()
+            request, timeout=6, context=ssl.create_default_context()
         ) as response:
             result = json.loads(response.read().decode("utf-8"))
 
     except urllib.error.HTTPError as error:
-        print(f"[SUBSCRIPTION HTTP ERROR] status={error.code}")
-        raise RuntimeError("Telegram не смог проверить подписку")
+        try:
+            body = json.loads(error.read().decode("utf-8") or "{}")
+        except Exception:
+            body = {}
+        desc = str(body.get("description") or "")
+        print(f"[SUBSCRIPTION HTTP ERROR] status={error.code} {desc[:200]}")
+        if error.code == 400 and any(k in desc.lower() for k in _NOT_MEMBER_ERRORS):
+            return False
+        if error.code == 429 or error.code >= 500:
+            retry = int((body.get("parameters") or {}).get("retry_after") or 0)
+            raise SubscriptionCheckError(f"Telegram {error.code}: {desc}", transient=True, retry_after=retry)
+        # 400 «chat not found», 401, 403 «bot is not a member…» — что-то с ботом или каналом
+        raise SubscriptionCheckError(f"Telegram {error.code}: {desc}", transient=False)
 
-    except urllib.error.URLError as error:
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
         print(f"[SUBSCRIPTION CONNECTION ERROR] {type(error).__name__}")
-        raise RuntimeError("Не удалось связаться с Telegram")
+        raise SubscriptionCheckError("Не удалось связаться с Telegram", transient=True)
 
     if not result.get("ok"):
-        print(
-            "[SUBSCRIPTION TELEGRAM ERROR] "
-            f"{str(result.get('description', ''))[:300]}"
-        )
-        raise RuntimeError("Telegram вернул ошибку проверки подписки")
+        desc = str(result.get("description", ""))
+        print(f"[SUBSCRIPTION TELEGRAM ERROR] {desc[:300]}")
+        if any(k in desc.lower() for k in _NOT_MEMBER_ERRORS):
+            return False
+        raise SubscriptionCheckError(f"Telegram: {desc}", transient=False)
 
     member = result.get("result") or {}
     status = member.get("status")
@@ -2167,9 +2192,12 @@ def is_channel_subscribed(user_id):
 
 _subscription_cache = {}
 _subscription_lock = threading.Lock()
+SUBSCRIPTION_TTL_UNVERIFIED = 120     # Telegram не ответил — пускаем и скоро проверяем заново
 
 
 def check_subscription(user_id, force=False):
+    """Подписан ли игрок на канал. Сбой Telegram игрока не запирает: берём прошлый ответ,
+    а если его нет — пускаем ненадолго и перепроверяем. Ошибка настройки бота — сообщение владельцу."""
     current = time.time()
 
     with _subscription_lock:
@@ -2178,14 +2206,31 @@ def check_subscription(user_id, force=False):
     if cached and not force and cached["expires"] > current:
         return cached["subscribed"]
 
-    try:
-        subscribed = is_channel_subscribed(user_id)
+    subscribed = None
+    for attempt in range(2):
+        try:
+            subscribed = is_channel_subscribed(user_id)
+            break
+        except SubscriptionCheckError as error:
+            if not error.transient:
+                guard.alert(f"⚠️ Бот не может проверить подписку на {CHANNEL_USERNAME}\n{str(error)[:200]}\n"
+                            f"Проверь, что бот — админ канала. Пока игроков пускаем без проверки.",
+                            key="sub-config", every=3600)
+                break
+            if attempt == 0 and error.retry_after <= 2:
+                time.sleep(max(.4, error.retry_after))
+                continue
+            break
+        except Exception as error:  # noqa: BLE001 — что угодно ещё: тоже не повод запирать игрока
+            print(f"[SUBSCRIPTION CHECK ERROR] {type(error).__name__}: {error}")
+            break
 
-    except Exception:
-        # Если Telegram недоступен, но игрок недавно был подписан — пускаем.
-        if cached and cached["subscribed"]:
-            return True
-        raise
+    if subscribed is None:
+        if cached:
+            return cached["subscribed"]
+        with _subscription_lock:
+            _subscription_cache[user_id] = {"subscribed": True, "expires": current + SUBSCRIPTION_TTL_UNVERIFIED}
+        return True
 
     ttl = SUBSCRIPTION_TTL_OK if subscribed else SUBSCRIPTION_TTL_FAIL
 
@@ -2227,15 +2272,7 @@ def player_id_from_header(init_data):
         raise HTTPException(403, "⛔ Аккаунт заблокирован администрацией" + (f": {reason}" if reason.strip() else ""))
 
     if BOT_TOKEN:
-        try:
-            subscribed = check_subscription(player_id)
-
-        except Exception as error:
-            print(f"[SUBSCRIPTION CHECK ERROR] {type(error).__name__}: {error}")
-            raise HTTPException(
-                503,
-                "Не удалось проверить подписку. Попробуй ещё раз."
-            )
+        subscribed = check_subscription(player_id)
 
         if not subscribed:
             raise HTTPException(
@@ -3184,13 +3221,7 @@ def api_subscription(x_telegram_init_data: str | None = Header(default=None)):
     if not BOT_TOKEN:
         return {"subscribed": True, "channel_url": CHANNEL_URL}
 
-    try:
-        subscribed = check_subscription(player_id, force=True)
-
-    except Exception as error:
-        print(f"[SUBSCRIPTION API ERROR] {type(error).__name__}: {error}")
-        raise HTTPException(503, "Не удалось проверить подписку. Попробуй ещё раз.")
-
+    subscribed = check_subscription(player_id, force=True)
     return {"subscribed": subscribed, "channel_url": CHANNEL_URL}
 
 
