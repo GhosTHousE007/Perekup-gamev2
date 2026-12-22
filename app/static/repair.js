@@ -1748,7 +1748,7 @@ SCENES.uni = async (rig, o) => {
   if (gone) {} else if (glass) {
     await rig.step("Открути гайки дворников", `Головка ${u.size} мм`);
     rig.tools(true); await rig.bolts(bl, "out", {center: [210, 300]}); rig.tools(false);
-    const wp = rig.q(".wipers"); await tween(300, k => wp.setAttribute("opacity", f1(1 - k)));
+    const wp = rig.q(".wipers"); await tween(300, k => wp.setAttribute("opacity", f1(1 - k))); wp.style.pointerEvents = "none";
     await rig.step("Срежь старое стекло", "Проведи пальцем по краю стекла — режем клей");
     const seal = rig.q(".seal"); seal.setAttribute("mask", "url(#r-cutmask)");
     const pp = [];
@@ -2018,6 +2018,8 @@ async function boxScene(rig, o, kind) {
   await rig.tapAt(210, 282, 60);
   SFX.lift(); hap("light");
   await tween(420, k => { T(lid, {y: -340 * k, r: -12 * k}); lid.setAttribute("opacity", f1(1 - k)); });
+  // открытая крышка невидима, но лежит поверх сцены — без этого она ловила касания и новый предохранитель не тянулся
+  lid.style.pointerEvents = "none";
   part.insertAdjacentHTML("beforeend", bad(relay ? `M${c[0] - 34},${c[1] - 39} h68 v78 h-68 Z` : `M${c[0] - 22},${c[1] - 21} h44 v42 h-44 Z`));
   await takeOff(rig, part, relay ? "Вынь залипшее реле" : "Вынь сгоревший предохранитель", "Потяни его вверх", [c[0], c[1], c[0], c[1] - 150], [0, -380, 10]);
   part.innerHTML = (relay ? FBOX.relay(idx, true) : FBOX.fuse(idx, true)) + tag(c[0], c[1] - (relay ? 50 : 32), 0, "НОВОЕ");
@@ -2026,6 +2028,7 @@ async function boxScene(rig, o, kind) {
   await rig.step("Закрой крышку", "Нажми — крышка встанет на место");
   await rig.tapAt(210, 282, 60);
   await tween(420, k => { T(lid, {y: -340 * (1 - k), r: -12 * (1 - k)}); lid.setAttribute("opacity", f1(k)); });
+  lid.style.pointerEvents = "";
   SFX.place(); hap("medium");
   return relay ? {title: "Реле заменено", sub: "Новое реле щёлкает как надо"} : {title: "Предохранитель заменён", sub: "Новый предохранитель на месте"};
 }
@@ -2064,7 +2067,7 @@ const NEW_SCENES = {
     T(alt, {cx: 242, cy: 278});
     await rig.step("Сними приводной ремень", "Нажми на ремень — ослабим натяжитель");
     await rig.tapAt(160, 380, 34);
-    SFX.lift(); await tween(380, k => belt.setAttribute("opacity", f1(1 - k)));
+    SFX.lift(); await tween(380, k => belt.setAttribute("opacity", f1(1 - k))); belt.style.pointerEvents = "none";
     lb.style.display = "none";
     const bl = ALT.bolts.map(([x, y]) => ({x, y, size: 13, r: 8, hit: 18}));
     rig.addBolts(bl);
@@ -2189,7 +2192,7 @@ const NEW_SCENES = {
     T(comp, {cx: 243, cy: 278});
     await rig.step("Сними приводной ремень", "Нажми на ремень — ослабим натяжитель");
     await rig.tapAt(160, 380, 34);
-    SFX.lift(); await tween(380, k => belt.setAttribute("opacity", f1(1 - k)));
+    SFX.lift(); await tween(380, k => belt.setAttribute("opacity", f1(1 - k))); belt.style.pointerEvents = "none";
     lb.style.display = "none";
     const bl = COMP.bolts.map(([x, y]) => ({x, y, size: 13, r: 7.5, hit: 16}));
     rig.addBolts(bl);
