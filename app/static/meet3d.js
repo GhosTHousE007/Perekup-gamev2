@@ -190,6 +190,8 @@ window.Meet3D = (() => {
   const CAR_FS = `
     uniform vec3 uLight, uCam, uBody, uSunDir, uSun, uAmb, uRim, uZen, uHor, uGround, uBody2;
     uniform float uGlow, uLights, uBrake, uEngine, uGlassMode, uReverse, uWipe, uRust;
+    uniform vec3 uP0, uP1, uP2, uC0, uC1, uC2;
+    uniform vec4 uStripe;
     varying vec3 vPos; varying vec3 vNrm; varying vec3 vCol; varying float vId; varying vec3 vLoc;
     void main() {
       vec3 n = normalize(vNrm);
@@ -217,6 +219,8 @@ window.Meet3D = (() => {
           float spot = smoothstep(.55, .75, n) * (0.55 + 0.45 * smoothstep(.62, .35, vLoc.y));
           c0 = mix(c0, rc * .35, rust * spot); c1 = mix(c1 * (1.0 - .35 * rust), rc, rust * spot);
         }
+        // полоса по борту (пролог: полицейская машина)
+        if (uStripe.a > 0.5 && abs(vLoc.y - .6) < .05 && abs(vLoc.z) > .7) { c0 = uStripe.rgb * .3; c1 = uStripe.rgb; }
       }
       else if (glass) { c0 = vec3(0.01, 0.012, 0.02); c1 = vec3(0.07, 0.08, 0.11); }
       else if (b == 21.0 || b == 22.0) { c0 = vCol * 0.5 + vec3(0.25, 0.22, 0.16); c1 = vCol * 0.6 + vec3(0.6, 0.56, 0.45); }
@@ -237,6 +241,17 @@ window.Meet3D = (() => {
         col += pow(max(dot(R, uSunDir), 0.0), 24.0) * uRim * 0.45;
       }
       col += fr * max(dot(n, uSunDir) + 0.25, 0.0) * uRim * 0.35;
+      // точечные огни сцены: фонарь над машиной, мигалки
+      vec3 dl = vec3(0.0), sl = vec3(0.0);
+      for (int i = 0; i < 3; i++) {
+        vec3 P = i == 0 ? uP0 : i == 1 ? uP1 : uP2;
+        vec3 C = i == 0 ? uC0 : i == 1 ? uC1 : uC2;
+        vec3 d = P - vPos; float l2 = dot(d, d), att = 1.0 / (1.0 + l2 * .2);
+        vec3 L = d * inversesqrt(l2 + 1e-4);
+        dl += C * max(dot(n, L), 0.0) * att;
+        sl += C * pow(max(dot(n, normalize(L + V)), 0.0), 48.0) * att;
+      }
+      col += c1 * dl + sl * ((paint || glass) ? 1.3 : .25);
       if (paint && uWipe < 50.0) col += vec3(1.0, .62, .25) * (1.0 - smoothstep(0.0, .07, abs(vLoc.x - uWipe))) * 1.3;
       if (b == 21.0) col = mix(col, vec3(1.9, 1.8, 1.55), uLights);
       if (b == 25.0) col = mix(col, vec3(1.6, 0.12, 0.08), max(uLights * 0.75, uBrake));
@@ -356,6 +371,7 @@ window.Meet3D = (() => {
     const g = carGeometry(T, d), P = S.pal;
     const uni = {
       uLight: S.shared.uLight, uCam: S.shared.uCam, uSunDir: S.shared.uSunDir,
+      uP0: S.shared.uP0, uP1: S.shared.uP1, uP2: S.shared.uP2, uC0: S.shared.uC0, uC1: S.shared.uC1, uC2: S.shared.uC2, uStripe: {value: new T.Vector4()},
       uSun: {value: v3(T, P.sun)}, uAmb: {value: v3(T, P.amb)}, uRim: {value: colV(T, P.rimC).multiplyScalar(P.rimI)},
       uZen: {value: colV(T, P.zen)}, uHor: {value: colV(T, P.hor)}, uGround: {value: colV(T, P.asphalt).multiplyScalar(.5)},
       uBody: {value: colV(T, hex || "#8a8f99")}, uGlow: {value: 0}, uLights: {value: 0}, uBrake: {value: 0}, uEngine: {value: opts.engine ? 1 : 0}, uGlassMode: {value: 0}, uReverse: {value: 0},
@@ -1108,7 +1124,9 @@ window.Meet3D = (() => {
     scene.fog = P.garage ? new T.Fog(new T.Color(P.fog), 14, 40) : new T.Fog(new T.Color(P.fog), 22, 95);
     const camera = new T.PerspectiveCamera(40, 1, .1, 400);
     const keyDir = v3(T, P.key).normalize(), sunDir = v3(T, P.sunDir).normalize();
-    const shared = {uLight: {value: keyDir}, uCam: {value: new T.Vector3()}, uSunDir: {value: sunDir}};
+    const shared = {uLight: {value: keyDir}, uCam: {value: new T.Vector3()}, uSunDir: {value: sunDir},
+                    uP0: {value: new T.Vector3()}, uP1: {value: new T.Vector3()}, uP2: {value: new T.Vector3()},
+                    uC0: {value: new T.Vector3()}, uC1: {value: new T.Vector3()}, uC2: {value: new T.Vector3()}};
     scene.add(new T.HemisphereLight(col(T, P.hemiS), col(T, P.hemiG), P.hemiI));
     const key = new T.DirectionalLight(col(T, P.keyC), P.keyI); key.position.copy(keyDir).multiplyScalar(20); scene.add(key);
     const rim = new T.DirectionalLight(col(T, P.rimC), P.rimI); rim.position.copy(sunDir).multiplyScalar(20); scene.add(rim);

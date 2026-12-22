@@ -1,17 +1,21 @@
 // --------------------------------------------------
-// ПРОЛОГ «С нуля до империи» — короткое кино в самом начале игры.
-// Вечер, чужой город: такси, одна сумка и 50 000 ₽. Ашот напоминает про долг 200 000 ₽ и уезжает
-// на чёрном «шестисотом». Авторынок в телефоне → первое «ведро» за 50 тысяч → ночь в гараже: ржавчина
-// уходит под свежую краску → продано → монтаж: долг закрыт, гараж, СТО, автосалон → «Деньги есть у многих.
-// Легенд — ни у кого» → покрывало слетает с «копейки» за миллиард → титр ПЕРЕКУП.
-// 3D — движок осмотра (meet3d: город, гараж, люди, машины) и подиум меню (menucar), титры, телефон и
-// монтаж — HTML поверх. Звук — синтез (музыка, улица, удары) и звуки дверей из sfx.
+// ПРОЛОГ «С нуля до империи» — кино в самом начале игры.
+// Месяц назад, ночь, ливень. Ты занимаешь у Ашота 200 000 ₽ под «бумер», который отдают почти даром.
+// Деньги отданы, ключи в руке — и тут мигалки: машина в угоне, продавца не найти. Подъезжает Ашот:
+// «Двести тысяч. Месяц». Ты вляпался. В кармане 50 000 ₽ → авторынок в телефоне, первое «ведро» — теперь
+// с проверкой ПТС → ночь в гараже: почини, отполируй, продай дороже → монтаж: долг закрыт, гараж, СТО,
+// автосалон, империя → «Деньги есть у многих. Легенд — ни у кого» → покрывало слетает с «копейки» → ПЕРЕКУП.
+// 3D — движок осмотра (Meet3D.cine: город, гараж, люди, машины) и подиум меню (menucar). Дождь, мокрый
+// асфальт с отражениями огней, конусы света от фонарей и фар, мигалки, стоп-кадры с именами — здесь.
+// Титры, телефон и монтаж — HTML поверх. Звук — синтез (музыка, дождь, сирена, гром) и звуки meet3d.
 // Новичок видит пролог до выбора ника и города; пересмотреть — в настройках.
+// Отладка: Prologue.play({autoplay: true, from: "deal" | "police" | "ashot" | "phone" | "garage" | "montage" | "legend"}).
 // --------------------------------------------------
 window.Prologue = (() => {
     const KEY = "prologue-v1";
     const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const wait = ms => new Promise(r => setTimeout(r, ms));
+    const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));     // дать кадру нарисоваться
     const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
     const lerp = (a, b, t) => a + (b - a) * t;
     const easeOut = t => 1 - Math.pow(1 - t, 3);
@@ -19,10 +23,23 @@ window.Prologue = (() => {
     const hapt = k => { try { Telegram.WebApp.HapticFeedback.impactOccurred(k || "light"); } catch (e) {} };
     const seen = () => { try { return localStorage.getItem(KEY) === "1"; } catch (e) { return true; } };
     const markSeen = () => { try { localStorage.setItem(KEY, "1"); } catch (e) {} };
+    const tr = s => (window.I18N && I18N.t ? I18N.t(s) : s);
+    // кто есть кто
     const ASHOT = { model: "heavy", skin: "#d29a74", top: "#18191c", inner: "#2b2d33", bottom: "#24272d", shoes: "#151515", sole: "#2a2a2a", hair: "#17110c", iris: "#3a2614" };
-    const RUST = "#5b3727", NEW = "#15171c";
+    const SELLER = { model: "male", skin: "#d8a27c", top: "#2a2c31", inner: "#18191c", bottom: "#1c1e23", shoes: "#ececec", sole: "#f4f4f4", hair: "#141414",
+        cap: "#111214", glasses: true, beard: true, long: true, iris: "#2a1a10" };
+    const COP = { model: "male", skin: "#e0aa86", top: "#b9d533", inner: "#1d2740", bottom: "#1d2740", shoes: "#121212", sole: "#1e1e1e", hair: "#3a2a1c",
+        cap: "#1d2740", long: true, iris: "#3b5a7a" };
+    const RUST = "#5b3727", NEW = "#15171c", BOOMER = "#0a0b0e";
+    // ночь, ливень: холодный свет, тёмный мокрый асфальт, окна горят
+    const NIGHT = {
+        zen: "#03050c", mid: "#0c1426", hor: "#24314d", fog: "#121a29", sunC: "#3a4a70", sunDir: [-.5, .25, -.8],
+        key: [.3, .8, .5], keyC: "#a9bde2", keyI: .55, rimC: "#7f9fe0", rimI: 1.0, hemiS: "#4a5f90", hemiG: "#10131c", hemiI: .95,
+        amb: [.44, .48, .64], sun: [.62, .68, .88], stars: 0, lamps: true, asphalt: "#1e2129", walk: "#3d4048",
+        facade: ["#2b2f39", "#252830", "#31343e", "#292c35", "#302c2e"], winLit: .42, lightsI: 1.15, exposure: 1,
+    };
 
-    // ================= звук: музыка и удары синтезом =================
+    // ================= звук: музыка, дождь, сирена — синтезом =================
     const A = (() => {
         let ctx = null, out = null, nb = null, timer = null, section = "off", step = 0, nextT = 0;
         const amb = {};
@@ -80,16 +97,27 @@ window.Prologue = (() => {
         // ---- секвенсор: 92 удара в минуту, ля минор (Am — F — C — G) ----
         const BPM = 92, STEP = 60 / BPM / 4;
         const CH = [{ p: [57, 60, 64], b: 45 }, { p: [53, 57, 60], b: 41 }, { p: [55, 60, 64], b: 48 }, { p: [55, 59, 62], b: 43 }];
+        const LOW = { noir: 1, danger: 1, tension: 1 };
         function play(i, t) {
             const bar = Math.floor(i / 16), s = i % 16, ch = CH[bar % 4], sec = section;
             if (sec === "off" || sec === "hush") return;
-            const padV = { intro: .016, city: .02, tension: .018, phone: .02, work: .017, montage: .02, legend: .024, reveal: .03, title: .024 }[sec] || .02;
-            if (s === 0) pad(t, sec === "tension" ? ch.p.map(m => m - 12) : ch.p, STEP * 16, padV);
+            const padV = { intro: .016, noir: .018, deal: .02, danger: .013, tension: .018, phone: .02, work: .017, montage: .02, legend: .024, reveal: .03, title: .024 }[sec] || .02;
+            if (s === 0) pad(t, LOW[sec] ? ch.p.map(m => m - 12) : ch.p, STEP * 16, padV);
             if (sec === "intro") { if (s === 0) tone(t, mtof(ch.b - 12), STEP * 16, .05, "sine", { attack: .8 }); return; }
-            if (sec === "city") {
-                if (s === 0 || s === 8) kick(t, .32);
-                if (s % 4 === 2) bass(t, ch.b, STEP * 1.6, .07);
-                if (s === 4 || s === 12) hat(t, .025);
+            if (sec === "noir") {                                     // ночь, дождь, тянущий бас
+                if (s === 0) kick(t, .42); if (s === 10) kick(t, .2);
+                if (s === 0 || s === 8) bass(t, ch.b - 12, STEP * 7, .07);
+                if (s === 6 || s === 14) hat(t, .016);
+                if (s === 12) pluck(t, ch.p[2] + 12, .02);
+            } else if (sec === "deal") {                              // сделка: уверенный грув
+                if (s === 0 || s === 8) kick(t, .45);
+                if (s === 4 || s === 12) snare(t, .1);
+                if (s % 2 === 0) hat(t, .026);
+                if (s % 4 === 2) bass(t, ch.b, STEP * 1.6, .09);
+                if (s === 14) pluck(t, ch.p[1] + 12, .03);
+            } else if (sec === "danger") {                            // мигалки: сердце колотится
+                if (s === 0 || s === 3 || s === 8 || s === 11) kick(t, s % 8 ? .3 : .55);
+                if (s === 0) bass(t, ch.b - 24, STEP * 16, .1);
             } else if (sec === "tension") {
                 if (s === 0) kick(t, .55); if (s === 3) kick(t, .3);
                 if (s === 0) bass(t, ch.b - 12, STEP * 15, .09);
@@ -122,13 +150,14 @@ window.Prologue = (() => {
             section = s;
             if (!timer) timer = setInterval(tick, 30);
         }
-        // ---- шум улицы и гаража ----
+        // ---- шум: дождь, гараж ----
         function ambience(kind, vol) {
             if (!ac()) return;
             stopAmb(kind);
             const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
             s.buffer = noiseBuf(); s.loop = true;
-            f.type = "lowpass"; f.frequency.value = kind === "city" ? 420 : 260; f.Q.value = .4;
+            if (kind === "rain") { f.type = "bandpass"; f.frequency.value = 2300; f.Q.value = .22; }
+            else { f.type = "lowpass"; f.frequency.value = kind === "city" ? 420 : 260; f.Q.value = .4; }
             g.gain.setValueAtTime(.0001, ctx.currentTime); g.gain.exponentialRampToValueAtTime(vol, ctx.currentTime + 1.2);
             s.connect(f); f.connect(g); g.connect(out); s.start();
             let hum = null;
@@ -153,6 +182,37 @@ window.Prologue = (() => {
             type() { if (!ac()) return; noise(now(), .02, 4200, .05, { type: "highpass" }); },
             tap() { if (!ac()) return; const t = now(); tone(t, 1800, .06, .05, "sine"); },
             sparkle() { if (!ac()) return; const t = now(); for (let i = 0; i < 9; i++) tone(t + i * .07, 1800 + Math.random() * 1900, .24, .02, "triangle"); },
+            // стоп-кадр: щелчок затвора и глухой удар
+            freeze() { if (!ac()) return; const t = now(); noise(t, .1, 5200, .14, { type: "highpass" }); tone(t, 210, .22, .3, "sine", { to: 80 }); },
+            // брелок: машина «пискнула»
+            chirp() { if (!ac()) return; const t = now(); tone(t, 2350, .08, .05, "square", { cut: 4200 }); tone(t + .15, 2350, .08, .05, "square", { cut: 4200 }); },
+            // гром: вспышка, потом раскат
+            thunder() { if (!ac()) return; const t = now() + .3; noise(t, 2.8, 420, .55, { type: "lowpass", to: 60, q: .4, attack: .05 }); noise(t, .45, 1600, .16, { to: 300, q: .6 }); tone(t, 55, 2.4, .22, "sine", { to: 30, attack: .08 }); },
+            // сирена: вой вверх-вниз
+            siren(sec = 5) {
+                if (!ac()) return; const t = now();
+                const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), lfo = ctx.createOscillator(), lg = ctx.createGain(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+                o1.type = "sawtooth"; o2.type = "square"; o1.frequency.value = o2.frequency.value = 920; o2.detune.value = 14;
+                lfo.type = "triangle"; lfo.frequency.value = .85; lg.gain.value = 330; lfo.connect(lg); lg.connect(o1.frequency); lg.connect(o2.frequency);
+                f.type = "lowpass"; f.frequency.value = 2300; f.Q.value = .7;
+                g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.045, t + 1.4); g.gain.setValueAtTime(.045, t + sec - 1.2); g.gain.exponentialRampToValueAtTime(.0001, t + sec);
+                o1.connect(f); o2.connect(f); f.connect(g); g.connect(out);
+                [o1, o2, lfo].forEach(o => { o.start(t); o.stop(t + sec + .1); });
+            },
+            // машина проезжает: мотор и шипение шин по мокрому
+            pass(sec = 3, kind = "in", v = .09) {
+                if (!ac()) return; const t = now();
+                const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+                const f0 = kind === "in" ? 72 : 36, f1 = kind === "in" ? 34 : 88;
+                o1.type = "sawtooth"; o2.type = "square";
+                o1.frequency.setValueAtTime(f0, t); o1.frequency.exponentialRampToValueAtTime(f1, t + sec);
+                o2.frequency.setValueAtTime(f0 / 2, t); o2.frequency.exponentialRampToValueAtTime(f1 / 2, t + sec);
+                f.type = "lowpass"; f.frequency.value = 420; f.Q.value = 2;
+                if (kind === "in") { g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(v, t + sec * .75); g.gain.exponentialRampToValueAtTime(v * .3, t + sec); g.gain.exponentialRampToValueAtTime(.0001, t + sec + 1.2); }
+                else { g.gain.setValueAtTime(v * .35, t); g.gain.exponentialRampToValueAtTime(v, t + sec * .35); g.gain.exponentialRampToValueAtTime(.0001, t + sec); }
+                o1.connect(f); o2.connect(f); f.connect(g); g.connect(out); [o1, o2].forEach(o => { o.start(t); o.stop(t + sec + 1.3); });
+                noise(t, sec, 1500, .05, { q: .6, attack: sec * (kind === "in" ? .7 : .3) });
+            },
             stop() {
                 section = "off"; clearInterval(timer); timer = null;
                 Object.keys(amb).forEach(stopAmb);
@@ -162,7 +222,6 @@ window.Prologue = (() => {
 
     // ================= показ =================
     let R = null;                                   // текущий показ
-    const tr = s => (window.I18N && I18N.t ? I18N.t(s) : s);
     const live = r => !!r && R === r && !r.skipped && !r.ended;      // история ещё идёт
     // реплики и всплывашки не залезают под деньги/долг в углу
     const hudBottom = r => {
@@ -177,18 +236,32 @@ window.Prologue = (() => {
         el.innerHTML = `
             <div class="plg-leg"><div class="plg-leg-stage"><canvas></canvas></div><div class="plg-leg-flash"></div></div>
             <div class="plg-mont"></div>
+            <div class="plg-vig"></div>
+            <div class="plg-siren"><i></i><i></i></div>
+            <div class="plg-grain"></div>
+            <div class="plg-flash"></div>
             <div class="plg-black on"></div>
             <div class="plg-bars"><i></i><i></i></div>
             <div class="plg-hud"></div>
+            <div class="plg-name"></div>
             <div class="plg-card"></div>
             <div class="plg-cap"></div>
             <div class="plg-phone"></div>
+            <div class="plg-toast"></div>
             <div class="plg-title"></div>
             <div class="plg-start"></div>
             <button class="plg-skip" type="button">Пропустить <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5l9 7-9 7zM14 5l9 7-9 7z"/></svg></button>`;
         document.body.appendChild(el);
         document.body.classList.add("plg-on");
         el.querySelector(".plg-skip").onclick = () => skip(r);
+        // плёночное зерно: шум один раз в картинку
+        try {
+            const c = document.createElement("canvas"); c.width = c.height = 128;
+            const x = c.getContext("2d"), img = x.createImageData(128, 128);
+            for (let i = 0; i < img.data.length; i += 4) { const v = Math.random() * 255 | 0; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+            x.putImageData(img, 0, 0);
+            el.querySelector(".plg-grain").style.backgroundImage = `url(${c.toDataURL()})`;
+        } catch (e) {}
         r.el = el;
         return el;
     }
@@ -205,6 +278,7 @@ window.Prologue = (() => {
         return wait(ms);
     }
     function bars(r, on) { q(r, ".plg-bars").classList.toggle("on", on); }
+    function film(r, on) { q(r, ".plg-grain").classList.toggle("on", on); q(r, ".plg-vig").classList.toggle("on", on); }
 
     // титр внизу кадра: слова проявляются по очереди
     function clearCap(r) {
@@ -224,15 +298,15 @@ window.Prologue = (() => {
         if (big) { A.stamp(); hapt("medium"); }
         if (hold) setTimeout(() => { line.classList.add("out"); setTimeout(() => line.remove(), 450); }, hold * 1000);
     }
-    // карточка на чёрном: текст печатается по буквам
+    // карточка на чёрном: текст печатается по буквам, слова переносятся целиком
     async function card(r, text, ms = 2400, cls = "") {
         if (!live(r)) return;
         const box = q(r, ".plg-card");
         box.className = `plg-card on ${cls}`;
         text = tr(text);
-        box.innerHTML = [...text].map((ch, i) => `<span style="--i:${i}">${ch === " " ? "&nbsp;" : esc(ch)}</span>`).join("");
-        const n = text.length;
-        for (let i = 0; i < n; i += 3) setTimeout(() => live(r) && A.type(), i * 28);
+        let k = 0;
+        box.innerHTML = `<div class="pc-in">${text.split(" ").map(w => `<span class="w">${[...w].map(ch => `<i style="--i:${k++}">${esc(ch)}</i>`).join("")}</span>`).join(" ")}</div>`;
+        for (let i = 0; i < k; i += 3) setTimeout(() => live(r) && A.type(), i * 28);
         await wait(ms);
         box.classList.remove("on");
         await wait(350);
@@ -244,10 +318,13 @@ window.Prologue = (() => {
         let c = hud.querySelector(`[data-k="${key}"]`);
         if (!c) {
             c = document.createElement("div"); c.className = `plg-chip ${cls}`; c.dataset.k = key;
-            c.innerHTML = `<small>${esc(label)}</small><b>${rub(value)}</b>`; c.dataset.v = value;
+            c.innerHTML = `<small>${esc(tr(label))}</small><b>${rub(value)}</b>`; c.dataset.v = value;
             hud.appendChild(c); requestAnimationFrame(() => c.classList.add("on"));
         }
         return c;
+    }
+    function chipLabel(r, key, label) {
+        const c = r.el.querySelector(`.plg-hud [data-k="${key}"] small`); if (c) c.textContent = tr(label);
     }
     function countChip(r, key, to, ms = 900) {
         const c = r.el.querySelector(`.plg-hud [data-k="${key}"]`); if (!c) return;
@@ -256,209 +333,542 @@ window.Prologue = (() => {
         const f = now => { const k = clamp((now - t0) / ms, 0, 1); b.textContent = rub(lerp(from, to, easeOut(k))); if (k < 1 && R === r) requestAnimationFrame(f); };
         requestAnimationFrame(f);
     }
+    // стоп-кадр с именем: сцена замирает, картинка бледнеет, имя вылетает плашкой
+    async function nameTag(r, S, name, sub, side = "left", ms = 1500) {
+        if (!live(r)) return;
+        const el = q(r, ".plg-name");
+        el.className = `plg-name ${side}`;
+        el.innerHTML = `<b>${esc(tr(name))}</b><small>${esc(tr(sub))}</small>`;
+        void el.offsetWidth; el.classList.add("on");
+        const cv = S.renderer.domElement, sp = S.speed;
+        cv.classList.add("plg-frz"); S.speed = 0; A.freeze(); hapt("medium");
+        await wait(ms);
+        cv.classList.remove("plg-frz"); if (live(r)) S.speed = sp || 1;
+        el.classList.remove("on");
+    }
+    // молния: вспышка на весь кадр, небо светлеет, через миг — гром
+    function lightning(r, S) {
+        if (!live(r)) return;
+        const f = q(r, ".plg-flash"); f.classList.remove("go"); void f.offsetWidth; f.classList.add("go");
+        const hemi = S.scene.children.find(o => o.isHemisphereLight);
+        if (hemi) {
+            const i0 = hemi.intensity;
+            [[0, 4], [80, 1.4], [150, 3], [300, 1]].forEach(([ms, k]) => setTimeout(() => { hemi.intensity = i0 * k; }, ms));
+        }
+        A.thunder(); hapt("heavy");
+    }
+    // сообщение в телефоне поверх монтажа
+    async function toast(r, who, text, ms = 1900) {
+        if (!live(r)) return;
+        const t = q(r, ".plg-toast");
+        t.innerHTML = `<div class="av">${esc(tr(who)).slice(0, 1)}</div><div><b>${esc(tr(who))}</b><span>${esc(tr(text))}</span></div>`;
+        t.classList.add("on"); A.tap(); hapt("light");
+        await wait(ms);
+        t.classList.remove("on");
+    }
 
-    // ================= сцена 1: город =================
+    // ================= ночь: дождь, отражения, фонари, фары, мигалки =================
+    // свет в дожде: конус с мягким краем, ярче у источника (фонари, фары)
+    function volMat(T, color, a, len) {
+        return new T.ShaderMaterial({
+            uniforms: { uC: { value: new T.Color(color) }, uA: { value: a }, uLen: { value: len } },
+            vertexShader: `varying float vH; varying vec3 vN; varying vec3 vV;
+                void main() { vec4 wp = modelMatrix * vec4(position, 1.0); vH = position.y; vN = normalize(mat3(modelMatrix) * normal);
+                  vV = normalize(cameraPosition - wp.xyz); gl_Position = projectionMatrix * viewMatrix * wp; }`,
+            fragmentShader: `uniform vec3 uC; uniform float uA, uLen; varying float vH; varying vec3 vN; varying vec3 vV;
+                void main() { float t = clamp(.5 - vH / uLen, 0.0, 1.0);
+                  float e = pow(abs(dot(normalize(vN), normalize(vV))), 1.5);
+                  gl_FragColor = vec4(uC, uA * e * pow(1.0 - t, 1.6) * smoothstep(0.0, .06, t)); }`,
+            transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide,
+        });
+    }
+    // асфальт и плитка — мокрые: блестят под фонарями
+    function wetStreet(S) {
+        S.scene.traverse(o => {
+            if (!o.isMesh || !o.material || !o.material.isMeshStandardMaterial || !o.geometry || o.geometry.type !== "PlaneGeometry") return;
+            const p = o.geometry.parameters;
+            if (p.width === 240 && p.height === 240) { o.material.roughness = .38; o.material.metalness = .14; o.material.color.set("#80869a"); }
+            else if (p.width === 240) { o.material.roughness = .5; o.material.metalness = .1; o.material.color.set("#9da2ae"); }
+        });
+    }
+    function fxKit(T, S, K) {
+        const glowT = K.glows(T);
+        // отражение огня на мокром асфальте — полоса от подножия огня к зрителю
+        const streakT = (() => {
+            const c = document.createElement("canvas"); c.width = 32; c.height = 128;
+            const x = c.getContext("2d"), img = x.createImageData(32, 128);
+            for (let j = 0; j < 128; j++) for (let i = 0; i < 32; i++) {
+                const u = (i + .5) / 32 - .5, v = j / 127;                 // v: 0 — конец у зрителя, 1 — у огня
+                const a = Math.exp(-u * u / .05) * (v < .3 ? v / .3 : 1) * (.4 + .6 * v) * (1 - .5 * Math.pow(Math.max(0, v - .86) / .14, 2));
+                const o = (j * 32 + i) * 4; img.data[o] = img.data[o + 1] = img.data[o + 2] = 255; img.data[o + 3] = Math.round(clamp(a, 0, 1) * 255);
+            }
+            x.putImageData(img, 0, 0);
+            return new T.CanvasTexture(c);
+        })();
+        const streaks = [], tmp = new T.Vector3();
+        function streak(color, at, k, w = .8, maxLen = 9) {
+            const m = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ map: streakT, color, transparent: true, blending: T.AdditiveBlending, depthWrite: false, fog: false }));
+            m.rotation.order = "YXZ"; m.renderOrder = 1; m.visible = false; S.scene.add(m);
+            const o = { m, at, k, w, maxLen }; streaks.push(o); return o;
+        }
+        S.every(() => {
+            const c = S.camera.position;
+            for (const s of streaks) {
+                const p = s.at(tmp), ki = p ? s.k() : 0;
+                if (!p || ki < .02) { s.m.visible = false; continue; }
+                const dx = c.x - p.x, dz = c.z - p.z, D = Math.hypot(dx, dz) || 1;
+                const len = Math.min(s.maxLen, D * .85, p.y * 2.4 + 1.4), ux = dx / D, uz = dz / D;
+                s.m.visible = true;
+                s.m.position.set(p.x + ux * len * .5, .085, p.z + uz * len * .5);
+                s.m.rotation.set(-Math.PI / 2, Math.atan2(-ux, -uz), 0);
+                s.m.scale.set(s.w * 1.3 * (1 + p.y * .08), len, 1);
+                s.m.material.opacity = Math.min(1, ki);
+            }
+        });
+        // ливень: косые штрихи вокруг того места, куда смотрит камера
+        function rain(n = 1100) {
+            const pos = new Float32Array(n * 6), sd = new Float32Array(n * 3), Rr = 9, H = 10, mod = (a, m) => ((a % m) + m) % m;
+            for (let i = 0; i < n; i++) { sd[i * 3] = Math.random() * 2 * Rr; sd[i * 3 + 1] = Math.random() * H; sd[i * 3 + 2] = Math.random() * 2 * Rr; }
+            const g = new T.BufferGeometry(); g.setAttribute("position", new T.BufferAttribute(pos, 3));
+            const L = new T.LineSegments(g, new T.LineBasicMaterial({ color: 0x9fb2d4, transparent: true, opacity: .3, blending: T.AdditiveBlending, depthWrite: false }));
+            L.frustumCulled = false; S.scene.add(L);
+            const fw = new T.Vector3();
+            S.every(dt => {
+                const c = S.camera.position; S.camera.getWorldDirection(fw);
+                const cx = c.x + fw.x * 6, cz = c.z + fw.z * 6, vy = 14 * dt;
+                for (let i = 0; i < n; i++) {
+                    let y = sd[i * 3 + 1] - vy; if (y < 0) y += H; sd[i * 3 + 1] = y;
+                    const x = cx - Rr + mod(sd[i * 3] - cx, 2 * Rr), z = cz - Rr + mod(sd[i * 3 + 2] - cz, 2 * Rr), o = i * 6;
+                    pos[o] = x + .07; pos[o + 1] = y + .5; pos[o + 2] = z;
+                    pos[o + 3] = x; pos[o + 4] = y; pos[o + 5] = z;
+                }
+                g.attributes.position.needsUpdate = true;
+            });
+            return L;
+        }
+        // фонарь: столб, плафон, ореол, конус света в дожде, пятно и блик на асфальте
+        function lamp(x, z, dir, i = 1.6) {
+            const poleM = new T.MeshStandardMaterial({ color: 0x15171c, roughness: .4, metalness: .5 });
+            const add = (geo, mat, px, py, pz) => { const m = new T.Mesh(geo, mat); m.position.set(px, py, pz); S.scene.add(m); return m; };
+            add(new T.CylinderGeometry(.06, .08, 5, 8), poleM, x, 2.5, z);
+            add(new T.BoxGeometry(.08, .08, 1.3), poleM, x, 4.95, z + dir * .6);
+            add(new T.BoxGeometry(.5, .12, .28), poleM, x, 4.9, z + dir * 1.2);
+            const hx = x, hy = 4.82, hz = z + dir * 1.2;
+            const bulb = add(new T.PlaneGeometry(.42, .2), new T.MeshBasicMaterial({ color: 0xffe6b8 }), hx, hy, hz); bulb.rotation.x = Math.PI / 2;
+            const gl = new T.Sprite(new T.SpriteMaterial({ map: glowT, color: 0xffc27a, transparent: true, opacity: .85, blending: T.AdditiveBlending, depthWrite: false, fog: false }));
+            gl.scale.set(3.6, 3.6, 1); gl.position.set(hx, hy - .05, hz); S.scene.add(gl);
+            add(new T.ConeGeometry(2.3, 4.7, 28, 1, true), volMat(T, 0xffc68a, .07, 4.7), hx, hy - 2.35, hz);
+            const pool = add(new T.CircleGeometry(3.2, 32), new T.MeshBasicMaterial({ map: glowT, color: 0xffa95a, transparent: true, opacity: .24, blending: T.AdditiveBlending, depthWrite: false }), hx, .09, hz + dir * .3);
+            pool.rotation.x = -Math.PI / 2;
+            const pl = new T.PointLight(0xffbf80, i, 19, 1.2); pl.position.set(hx, hy - .25, hz); S.scene.add(pl);
+            const head = new T.Vector3(hx, hy, hz);
+            streak(0xffc890, v => v.copy(head), () => .75, 1.1, 11);
+            return { pl, head };
+        }
+        const headsOf = car => { const g = car.rig || {}; return g.heads && g.heads.length === 2 ? g.heads : [[2.27, .59, -.56], [2.27, .59, .56]]; };
+        const tailsOf = car => { const g = car.rig || {}; return g.tails && g.tails.length === 2 ? g.tails : [[-2.27, .77, -.67], [-2.27, .77, .67]]; };
+        // огни машины отражаются в лужах
+        function carLights(car) {
+            const hd = headsOf(car), tl = tailsOf(car);
+            const Hp = new T.Vector3(hd[0][0] + .1, hd[0][1], 0), Tp = new T.Vector3(tl[0][0] - .05, tl[0][1], 0);
+            const vis = () => car.root.visible;
+            streak(0xffeccc, v => vis() ? v.copy(Hp).applyMatrix4(car.body.matrixWorld) : null, () => car.lights * .85, 1.0, 8);
+            streak(0xff2a18, v => vis() ? v.copy(Tp).applyMatrix4(car.body.matrixWorld) : null, () => Math.max(car.lights * .45, car.uni.uBrake.value * .9), .8, 6);
+        }
+        // фары в дожде: два конуса света вперёд и чуть вниз
+        function beams(car, len = 9, a = .085) {
+            const mat = volMat(T, 0xfff0d2, 0, len), tilt = .05;
+            const cones = headsOf(car).map(h => {
+                const c = new T.Mesh(new T.ConeGeometry(1.35, len, 20, 1, true), mat);
+                c.rotation.z = Math.PI / 2 - tilt;
+                c.position.set(h[0] + .05 + Math.cos(tilt) * len / 2, h[1] - Math.sin(tilt) * len / 2, h[2]);
+                car.body.add(c); return c;
+            });
+            S.every(() => { const v = clamp((car.lights - .6) / .4, 0, 1) * a; mat.uniforms.uA.value = v; cones.forEach(c => { c.visible = v > .002; }); });
+        }
+        // мигалка ДПС: синяя-синяя, красная-красная; свет ложится на асфальт, людей и соседние кузова
+        function lightBar(car) {
+            const g = new T.Group(); g.position.set(-.25, 1.47, 0); car.body.add(g);
+            g.add(new T.Mesh(new T.BoxGeometry(.24, .06, 1.0), new T.MeshStandardMaterial({ color: 0x222428, roughness: .5 })));
+            const red = new T.MeshBasicMaterial({ color: 0x400806 }), blue = new T.MeshBasicMaterial({ color: 0x061040 });
+            const lR = new T.Mesh(new T.BoxGeometry(.2, .08, .42), red); lR.position.set(0, .06, .24); g.add(lR);
+            const lB = new T.Mesh(new T.BoxGeometry(.2, .08, .42), blue); lB.position.set(0, .06, -.24); g.add(lB);
+            const spr = (c, z) => { const s = new T.Sprite(new T.SpriteMaterial({ map: glowT, color: c, transparent: true, opacity: 0, blending: T.AdditiveBlending, depthWrite: false, fog: false })); s.scale.set(2.4, 2.4, 1); s.position.set(0, .09, z); g.add(s); return s; };
+            const gR = spr(0xff2a20, .26), gB = spr(0x2a5cff, -.26);
+            const pR = new T.PointLight(0xff2a1a, 0, 18, 1.4), pB = new T.PointLight(0x2a4dff, 0, 18, 1.4);
+            pR.position.set(-.25, 1.75, .55); pB.position.set(-.25, 1.75, -.55); car.body.add(pR, pB);
+            const st = { on: false, t: 0, r: 0, b: 0 };
+            const wr = new T.Vector3(), wb = new T.Vector3(), PR = new T.Vector3(-.25, 1.6, .5), PB = new T.Vector3(-.25, 1.6, -.5);
+            streak(0xff3020, v => st.on ? v.copy(PR).applyMatrix4(car.body.matrixWorld) : null, () => st.r, 1.3, 10);
+            streak(0x3060ff, v => st.on ? v.copy(PB).applyMatrix4(car.body.matrixWorld) : null, () => st.b, 1.3, 10);
+            S.every(dt => {
+                st.t += dt;
+                const ph = (st.t * 2.1) % 1;
+                st.b = st.on && (ph < .1 || (ph > .17 && ph < .27)) ? 1 : 0;
+                st.r = st.on && ((ph > .5 && ph < .6) || (ph > .67 && ph < .77)) ? 1 : 0;
+                red.color.setRGB(.25 + st.r * 1.5, .03 + st.r * .1, .02); blue.color.setRGB(.02, .05 + st.b * .25, .25 + st.b * 1.5);
+                gR.material.opacity = st.r * .95; gB.material.opacity = st.b * .95;
+                pR.intensity = st.r * 2.7; pB.intensity = st.b * 3.1;
+                wr.copy(PR).applyMatrix4(car.body.matrixWorld); wb.copy(PB).applyMatrix4(car.body.matrixWorld);
+                S.shared.uP0.value.copy(wr); S.shared.uC0.value.set(st.r * 1.7, st.r * .12, st.r * .06);
+                S.shared.uP1.value.copy(wb); S.shared.uC1.value.set(st.b * .1, st.b * .32, st.b * 1.9);
+            });
+            return st;
+        }
+        // пачка пятитысячных
+        function wad() {
+            const m = new T.Mesh(new T.BoxGeometry(.075, .15, .032), new T.MeshStandardMaterial({ color: 0xc7704a, roughness: .75 }));
+            const band = new T.Mesh(new T.BoxGeometry(.078, .03, .034), new T.MeshStandardMaterial({ color: 0xf1eee6, roughness: .8 })); m.add(band);
+            m.position.set(0, -.05, 0); return m;
+        }
+        return { rain, lamp, carLights, beams, lightBar, wad, streak };
+    }
+    const grip = p => (p.torch && p.torch.parent) || p.root;
+
+    // машина едет как машина: задняя ось идёт по гладкой кривой z = f(x), кузов — по касательной,
+    // передние колёса подруливают по кривизне, колёса катятся по пройденному пути
+    const axles = car => { const xs = car.wheels.map(w => w.piv.position.x); const fr = Math.max(...xs), re = Math.min(...xs); return { b: -re, L: Math.max(1.5, fr - re) }; };
+    const rearOf = car => { const { b } = axles(car), a = car.root.rotation.y, p = car.root.position; return { x: p.x - Math.cos(a) * b, z: p.z + Math.sin(a) * b, m: -Math.tan(a) }; };
+    // кривая Эрмита: из (x0, z0) с наклоном m0 в (x1, z1) с наклоном m1, дальше — прямо
+    const curve = (x0, z0, m0, x1, z1, m1) => x => {
+        if (x <= x0) return z0 + m0 * (x - x0);
+        if (x >= x1) return z1 + m1 * (x - x1);
+        const h = x1 - x0, t = (x - x0) / h, t2 = t * t, t3 = t2 * t;
+        return (2 * t3 - 3 * t2 + 1) * z0 + (t3 - 2 * t2 + t) * h * m0 + (-2 * t3 + 3 * t2) * z1 + (t3 - t2) * h * m1;
+    };
+    function drive(S, car, f, x0, x1, dur, prof = "io", onK) {
+        const { b, L } = axles(car), dir = x1 >= x0 ? 1 : -1;
+        const E = { in: k => k * k, out: k => 1 - (1 - k) * (1 - k), lin: k => k, io: k => k * k * (3 - 2 * k) }[prof] || (k => k);
+        const th = x => { const e = .05, m = (f(x + e) - f(x - e)) / (2 * e); return Math.atan2(-m * dir, dir); };
+        let px = x0, pz = f(x0);
+        const put = x => {
+            const z = f(x), a = th(x);
+            car.root.position.set(x + Math.cos(a) * b, 0, z - Math.sin(a) * b);
+            car.root.rotation.y = a;
+            const e = .3 * dir, a2 = th(x + e);
+            let da = a2 - a; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+            car.steerTo(clamp(Math.atan(L * da / Math.hypot(e, f(x + e) - z)), -.55, .55));
+            car.roll(Math.hypot(x - px, z - pz)); px = x; pz = z;
+        };
+        put(x0);
+        return S.tween(dur, k => { put(lerp(x0, x1, E(k))); if (onK) onK(k); }).then(() => car.steerTo(0));
+    }
+
+    // ================= ночь: декорации =================
     function prefetch() {
         const md = car => CarModel.fetchModel(CarModel.urlFor(car)).catch(() => null);
         return Promise.all([
             window.Meet3D ? Meet3D.preload() : Promise.reject(new Error("нет 3D")),
             window.People ? People.load().catch(() => null) : null,
-            md({ legend: "w140" }), md({ legend: "kopeika" }),
-        ]).then(([, , w140, kop]) => ({ w140, kop }));
+            md({ legend: "w140" }), md({ legend: "e38" }), md({ legend: "kopeika" }),
+        ]).then(([, , w140, e38, kop]) => ({ w140, e38, kop }));
     }
 
-    async function setupCity(r, pre) {
+    async function setupNight(r, pre) {
         if (!live(r)) return null;
         const K = Meet3D.kit();
-        const C = await Meet3D.cine(K.PAL.eve, () => live(r));
+        const C = await Meet3D.cine(NIGHT, () => live(r));
         if (!C) return null;
         const { T, S, person } = C;
         S.speed = S.base = 1;
         S.focusAt(.46); S.topInset = () => hudBottom(r);
         const data = await Promise.race([pre, wait(6000).then(() => ({}))]).catch(() => ({}));
         if (!live(r)) { Meet3D.close(); return null; }
-        // поток машин по дальней полосе — город живой
-        const cols = ["#c43a31", "#e8eef7", "#2f5fb3", "#8a96a8"];
-        const flow = cols.map((c, i) => {
+        S.scene.fog.near = 7; S.scene.fog.far = 52;
+        wetStreet(S);
+        await frame(); if (!live(r)) { Meet3D.close(); return null; }
+        const FX = fxKit(T, S, K);
+        FX.rain();
+        const lampA = FX.lamp(7.4, 1.85, -1, 2.3), lampB = FX.lamp(-19.6, 1.85, -1, 2.0);
+        // мягкий свет на лица — как в кино: переезжает со сценой
+        const face = new T.PointLight(0xffe2c4, 1.25, 9, 1.6); S.scene.add(face);
+        // поток по дальней полосе: одна скорость и ровный шаг — никто ни в кого не въезжает
+        const flow = ["#8a96a8", "#c43a31", "#d9dee6"].map((c, i) => {
             const A2 = K.makeCar(T, S, c); A2.setLights(1); A2.root.rotation.y = Math.PI;
-            A2.root.position.set(-30 + i * 22, 0, -5.3); S.scene.add(A2.root);
-            return { car: A2, v: 9 + i * 1.3 };
+            A2.root.position.set(-48 + i * 36, 0, -5.3); S.scene.add(A2.root); FX.carLights(A2); return A2;
         });
-        S.every(dt => flow.forEach(o => {
-            const p = o.car.root.position; p.x -= o.v * dt; o.car.roll(o.v * dt);
-            if (p.x < -52) p.x += 104;
-        }));
-        const taxi = K.makeCar(T, S, "#f2c230", { taxi: true }); S.scene.add(taxi.root);
-        taxi.root.position.set(-40, 0, .05);
-        const ash = K.makeCar(T, S, "#111216", data.w140 ? { data: data.w140 } : {}); S.scene.add(ash.root);
-        ash.root.position.set(3.4, 0, .05); ash.setLights(.3);
-        const bucket = K.makeCar(T, S, RUST); S.scene.add(bucket.root);
-        bucket.uni.uRust.value = 1; bucket.root.visible = false;
+        S.every(dt => flow.forEach(car => { const p = car.root.position; p.x -= 10 * dt; car.roll(10 * dt); if (p.x < -66) p.x += 108; }));
+        // «шестисотый» Ашота, «бумер» и ДПС (ДПС ждёт за кадром: свет его мигалки — свет сцены, не прячем)
+        const ash = K.makeCar(T, S, "#101114", data.w140 ? { data: data.w140 } : {}); S.scene.add(ash.root);
+        ash.root.position.set(3.4, 0, .05); ash.setLights(.3); FX.carLights(ash); FX.beams(ash);
+        const boomer = K.makeCar(T, S, BOOMER, data.e38 ? { data: data.e38 } : {}); S.scene.add(boomer.root);
+        boomer.root.position.set(-24, 0, .05); FX.carLights(boomer); FX.beams(boomer);
+        const cop = K.makeCar(T, S, "#e9edf2"); S.scene.add(cop.root);
+        cop.uni.uStripe.value.set(.06, .22, .7, 1);
+        cop.root.position.set(-95, 0, -2.1); FX.carLights(cop); FX.beams(cop);
+        const bar = FX.lightBar(cop);
+        await frame(); if (!live(r)) { Meet3D.close(); return null; }
+        // люди
         const L = K.looks("Пётр");
-        const me = person(T, L.me), ashot = person(T, ASHOT), seller = person(T, K.looks("Виктор Палыч").them);
-        S.people.me = me; S.people.ash = ashot; S.people.sel = seller;
-        [me, ashot, seller].forEach(p => S.scene.add(p.root));
-        me.root.visible = false; seller.root.visible = false;
-        ashot.root.position.set(2.7, 0, 2.45); ashot.heading = Math.PI; ashot.ground = K.groundAt(2.45);
-        // камера: высоко над улицей
-        S.cut({ pos: [-30, 12, 11], look: [-6, 1.2, -1], abs: true });
-        return { K, T, S, taxi, ash, bucket, me, ashot, seller, data };
+        const me = person(T, L.me), ashot = person(T, ASHOT), seller = person(T, SELLER), officer = person(T, COP);
+        S.people.me = me; S.people.ash = ashot; S.people.sel = seller; S.people.cop = officer;
+        [me, ashot, seller, officer].forEach(p => S.scene.add(p.root));
+        me.root.visible = seller.root.visible = false;
+        if (officer.torch) officer.torch.visible = true;                       // фонарик горит с самого начала: без перестройки света потом
+        officer.root.position.set(-96, 0, 1.2);
+        ashot.root.position.set(2.75, 0, 2.45); ashot.heading = Math.PI; ashot.ground = K.groundAt(2.45);
+        const wad = FX.wad(); grip(ashot).add(wad);
+        if (officer.beam) officer.beam.visible = false;                        // луч фонарика — пятном на лицах, без конуса
+        await frame(); if (!live(r)) { Meet3D.close(); return null; }
+        // шейдеры — сейчас, пока чёрный экран, а не рывком в первом кадре
+        try { S.renderer.compile(S.scene, S.camera); } catch (e) {}
+        return { K, T, S, FX, ash, boomer, cop, bar, me, ashot, seller, officer, lampA, lampB, wad, face };
     }
 
-    async function cityShots(r, X) {
-        const { K, S, taxi, ash, bucket, me, ashot, seller } = X;
-        const { walk, turnTo, arm, SND, groundAt, smooth } = K;
+    // ================= сцена 1: займ =================
+    async function sceneLoan(r, X) {
+        const { K, S, me, ashot, wad } = X;
+        const { walk, arm } = K;
         const alive = () => live(r) && Meet3D.active;
-        // --- общий план: вечер, фонари, машины по дальней полосе
-        A.section("city"); A.ambience("city", .05);
-        S.move({ pos: [-13.5, 3.1, 8.6], look: [-5.6, 1.1, .2], abs: true }, 6.2);
-        await black(r, false, 1100);
+        A.section("noir");
+        film(r, true);
+        me.root.visible = true; me.root.position.set(-7.2, 0, 2.38); me.heading = 0; me.ground = K.groundAt(2.38);
+        S.shared.uP2.value.copy(X.lampA.head); S.shared.uC2.value.set(1.15, .82, .5);    // фонарь бликует на «шестисотом»
+        X.face.position.set(1.9, 2.5, 4.6);
+        S.cut({ pos: [-8.5, 7.2, 8.8], look: [2.4, 1.1, .9], abs: true });
+        S.move({ pos: [-2.6, 1.75, 6.9], look: [2.0, 1.25, 1.8], abs: true }, 5.0);
+        const gw = walk(S, "me", [[1.2, 2.36]], 1.45);
+        await black(r, false, 1200);
         bars(r, true);
-        caption(r, "Вечер. Чужой город.", { hold: 3.2 });
-        await S.wait(3.6); if (!alive()) return;
-        // --- такси: выходишь с одной сумкой
-        const bx = -6.4;
-        taxi.root.position.set(bx - 26, 0, .05); taxi.setLights(1);
-        S.move({ pos: [-.4, 1.45, 5.6], look: [-6.4, .9, .7], abs: true }, 3.2);
-        let px = taxi.root.position.x;
-        await S.tween(2.6, k => { const x = bx - 26 * Math.pow(1 - k, 2.4); taxi.roll(x - px); px = x; taxi.root.position.x = x; taxi.uni.uBrake.value = k > .55 ? 1 : 0; });
-        taxi.uni.uBrake.value = 0;
-        if (!alive()) return;
-        await S.wait(.3);
-        me.root.position.set(bx - .75, 0, 1.15); me.heading = -Math.PI / 2; me.ground = groundAt(1.15); me.root.visible = true;
-        SND.play("door_open", .55);
-        caption(r, "В кармане — 50 000 ₽.", { hold: 2.8 });
         chip(r, "money", "в кармане", 50000);
-        const gw = walk(S, "me", [[bx - .2, 1.95], [bx + .9, 2.3]], 1.25);
-        S.wait(.9).then(() => {
-            if (!alive()) return;
-            SND.play("door_close", .45);
-            let lx = taxi.root.position.x, lz = taxi.root.position.z;
-            S.tween(3.4, k => {
-                const x = bx + 36 * k * k, z = .05 - 2.6 * smooth(0, .32, k), dx = x - lx, dz = z - lz;
-                if (dx > .001) taxi.root.rotation.y = lerp(taxi.root.rotation.y, Math.atan2(-dz, dx), .35);
-                taxi.roll(Math.hypot(dx, dz)); taxi.root.position.set(x, 0, z); lx = x; lz = z;
-            }).then(() => { taxi.root.visible = false; });
-        });
+        await S.wait(2.2); if (!alive()) return;
+        await nameTag(r, S, "Ашот", "даёт в долг. И всегда находит", "right"); if (!alive()) return;
         await gw; if (!alive()) return;
-        // --- Ашот у своего «шестисотого»
-        A.section("tension");
-        caption(r, "…и долг Ашоту.", { hold: 2.6 });
-        chip(r, "debt", "долг Ашоту", 200000, "debt");
-        S.move({ pos: [-2.6, 1.7, 6.6], look: [1.2, 1.15, 1.6], abs: true }, 3.2);
-        await walk(S, "me", [[1.45, 2.35]], 1.3); if (!alive()) return;
         me.watch = ashot; ashot.watch = me;
-        await turnTo(S, "me", 0, .3);
-        S.move({ pos: [-.2, 1.62, 4.15], look: [2.55, 1.5, 2.45], abs: true }, 1.5);
-        await S.wait(.4);
-        S.say("ash", "Ну здравствуй, дорогой 😏", 2.3); await S.wait(2.4); if (!alive()) return;
-        S.say("ash", "Двести тысяч. Помнишь?", 2.5);
-        countChip(r, "debt", 200000, 300); await S.wait(2.6); if (!alive()) return;
-        S.move({ pos: [3.7, 1.62, 4.3], look: [1.35, 1.48, 2.35], abs: true }, 1.2);
-        S.say("me", "Помню. Отдам.", 2.1); await S.wait(2.2); if (!alive()) return;
-        S.move({ pos: [-.6, 1.7, 4.6], look: [2.6, 1.45, 2.3], abs: true }, 1.2);
-        S.say("ash", "Месяц. Потом сам найду 🙂", 2.5);
-        await arm(S, "ash", "R", [.9, .5, .2], .35); await S.wait(.5); await arm(S, "ash", "R", null, .4);
-        await S.wait(1.3); if (!alive()) return;
-        // уходит к водительской двери и уезжает
-        ashot.watch = null; me.watch = ashot;
-        S.move({ pos: [-3.2, 2.2, 7.8], look: [4.6, .9, .2], abs: true }, 2.6);
-        await walk(S, "ash", [[6.6, 1.6], [6.75, -1.25], [4.1, -1.3]], 1.65); if (!alive()) return;
-        ashot.root.visible = false; me.watch = null;
-        SND.play("door_close", .6); ash.setLights(1);
-        await S.wait(.5); SND.engine(true);
-        await S.wait(1.1); SND.rev(1); if (!alive()) return;
-        caption(r, "Машины нет. Знакомых нет. Ашот ждёт.", { hold: 3.2 });
-        let ax = ash.root.position.x, az = ash.root.position.z;
-        S.move({ pos: [-1.8, 1.9, 7.2], look: [12, 1, -1.5], abs: true }, 3.2);
-        await S.tween(3.2, k => {
-            const x = 3.4 + 42 * k * k, z = .05 - 2.1 * smooth(0, .25, k), dx = x - ax, dz = z - az;
-            if (dx > .001) ash.root.rotation.y = lerp(ash.root.rotation.y, Math.atan2(-dz, dx), .3);
-            ash.roll(Math.hypot(dx, dz)); ash.root.position.set(x, 0, z); ax = x; az = z;
-        });
-        SND.engine(false); ash.root.visible = false;
-        if (!alive()) return;
-        // --- телефон: авторынок
-        A.section("phone");
-        await turnTo(S, "me", -Math.PI / 2 - .5, .4);
-        arm(S, "me", "R", [1.15, 1.75, -.35], .45); me.nod = .32;
-        S.move({ pos: [.55, 1.55, 4.7], look: [1.4, 1.35, 2.3], abs: true }, 1.4);
-        await S.wait(.8);
-        await phone(r);
-        if (!alive()) return;
-        await deal(r, X);
+        S.move({ pos: [-.45, 1.68, 4.25], look: [2.65, 1.5, 2.45], abs: true }, 1.2);
+        S.say("me", "Ашот, займи двести. Нашёл «бумер» почти даром!", 2.6); await S.wait(2.7); if (!alive()) return;
+        // пачка из руки в руку
+        S.move({ pos: [-1.2, 1.65, 3.9], look: [2.2, 1.2, 2.4], abs: true }, 1.0);
+        S.say("ash", "Неделя, дорогой. Не подведи 😏", 2.2);
+        await Promise.all([arm(S, "ash", "R", [1.0, .5, .3], .45), arm(S, "me", "R", [1.0, .5, .3], .45)]);
+        grip(me).add(wad); A.cash(); hapt("light");
+        countChip(r, "money", 250000, 700);
+        chip(r, "debt", "долг Ашоту", 200000, "debt");
+        await S.wait(.45);
+        await Promise.all([arm(S, "ash", "R", null, .4), arm(S, "me", "R", null, .4)]);
+        caption(r, "Двести тысяч. Под честное слово.", { hold: 2.3 });
+        await S.wait(2.1);
     }
 
-    // --- первое «ведро»
-    async function deal(r, X) {
-        const { K, S, bucket, me, seller } = X;
-        const { walk, arm, groundAt } = K;
+    // ================= сцена 2: «бумер» почти даром =================
+    async function sceneDeal(r, X) {
+        const { K, S, me, ashot, seller, ash, boomer, wad } = X;
+        const { walk, arm, turnTo, angTo } = K;
         const alive = () => live(r) && Meet3D.active;
-        await black(r, true, 450);
-        arm(S, "me", "R", null, .1); me.nod = 0;
-        bucket.root.visible = true; bucket.root.position.set(-1.8, 0, .05);
-        seller.root.visible = true; seller.root.position.set(-1.2, 0, 2.4); seller.heading = 0; seller.ground = groundAt(2.4);
-        me.root.position.set(3.6, 0, 2.3); me.heading = Math.PI; me.ground = groundAt(2.3); me.root.visible = true;
-        seller.watch = me;
-        S.cut({ pos: [5.2, 1.9, 6.4], look: [-1.2, .8, .9], abs: true });
-        S.move({ pos: [3.2, 1.6, 5.9], look: [-1.6, .8, .8], abs: true }, 3.5);
-        A.section("city");
-        await black(r, false, 500);
-        caption(r, "Первое «ведро» — за 50 000 ₽", { hold: 3 });
-        await walk(S, "me", [[-.12, 2.37]], 1.3); if (!alive()) return;          // на расстояние рукопожатия
+        await black(r, true, 400); if (!alive()) return;
+        clearCap(r);
+        ash.root.visible = false; ashot.root.visible = false;
+        me.watch = null; me.root.visible = true; me.root.position.set(-27.8, 0, 2.4); me.heading = 0; me.ground = K.groundAt(2.4);
+        if (wad.parent !== grip(me)) grip(me).add(wad);
+        seller.root.visible = true; seller.root.position.set(-21.9, 0, 2.3); seller.heading = Math.PI; seller.ground = K.groundAt(2.3); seller.watch = me;
+        S.shared.uP2.value.copy(X.lampB.head); S.shared.uC2.value.set(1.35, .95, .6);     // фонарь над мордой «бумера»
+        X.face.position.set(-22.6, 2.5, 4.7);
+        S.cut({ pos: [-16.6, .5, -2.5], look: [-24.2, .95, .2], abs: true });
+        S.move({ pos: [-17.4, .58, -2.1], look: [-24.2, .95, .2], abs: true }, 4.2);
+        A.section("deal");
+        const gw = walk(S, "me", [[-23.25, 2.36]], 1.5);
+        await black(r, false, 600);
+        caption(r, "«Бумер». Двести тысяч. Почти даром.", { hold: 2.8 });
+        await S.wait(2.3); if (!alive()) return;
+        S.cut({ pos: [-22.5, 1.6, 6.6], look: [-22.6, 1.2, 2.3], abs: true });
+        S.move({ pos: [-22.5, 1.55, 6.2], look: [-22.6, 1.2, 2.3], abs: true }, 3);
+        await gw; if (!alive()) return;
         me.watch = seller;
-        S.move({ pos: [.3, 1.6, 6.5], look: [-.66, 1.2, 2.37], abs: true }, 1.4);
-        S.say("sel", "Не бита, не крашена 😅", 2.3); await S.wait(2.4); if (!alive()) return;
-        S.say("me", "Беру за пятьдесят 🤝", 2.1);
-        await Promise.all([arm(S, "me", "R", [1.02, .42, .34], .4), arm(S, "sel", "R", [1.02, .42, .34], .4)]);
-        me.shake = seller.shake = 1; hapt("light"); await S.wait(1.1);
-        me.shake = seller.shake = 0;
+        await nameTag(r, S, "Продавец", "документы — «завтра»", "left"); if (!alive()) return;
+        S.say("sel", "Документы завтра подвезу. Бери, пока не увели 😉", 2.6); await S.wait(2.7); if (!alive()) return;
+        S.say("me", "Беру!", 1.3);
+        await Promise.all([arm(S, "me", "R", [1.0, .5, .3], .4), arm(S, "sel", "R", [1.0, .5, .3], .4)]);
+        grip(seller).add(wad); A.cash(); hapt("light");
+        countChip(r, "money", 50000, 700);
+        S.pop(new X.T.Vector3(-22.6, 1.95, 2.33), "−200 000 ₽", 1.6, "r");
+        await S.wait(.45);
         await Promise.all([arm(S, "me", "R", null, .35), arm(S, "sel", "R", null, .35)]);
-        A.cash(); countChip(r, "money", 0, 800);
-        S.pop(new X.T.Vector3(-1.8, 1.9, .05), "−50 000 ₽", 1.6, "g");
-        caption(r, "Купи дёшево.", { big: true, hold: 2.2 });
-        S.move({ pos: [1.8, 2.4, 6.4], look: [-1.8, .7, .1], abs: true }, 2.2);
+        // продавец быстро уходит в темноту — с деньгами
+        seller.watch = null;
+        walk(S, "sel", [[-20.6, 2.95], [-11.5, 3.2]], 2.4).then(() => { seller.root.visible = false; });
+        await S.wait(.7); if (!alive()) return;
+        // ключ в руке: брелок, машина моргнула
+        me.watch = null;
+        await turnTo(S, "me", angTo(me.root.position, -24.2, .3), .35);
+        S.move({ pos: [-20.0, 1.35, 4.9], look: [-24.8, .95, .2], abs: true }, 1.6);
+        A.chirp();
+        for (const v of [.9, 0, .9, 0]) { boomer.setLights(v); await S.wait(.16); }
+        caption(r, "Лучшая сделка в жизни.", { hold: 1.9 });
+        await S.wait(1.9); if (!alive()) return;
+        caption(r, "Так ты думал.", { hold: 2 });
+        await S.wait(.5);
+        lightning(r, S);
+        await S.wait(1.2);
+    }
+
+    // ================= сцена 3: мигалки =================
+    async function scenePolice(r, X) {
+        const { K, S, me, cop, bar, boomer, officer, seller } = X;
+        const { walk, SND, angTo } = K;
+        const alive = () => live(r) && Meet3D.active;
+        seller.root.visible = false;
+        me.root.visible = true; me.watch = null;
+        if (Math.abs(me.root.position.x + 23.25) > .3) { me.root.position.set(-23.25, 0, 2.36); me.ground = K.groundAt(2.36); me.heading = angTo(me.root.position, -24.2, .3); }
+        boomer.root.visible = true; boomer.root.position.set(-24, 0, .05); boomer.root.rotation.y = 0;
+        X.face.position.set(-22.8, 2.5, 4.6);
+        A.section("danger"); A.siren(6.5);
+        bar.on = true; cop.setLights(1);
+        // мигалки по краям кадра
+        const sir = q(r, ".plg-siren");
+        r.offSiren = S.every(() => { sir.style.setProperty("--r", bar.r); sir.style.setProperty("--b", bar.b); });
+        // общий план: ты у «бумера», из дождя вылетает ДПС
+        S.cut({ pos: [-18.4, 2.15, 7.6], look: [-27.4, 1.0, .1], abs: true });
+        S.move({ pos: [-19.2, 1.95, 7.0], look: [-27.0, 1.0, .2], abs: true }, 3.2);
+        const { b } = axles(cop), xEnd = -30.3 - b;
+        A.pass(3, "in", .07);
+        await drive(S, cop, curve(xEnd - 7.5, -2.1, 0, xEnd + 1.8, .1, 0), -72, xEnd, 3.0, "out", k => { cop.uni.uBrake.value = k > .55 ? 1 : 0; });
+        cop.uni.uBrake.value = 0;
+        if (!alive()) return;
+        SND.play("door_open", .6);
+        // инспектор с фонарём: из-за машины к тебе
+        officer.root.position.set(-28.3, 0, -1.05); officer.heading = .3; officer.ground = 0;
+        caption(r, "Машина в угоне", { big: true, cls: "danger", hold: 2.4 }); hapt("heavy");
+        const ow = walk(S, "cop", [[-27.4, 1.0], [-24.55, 2.05]], 1.5);
+        me.watch = officer;
+        await S.wait(1.3);
+        S.move({ pos: [-21.6, 1.66, 4.05], look: [-24.55, 1.5, 2.05], abs: true }, 1.3);
+        await ow; if (!alive()) return;
+        officer.watch = me;
+        S.say("cop", "Гражданин! Машина в угоне. Документы?", 2.4); await S.wait(2.5); if (!alive()) return;
+        S.cut({ pos: [-26.6, 1.62, 4.25], look: [-23.25, 1.48, 2.36], abs: true });
+        S.say("me", "Как?! Я её только что купил…", 2.3); await S.wait(2.4); if (!alive()) return;
+        await black(r, true, 450); if (!alive()) return;
+        // уезжают: ДПС и «бумер», красные огни растворяются в дожде
+        officer.watch = null; officer.root.position.set(-96, 0, 1.2);
+        me.watch = null; me.heading = angTo(me.root.position, -14, -1.5);
+        boomer.setLights(1);
+        S.cut({ pos: [-36.8, 1.65, 5.3], look: [-21.5, 1.1, -.8], abs: true });
+        S.move({ pos: [-36.2, 1.75, 5.0], look: [-17.5, 1.2, -1.2], abs: true }, 5);
+        await black(r, false, 450);
+        // первым трогается «бумер» (он впереди), ДПС — следом: никто никого не задевает
+        const pb = rearOf(boomer);
+        drive(S, boomer, curve(pb.x, pb.z, 0, pb.x + 9, -2.1, 0), pb.x, pb.x + 60, 4.4, "in");
+        A.pass(4.4, "out", .06);
+        caption(r, "Машину забрали. Продавца не нашли.", { hold: 2.8 });
+        await S.wait(.8); if (!alive()) return;
+        const pc = rearOf(cop);
+        drive(S, cop, curve(pc.x, pc.z, pc.m, pc.x + 8, -2.1, 0), pc.x, pc.x + 62, 4.6, "in");
+        await S.wait(2.1); if (!alive()) return;
+        caption(r, "Деньги — тоже.", { hold: 1.8 });
+        await S.wait(1.4);
+        bar.on = false; if (r.offSiren) { r.offSiren(); r.offSiren = null; }
+        sir.style.setProperty("--r", 0); sir.style.setProperty("--b", 0);
+    }
+
+    // ================= сцена 4: Ашот включает счётчик =================
+    async function sceneAshot(r, X) {
+        const { K, S, me, ash, ashot, cop, boomer } = X;
+        const { SND, angTo } = K;
+        const alive = () => live(r) && Meet3D.active;
+        cop.root.position.set(-95, 0, -2.1); cop.setLights(0); boomer.root.visible = false;
+        me.root.visible = true; me.root.position.set(-23.25, 0, 2.36); me.ground = K.groundAt(2.36); me.watch = null;
+        me.heading = angTo(me.root.position, -32, -1.5);
+        X.face.position.set(-23.0, 2.6, 3.6);
+        A.section("tension");
+        // «шестисотый» выходит из дождя, фары режут ливень — прямо в камеру
+        ash.root.visible = true; ash.setLights(1);
+        const { b } = axles(ash), xEnd = -23.1 - b;
+        S.cut({ pos: [-15.6, .72, -.7], look: [-35, 1.0, -1.8], abs: true });
+        S.move({ pos: [-16.0, .8, -.85], look: [-30, 1.0, -1.2], abs: true }, 3.3);
+        A.pass(3.2, "in", .09);
+        await drive(S, ash, curve(xEnd - 10, -2.1, 0, xEnd - 1, .05, 0), -76, xEnd, 3.3, "out", k => { ash.uni.uBrake.value = k > .6 ? 1 : 0; });
+        ash.uni.uBrake.value = 0;
+        if (!alive()) return;
+        SND.play("door_open", .6);
+        ashot.root.visible = true; ashot.root.position.set(-22.9, 0, -1.15); ashot.ground = 0; ashot.heading = -Math.PI / 2;
+        ashot.watch = me; me.watch = ashot;
+        me.root.position.set(-23.25, 0, 1.9); me.ground = K.groundAt(1.9);                  // шагнул к бордюру
+        // разговор через крышу машины: длинный фокус, дождь между ними
+        const ROOF = { pos: [-23.65, 2.0, 3.4], look: [-22.95, 1.66, -1.15], abs: true };
+        S.cut(ROOF); S.zoom(1.6);
+        await S.wait(.35);
+        S.say("ash", "Слышал, дорогой. Неприятно 😏", 2.2); await S.wait(2.3); if (!alive()) return;
+        S.say("ash", "Двести тысяч. Месяц. Потом — счётчик 🙂", 2.6);
+        chipLabel(r, "debt", "долг Ашоту · месяц"); countChip(r, "debt", 200000, 300);
+        await S.wait(2.7); if (!alive()) return;
+        S.cut({ pos: [-21.9, 1.95, -3.4], look: [-23.25, 1.5, 1.9], abs: true }); S.zoom(1.4);
+        S.say("me", "Отдам. Слово.", 1.8); await S.wait(1.9); if (!alive()) return;
+        ashot.root.visible = false; ashot.watch = null; me.watch = null;
+        SND.play("door_close", .65);
+        S.cut(ROOF); S.zoom(1);
+        await S.wait(.5); if (!alive()) return;
+        S.move({ pos: [-22.0, 1.7, 5.5], look: [-12, 1.1, -1.2], abs: true }, 3.2);
+        const pa = rearOf(ash);
+        A.pass(4, "out", .09);
+        drive(S, ash, curve(pa.x, pa.z, 0, pa.x + 9, -2.1, 0), pa.x, pa.x + 60, 4.0, "in");
+        await S.wait(.7); if (!alive()) return;
+        caption(r, "Ты вляпался.", { big: true, hold: 2.2 });
         await S.wait(2.2);
     }
 
-    // телефон в кадре: авторынок, лента объявлений, звонок продавцу
-    async function phone(r) {
-        if (!live(r)) return;
-        const ph = q(r, ".plg-phone");
-        const cars = [
-            { brand: "ВАЗ", model: "2107", year: 2004, price: 65000, color_hex: "#d9d6cf", city: "Подольск" },
-            { brand: "Daewoo", model: "Nexia", year: 2006, price: 89000, color_hex: "#c43a31", city: "Химки" },
-            { brand: "BMW", model: "525i E34", year: 1991, price: 50000, color_hex: RUST, city: "Люберцы", hot: true },
-            { brand: "ВАЗ", model: "2110", year: 2002, price: 70000, color_hex: "#2f5fb3", city: "Мытищи" },
-            { brand: "Opel", model: "Vectra A", year: 1993, price: 58000, color_hex: "#8a96a8", city: "Балашиха" },
-        ];
-        const art = c => window.CarArt ? CarArt.svg({ ...c, name: `${c.brand} ${c.model}` }) : "";
-        ph.innerHTML = `<div class="pp-body">
-            <div class="pp-head"><span>🚘</span><b>Авторынок</b><i>до 100 тыс.</i></div>
-            <div class="pp-list">${cars.map((c, i) => `<div class="pp-row ${c.hot ? "hot" : ""}" style="--i:${i}">
-                <div class="pp-ph">${art(c)}</div>
-                <div class="pp-tx"><b>${esc(c.brand)} ${esc(c.model)}</b><small>${c.year} · ${esc(c.city)}</small><em>${rub(c.price)}</em></div>
-                ${c.hot ? `<span class="pp-hot">СРОЧНО</span>` : ""}</div>`).join("")}</div>
-            <div class="pp-chat"><div class="pp-msg me">Здравствуйте! Ещё продаёте?</div><div class="pp-msg them">Да, приезжай 👍</div></div>
-        </div>`;
-        ph.classList.add("on");
-        caption(r, "Зато есть авторынок.", { hold: 3.2 });
-        await wait(1300); if (!live(r)) return;
-        ph.classList.add("pick"); A.tap(); hapt("light");
-        await wait(900); if (!live(r)) return;
-        ph.classList.add("chat"); A.tap();
-        await wait(650); A.tap();
-        await wait(1100);
-        ph.classList.remove("on");
-        await wait(400);
+    // ================= телефон: всё сначала, но с умом =================
+    async function scenePhone(r, X) {
+        const { K, S, me } = X;
+        const { turnTo, arm, angTo } = K;
+        const alive = () => live(r) && Meet3D.active;
+        me.root.visible = true; me.watch = null;
+        if (Math.abs(me.root.position.x + 23.25) > .3) { me.root.position.set(-23.25, 0, 2.36); me.ground = K.groundAt(2.36); }
+        A.section("phone");
+        const p0 = me.root.position;
+        me.heading = Math.PI / 2 + .35;                                   // спиной к камере, лицом к дороге
+        S.cut({ pos: [p0.x - .75, 1.6, p0.z + 2.6], look: [p0.x - .05, 1.38, p0.z - .05], abs: true });
+        S.move({ pos: [p0.x - .9, 1.55, p0.z + 2.35], look: [p0.x - .05, 1.35, p0.z - .05], abs: true }, 2.2);
+        arm(S, "me", "R", [1.15, 1.75, -.35], .45); me.nod = .32;
+        await S.wait(.7); if (!alive()) return;
+        await phone(r);
+    }
+    function phone(r) {
+        return (async () => {
+            if (!live(r)) return;
+            const ph = q(r, ".plg-phone");
+            const cars = [
+                { brand: "ВАЗ", model: "2107", year: 2003, price: 48000, color_hex: "#d9d6cf", city: "Подольск" },
+                { brand: "Daewoo", model: "Nexia", year: 2005, price: 45000, color_hex: "#c43a31", city: "Химки" },
+                { brand: "BMW", model: "525i E34", year: 1991, price: 50000, color_hex: RUST, city: "Люберцы", hot: true },
+                { brand: "ВАЗ", model: "2110", year: 2001, price: 42000, color_hex: "#2f5fb3", city: "Мытищи" },
+                { brand: "Opel", model: "Vectra A", year: 1993, price: 39000, color_hex: "#8a96a8", city: "Балашиха" },
+            ];
+            const art = c => window.CarArt ? CarArt.svg({ ...c, name: `${c.brand} ${c.model}` }) : "";
+            ph.innerHTML = `<div class="pp-body">
+                <div class="pp-head"><span>🚘</span><b>Авторынок</b><i>до 50 тыс.</i></div>
+                <div class="pp-view"><div class="pp-list">${cars.map((c, i) => `<div class="pp-row ${c.hot ? "hot" : ""}" style="--i:${i}">
+                    <div class="pp-ph">${art(c)}</div>
+                    <div class="pp-tx"><b>${esc(c.brand)} ${esc(c.model)}</b><small>${c.year} · ${esc(c.city)}</small><em>${rub(c.price)}</em></div>
+                    ${c.hot ? `<span class="pp-hot">СРОЧНО</span>` : ""}</div>`).join("")}</div></div>
+                <div class="pp-chat">
+                    <div class="pp-msg me" style="--d:0s">VIN и ПТС покажете?</div>
+                    <div class="pp-msg them" style="--d:.6s">Конечно, приезжай 👍</div>
+                    <div class="pp-msg me" style="--d:1.3s">Беру за пятьдесят 🤝</div>
+                    <div class="pp-pay" style="--d:2s">✓ Оплачено · −50 000 ₽</div>
+                </div>
+            </div>`;
+            ph.classList.add("on");
+            caption(r, "Теперь — с умом.", { hold: 3 });
+            await wait(1300); if (!live(r)) return;
+            ph.classList.add("pick"); A.tap(); hapt("light");
+            await wait(900); if (!live(r)) return;
+            ph.classList.add("chat"); A.tap();
+            setTimeout(() => live(r) && A.tap(), 600); setTimeout(() => live(r) && A.tap(), 1300);
+            await wait(2050); if (!live(r)) return;
+            A.cash(); countChip(r, "money", 0, 700);
+            caption(r, "Купи дёшево.", { big: true, hold: 2 });
+            await wait(1700);
+            ph.classList.remove("on");
+            await wait(400);
+        })();
     }
 
-    // ================= сцена 2: гараж ночью =================
+    // ================= гараж: почини, отполируй, продай дороже =================
     async function garage(r) {
         if (!live(r)) return;
         await black(r, true, 500);
-        A.stopAmb("city"); A.section("work");
-        caption(r, "");
+        A.stopAmb("rain"); A.section("work");
+        clearCap(r);
         const K = Meet3D.kit();
         const C = await Meet3D.cine(K.PAL.garage, () => live(r));
         if (!C) return;
@@ -466,6 +876,7 @@ window.Prologue = (() => {
         const { walk, arm, SND } = K;
         const alive = () => live(r) && Meet3D.active;
         S.speed = S.base = 1; S.focusAt(.46); S.topInset = () => hudBottom(r);
+        film(r, true); bars(r, true);
         const car = K.makeCar(T, S, RUST, { engine: true }); S.scene.add(car.root);
         car.uni.uRust.value = 1;
         const c2 = new T.Color(NEW); car.uni.uBody2.value.set(Math.pow(c2.r, 1.25), Math.pow(c2.g, 1.25), Math.pow(c2.b, 1.25));
@@ -476,17 +887,19 @@ window.Prologue = (() => {
         const spk = sparks(T, S, K, [2.05, .78, .25]);
         S.scene.traverse(o => { if (o.name === "bench") o.visible = false; });     // верстак лез бы в финальный кадр
         S.cut({ pos: [5.8, 2.3, 4.6], look: [1.4, .8, 0], abs: true });
+        try { S.renderer.compile(S.scene, S.camera); } catch (e) {}                 // шейдеры — пока экран чёрный
         S.move({ pos: [5.37, 2.52, 2.6], look: [2.3, .95, .2], abs: true }, 4);
         await black(r, false, 600);
-        caption(r, "Ночь в гараже. Третья подряд.", { hold: 2.4 });
+        caption(r, "Первое «ведро». Ночь в гараже.", { hold: 2.4 });
         SND.play("hood_open", .7);
         await S.tween(.9, k => { car.hinge.rotation.z = 1.0 * easeOut(k); });
         me.lean = .5; me.nod = .2;
         await arm(S, "me", "R", [1.1, .9, .1], .3);
         spk.on = true;
         for (let i = 0; i < 6; i++) setTimeout(() => alive() && SND.spark(), i * 330);
-        caption(r, "Почини.", { big: true, hold: 2 });
-        await S.wait(2.2); if (!alive()) return;
+        await S.wait(.6); if (!alive()) return;
+        caption(r, "Почини.", { big: true, hold: 1.9 });
+        await S.wait(1.9); if (!alive()) return;
         spk.on = false; me.lean = 0; me.nod = 0; await arm(S, "me", "R", null, .3);
         SND.play("hood_close", .75);
         await S.tween(.45, k => { car.hinge.rotation.z = 1.0 * (1 - k * k); });
@@ -499,7 +912,7 @@ window.Prologue = (() => {
             return { pos: new T.Vector3(x + .85, 1.15, 4.1), look: new T.Vector3(x, .72, .4) };
         }, .6);
         A.sparkle();
-        caption(r, "Отполируй до блеска.", { hold: 2.8 });
+        caption(r, "Отполируй.", { big: true, hold: 2.2 });
         await S.tween(WD, k => { car.uni.uWipe.value = wx(k); });
         car.uni.uWipe.value = -99;
         if (!alive()) return;
@@ -547,9 +960,9 @@ window.Prologue = (() => {
         if (!live(r)) return;
         await black(r, true, 400);
         Meet3D.close();
-        A.stopAmb("garage"); A.section("montage");
+        A.stopAmb("garage"); A.stopAmb("rain"); A.section("montage");
         q(r, ".plg-hud").classList.add("gone");
-        bars(r, false);
+        bars(r, false); film(r, false);
         const m = q(r, ".plg-mont");
         const cars = [
             { brand: "ВАЗ", model: "2107", color_hex: "#d9d6cf" }, { brand: "BMW", model: "525i E34", color_hex: NEW },
@@ -564,7 +977,7 @@ window.Prologue = (() => {
             <div class="pm-mid"><small>на счету</small><div class="pm-money">180 000 ₽</div><div class="pm-stamps"></div></div>`;
         m.classList.add("on");
         await black(r, false, 350);
-        const money = m.querySelector(".pm-money"), t0 = performance.now(), D = 6200;
+        const money = m.querySelector(".pm-money"), t0 = performance.now(), D = 6600;
         const tickM = now => {
             const k = clamp((now - t0) / D, 0, 1), v = 180000 * Math.pow(1e9 / 180000, Math.pow(k, 1.6));
             money.textContent = rub(Math.round(v / (v > 1e6 ? 10000 : 1000)) * (v > 1e6 ? 10000 : 1000));
@@ -574,7 +987,7 @@ window.Prologue = (() => {
         const ST = [["✓", "Долг Ашоту закрыт", "ok"], ["🅿️", "Свой гараж"], ["🔧", "Своя СТО"], ["🏬", "Автосалон"], ["🏛️", "Империя"]];
         const box = m.querySelector(".pm-stamps");
         for (let i = 0; i < ST.length; i++) {
-            await wait(i ? 1150 : 500); if (!live(r)) return;
+            await wait(i ? (i === 1 ? 1400 : 1000) : 450); if (!live(r)) return;
             const [ico, t, cls] = ST[i];
             box.querySelectorAll(".pm-stamp").forEach(s => s.classList.add("old"));
             const s = document.createElement("div"); s.className = `pm-stamp ${cls || ""}`;
@@ -582,6 +995,7 @@ window.Prologue = (() => {
             requestAnimationFrame(() => s.classList.add("on"));
             A.stamp(); hapt("medium");
             m.classList.remove("shake"); void m.offsetWidth; m.classList.add("shake");
+            if (i === 0) toast(r, "Ашот", "Уважаю, дорогой 🤝", 1800);         // долг отдан — Ашот пишет сам
         }
         await wait(1100);
     }
@@ -592,6 +1006,7 @@ window.Prologue = (() => {
         await black(r, true, 400);
         const m = q(r, ".plg-mont"); m.classList.remove("on"); m.innerHTML = "";
         A.section("legend");
+        film(r, false); bars(r, false); q(r, ".plg-hud").classList.add("gone");
         const leg = q(r, ".plg-leg"); leg.classList.add("on");
         let mc = null;
         try {
@@ -621,8 +1036,8 @@ window.Prologue = (() => {
         leg.classList.add("flash");
         A.section("reveal");
         await wait(900); if (!live(r)) return;
-        caption(r, "Начнёшь с «ведра» за 50 тысяч. А закончишь — «копейкой» за миллиард.", { hold: 4.2 });
-        await wait(4300);
+        caption(r, "Начнёшь с «ведра» за 50 тысяч. А закончишь — «копейкой» за миллиард.", { hold: 3.8 });
+        await wait(3800);
     }
 
     // ================= титр =================
@@ -650,9 +1065,9 @@ window.Prologue = (() => {
             s.innerHTML = `<div class="ps-in">
                 <small class="ps-kick">Пролог</small>
                 <h1 class="ps-logo">ПЕРЕКУП</h1>
-                <p>Как одно «ведро» за 50 тысяч превращается в империю.</p>
+                <p>Одна сделка — и ты должен Ашоту 200&nbsp;000&nbsp;₽.</p>
                 <button class="ps-play" type="button"><i>▶</i><span>Смотреть</span></button>
-                <span class="ps-hint">🔊 со звуком лучше · полторы минуты</span>
+                <span class="ps-hint">🔊 со звуком лучше · меньше двух минут</span>
                 <button class="ps-skip" type="button">Пропустить</button>
             </div>`;
             s.classList.add("on");
@@ -662,20 +1077,42 @@ window.Prologue = (() => {
         });
     }
 
+    // ================= сюжет целиком =================
+    const NIGHT_SCENES = [["loan", sceneLoan], ["deal", sceneDeal], ["police", scenePolice], ["ashot", sceneAshot], ["phone", scenePhone]];
     async function story(r, pre) {
         // город собирается, пока идут титры на чёрном
         let city = null;
         const canGL = window.Meet3D && Meet3D.supported();
-        const cityP = canGL ? pre.then(() => setupCity(r, pre)).then(x => (city = x)).catch(e => { console.warn("пролог: город", e); return null; }) : Promise.resolve(null);
-        A.section("intro");
-        await card(r, "Каждый перекуп когда-то начинал с нуля.", 2600);
-        await card(r, "Это — твоя история.", 2000, "big");
+        const from = r.opts.from || "";
+        const later = ["garage", "montage", "legend"].includes(from);
+        let cityP = Promise.resolve(null);
+        const build = () => { if (canGL && !later) cityP = pre.then(() => setupNight(r, pre)).then(x => (city = x)).catch(e => { console.warn("пролог: ночь", e); return null; }); };
+        A.section("intro"); A.ambience("rain", .04);
+        if (!from) {
+            // первая карточка успевает проявиться до тяжёлой сборки города
+            const c1 = card(r, "Месяц назад.", 1900, "kick");
+            await wait(650); build();
+            await c1;
+            await card(r, "Ты думал, что разбираешься в машинах.", 2700);
+        } else build();
         if (!live(r)) return;
         await Promise.race([cityP, wait(9000)]);
-        const from = r.opts.from || "";                 // для отладки: с какой сцены начать
-        if (city && live(r) && from === "deal") { chip(r, "money", "в кармане", 50000); chip(r, "debt", "долг Ашоту", 200000, "debt"); bars(r, true); try { await deal(r, city); } catch (e) { console.warn(e); } }
-        else if (city && live(r) && !from) { try { await cityShots(r, city); } catch (e) { console.warn("пролог: город", e); } }
-        else if (live(r) && !from) { await black(r, true, 1); chip(r, "money", "в кармане", 50000); caption(r, "В кармане — 50 000 ₽. И долг Ашоту.", { hold: 3 }); await wait(3200); }
+        if (city && live(r)) {
+            const start = Math.max(0, NIGHT_SCENES.findIndex(([k]) => k === from));
+            if (start > 0) {                                  // отладка: начать с середины
+                chip(r, "money", "в кармане", start === 1 ? 250000 : 50000); chip(r, "debt", "долг Ашоту", 200000, "debt");
+                bars(r, true); film(r, true); A.section("noir"); await black(r, false, 300);
+            }
+            try {
+                for (let i = start; i < NIGHT_SCENES.length && live(r); i++) await NIGHT_SCENES[i][1](r, city);
+            } catch (e) { console.warn("пролог: ночь", e); }
+        } else if (live(r) && !later) {
+            // без 3D — та же история словами
+            await black(r, true, 1);
+            chip(r, "money", "в кармане", 50000); chip(r, "debt", "долг Ашоту", 200000, "debt");
+            caption(r, "Ты занял у Ашота 200 000 ₽ — и купил «бумер» в угоне.", { hold: 3.2 }); await wait(3400);
+            caption(r, "Машину забрали. Долг остался.", { hold: 2.6 }); await wait(2800);
+        }
         if (!live(r)) return;
         if (canGL && from !== "montage" && from !== "legend") { try { await garage(r); } catch (e) { console.warn("пролог: гараж", e); } }
         if (!live(r)) return;
@@ -707,11 +1144,12 @@ window.Prologue = (() => {
                 try { if (Meet3D.isCine) Meet3D.close(); } catch (e) {}
                 try { r.mc && r.mc.dispose(); } catch (e) {}
                 r.mc = null;
-                A.stopAmb("city"); A.stopAmb("garage");
-                q(r, ".plg-mont").classList.remove("on"); q(r, ".plg-phone").classList.remove("on"); q(r, ".plg-leg").classList.remove("on");
-                q(r, ".plg-hud").classList.add("gone"); bars(r, false);
+                A.stopAmb("rain"); A.stopAmb("garage");
+                ["plg-mont", "plg-phone", "plg-leg", "plg-toast", "plg-name"].forEach(c => q(r, "." + c).classList.remove("on"));
+                q(r, ".plg-hud").classList.add("gone"); bars(r, false); film(r, false);
                 clearCap(r);
             }
+            q(r, ".plg-siren").style.cssText = "";
             await titleCard(r);
         }
         markSeen();
