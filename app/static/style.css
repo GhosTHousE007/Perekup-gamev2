@@ -5843,9 +5843,27 @@ html.mu-lock #status-bar { background: linear-gradient(180deg, rgba(5, 6, 8, .9)
     backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 .mu-vhint { position: absolute; z-index: 3; left: 0; right: 0; top: calc(var(--top-safe) + 62px); text-align: center; color: rgba(255, 255, 255, .55); font-size: 11.5px; font-weight: 700;
     pointer-events: none; animation: mu-hint 4.5s ease .6s forwards; opacity: 0; }
-.mu-sheet { position: absolute; z-index: 3; left: 10px; right: 10px; bottom: calc(var(--bottom-safe) + 26px); max-height: 40%; overflow-y: auto; -webkit-overflow-scrolling: touch;
+/* низ осмотра: кнопки «Двери · Капот · Багажник · В салон» и карточка (тап — свернуть) */
+.mu-bottom { position: absolute; z-index: 3; left: 10px; right: 10px; bottom: calc(var(--bottom-safe) + 26px); max-height: 56%;
+    display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.mu-bottom > * { pointer-events: auto; }
+.mu-acts { display: flex; gap: 6px; animation: mu-in .35s ease both; }
+.mu-acts.off { display: none; }
+.mu-acts button { flex: 1 1 0; min-width: 0; height: 50px; border-radius: 15px; padding: 0 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    font-size: 11.5px; font-weight: 900; letter-spacing: .2px; color: #f1e6c8; white-space: nowrap; overflow: hidden;
+    background: linear-gradient(180deg, rgba(36, 31, 20, .84), rgba(18, 16, 12, .9)); border: 1px solid rgba(232, 195, 90, .38);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: background .25s, color .25s, box-shadow .25s, transform .15s; }
+.mu-acts button i { font-style: normal; font-size: 18px; line-height: 1; }
+.mu-acts button.on { background: linear-gradient(180deg, #f0cf6e, #c99a32); color: #1b1608; border-color: transparent; box-shadow: 0 4px 16px rgba(232, 195, 90, .35); }
+.mu-acts button:active { transform: scale(.95); }
+.mu-acts button.wide { flex-direction: row; gap: 8px; font-size: 14px; height: 46px; }
+.mu-sheet { position: relative; flex: 0 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; cursor: pointer;
     padding: 12px 14px 12px; border-radius: 18px; background: linear-gradient(180deg, rgba(20, 21, 27, .78), rgba(10, 11, 14, .9)); border: 1px solid rgba(232, 195, 90, .25);
     backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.mu-sheet.min { padding: 9px 14px; }
+.mu-sheet.min .mu-story, .mu-sheet.min .mu-credit { display: none; }
+.mu-sheet.min .mu-facts { margin-bottom: 0; flex-wrap: nowrap; overflow: hidden; }
+.mu-in-car .mu-sheet, .mu-in-car .mu-lights { display: none; }
 .mu-facts { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 8px; }
 .mu-facts div { min-width: 0; }
 .mu-facts small { display: block; color: #8d7a4a; font-size: 10px; font-weight: 900; letter-spacing: .6px; text-transform: uppercase; }

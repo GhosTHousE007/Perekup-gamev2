@@ -1,10 +1,528 @@
 {
-  "_": "Настройки моделей легенд для build_model.py. length — длина машины в метрах; front — где нос после загрузки (+x/-x); rotate — поворот [x,y,z] в градусах, если модель лежит; roles — «регулярка по имени материала»: роль (paint, glass, head, tail, tire, rim, chrome, trim, interior, other); drop — что выкинуть (подставки, люди, номера с чужими буквами); hd/ld — сколько треугольников оставить; keep_border — детали меньше этого числа треугольников упрощаются без дыр по краям.",
-  "kopeika": {"length": 4.073},
-  "supra": {"length": 4.52},
-  "detochkin": {"length": 4.81},
-  "vladivostok": {"length": 4.76},
-  "w140": {"length": 5.213},
-  "smotra": {"length": 4.855},
-  "e38": {"length": 5.124}
+ "_": "Настройки моделей легенд для build_model.py. length — длина машины в метрах; front — где нос после загрузки (+x/-x); rotate — поворот [x,y,z] в градусах, если модель лежит; roles — «регулярка по имени материала»: роль (paint, glass, head, tail, tire, rim, chrome, trim, interior, other); drop — что выкинуть (подставки, люди, номера с чужими буквами); hd/ld — сколько треугольников оставить; keep_border — детали меньше этого числа треугольников упрощаются без дыр по краям.",
+ "kopeika": {
+  "length": 4.073,
+  "rotate": [
+   -90,
+   0,
+   0
+  ],
+  "front": "-x",
+  "tex_dir": "../textures",
+  "hd": 200000,
+  "ld": 18000,
+  "roles": {
+   "^Stekla$": "glass",
+   "^Kolesa$": "tire",
+   "^(Bagajnik_dver_kapot|Kapot|Krisha)$": "paint",
+   "^(Salon|Kreslo_torpeda|Rul)$": "interior",
+   "^(bamper_fari|Radiator|Ruchki|Logo|VAZ 2101|Dvigan|Filter|Resori|Val|back)$": "other"
+  },
+  "door_split_x": -0.03,
+  "open": [
+   {
+    "quadrant": true,
+    "mat": "^Bagajnik_dver_kapot",
+    "per": "tri",
+    "cbox": [
+     [
+      -0.95,
+      0.18,
+      -0.85
+     ],
+     [
+      0.96,
+      1.26,
+      0.85
+     ]
+    ],
+    "box": [
+     [
+      -0.95,
+      0.18,
+      -0.85
+     ],
+     [
+      0.96,
+      1.26,
+      0.85
+     ]
+    ],
+    "zmin": 0.5
+   },
+   {
+    "quadrant": true,
+    "mat": "^(Ruchki|Stekla|Salon|Kreslo_torpeda)\\b",
+    "box": [
+     [
+      -0.93,
+      0.2,
+      -0.87
+     ],
+     [
+      0.95,
+      1.21,
+      0.87
+     ]
+    ],
+    "zmin": 0.55,
+    "tol": 0.005
+   },
+   {
+    "key": "hood",
+    "mat": "^Bagajnik_dver_kapot",
+    "box": [
+     [
+      1.0,
+      0.55,
+      -0.7
+     ],
+     [
+      2.0,
+      0.85,
+      0.7
+     ]
+    ]
+   },
+   {
+    "key": "trunk",
+    "mat": "^Bagajnik_dver_kapot",
+    "box": [
+     [
+      -2.0,
+      0.55,
+      -0.7
+     ],
+     [
+      -1.2,
+      0.85,
+      0.7
+     ]
+    ]
+   }
+  ],
+  "seat": [
+   -0.05,
+   1.04,
+   -0.36
+  ],
+  "solid": [
+   "^back$"
+  ],
+  "colors": {
+   "^VAZ 2101$": "#2b2b2c"
+  }
+ },
+ "supra": {
+  "length": 4.52,
+  "front": "+x",
+  "hd": 120000,
+  "ld": 14000,
+  "tex": "texture_diffuse.png",
+  "tex_dir": "../../../textures",
+  "wheels": [
+   [
+    1.36,
+    0.34,
+    -0.84,
+    0.34
+   ],
+   [
+    1.36,
+    0.34,
+    0.84,
+    0.34
+   ],
+   [
+    -1.19,
+    0.34,
+    -0.84,
+    0.34
+   ],
+   [
+    -1.19,
+    0.34,
+    0.84,
+    0.34
+   ]
+  ]
+ },
+ "detochkin": {
+  "length": 4.81,
+  "front": "+x",
+  "hd": 280000,
+  "ld": 20000,
+  "roles": {
+   "carpaint": "paint",
+   "windowglass": "glass",
+   "redglass": "tail",
+   "clearglass": "light?",
+   "orangeglass": "other",
+   "^red$": "other",
+   "chrome|mirror": "chrome",
+   "^black$": "trim",
+   "interior": "interior",
+   "^rim$": "rim",
+   "tire": "tire",
+   "brakedisk": "other"
+  },
+  "rotate": [
+   -90,
+   0,
+   0
+  ],
+  "caps": {
+   "^front_wipes_02$": 3000
+  },
+  "door_split_x": -0.12,
+  "open": [
+   {
+    "quadrant": true,
+    "node": "^(doors_1_2|doors_glass|handles_01|handles_02_part0[123]|fender_chrome_0[23])$"
+   },
+   {
+    "quadrant": true,
+    "node": "^(fender_chrome_01|interior_1)$",
+    "box": [
+     [
+      -0.99,
+      0.3,
+      -1.0
+     ],
+     [
+      0.93,
+      1.56,
+      1.0
+     ]
+    ],
+    "zmin": 0.6
+   },
+   {
+    "key": "trunk",
+    "node": "^(back_trunk_0[123]|LicPlate02|logo_GAZ_0[134])$"
+   },
+   {
+    "key": "hood",
+    "node": "^trunk$"
+   }
+  ],
+  "seat": [
+   -0.1,
+   1.24,
+   -0.38
+  ],
+  "engine": {
+   "x": [
+    1.08,
+    2.2
+   ],
+   "y": 0.32,
+   "w": 1.2,
+   "kind": "i4"
+  }
+ },
+ "vladivostok": {
+  "length": 4.76,
+  "front": "-x",
+  "hd": 120000,
+  "ld": 14000,
+  "roles": {
+   "^standard$": "paint",
+   "chrome|metall": "chrome",
+   "^black$|plastic": "trim",
+   "^glass$": "glass",
+   "^rim$": "rim",
+   "rezina": "tire",
+   "inrteer": "interior",
+   "^red": "tail",
+   "orange|plate": "other"
+  },
+  "drop": [
+   "^rectangle1$"
+  ]
+ },
+ "w140": {
+  "length": 5.213,
+  "front": "+x",
+  "hd": 280000,
+  "ld": 20000,
+  "caps": {
+   "w140_steer": 9000
+  },
+  "drop": [
+   "^w140_(?!brakedisc|wheel).*\\.002$",
+   "_race",
+   "^e60_engine$"
+  ],
+  "roles": {
+   "^perfar$": "glass",
+   "^Scene_-_Root$": "tire",
+   "^w140$|^w140_2$": "paint",
+   "^ton$|w140_glass": "glass",
+   "perfar|w140_pered|w140_bliz": "head",
+   "fonar|w140_zad$": "tail",
+   "chrome|mirror|sunburst": "chrome",
+   "^black$|etki|w140_prot|podkapot|gavril": "trim",
+   "interior|derevo|priborka|gauges|din|but|alcantara": "interior",
+   "wheel_42b": "rim",
+   "redo|lsig|rsig|pov_|zadhod": "other"
+  },
+  "open": [
+   {
+    "key": "hood",
+    "node": "^w140_hood"
+   },
+   {
+    "key": "trunk",
+    "node": "^w140_(trunk|lettering_trunk)$"
+   },
+   {
+    "key": "door_fl",
+    "node": "^w140_(door|doorglass)_FL|^w140_mirror_L$"
+   },
+   {
+    "key": "door_fr",
+    "node": "^w140_(door|doorglass)_FR|^w140_mirror_R$"
+   },
+   {
+    "key": "door_rl",
+    "node": "^w140_(door|doorglass)_RL"
+   },
+   {
+    "key": "door_rr",
+    "node": "^w140_(door|doorglass)_RR"
+   }
+  ],
+  "seat": [
+   -0.1,
+   1.13,
+   -0.445
+  ],
+  "colors": {
+   "^w140_redo$": "#55585e",
+   "^w140_podkapot$": "#2a2a2c",
+   "^w140_prot$": "#1e1f22",
+   "^w140_(lsig|rsig|pov_L|pov_R)$": "#d08a32",
+   "^w140_zadhod$": "#e6e6e6",
+   "^w140_zad$": "#a01414",
+   "^perfar$": "#eeeeec"
+  }
+ },
+ "smotra": {
+  "length": 4.855,
+  "front": "-x",
+  "hd": 280000,
+  "ld": 20000,
+  "roles": {
+   "SkirtsPaint|Paint": "paint",
+   "RearWindow|Windshield|Window": "glass",
+   "TaillightsRed|FogTaillights": "tail",
+   "HeadlightsCover|Drl": "head",
+   "Reflector|Chrome|Badge": "chrome",
+   "Seat|Interior|Dashboard|Pedals|Gauges|Steering|Stitching|belt|Setabelt": "interior",
+   "^RT_Battistrada$": "tire",
+   "^(RT_rim|LOGHI_RIM)$|Hub": "rim"
+  },
+  "door_split_x": -0.16,
+  "open": [
+   {
+    "quadrant": true,
+    "mat": "SkirtsPaint",
+    "per": "tri",
+    "cbox": [
+     [
+      -1.3,
+      0.25,
+      -1.07
+     ],
+     [
+      0.99,
+      1.43,
+      1.07
+     ]
+    ],
+    "box": [
+     [
+      -1.3,
+      0.25,
+      -1.07
+     ],
+     [
+      0.99,
+      1.43,
+      1.07
+     ]
+    ],
+    "zmin": 0.5
+   },
+   {
+    "quadrant": true,
+    "box": [
+     [
+      -1.3,
+      0.25,
+      -1.07
+     ],
+     [
+      0.99,
+      1.43,
+      1.07
+     ]
+    ],
+    "zmin": 0.54,
+    "tol": 0.02
+   },
+   {
+    "key": "hood",
+    "box": [
+     [
+      0.88,
+      0.6,
+      -0.86
+     ],
+     [
+      2.42,
+      1.04,
+      0.86
+     ]
+    ],
+    "size": [
+     1.0,
+     0,
+     1.2
+    ],
+    "tol": 0.02
+   },
+   {
+    "key": "trunk",
+    "mat": "SkirtsPaint",
+    "box": [
+     [
+      -2.42,
+      0.6,
+      -0.8
+     ],
+     [
+      -1.66,
+      1.13,
+      0.8
+     ]
+    ],
+    "tol": 0.02
+   },
+   {
+    "key": "trunk",
+    "box": [
+     [
+      -2.42,
+      0.62,
+      -0.71
+     ],
+     [
+      -1.66,
+      1.13,
+      0.71
+     ]
+    ],
+    "tol": 0.02
+   }
+  ],
+  "seat": [
+   -0.02,
+   1.12,
+   -0.375
+  ]
+ },
+ "e38": {
+  "length": 5.124,
+  "rotate": [
+   180,
+   0,
+   0
+  ],
+  "front": "+x",
+  "hd": 300000,
+  "ld": 20000,
+  "roles": {
+   "carpaint": "paint",
+   "windowglass": "glass",
+   "redglass": "tail",
+   "clearglass": "light?",
+   "orangeglass": "other",
+   "^brakedisk$": "other",
+   "^white$|^blue$": "other",
+   "chrome|mirror": "chrome",
+   "^black$": "trim",
+   "interior": "interior",
+   "^material$|rim": "rim",
+   "tire|rubber": "tire"
+  },
+  "door_split_x": -0.12,
+  "open": [
+   {
+    "quadrant": true,
+    "node": "body_0[234]_|mounts_0[1-4]_|interior_0[34]_|mirrors_mirror|windows_01"
+   },
+   {
+    "quadrant": true,
+    "node": "mounts_11_",
+    "per": "tri",
+    "box": [
+     [
+      -1.3,
+      0.3,
+      -1.2
+     ],
+     [
+      1.04,
+      1.39,
+      1.2
+     ]
+    ],
+    "zmin": 0.6
+   },
+   {
+    "key": "trunk",
+    "node": "body_05_"
+   },
+   {
+    "key": "trunk",
+    "node": "rear_light|LicPlate02|rearlogo|750L",
+    "box": [
+     [
+      -2.52,
+      0.66,
+      -0.71
+     ],
+     [
+      -1.7,
+      1.08,
+      0.71
+     ]
+    ],
+    "tol": 0.01
+   },
+   {
+    "key": "hood",
+    "node": "body_06_|mounts_07_|frontlogo"
+   }
+  ],
+  "seat": [
+   -0.06,
+   1.12,
+   -0.38
+  ],
+  "colors": {
+   "^interior$": "#3a3632"
+  },
+  "engine": {
+   "x": [
+    1.05,
+    2.35
+   ],
+   "y": 0.25,
+   "w": 1.25,
+   "kind": "v12"
+  }
+ }
 }

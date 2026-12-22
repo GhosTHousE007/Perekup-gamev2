@@ -9,6 +9,7 @@ let data = null, loading = null;
 
 // v2 (модели легенд для музея, tools/models/build_model.py): после цветов могут идти UV (uint16×2),
 // индексы — uint16, если вершин меньше 65 536.
+// v3: после UV — номер открывающейся детали на вершину (uint8: 0 — кузов, k — meta.parts[k-1]: капот, двери, багажник).
 function decode(buf) {
   const hl = new Uint32Array(buf, 0, 1)[0];
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
@@ -18,6 +19,8 @@ function decode(buf) {
   const ci = new Uint8Array(buf, o, nv * 4); o += nv * 4;
   let uv = null;
   if (head.uv) { const u = new Uint16Array(buf.slice(o, o + nv * 4)); o += nv * 4; uv = new Float32Array(nv * 2); for (let i = 0; i < nv * 2; i++) uv[i] = u[i] / 65535; }
+  let grp = null;
+  if (head.grp) { grp = new Uint8Array(buf.slice(o, o + nv)); o += nv; }
   const idx = head.i16 ? new Uint32Array(new Uint16Array(buf.slice(o, o + head.ni * 2))) : new Uint32Array(buf.slice(o, o + head.ni * 4));   // смещение может быть не кратно 4
   const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3);
   const lo = head.lo, sc = head.hi.map((h, k) => (h - lo[k]) / 65535);
@@ -26,9 +29,9 @@ function decode(buf) {
     nrm[i * 3 + k] = n8[i * 4 + k] / 127;
   }
   // id каждого треугольника — для отдельных сеток деталей (лучи наклеек, тапы)
-  const nt = head.ni / 3, tid = new Uint8Array(nt);
-  for (let t = 0; t < nt; t++) tid[t] = ci[idx[t * 3] * 4 + 3];
-  return {head, meta: head.meta || {}, pos, nrm, ci, uv, idx, tid};
+  const nt = head.ni / 3, tid = new Uint8Array(nt), tg = grp ? new Uint8Array(nt) : null;
+  for (let t = 0; t < nt; t++) { const a = idx[t * 3]; tid[t] = ci[a * 4 + 3]; if (tg) tg[t] = grp[a]; }
+  return {head, meta: head.meta || {}, pos, nrm, ci, uv, idx, tid, tg};
 }
 
 // Любая модель по адресу (музей): кэш по адресу, повторно не качаем.
@@ -42,13 +45,17 @@ function fetchModel(url) {
   }).then(decode).catch(e => { delete files[url]; throw e; });
   return files[url];
 }
+// Модель больше не нужна (дальний экспонат): забыть из кэша, чтобы не держать память.
+function forget(url) { if (url !== URL) delete files[url]; }
 // Геометрия по разобранной модели d (как geometry(), но для любой). keep(id, t) — какие треугольники оставить.
+// Вершины у всех кусков одной модели общие (кузов, стёкла, двери): в видеокарту они уходят один раз.
 function geometryOf(T, d, keep) {
   const g = new T.BufferGeometry();
-  g.setAttribute("position", new T.BufferAttribute(d.pos, 3));
-  g.setAttribute("normal", new T.BufferAttribute(d.nrm, 3));
-  g.setAttribute("aCI", new T.BufferAttribute(d.ci, 4, true));
-  if (d.uv) g.setAttribute("uv", new T.BufferAttribute(d.uv, 2));
+  if (!d._attr || d._attr.T !== T) {
+    d._attr = {T, position: new T.BufferAttribute(d.pos, 3), normal: new T.BufferAttribute(d.nrm, 3), aCI: new T.BufferAttribute(d.ci, 4, true),
+               uv: d.uv ? new T.BufferAttribute(d.uv, 2) : null};
+  }
+  ["position", "normal", "aCI", "uv"].forEach(k => { if (d._attr[k]) g.setAttribute(k, d._attr[k]); });
   let idx = d.idx;
   if (keep) {
     const out = [];
@@ -107,5 +114,5 @@ const VS = `
     gl_Position = projectionMatrix * viewMatrix * wp;
   }`;
 
-return {load, geometry, center, corners, VS, fetchModel, geometryOf, URL, get meta() { return data ? data.meta : null; }, get ready() { return !!data; }};
+return {load, geometry, center, corners, VS, fetchModel, geometryOf, forget, URL, get meta() { return data ? data.meta : null; }, get ready() { return !!data; }};
 })();

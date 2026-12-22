@@ -204,7 +204,7 @@ window.Museum3D = (() => {
     }`;
   const CAR_FS = `
     uniform vec3 uCam, uBody, uKey, uKeyC; uniform sampler2D uTex;
-    uniform float uHasTex, uPaintRef, uLights, uMirror, uGlass, uFade, uSpot;
+    uniform float uHasTex, uPaintRef, uLights, uMirror, uGlass, uFade, uSpot, uIn;
     varying vec3 vPos; varying vec3 vNrm; varying vec3 vCol; varying float vId; varying vec2 vUv;
     ${ENV}${FOG}
     float luma(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
@@ -245,11 +245,16 @@ window.Museum3D = (() => {
         if (head) col = mix(col, vec3(1.9, 1.82, 1.6), uLights);
         if (tail) col = mix(col, vec3(1.7, .14, .1), uLights * .85);
       } else if (b == 31.0) {
-        col = vec3(.008, .008, .01);
+        col = mix(vec3(.008, .008, .01), vec3(.04, .04, .045), uIn);
+      } else if (b == 40.0) {
+        // салон: свет софита сквозь стёкла слабее; сели внутрь — глаза привыкли
+        vec3 lc = vec3(.07, .07, .085) * mix(1.5, 2.6, uIn) + vec3(.12, .11, .1) * sky * mix(.7, 1.15, uIn) + uKeyC * dif * uSpot * mix(.42, .8, uIn);
+        col = alb * lc + pow(max(dot(R, uKey), 0.0), 24.0) * uKeyC * .05 * uSpot;
       } else {
         col = alb * light;
         col += pow(max(dot(R, uKey), 0.0), 30.0) * uKeyC * .12 * uSpot;
       }
+      col *= 1.0 + uIn * .8;
       col = fogMix(col, vPos);
       ${MIRROR}
       float a = 1.0;
@@ -559,7 +564,8 @@ window.Museum3D = (() => {
         <div class="mu-vtop"><button class="mu-back" aria-label="Закрыть">‹</button><div><small></small><b></b></div>
           <button class="mu-ico mu-lights" aria-label="Фары">💡</button></div>
         <div class="mu-vhint">Крути пальцем · щипок — ближе</div>
-        <div class="mu-sheet"><div class="mu-facts"></div><p class="mu-story"></p><small class="mu-credit"></small></div>
+        <div class="mu-bottom"><div class="mu-acts off"></div>
+          <div class="mu-sheet"><div class="mu-facts"></div><p class="mu-story"></p><small class="mu-credit"></small></div></div>
       </div>
       <div class="mu-banner"><small>НОВЫЙ ЭКСПОНАТ</small><b></b></div>`;
     const $ = s => host.querySelector(s);
@@ -787,7 +793,8 @@ window.Museum3D = (() => {
     S.walkPose = walkPose; S.overPose = overPose;
 
     // ---------------- HUD ----------------
-    const hud = {title: $(".mu-title b"), chips: $(".mu-chips"), card: $(".mu-card"), strip: $(".mu-strip"), view: $(".mu-view"), banner: $(".mu-banner"), dock: $(".mu-dock")};
+    const hud = {title: $(".mu-title b"), chips: $(".mu-chips"), card: $(".mu-card"), strip: $(".mu-strip"), view: $(".mu-view"), banner: $(".mu-banner"), dock: $(".mu-dock"),
+                 acts: $(".mu-acts"), sheet: $(".mu-sheet"), vhint: $(".mu-vhint")};
     S.hud = hud;
     hud.title.textContent = mine ? "Музей легенд" : `Музей · ${owner.nick || "игрока"}`;
     renderChips(S); renderDock(S);
@@ -801,6 +808,8 @@ window.Museum3D = (() => {
     $(".mu-go").onclick = () => act(S, S.ex[S.cur]);
     $(".mu-back").onclick = () => closeView(S);
     $(".mu-lights").onclick = () => { S.lightsOn = !S.lightsOn; $(".mu-lights").classList.toggle("on", S.lightsOn); buzz("medium"); };
+    hud.acts.addEventListener("click", ev => { const b = ev.target.closest("button[data-a]"); if (b) partAct(S, b.dataset.a); });
+    hud.sheet.addEventListener("click", ev => { if (ev.target.closest("a")) return; hud.sheet.classList.toggle("min"); });
     hud.banner.onclick = () => { hud.banner.classList.remove("on"); S.host.classList.remove("mu-has-banner"); openView(S, S.ex[S.cur]); };
     updateCard(S);
     input(S);
@@ -866,16 +875,40 @@ window.Museum3D = (() => {
     }
     const uni = {uCam: S.shared.uCam, uKey: {value: ex.keyDir}, uKeyC: {value: new T.Vector3(1.05, .98, .88)}, uMirror: S.shared.uMirror,
                  uBody: {value: new T.Vector3(lin(c.r), lin(c.g), lin(c.b))}, uTex: {value: tex}, uHasTex: {value: tex ? 1 : 0},
-                 uPaintRef: {value: (d.meta && d.meta.paintRef) || 0}, uLights: {value: 0}, uGlass: {value: glass ? 1 : 0}, uFade: {value: 1}, uSpot: {value: 1}};
+                 uPaintRef: {value: (d.meta && d.meta.paintRef) || 0}, uLights: {value: 0}, uGlass: {value: glass ? 1 : 0}, uFade: {value: 1}, uSpot: {value: 1}, uIn: {value: 0}};
     ex.uni.push(uni);
     return new T.ShaderMaterial({uniforms: uni, vertexShader: CAR_VS, fragmentShader: CAR_FS, side: T.DoubleSide, transparent: glass, depthWrite: !glass});
   }
   function carMesh(S, ex, d) {
     const T = S.T, root = new T.Group();
     const isGlass = id => id % 64 === 20 && id < 64;
-    const body = new T.Mesh(CarModel.geometryOf(T, d, id => !isGlass(id)), carMaterial(S, ex, d, false));
-    const glass = new T.Mesh(CarModel.geometryOf(T, d, isGlass), carMaterial(S, ex, d, true));
-    glass.renderOrder = 3; root.add(body, glass);
+    const list = d.tg && Array.isArray(d.meta && d.meta.hinges) ? d.meta.hinges : null, tg = list ? d.tg : null;
+    const mb = carMaterial(S, ex, d, false), mg = carMaterial(S, ex, d, true);
+    // кусок модели: стекло или нет, кузов (0) или деталь k
+    const piece = (k, glass) => {
+      let n = 0;
+      const g = CarModel.geometryOf(T, d, (id, t) => { const ok = isGlass(id) === glass && (!tg || tg[t] === k); if (ok) n++; return ok; });
+      if (!n) { g.dispose(); return null; }
+      const m = new T.Mesh(g, glass ? mg : mb); if (glass) m.renderOrder = 3; m.userData.k = k;
+      return m;
+    };
+    const body = piece(0, false), glass = piece(0, true);
+    root.add(body); if (glass) root.add(glass);
+    // капот, двери, багажник: петля — точка o и ось a, угол открытия ang
+    root.userData.parts = [];
+    if (list) list.forEach((p, i) => {
+      if (p.empty) return;
+      const a = piece(i + 1, false), b = piece(i + 1, true);
+      if (!a && !b) return;
+      const piv = new T.Group(); piv.position.fromArray(p.o); root.add(piv);
+      const inner = new T.Group(); inner.position.set(-p.o[0], -p.o[1], -p.o[2]); piv.add(inner);
+      if (a) inner.add(a); if (b) inner.add(b);
+      // габариты детали (закрытой) — для камеры, чтобы не залезть в открытую дверь
+      const box = new T.Box3(), v = new T.Vector3(), P = d.pos, I = d.idx;
+      for (let t = 0; t < tg.length; t++) if (tg[t] === i + 1) for (let c = 0; c < 3; c++) { const q = I[t * 3 + c] * 3; box.expandByPoint(v.set(P[q], P[q + 1], P[q + 2])); }
+      root.userData.parts.push({k: p.k, piv, inner, axis: new T.Vector3().fromArray(p.a).normalize(), ang: p.ang, box, t: 0, want: 0, anim: null});
+    });
+    root.userData.meta = d.meta || {};
     // фары: ореолы (включаются кнопкой в осмотре)
     const m = d.meta || {}, dims = m.dims || [4.72, 1.42, 1.75];
     const heads = m.heads || [[dims[0] / 2 - .08, .6, -.56], [dims[0] / 2 - .08, .6, .56]];
@@ -891,8 +924,10 @@ window.Museum3D = (() => {
   function placeCar(S, ex, d, hd) {
     const root = carMesh(S, ex, d);
     if (ex.car) { ex.turn.remove(ex.car); ex.car.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); }
-    ex.uni = ex.uni.filter(u => root.children.some(c => c.material && c.material.uniforms === u));
-    ex.car = root; ex.hd = hd; ex.turn.add(root);
+    const used = new Set(); root.traverse(o => { if (o.material && o.material.uniforms) used.add(o.material.uniforms); });
+    ex.uni = ex.uni.filter(u => used.has(u));
+    ex.car = root; ex.hd = hd; ex.hdUrl = hd ? ex.wantUrl : null; ex.turn.add(root);
+    if (S.mode === "view" && S.ex[S.cur] === ex) renderActs(S);
     if (ex.cover && ex.keepCover && ex.fitted !== "hd") {
       const hf = heightField(d), old = ex.cover.geometry;
       ex.cover.geometry = coverGeometry(S.T, [hf.dims[0] + .05, hf.dims[1] + .06, hf.dims[2], "model"], hf.f);
@@ -915,8 +950,23 @@ window.Museum3D = (() => {
       const d = await CarModel.fetchModel(url);
       if (S.dead) return;
       if (!hd && ex.hd) return;
+      if (hd && !nearCur(S, ex.i)) { CarModel.forget(url); return; }   // пока качали, ушли далеко — полная модель не нужна
+      ex.wantUrl = url;
       placeCar(S, ex, d, hd);
     } catch (e) { console.warn("museum model", e); }
+    finally { if (hd) ex.loadingHd = false; else ex.loadingLd = false; }
+  }
+  const nearCur = (S, i) => { const d = Math.abs(i - S.cur) % N; return Math.min(d, N - d) <= 1; };
+  // далёкие экспонаты — обратно в лёгкую модель: телефону не держать в памяти все полные
+  async function dropHd(S, ex) {
+    const spec = ex.slot.m3d; if (!ex.hd || !spec || !spec.ld || ex.dropping) return;
+    ex.dropping = true;
+    try {
+      const url = ex.hdUrl, d = await CarModel.fetchModel(modelUrl(spec.ld));
+      if (S.dead || nearCur(S, ex.i) || !ex.hd) return;
+      placeCar(S, ex, d, false);
+      if (url) CarModel.forget(url);
+    } catch (e) { console.warn("museum model", e); } finally { ex.dropping = false; }
   }
   function loadModels(S) {
     const near = [S.cur, (S.cur + 1) % N, (S.cur + N - 1) % N];
@@ -993,8 +1043,10 @@ window.Museum3D = (() => {
       if (k >= 1) { S.fly = null; S.mode = "walk"; cam.a = S.cur * STEP; updateCard(S); }
     }
     if (S.mode === "view") stepView(S, dt);
-    const fovW = S.mode === "view" ? (S.W() / S.H() < .8 ? 58 : 50) : (S.W() / S.H() < .8 ? 50 : 46);
-    if (Math.abs(S.camera.fov - fovW) > .01) { S.camera.fov = lerp(S.camera.fov, fovW, 1 - Math.exp(-dt * 5)); S.camera.updateProjectionMatrix(); }
+    const inCar = S.mode === "view" && S.view && S.view.cabin && S.view.cabin.phase !== "out";
+    const fovW = inCar ? (S.W() / S.H() < .8 ? 76 : 64) : S.mode === "view" ? (S.W() / S.H() < .8 ? 58 : 50) : (S.W() / S.H() < .8 ? 50 : 46);
+    const nearW = S.mode === "view" ? .03 : .1;
+    if (Math.abs(S.camera.fov - fovW) > .01 || S.camera.near !== nearW) { S.camera.fov = lerp(S.camera.fov, fovW, 1 - Math.exp(-dt * 5)); S.camera.near = nearW; S.camera.updateProjectionMatrix(); }
     // постаменты крутятся; текущий в осмотре — стоит
     S.ex.forEach(e => {
       if (e.present) {
@@ -1015,7 +1067,12 @@ window.Museum3D = (() => {
       S.led[e.i].set(lc.r, lc.g, lc.b, li * (e.kind === "soon" ? .4 : 1));
       const inView = S.mode === "view" && e.i === S.cur;
       e.ropeG.visible = !inView;
-      e.uni.forEach(u => { u.uSpot.value = (.35 + .65 * I) * (inView ? 1.25 : 1); u.uLights.value = lerp(u.uLights.value, S.lightsOn && S.mode === "view" && e.i === S.cur ? 1 : 0, 1 - Math.exp(-dt * 8)); });
+      const cab = S.mode === "view" && e.i === S.cur && S.view && S.view.cabin ? 1 : 0;
+      e.uni.forEach(u => {
+        u.uSpot.value = (.35 + .65 * I) * (inView ? 1.25 : 1); u.uLights.value = lerp(u.uLights.value, S.lightsOn && S.mode === "view" && e.i === S.cur ? 1 : 0, 1 - Math.exp(-dt * 8));
+        if (u.uIn) u.uIn.value = lerp(u.uIn.value, cab, 1 - Math.exp(-dt * 2.5));
+      });
+      stepParts(S, e, dt);
       if (e.coverU) e.coverU.uSpot.value = .3 + .7 * I;
       if (e.car && e.car.userData.glows) e.car.userData.glows.forEach((g, k) => { g.material.opacity = (e.uni[0] ? e.uni[0].uLights.value : 0) * (k < 2 ? .9 : .7); });
       if (e.q) { e.q.position.y = HP + 2.0 + Math.sin(S.t * 1.3 + e.i) * .08; e.q.material.opacity = .25 + .6 * I; }
@@ -1072,6 +1129,7 @@ window.Museum3D = (() => {
   function loadNear(S) {
     [S.cur, (S.cur + 1) % N, (S.cur + N - 1) % N].forEach(i => { if (S.ex[i].kind === "car") loadModel(S, S.ex[i], false); });
     if (S.ex[S.cur].kind === "car") loadModel(S, S.ex[S.cur], true);
+    S.ex.forEach(e => { if (e.hd && !nearCur(S, e.i)) dropHd(S, e); });
   }
   function overview(S) {
     if (S.mode === "view" || S.mode === "intro") return;
@@ -1139,8 +1197,10 @@ window.Museum3D = (() => {
       const r0 = S.host.getBoundingClientRect(), asp = (r0.width / r0.height) || .5, fv = (asp < .8 ? 58 : 50) * Math.PI / 180;
       return r * .97 / Math.sin(Math.min(fv, 2 * Math.atan(Math.tan(fv / 2) * asp)) / 2 * .95);
     };
-    S.view = {c, yaw: Math.atan2(off.x, off.z), pitch: .2, dist: off.length(), zoom: 1, want: {yaw: Math.atan2(off.x, off.z) - .35, pitch: .17, zoom: 1},
-              fitD, r, idle: 0};
+    S.view = {c, c0: c.clone(), cWant: c.clone(), yaw: Math.atan2(off.x, off.z), pitch: .2, dist: off.length(), zoom: 1,
+              want: {yaw: Math.atan2(off.x, off.z) - .35, pitch: .17, zoom: 1}, fitD, r, idle: 0, cabin: null};
+    S.hud.sheet.classList.remove("min");
+    try { Meet3D.kit().SND.unlock(); Meet3D.kit().SND.load(); } catch (e) {}
     const s = ex.slot, v = S.hud.view;
     v.querySelector(".mu-vtop small").textContent = `ЛЕГЕНДА №${s.n}${s.year ? " · " + s.year : ""}`;
     v.querySelector(".mu-vtop b").textContent = s.name || "";
@@ -1153,29 +1213,230 @@ window.Museum3D = (() => {
     v.querySelector(".mu-lights").style.display = ex.kind === "car" ? "" : "none";
     S.lightsOn = false; v.querySelector(".mu-lights").classList.remove("on");
     if (ex.kind === "car") loadModel(S, ex, true);
+    renderActs(S);
     buzz("medium");
   }
   function closeView(S) {
     if (S.mode !== "view") return;
-    S.host.classList.remove("mu-is-view");
+    if (S.view && S.view.cabin) { exitCabin(S, true); return; }
+    const ex = S.ex[S.cur];
+    (partsOf(ex) || []).forEach((p, j) => setPart(S, ex, p, false, j * .06));
+    S.host.classList.remove("mu-is-view", "mu-in-car");
     const w = S.walkPose(S.cur * STEP);
     S.fly = {from: S.cam.pos.clone(), fromL: S.cam.look.clone(), to: w.pos, toL: w.look, t: 0, dur: 1.0};
     S.mode = "back"; S.lightsOn = false;
     present(S.ex[S.cur]);
   }
   function stepView(S, dt) {
+    if (S.view.cabin && S.view.cabin.phase !== "align") { stepCabin(S, dt); return; }
+    orbit(S, dt);
+    if (S.view.cabin) stepCabin(S, dt);
+  }
+  function orbit(S, dt) {
     const v = S.view, cam = S.cam;
     v.idle += dt;
-    if (!S.drag && v.idle > 4) { v.want.yaw += dt * .16; }
+    if (!S.drag && v.idle > 4 && !v.cabin) { v.want.yaw += dt * .16; }
     v.yaw += angDiff(v.yaw, v.want.yaw) * (1 - Math.exp(-dt * 6));
     v.pitch = lerp(v.pitch, v.want.pitch, 1 - Math.exp(-dt * 6));
-    const fit = v.fitD();
-    v.want.zoom = clamp(v.want.zoom, v.r * 1.05 / fit, 1.6);
-    v.dist = lerp(v.dist, fit * v.want.zoom, 1 - Math.exp(-dt * 5));
-    const cp = Math.cos(v.pitch), sp = Math.sin(v.pitch);
+    v.c.lerp(v.cWant, 1 - Math.exp(-dt * 3.2));
+    const fit = v.fitD(), cp = Math.cos(v.pitch), sp = Math.sin(v.pitch);
+    // ближе всего — до края машины (с открытыми дверями и капотом) по направлению взгляда, плюс запас
+    const ex = S.ex[S.cur], near = ex.car ? exitDist(S, ex, v.c, Math.sin(v.yaw) * cp, sp, Math.cos(v.yaw) * cp) + .5 : v.r * 1.05;
+    v.want.zoom = clamp(v.want.zoom, Math.min(near, v.r * 1.05) / fit, 1.6);
+    v.dist = lerp(v.dist, Math.max(fit * v.want.zoom, near), 1 - Math.exp(-dt * 5));
     cam.pos.set(v.c.x + Math.sin(v.yaw) * cp * v.dist, v.c.y + sp * v.dist, v.c.z + Math.cos(v.yaw) * cp * v.dist);
     if (cam.pos.y < .25) cam.pos.y = .25;
     cam.look.copy(v.c);
+  }
+
+  // ---------------- двери, капот, багажник ----------------
+  const DOOR = /^door_/;
+  const partsOf = ex => (ex && ex.car && ex.car.userData.parts && ex.car.userData.parts.length ? ex.car.userData.parts : null);
+  const sfx = (n, v) => { try { Meet3D.kit().SND.play(n, v); } catch (e) {} };
+  // распахнуть с «отыгрышем» на ограничителе
+  const backOut = (k, s) => 1 + (s + 1) * Math.pow(k - 1, 3) + s * Math.pow(k - 1, 2);
+  function setPart(S, ex, p, open, delay = 0) {
+    const want = open ? 1 : 0;
+    if (!p || (p.want === want && (p.anim || p.t === want))) return false;
+    p.want = want;
+    const door = DOOR.test(p.k), hood = p.k === "hood";
+    p.anim = {from: p.t, t: -delay, dur: open ? (hood ? 1.3 : door ? .95 : 1.1) : (hood ? .6 : door ? .46 : .55) * Math.max(.45, p.t), open, played: false};
+    return true;
+  }
+  function stepParts(S, ex, dt) {
+    const parts = partsOf(ex); if (!parts) return;
+    for (const p of parts) {
+      const a = p.anim; if (!a) continue;
+      a.t += dt; if (a.t < 0) continue;
+      const door = DOOR.test(p.k), lid = !door;
+      if (a.open && !a.played) { a.played = true; sfx(lid ? "hood_open" : "door_open", lid ? .6 : .7); }
+      const k = clamp(a.t / a.dur, 0, 1);
+      if (a.open) p.t = a.from + (1 - a.from) * (p.k === "hood" ? ease(k) : backOut(k, door ? 1.0 : .7));
+      else p.t = a.from * (1 - k * k);            // закрывается с разгона — и хлопок
+      if (k >= 1) {
+        p.t = a.open ? 1 : 0; p.anim = null;
+        if (!a.open) { sfx(lid ? "hood_close" : "door_close", lid ? .75 : .8); if (S.ex[S.cur] === ex && S.mode === "view") buzz("light"); }
+      }
+      p.piv.quaternion.setFromAxisAngle(p.axis, p.ang * p.t);
+    }
+  }
+  // кнопки под машиной: двери (все разом), капот, багажник, сесть в салон
+  function renderActs(S) {
+    const el = S.hud.acts, v = S.view, ex = S.ex[S.cur];
+    if (!el) return;
+    if (S.mode !== "view" || !v) { el.innerHTML = ""; el.classList.add("off"); return; }
+    if (v.cabin) { el.innerHTML = `<button data-a="out" class="wide"><i>🚪</i>Выйти из салона</button>`; el.classList.remove("off"); return; }
+    const parts = partsOf(ex);
+    if (!parts) { el.innerHTML = ""; el.classList.add("off"); return; }
+    const of = k => parts.filter(p => (k === "doors" ? DOOR.test(p.k) : p.k === k));
+    const btn = (a, ico, label) => { const l = of(a); return l.length ? `<button data-a="${a}" class="${l.some(p => p.want > .5) ? "on" : ""}"><i>${ico}</i>${label}</button>` : ""; };
+    const seat = ex.car.userData.meta && ex.car.userData.meta.seat;
+    el.innerHTML = btn("doors", "🚪", "Двери") + btn("hood", "⚙️", "Капот") + btn("trunk", "🧳", "Багажник") +
+      (seat ? `<button data-a="seat"><i>🪑</i>В салон</button>` : "");
+    el.classList.toggle("off", !el.innerHTML);
+    if (!v.hinted) { v.hinted = true; hint(S, "Крути пальцем · тапни по двери или капоту — откроется"); }
+  }
+  function partAct(S, a) {
+    const ex = S.ex[S.cur], parts = partsOf(ex), v = S.view;
+    if (S.mode !== "view" || !v) return;
+    buzz("light");
+    if (a === "out") { exitCabin(S); return; }
+    if (!parts) return;
+    if (a === "seat") { enterCabin(S); return; }
+    const list = parts.filter(p => (a === "doors" ? DOOR.test(p.k) : p.k === a));
+    const open = !list.some(p => p.want > .5);
+    // водительская первой, остальные — следом; закрываем быстрее
+    list.sort((x, y) => (x.k === "door_fl" ? -1 : 0) - (y.k === "door_fl" ? -1 : 0)).forEach((p, j) => setPart(S, ex, p, open, j * (open ? .16 : .09)));
+    if (open) focus(S, ex, a === "doors" ? "doors" : a);
+    S.hud.sheet.classList.add("min");
+    renderActs(S);
+  }
+  // камера сама переходит туда, где интересно: к мотору, в багажник, к салону
+  function focus(S, ex, kind) {
+    const T = S.T, v = S.view, parts = partsOf(ex) || [];
+    if (!v || S.drag) return;
+    const box = new T.Box3(); parts.filter(p => (kind === "doors" ? DOOR.test(p.k) : p.k === kind)).forEach(p => box.union(p.box));
+    if (box.isEmpty()) return;
+    const c = box.getCenter(new T.Vector3());
+    const F = {hood: {d: [1, -.62], y: .72, pitch: .62, zoom: .62}, trunk: {d: [-1, -.7], y: .8, pitch: .56, zoom: .62},
+               doors: {d: [.36, -1], y: .78, pitch: .3, zoom: .86}}[kind];
+    if (!F) return;
+    const local = kind === "doors" ? new T.Vector3(0, F.y, 0) : new T.Vector3(c.x * .8, F.y, 0);
+    ex.car.updateWorldMatrix(true, false);
+    v.cWant.copy(ex.car.localToWorld(local.clone()));
+    const dir = new T.Vector3(F.d[0], 0, F.d[1]).normalize().transformDirection(ex.car.matrixWorld);
+    const yaw = Math.atan2(dir.x, dir.z);
+    v.want.yaw = v.yaw + angDiff(v.yaw, yaw); v.want.pitch = F.pitch; v.want.zoom = F.zoom; v.idle = -6;
+  }
+  // от точки c (мир) по направлению u — до выхода из габаритов машины с открытыми деталями
+  function exitDist(S, ex, c, ux, uy, uz) {
+    const T = S.T, car = ex.car;
+    if (!car.userData.boxL) car.userData.boxL = car.children[0].geometry.boundingBox.clone();
+    const B = car.userData.boxL.clone(), q = new T.Vector3();
+    (partsOf(ex) || []).forEach(p => {
+      if (p.t < .02) return;
+      const b = p.box, m = new T.Matrix4().compose(p.piv.position, p.piv.quaternion, new T.Vector3(1, 1, 1)).multiply(new T.Matrix4().makeTranslation(-p.piv.position.x, -p.piv.position.y, -p.piv.position.z));
+      for (let i = 0; i < 8; i++) B.expandByPoint(q.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(m));
+    });
+    const inv = new T.Matrix4().copy(car.matrixWorld).invert();
+    const o = c.clone().applyMatrix4(inv), u = new T.Vector3(ux, uy, uz).transformDirection(inv);
+    let t = 1e9;
+    ["x", "y", "z"].forEach(k => { if (Math.abs(u[k]) > 1e-5) t = Math.min(t, ((u[k] > 0 ? B.max[k] : B.min[k]) - o[k]) / u[k]); });
+    return Math.max(0, t);
+  }
+  // тап в осмотре: попали в дверь, капот, багажник — открыть/закрыть
+  function tapPart(S, x, y) {
+    const T = S.T, ex = S.ex[S.cur], parts = partsOf(ex);
+    if (!parts) return false;
+    const r = S.host.getBoundingClientRect();
+    const rc = new T.Raycaster(); rc.setFromCamera(new T.Vector2((x - r.left) / r.width * 2 - 1, -(y - r.top) / r.height * 2 + 1), S.camera);
+    ex.car.updateWorldMatrix(true, true);
+    const hit = rc.intersectObject(ex.car, true).find(h => h.object.isMesh);
+    if (!hit) return false;
+    let o = hit.object, p = null;
+    while (o && o !== ex.car && !p) { p = parts.find(q => q.inner === o); o = o.parent; }
+    if (!p) return false;
+    const open = p.want < .5;
+    setPart(S, ex, p, open);
+    S.hud.sheet.classList.add("min"); renderActs(S);
+    buzz("light");
+    return true;
+  }
+
+  // ---------------- в салоне: сесть за руль и посмотреть вокруг ----------------
+  function enterCabin(S) {
+    const T = S.T, v = S.view, ex = S.ex[S.cur];
+    const seat = ex.car && ex.car.userData.meta && ex.car.userData.meta.seat;
+    if (!v || v.cabin || !seat) return;
+    const parts = partsOf(ex) || [], left = seat[2] < 0;
+    const door = parts.find(p => p.k === (left ? "door_fl" : "door_fr"));
+    const eye = new T.Vector3().fromArray(seat);
+    // снаружи у двери → на место водителя; сначала камера обходит машину к водительской двери
+    const side = new T.Vector3(eye.x + .1, eye.y + .06, eye.z + (left ? -1.25 : 1.25));
+    v.cabin = {phase: "align", t: 0, eye, side, door, yaw: 0, pitch: -.04, wy: 0, wp: -.04, left};
+    ex.car.updateWorldMatrix(true, false);
+    const dir = new T.Vector3(.3, 0, left ? -1 : 1).normalize().transformDirection(ex.car.matrixWorld);
+    v.want.yaw = v.yaw + angDiff(v.yaw, Math.atan2(dir.x, dir.z)); v.want.pitch = .16; v.want.zoom = .8; v.cWant.copy(v.c0);
+    S.host.classList.add("mu-in-car");
+    S.hud.sheet.classList.add("min");
+    hint(S, "Смотри по сторонам пальцем");
+    renderActs(S);
+  }
+  function hint(S, text) {
+    const h = S.hud.vhint; if (!h) return;
+    h.textContent = text; h.style.animation = "none"; void h.offsetWidth; h.style.animation = "";
+  }
+  function exitCabin(S, close) {
+    const v = S.view; if (!v || !v.cabin || v.cabin.phase === "out") return;
+    const c = v.cabin, ex = S.ex[S.cur];
+    c.phase = "out"; c.t = 0; c.close = !!close;
+    c.from = S.cam.pos.clone(); c.fromL = S.cam.look.clone();
+    if (c.door) setPart(S, ex, c.door, true);
+    S.host.classList.remove("mu-in-car");
+    renderActs(S);
+  }
+  function stepCabin(S, dt) {
+    const T = S.T, v = S.view, c = v.cabin, cam = S.cam, ex = S.ex[S.cur], car = ex.car;
+    if (!car) { v.cabin = null; return; }
+    car.updateWorldMatrix(true, false);
+    const W = p => car.localToWorld(p.clone());
+    c.yaw += (c.wy - c.yaw) * (1 - Math.exp(-dt * 9)); c.pitch += (c.wp - c.pitch) * (1 - Math.exp(-dt * 9));
+    const look = (eye, yaw, pitch) => W(new T.Vector3(eye.x + Math.cos(pitch) * Math.cos(yaw), eye.y + Math.sin(pitch), eye.z - Math.cos(pitch) * Math.sin(yaw)));
+    const eyeW = W(c.eye), sideW = W(c.side);
+    if (c.phase === "align") {
+      // камера у водительской двери — открываем и садимся
+      c.t += dt;
+      if ((Math.abs(angDiff(v.yaw, v.want.yaw)) < .1 && Math.abs(v.pitch - v.want.pitch) < .06) || c.t > 2.2) {
+        c.phase = "in"; c.t = 0; c.from = cam.pos.clone(); c.fromL = cam.look.clone();
+        if (c.door) setPart(S, ex, c.door, true);
+      }
+      return;
+    }
+    if (c.phase === "in" || c.phase === "out") {
+      c.t += dt;
+      const wait = c.door ? (c.phase === "in" ? .3 : .45) : 0, dur = 1.45;
+      const k = ease(clamp((c.t - wait) / dur, 0, 1));
+      if (c.phase === "in") {
+        // кривая: от камеры — к двери — внутрь
+        const a = c.from.clone().lerp(sideW, k), b = sideW.clone().lerp(eyeW, k);
+        cam.pos.copy(a.lerp(b, k));
+        cam.look.copy(c.fromL.clone().lerp(look(c.eye, c.left ? -.7 : .7, -.15), smooth(0, .7, k)).lerp(look(c.eye, c.yaw, c.pitch), smooth(.6, 1, k)));
+        if (k >= 1) { c.phase = "sit"; if (c.door) setPart(S, ex, c.door, false, .15); }
+      } else {
+        const back = new T.Vector3(v.c.x + Math.sin(v.yaw) * Math.cos(v.pitch) * v.dist, v.c.y + Math.sin(v.pitch) * v.dist, v.c.z + Math.cos(v.yaw) * Math.cos(v.pitch) * v.dist);
+        const a = c.from.clone().lerp(sideW, k), b = sideW.clone().lerp(back, k);
+        cam.pos.copy(a.lerp(b, k));
+        cam.look.copy(c.fromL.clone().lerp(v.c, smooth(.2, 1, k)));
+        if (k >= 1) {
+          if (c.door) setPart(S, ex, c.door, false, .1);
+          v.cabin = null; renderActs(S);
+          if (c.close) closeView(S);
+        }
+      }
+      return;
+    }
+    cam.pos.copy(eyeW);
+    cam.look.copy(look(c.eye, c.yaw, c.pitch));
   }
 
   // ---------------- торжественное открытие ----------------
@@ -1258,11 +1519,17 @@ window.Museum3D = (() => {
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 8) moved = true;
       if (S.mode === "view") {
         S.view.idle = 0;
+        const cb = S.view.cabin;
+        if (cb) {
+          if (cb.phase === "sit" && pts.size === 1) { cb.wy = clamp(cb.wy + dx * .0062, -2.5, 2.5); cb.wp = clamp(cb.wp + dy * .0052, -1.0, .75); }
+          return;
+        }
         if (pts.size === 2) {
           const [a, b] = [...pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
           if (pinch0) S.view.want.zoom = clamp(dist0 * pinch0 / d, .2, 1.6);
         } else {
           S.view.want.yaw -= dx * .0085; S.view.want.pitch = clamp(S.view.want.pitch + dy * .005, .02, 1.05);
+          if (S.view.idle > -1) S.view.idle = 0;
         }
         return;
       }
@@ -1291,20 +1558,23 @@ window.Museum3D = (() => {
         if (target !== before) { present(S.ex[target]); updateCard(S); loadNear(S); buzz(); }
         return;
       }
-      if (!moved && now - downT < 400 && e.type === "pointerup") tap(S, e.clientX, e.clientY, now - lastTap < 320);
+      if (!moved && now - downT < 400 && e.type === "pointerup") { if (tap(S, e.clientX, e.clientY, now - lastTap < 320)) { lastTap = 0; return; } }
       lastTap = now;
     };
     cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
     cv.addEventListener("wheel", e => {
       if (S.mode !== "view") return;
-      e.preventDefault(); S.view.idle = 0; S.view.want.zoom = clamp(S.view.want.zoom * (1 + e.deltaY * .0012), .2, 1.6);
+      e.preventDefault(); if (S.view.cabin) return; S.view.idle = 0; S.view.want.zoom = clamp(S.view.want.zoom * (1 + e.deltaY * .0012), .2, 1.6);
     }, {passive: false});
   }
   function tap(S, x, y, dbl) {
     if (S.mode === "intro") { skipIntro(S); return; }
     if (S.mode === "view") {
-      if (dbl) { const v = S.view; v.want.pitch = .17; v.want.zoom = v.want.zoom < .8 ? 1 : .62; }
-      return;
+      const v = S.view;
+      if (v.cabin) return false;
+      if (tapPart(S, x, y)) return true;
+      if (dbl) { v.want.pitch = .17; v.want.zoom = v.want.zoom < .8 ? 1 : .62; v.cWant.copy(v.c0); }
+      return false;
     }
     // куда попали: луч на высоту постамента
     const T = S.T, r = S.host.getBoundingClientRect();
@@ -1341,6 +1611,7 @@ window.Museum3D = (() => {
       goTo: i => goTo(S, i), unveil: i => unveil(S, i), open: i => { if (S.cur !== i) { goTo(S, i); after(S, 1.2, () => openView(S, S.ex[i])); } else openView(S, S.ex[i]); },
       update(data, dock) { S.data = data; if (dock) S.opts.dock = dock; renderChips(S); renderDock(S); },
       closeView: () => closeView(S), get viewing() { return S.mode === "view"; },
+      part: a => partAct(S, a),
     };
   }
   function destroy() {
@@ -1358,6 +1629,6 @@ window.Museum3D = (() => {
     COVER_G = {}; Q_TEX = null;
   }
   // для проверок без экрана: шаг и кадр вручную
-  const _debug = () => inst && {S: inst, manual: () => { inst.manual = true; inst.stopLoop(); }, step: (dt, draw_ = true) => { step(inst, dt); if (draw_) draw(inst); }, goTo: i => goTo(inst, i), open: i => openView(inst, inst.ex[i]), over: () => overview(inst), unveil: i => unveil(inst, i), close: () => closeView(inst)};
+  const _debug = () => inst && {S: inst, manual: () => { inst.manual = true; inst.stopLoop(); }, step: (dt, draw_ = true) => { step(inst, dt); if (draw_) draw(inst); }, goTo: i => goTo(inst, i), open: i => openView(inst, inst.ex[i]), over: () => overview(inst), unveil: i => unveil(inst, i), close: () => closeView(inst), part: a => partAct(inst, a)};
   return {supported, mount, destroy, _debug, get active() { return !!inst; }, get viewing() { return !!inst && inst.mode === "view"; }};
 })();

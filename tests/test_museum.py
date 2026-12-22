@@ -42,7 +42,9 @@ def test_retired_legend_moves_to_replacement_with_refund(client, M, player):
 
     m = client.get("/api/museum", headers=h).json()
     slot = m["slots"][5]
-    assert slot["have"] and slot["key"] == "w140" and slot["restoring"] is True and slot["m3d"] is None
+    assert slot["have"] and slot["key"] == "w140" and slot["restoring"] is False
+    assert slot["m3d"]["hd"].startswith("legends/w140.bin") and slot["m3d"]["ld"].startswith("legends/w140_ld.bin")
+    assert slot["m3d"]["credit"]["author"] == "Black Snow" and "CC BY" in slot["m3d"]["credit"]["license"]
     assert len(slot["placed"]) == 10 and m["count"] == 1
     assert m["legends_ready"] == 8 and m["total"] == 10
     assert all(not s["known"] for s in m["slots"][8:])

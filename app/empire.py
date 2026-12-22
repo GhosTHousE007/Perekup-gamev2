@@ -217,8 +217,23 @@ RETIRED_NAMES = {"stalin": "ЗИС-115С «Сталинский броневик
 # 3D-модели экспонатов (файлы в static/models). hd — полная модель для осмотра, ld — лёгкая для зала.
 # credit — автор и лицензия (для CC BY подпись обязательна, её видно на табличке в музее).
 # Легенда без модели стоит под чехлом с табличкой «На реставрации», её история открывается как раньше.
+def _sf(key, author, uid, lic="CC BY 4.0"):
+    """Модель легенды с Sketchfab: полная (капот, двери, багажник открываются; салон) и лёгкая для зала."""
+    v = MODELS_V
+    return {"hd": f"legends/{key}.bin?v={v}", "ld": f"legends/{key}_ld.bin?v={v}",
+            "credit": {"author": author, "license": lic + ", изменена", "url": f"https://sketchfab.com/3d-models/{uid}"}}
+
+
+MODELS_V = 1
 LEGEND_MODELS = {
+    "kopeika": _sf("kopeika", "ivantrevojny", "906d7cb2312f43f1bfd302da56d7d34c", "Sketchfab Free Standard"),
     "oom500": {"hd": "e34.bin?v=2"},      # та же E34, что в меню и мастерской: уже в кэше у игрока
+    "supra": _sf("supra", "sudhakar2378", "172e4b0b890a463e80e4dc483fffe7a6"),
+    "detochkin": _sf("detochkin", "Nieve5677", "1ff56d18e9bb4af78cefbe8212711956"),
+    "vladivostok": _sf("vladivostok", "own.guest", "383483429d0e43378b7e049804b08fc4"),
+    "w140": _sf("w140", "Black Snow", "ad9650076f4c491eb90d65ccb1378b9a"),
+    "smotra": _sf("smotra", "lostbobcat4952812", "f4e5d063bbd9473c89b5fc5f17283982"),
+    "e38": _sf("e38", "DisneyCars", "327493267ab348ce98d60c5385798bd7"),
 }
 
 
