@@ -232,39 +232,63 @@ window.Meet3D = (() => {
       if (uGlassMode > 0.5) a = clamp(0.42 + fr * 0.55, 0.0, 0.95);
       gl_FragColor = vec4(col, a);
     }`;
+  // Геометрия машины по модели: E34 (детали по номерам) или своя модель машины (детали на петлях, CarModel v3).
+  const GEOS = new Map();
   let GEO = null;
-  function carGeometry(T) {
-    if (GEO) return GEO;
-    const full = CarModel.geometry(T);
+  function carGeometry(T, d) {
+    d = d || CarModel.data;
+    if (GEOS.has(d)) return (GEO = GEOS.get(d));
+    const full = CarModel.geometryOf(T, d);
     const sub = keep => {
-      const g0 = CarModel.geometry(T, keep), g = new T.BufferGeometry();
+      const g0 = CarModel.geometryOf(T, d, keep), g = new T.BufferGeometry();
       ["position", "normal", "aCI"].forEach(k => g.setAttribute(k, full.getAttribute(k)));
       g.setIndex(g0.index); g.boundingSphere = g0.boundingSphere; g.boundingBox = g0.boundingBox;
       return g;
     };
-    const W = (CarModel.meta && CarModel.meta.wheels) || [[1.536, .307, -.721, .309], [1.536, .306, .733, .309], [-1.254, .307, -.706, .309], [-1.254, .307, .718, .309]];
-    const isHood = id => id === 1 || id === 65;
-    const doorSide = t => { const c = CarModel.center(t); return c[0] > -.27 && c[0] < .89 ? (c[2] > .5 ? 1 : c[2] < -.5 ? -1 : 0) : 0; };
-    const isDoorR = (id, t) => id === 9 || id === 73 || (id === 20 && doorSide(t) === 1);
-    const isDoorL = (id, t) => id === 8 || id === 72 || (id === 20 && doorSide(t) === -1);
+    const Pp = d.pos, Ii = d.idx, M = d.meta || {};
+    const center = t => { const a = Ii[t * 3] * 3, b = Ii[t * 3 + 1] * 3, c = Ii[t * 3 + 2] * 3; return [(Pp[a] + Pp[b] + Pp[c]) / 3, (Pp[a + 1] + Pp[b + 1] + Pp[c + 1]) / 3, (Pp[a + 2] + Pp[b + 2] + Pp[c + 2]) / 3]; };
+    const W = M.wheels || [[1.536, .307, -.721, .309], [1.536, .306, .733, .309], [-1.254, .307, -.706, .309], [-1.254, .307, .718, .309]];
+    const own = Array.isArray(M.hinges) && d.tg;
+    let isHood, isDoorR, isDoorL;
+    if (own) {
+      const gi = k => M.hinges.findIndex(h => h.k === k && !h.empty) + 1;
+      const gh = gi("hood"), gr = gi("door_fr"), gl = gi("door_fl");
+      isHood = (id, t) => gh > 0 && d.tg[t] === gh;
+      isDoorR = (id, t) => gr > 0 && d.tg[t] === gr;
+      isDoorL = (id, t) => gl > 0 && d.tg[t] === gl;
+    } else {
+      isHood = id => id === 1 || id === 65;
+      const doorSide = t => { const c = center(t); return c[0] > -.27 && c[0] < .89 ? (c[2] > .5 ? 1 : c[2] < -.5 ? -1 : 0) : 0; };
+      isDoorR = (id, t) => id === 9 || id === 73 || (id === 20 && doorSide(t) === 1);
+      isDoorL = (id, t) => id === 8 || id === 72 || (id === 20 && doorSide(t) === -1);
+    }
     const isDoor = (id, t) => isDoorR(id, t) || isDoorL(id, t);
     const wheelOf = (id, t) => {
       if (id !== 29 && id !== 30) return -1;
-      const c = CarModel.center(t); let best = -1, bd = 1e9;
-      W.forEach((w, i) => { const d = (c[0] - w[0]) ** 2 + (c[1] - w[1]) ** 2 + (c[2] - w[2]) ** 2; if (d < bd) { bd = d; best = i; } });
+      const c = center(t); let best = -1, bd = 1e9;
+      W.forEach((w, i) => { const dd = (c[0] - w[0]) ** 2 + (c[1] - w[1]) ** 2 + (c[2] - w[2]) ** 2; if (dd < bd) { bd = dd; best = i; } });
+      if (own) { const w = W[best]; return Math.hypot(c[0] - w[0], c[1] - w[1]) < w[3] * 1.12 && Math.abs(c[2] - w[2]) < .17 ? best : -1; }
       return bd < .36 ? best : -1;
     };
+    // свой руль модели прячем: на его месте — анимированный (за него берутся руками и крутят)
+    const st = own && M.steer, sn = st ? [Math.cos(st[3]), -Math.sin(st[3]), 0] : null;
+    const inSteer = st ? t => { const c = center(t), dx = c[0] - st[0], dy = c[1] - st[1], dz = c[2] - st[2];
+      return Math.hypot(dx, dy, dz) < st[4] + .05 && Math.abs(dx * sn[0] + dy * sn[1]) < .07; } : () => false;
     // номер колеса для каждого треугольника считаем один раз
     const cache = new Map();
     const wid = (id, t) => { if (id !== 29 && id !== 30) return -1; if (!cache.has(t)) cache.set(t, wheelOf(id, t)); return cache.get(t); };
     GEO = {
-      body: sub((id, t) => id !== 20 && !isHood(id) && !isDoor(id, t) && wid(id, t) < 0),
-      glass: sub((id, t) => id === 20 && !isDoor(id, t)),
+      body: sub((id, t) => id !== 20 && !isHood(id, t) && !isDoor(id, t) && wid(id, t) < 0 && !inSteer(t)),
+      glass: sub((id, t) => id === 20 && !isDoor(id, t) && !isHood(id, t)),
       hood: sub(isHood),
       door: sub((id, t) => isDoorR(id, t) && id !== 20), doorGlass: sub((id, t) => id === 20 && isDoorR(id, t)),
       doorL: sub((id, t) => isDoorL(id, t) && id !== 20), doorLGlass: sub((id, t) => id === 20 && isDoorL(id, t)),
       wheels: W.map((w, i) => ({c: w, g: sub((id, t) => wid(id, t) === i)})),
     };
+    // в памяти — E34 и последняя своя модель
+    if (own) for (const k of [...GEOS.keys()]) if (k !== CarModel.data && Array.isArray(k.meta && k.meta.hinges)) { const G = GEOS.get(k); GEOS.delete(k);
+      [G.body, G.glass, G.hood, G.door, G.doorGlass, G.doorL, G.doorLGlass, ...G.wheels.map(w => w.g)].forEach(x => x.dispose()); }
+    GEOS.set(d, GEO);
     return GEO;
   }
   function softTexture(T, w, h, stops, round) {
@@ -287,8 +311,36 @@ window.Meet3D = (() => {
   const glowTex = T => TEX.glow || (TEX.glow = softTexture(T, 128, 128, [[0, "rgba(255,255,255,1)"], [.25, "rgba(255,255,255,.45)"], [.6, "rgba(255,255,255,.08)"], [1, "rgba(255,255,255,0)"]], true));
   const puffTex = T => TEX.puff || (TEX.puff = softTexture(T, 64, 64, [[0, "rgba(255,255,255,.9)"], [.5, "rgba(255,255,255,.35)"], [1, "rgba(255,255,255,0)"]], true));
   const shadowTex = T => TEX.shadow || (TEX.shadow = softTexture(T, 256, 128, .075));
+  // Петли, руль и место водителя: у E34 — как раньше, у своей модели — из её данных (tools/models/legends.json)
+  const E34RIG = {own: false, hood: [.9, .93], doorR: [.86, .83], doorL: [.86, -.83], steer: {x: .3, y: .955, z: -.37, tilt: .42, r: .185},
+                  seat: [-.15, .555, -.37], edge: [-.06, .575, -.63], pedal: {R: [.66, .43, -.27], L: [.6, .41, -.53]}, pillar: [-.15, .98, -.8],
+                  engine: false, cabin: false};
+  function rigOf(d) {
+    const m = (d && d.meta) || {};
+    if (!Array.isArray(m.hinges)) return {...E34RIG, heads: m.heads, tails: m.tails};
+    const h = k => m.hinges.find(x => x.k === k && !x.empty);
+    const hood = h("hood"), dr = h("door_fr"), dl = h("door_fl");
+    const r = {...E34RIG, own: true, heads: m.heads, tails: m.tails, engine: !!m.engine, cabin: !!m.seat};
+    if (hood) r.hood = [hood.o[0], hood.o[1]];
+    if (dr) r.doorR = [dr.o[0], dr.o[2]];
+    if (dl) r.doorL = [dl.o[0], dl.o[2]];
+    if (m.steer) r.steer = {x: m.steer[0], y: m.steer[1], z: m.steer[2], tilt: m.steer[3], r: m.steer[4]};
+    if (m.seat) {
+      const e = m.seat, sd = e[2] < 0 ? -1 : 1, s = [e[0] - .04, e[1] - .6, e[2]];
+      r.seat = s; r.edge = [s[0] + .09, s[1] + .02, s[2] + .26 * sd];
+      r.pedal = {R: [s[0] + .81, s[1] - .125, s[2] - .1 * sd], L: [s[0] + .75, s[1] - .145, s[2] + .16 * sd]};
+      r.pillar = [s[0], s[1] + .425, s[2] + .43 * sd];
+    }
+    return r;
+  }
+  // водитель садится в эту машину: точки посадки — её
+  function useRig(A) {
+    const r = (A && A.rig) || E34RIG;
+    SEAT = r.seat; EDGE = r.edge; PEDAL = r.pedal; PILLAR = r.pillar;
+  }
   function makeCar(T, S, hex, opts = {}) {
-    const g = carGeometry(T), P = S.pal;
+    const d = opts.data || CarModel.data, rig = rigOf(d);
+    const g = carGeometry(T, d), P = S.pal;
     const uni = {
       uLight: S.shared.uLight, uCam: S.shared.uCam, uSunDir: S.shared.uSunDir,
       uSun: {value: v3(T, P.sun)}, uAmb: {value: v3(T, P.amb)}, uRim: {value: colV(T, P.rimC).multiplyScalar(P.rimI)},
@@ -303,14 +355,14 @@ window.Meet3D = (() => {
     const root = new T.Group(), body = new T.Group(); root.add(body);
     body.add(new T.Mesh(g.body, mat));
     const glassM = new T.Mesh(g.glass, gmat); glassM.renderOrder = 2; body.add(glassM);
-    body.add(makeInterior(T));
-    const hinge = new T.Group(); hinge.position.set(.9, .93, 0); body.add(hinge);
-    const hood = new T.Mesh(g.hood, mat); hood.position.set(-.9, -.93, 0); hinge.add(hood);
-    const doorH = new T.Group(); doorH.position.set(.86, 0, .83); body.add(doorH);
-    const door = new T.Mesh(g.door, mat); door.position.set(-.86, 0, -.83); doorH.add(door);
+    if (!rig.cabin) body.add(makeInterior(T));       // у своей модели салон свой
+    const hinge = new T.Group(); hinge.position.set(rig.hood[0], rig.hood[1], 0); body.add(hinge);
+    const hood = new T.Mesh(g.hood, mat); hood.position.set(-rig.hood[0], -rig.hood[1], 0); hinge.add(hood);
+    const doorH = new T.Group(); doorH.position.set(rig.doorR[0], 0, rig.doorR[1]); body.add(doorH);
+    const door = new T.Mesh(g.door, mat); door.position.set(-rig.doorR[0], 0, -rig.doorR[1]); doorH.add(door);
     const dg = new T.Mesh(g.doorGlass, gmat); dg.position.copy(door.position); dg.renderOrder = 2; doorH.add(dg);
-    const doorLH = new T.Group(); doorLH.position.set(.86, 0, -.83); body.add(doorLH);
-    const doorL = new T.Mesh(g.doorL, mat); doorL.position.set(-.86, 0, .83); doorLH.add(doorL);
+    const doorLH = new T.Group(); doorLH.position.set(rig.doorL[0], 0, rig.doorL[1]); body.add(doorLH);
+    const doorL = new T.Mesh(g.doorL, mat); doorL.position.set(-rig.doorL[0], 0, -rig.doorL[1]); doorLH.add(doorL);
     const dlg = new T.Mesh(g.doorLGlass, gmat); dlg.position.copy(doorL.position); dlg.renderOrder = 2; doorLH.add(dlg);
     const wheels = g.wheels.map(w => {
       const piv = new T.Group(); piv.position.set(w.c[0], w.c[1], w.c[2]); root.add(piv);
@@ -325,23 +377,27 @@ window.Meet3D = (() => {
       const sp = new T.Sprite(new T.SpriteMaterial({map: glowTex(T), color, transparent: true, opacity: 0, blending: T.AdditiveBlending, depthWrite: false}));
       sp.position.set(x, y, z); sp.scale.set(s, s, 1); body.add(sp); glows.push(sp); return sp;
     };
-    [-.56, .56].forEach(z => { glow(2.27, .59, z, 0xfff1d0, 1.05); glow(-2.27, .77, z * 1.2, 0xff2a18, .5); });
+    if (rig.heads && rig.tails && rig.heads.length === 2 && rig.tails.length === 2) {
+      [0, 1].forEach(i => { const h = rig.heads[i], t = rig.tails[i]; glow(h[0] + .08, h[1], h[2], 0xfff1d0, 1.05); glow(t[0] - .06, t[1], t[2], 0xff2a18, .5); });
+    } else [-.56, .56].forEach(z => { glow(2.27, .59, z, 0xfff1d0, 1.05); glow(-2.27, .77, z * 1.2, 0xff2a18, .5); });
     const beam = new T.Mesh(new T.PlaneGeometry(7, 4.2), new T.MeshBasicMaterial({map: glowTex(T), color: 0xfff0cc, transparent: true, opacity: 0, blending: T.AdditiveBlending, depthWrite: false}));
     beam.rotation.x = -Math.PI / 2; beam.position.set(5.4, .012, 0); root.add(beam);
     let engine = null;
-    if (opts.engine) { engine = makeEngine(T); body.add(engine); }
+    if (opts.engine && !rig.engine) { engine = makeEngine(T); body.add(engine); }   // у своей модели мотор свой
     // руль: основание по оси колонки (локальная X — вперёд-вниз), обод крутится вокруг неё
-    const steerBase = new T.Group(); steerBase.position.set(STEER.x, STEER.y, STEER.z); steerBase.rotation.z = -STEER.tilt; body.add(steerBase);
+    const ST = rig.steer;
+    if (!INTERIOR) makeInterior(T);                  // материалы руля и ключа
+    const steerBase = new T.Group(); steerBase.position.set(ST.x, ST.y, ST.z); steerBase.rotation.z = -ST.tilt; body.add(steerBase);
     const steer = new T.Group(); steerBase.add(steer);
-    steer.add(new T.Mesh(steerGeometry(T), INTERIOR.mats.trim));
-    const ga = 1.08, grips = {L: new T.Vector3(0, Math.cos(ga) * STEER.r, -Math.sin(ga) * STEER.r), R: new T.Vector3(0, Math.cos(ga) * STEER.r, Math.sin(ga) * STEER.r)};
+    steer.add(new T.Mesh(steerGeometry(T, ST.r), INTERIOR.mats.trim));
+    const ga = 1.08, grips = {L: new T.Vector3(0, Math.cos(ga) * ST.r, -Math.sin(ga) * ST.r), R: new T.Vector3(0, Math.cos(ga) * ST.r, Math.sin(ga) * ST.r)};
     // ключ в замке справа от колонки
     const key = new T.Group(); key.position.set(.15, -.045, .07); steerBase.add(key);
     const kb = new T.Mesh(new T.BoxGeometry(.012, .03, .022), new T.MeshStandardMaterial({color: 0xc9ccd2, roughness: .3, metalness: .8})); key.add(kb);
     const kf = new T.Mesh(new T.BoxGeometry(.016, .05, .03), INTERIOR.mats.trim); kf.position.set(-.01, -.035, 0); key.add(kf);
     let roll = 0;
     const car = {
-      root, body, hinge, doorH, doorLH, uni, mat, wheels, engine, x: 0, lights: 0, steer, steerBase, grips, key,
+      root, body, hinge, doorH, doorLH, uni, mat, wheels, engine, x: 0, lights: 0, steer, steerBase, grips, key, rig,
       // поворот: передние колёса на угол d (влево +), руль — в 13 раз больше
       steerTo(d) { wheels[0].piv.rotation.y = wheels[1].piv.rotation.y = d; steer.rotation.x = -d * 13; },
       setLights(k) {
@@ -368,17 +424,19 @@ window.Meet3D = (() => {
   // ---------------- салон: сиденья, торпедо, руль — видно через стёкла ----------------
   // руль: ступица (x, y, z), наклон колонки, радиус обода; хваты рук — «без десяти два»
   const STEER = {x: .3, y: .955, z: -.37, tilt: .42, r: .185};
-  let INTERIOR = null, STEER_G = null;
-  function steerGeometry(T) {
-    if (STEER_G) return STEER_G;
+  let INTERIOR = null;
+  const STEER_G = {};
+  function steerGeometry(T, rr) {
+    const R0 = rr || STEER.r;
+    if (STEER_G[R0]) return STEER_G[R0];
     const parts = [], e = new T.Euler(), q = new T.Quaternion(), sc = new T.Vector3(1, 1, 1), ps = new T.Vector3();
     const add = (geo, x, y, z, rx = 0, ry = 0, rz = 0) => { e.set(rx, ry, rz); q.setFromEuler(e); ps.set(x, y, z); parts.push({geo, m: new T.Matrix4().compose(ps, q, sc)}); };
-    add(new T.TorusGeometry(STEER.r, .019, 10, 40), 0, 0, 0, 0, Math.PI / 2, 0);                 // обод в плоскости YZ
+    add(new T.TorusGeometry(R0, .019, 10, 40), 0, 0, 0, 0, Math.PI / 2, 0);                 // обод в плоскости YZ
     add(new T.CylinderGeometry(.058, .066, .07, 16), .03, 0, 0, 0, 0, Math.PI / 2);               // ступица
-    add(new T.BoxGeometry(.03, STEER.r - .05, .05), .015, -(STEER.r + .05) / 2, 0);                // нижняя спица
-    [-1, 1].forEach(sd => add(new T.BoxGeometry(.03, .045, STEER.r - .05), .015, -.02, sd * (STEER.r + .05) / 2, sd * .12, 0, 0));
-    STEER_G = mergeParts(T, parts);
-    return STEER_G;
+    add(new T.BoxGeometry(.03, R0 - .05, .05), .015, -(R0 + .05) / 2, 0);                // нижняя спица
+    [-1, 1].forEach(sd => add(new T.BoxGeometry(.03, .045, R0 - .05), .015, -.02, sd * (R0 + .05) / 2, sd * .12, 0, 0));
+    STEER_G[R0] = mergeParts(T, parts);
+    return STEER_G[R0];
   }
   function makeInterior(T) {
     if (!INTERIOR) {
@@ -1194,7 +1252,8 @@ window.Meet3D = (() => {
     };
     api.dispose = () => {
       alive = false; cancelAnimationFrame(raf); ro.disconnect();
-      const keepG = new Set(GEO ? [GEO.body, GEO.glass, GEO.hood, GEO.door, GEO.doorGlass, GEO.doorL, GEO.doorLGlass, ...GEO.wheels.map(w => w.g), ...(INTERIOR ? INTERIOR.geos : [])] : []);
+      const keepG = new Set([...[...GEOS.values()].flatMap(G => [G.body, G.glass, G.hood, G.door, G.doorGlass, G.doorL, G.doorLGlass, ...G.wheels.map(w => w.g)]),
+                             ...(INTERIOR ? INTERIOR.geos : []), ...Object.values(STEER_G)]);
       const keepT = new Set(Object.values(TEX));
       scene.traverse(o => {
         if (o.geometry && !keepG.has(o.geometry)) o.geometry.dispose();
@@ -1258,8 +1317,8 @@ window.Meet3D = (() => {
   const setp = (S, obj, to, dur = .4, fn = ease) => { const a = {}; for (const k in to) a[k] = obj[k]; return S.tween(dur, k => { const e = fn(k); for (const n in to) obj[n] = lerp(a[n], to[n], e); }); };
   // точки на машине (в осях кузова при закрытой двери) → мир: кузов, левая дверь (крутится на петлях), обод руля, ключ
   const onBody = (A, x, y, z) => { const p = new S.T.Vector3(x, y, z), o = new S.T.Vector3(); return () => { A.body.updateWorldMatrix(true, false); return o.copy(p).applyMatrix4(A.body.matrixWorld); }; };
-  const onHood = (A, x, y, z) => { const p = new S.T.Vector3(x - .9, y - .93, z), o = new S.T.Vector3(); return () => { A.hinge.updateWorldMatrix(true, false); return o.copy(p).applyMatrix4(A.hinge.matrixWorld); }; };
-  const onDoor = (A, x, y, z) => { const p = new S.T.Vector3(x - .86, y, z + .83), o = new S.T.Vector3(); return () => { A.doorLH.updateWorldMatrix(true, false); return o.copy(p).applyMatrix4(A.doorLH.matrixWorld); }; };
+  const onHood = (A, x, y, z) => { const h = (A.rig || E34RIG).hood, p = new S.T.Vector3(x - h[0], y - h[1], z), o = new S.T.Vector3(); return () => { A.hinge.updateWorldMatrix(true, false); return o.copy(p).applyMatrix4(A.hinge.matrixWorld); }; };
+  const onDoor = (A, x, y, z) => { const h = (A.rig || E34RIG).doorL, p = new S.T.Vector3(x - h[0], y, z - h[1]), o = new S.T.Vector3(); return () => { A.doorLH.updateWorldMatrix(true, false); return o.copy(p).applyMatrix4(A.doorLH.matrixWorld); }; };
   const onWheel = (A, side) => { const p = A.grips[side], o = new S.T.Vector3(); return () => { A.steer.updateWorldMatrix(true, false); return o.copy(p).applyMatrix4(A.steer.matrixWorld); }; };
   const onKey = A => { const o = new S.T.Vector3(); return () => { A.key.updateWorldMatrix(true, false); return o.setFromMatrixPosition(A.key.matrixWorld); }; };
   // направление в осях кузова → мир (для стоп на педалях)
@@ -1353,12 +1412,15 @@ window.Meet3D = (() => {
     const gs = typeof gameState !== "undefined" ? gameState : null;
     const mine = Wd ? ((Wd.cars || []).find(c => c.city === Wd.city && !c.on_tow && !c.listed) || (gs?.garage || []).find(c => c.city === Wd.city && !c.on_tow)) : null;
     const P = palette(opts.time);
+    const taxi = buy && !mine;
+    // у машины своя 3D-модель, если она есть («копейка», «Волга», W140…); у машины гостя — его, у такси — обычная
+    const [dA, dB] = await Promise.all([CarModel.fetchModel(CarModel.urlFor(car)), CarModel.fetchModel(CarModel.urlFor(buy && mine ? mine : null))])
+      .catch(() => [CarModel.data, CarModel.data]);
     try { S = build(T, host, P); } catch (e) { close(); throw e; }
     state = {item, buy, person, car, done: null, quick: !!opts.quick};
     // кто есть кто: «гость» приехал (ты к продавцу или покупатель к тебе), он же и осматривает машину
-    const A = makeCar(T, S, car.color_hex || "#c43a31", {engine: true}); S.scene.add(A.root); S.cars.main = A;
-    const taxi = buy && !mine;
-    const B = makeCar(T, S, buy ? (mine?.color_hex || "#f2c230") : BUYER_COLORS[hash(person) % BUYER_COLORS.length], {taxi});
+    const A = makeCar(T, S, car.color_hex || "#c43a31", {engine: true, data: dA}); S.scene.add(A.root); S.cars.main = A;
+    const B = makeCar(T, S, buy ? (mine?.color_hex || "#f2c230") : BUYER_COLORS[hash(person) % BUYER_COLORS.length], {taxi, data: dB});
     S.scene.add(B.root); S.cars.other = B;
     const L = looks(person);
     const mk = human ? makeHuman : makePerson;
@@ -1687,13 +1749,14 @@ window.Meet3D = (() => {
   // Дверь на петлях (x .86, z −.83), открыта на OPEN. Человек садится спиной к сиденью: опускается на край,
   // пригибается под проём и разворачивается, занося ноги через порог; руки — на стойку и руль.
   const OPEN = -.72, WIDE = -1.0;              // открыта для посадки (дотянуться изнутри) и на выходе — шире
-  const SEAT = [-.15, .555, -.37], EDGE = [-.06, .575, -.63];          // таз в кресле и на краю сиденья (оси кузова)
-  const PEDAL = {R: [.66, .43, -.27], L: [.6, .41, -.53]};             // щиколотки: газ и подставка
-  const PILLAR = [-.15, .98, -.8];                                       // край стойки у проёма — опора левой руке
+  let SEAT = [-.15, .555, -.37], EDGE = [-.06, .575, -.63];            // таз в кресле и на краю сиденья (оси кузова; у своей модели — её)
+  let PEDAL = {R: [.66, .43, -.27], L: [.6, .41, -.53]};               // щиколотки: газ и подставка
+  let PILLAR = [-.15, .98, -.8];                                         // край стойки у проёма — опора левой руке
   // кресло «под рост»: у кого ноги короче — сидит ближе к педалям и рулю
   const seatFit = I => { const L = I.rig && I.rig.L.fL, dx = L ? clamp(.87 - (L.L1 + L.L2), 0, .16) : 0; return {seat: [SEAT[0] + dx, SEAT[1], SEAT[2]], edge: [EDGE[0] + dx * .5, EDGE[1], EDGE[2]]}; };
   const pedalFoot = (A, side) => ({t: onBody(A, ...PEDAL[side]), fwd: dirBody(A, Math.cos(.5), Math.sin(.5), 0), up: dirBody(A, -Math.sin(.5), Math.cos(.5), 0)});
   async function driverIn(S, A, I, ik, H) {
+    useRig(A);
     const T = S.T;
     if (!I.human) {
       I.root.position.set(-.5, 0, -1.5); I.ground = groundAt(-1.5); I.heading = 0;
@@ -1795,6 +1858,7 @@ window.Meet3D = (() => {
     await S.wait(.2);
   }
   async function driverOut(S, A, I, ik, drv) {
+    useRig(A);
     const T = S.T, {seat: SEAT, edge: EDGE} = seatFit(I);
     if (!I.human) {
       if (drv.stopEngine) drv.stopEngine();

@@ -26,8 +26,9 @@ function loadThree() {
 function build3D(T) {
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, t) => a + (b - a) * t;
   // Размеры берём из модели: центры колёс, радиусы арок
-  const M = CarModel.meta, WH = M.wheels;
-  const FA = WH[0][0], RA = WH[2][0], WCY = (WH[0][1] + WH[2][1]) / 2, ARF = M.arch[0], ARR = M.arch[1];
+  // модель — E34 или своя модель машины (setModel): колёса и арки — из неё
+  let D = CarModel.data, M = D.meta, WH = M.wheels;
+  let FA = WH[0][0], RA = WH[2][0], WCY = (WH[0][1] + WH[2][1]) / 2, ARF = M.arch[0], ARR = M.arch[1];
 
   // ---------- шейдеры: id детали и цвет из текстур лежат в вершинах модели ----------
   const VS = CarModel.VS;
@@ -224,7 +225,8 @@ function build3D(T) {
   };
 
   const scene = new T.Scene(), car = new T.Group(); scene.add(car);
-  car.add(new T.Mesh(CarModel.geometry(T), new T.ShaderMaterial({uniforms: shared, vertexShader: VS, fragmentShader: FS, side: T.DoubleSide})));
+  const carMesh = new T.Mesh(CarModel.geometryOf(T, D), new T.ShaderMaterial({uniforms: shared, vertexShader: VS, fragmentShader: FS, side: T.DoubleSide}));
+  car.add(carMesh);
 
   // мягкая тень на полу (только в цветном проходе)
   {
@@ -542,7 +544,7 @@ function build3D(T) {
   const ray = new T.Raycaster();
   // для лучей наклеек — отдельная сетка на каждую панель (только окрашенная часть): быстро и без промахов по стёклам и молдингам
   const pickMat = new T.MeshBasicMaterial({side: T.DoubleSide}), panelMesh = {};
-  const panelOf = pid => panelMesh[pid] || (panelMesh[pid] = new T.Mesh(CarModel.geometry(T, id => id === pid), pickMat));
+  const panelOf = pid => panelMesh[pid] || (panelMesh[pid] = new T.Mesh(CarModel.geometryOf(T, D, id => id === pid), pickMat));
   const SL = {
     door_f: [[.62, .38], [.30, .58], [.82, .70]], door_r: [[-.55, .60], [-.30, .40], [-.72, .72]],
     fender_f: [[1.48, .80], [1.76, .76], [2.03, .58]], fender_r: [[-1.25, .80], [-1.95, .62], [-1.58, .86]],
@@ -628,6 +630,20 @@ function build3D(T) {
   let active = false, running = false;
 
   return {
+    // своя модель машины («копейка», W140…): кузов, колёса, арки и кадр — её
+    setModel(d) {
+      if (!d || d === D) return;
+      D = d; M = d.meta || {};
+      if (M.wheels && M.wheels.length === 4) WH = M.wheels;
+      FA = WH[0][0]; RA = WH[2][0]; WCY = (WH[0][1] + WH[2][1]) / 2;
+      if (M.arch) { ARF = M.arch[0]; ARR = M.arch[1]; }
+      const old = carMesh.geometry; carMesh.geometry = CarModel.geometryOf(T, d); old.dispose();
+      corners.length = 0; (M.pts || []).forEach(p => corners.push(new T.Vector3(p[0], p[1], p[2])));
+      for (const k in panelMesh) { panelMesh[k].geometry.dispose(); delete panelMesh[k]; }
+      WHEELS.forEach((w, i) => { w[1] = i < 2 ? FA : RA; w[2] = WCY; w[3] = Math.sign(w[3]) * Math.max(.6, Math.abs(WH[i][2]) + .08); });
+      fitZ = 0; poke();
+    },
+    get model() { return D; },
     start() {
       active = true; auto = true; yaw = 0.85; pitch = 0.22; zoom = 1; vYaw = 0; targetYaw = targetPitch = null; fitZ = 0;
       target.set(0, .64, 0); zoomGoal = null; tgoal = null; lockFit = false; unlockAfter = false;
@@ -782,7 +798,10 @@ function setData(opts) {
 function update(opts) {
   setData(opts);
   if (api) { api.remark(); applyExtra(); api.bodyDefects(bodyPanels, wreckInfo); api.missing(wreckInfo && wreckInfo.missing); }
+  if (api && opts.car) modelFor(opts.car).then(d => { if (api && d && d !== api.model) { api.setModel(d); api.bodyDefects(bodyPanels, wreckInfo); } });
 }
+// своя 3D-модель машины, если она есть; иначе E34
+const modelFor = car => CarModel.fetchModel(CarModel.urlFor(car)).catch(() => CarModel.data);
 
 async function open(opts) {
   if (!el) bindEls();
@@ -792,7 +811,9 @@ async function open(opts) {
   el.root.classList.remove("hidden");
   try {
     await Promise.all([loadThree(), CarModel.load()]);
+    const d = await modelFor(opts.car);
     if (!api) api = build3D(window.THREE);
+    api.setModel(d);
     api.body(opts.color || [.7, .7, .72]);
     api.start();
     applyExtra();

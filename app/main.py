@@ -4757,7 +4757,8 @@ def api_workshop_car(car_id: int, x_telegram_init_data: str | None = Header(defa
 
     with db() as conn:
         car = conn.execute("""
-            SELECT id, name, year, mileage, condition, price, hidden_defects, repairs_done, repairs_removed, body_work, wreck, elec_diag
+            SELECT id, name, year, mileage, condition, price, hidden_defects, repairs_done, repairs_removed, body_work, wreck, elec_diag,
+                   brand, model, legend
             FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned', 'listed')
         """, (car_id, pid)).fetchone()
 
@@ -4783,6 +4784,8 @@ def workshop_gate(conn, pid, car):
 
 
 def workshop_view(conn, pid, car):
+    if "legend" not in car:                     # марка, модель и легенда — для своей 3D-модели в мастерской
+        car.update(conn.execute("SELECT brand, model, legend FROM cars WHERE id=%s", (car["id"],)).fetchone() or {})
     color_name, rgb = car_color(car["id"])
     stock = player_parts(conn, pid)
     owned = player_tools(conn, pid, car.get("city"))
@@ -4831,6 +4834,7 @@ def workshop_view(conn, pid, car):
     return {
         "id": car["id"],
         "name": car["name"],
+        "brand": car.get("brand"), "model": car.get("model"), "legend": car.get("legend"),   # своя 3D-модель в мастерской
         "year": car["year"],
         "mileage": car["mileage"],
         "color": rgb,
@@ -7007,7 +7011,7 @@ def appointment_view(conn, row, where=None):
             item.update({
                 "person": car["seller_name"],
                 "car": {"id": car["id"], "name": car["name"], "year": car["year"], "mileage": car["mileage"],
-                        **{k: car.get(k) for k in ("city", "body", "color", "color_hex", "brand", "model")}},
+                        **{k: car.get(k) for k in ("city", "body", "color", "color_hex", "brand", "model", "legend")}},
                 "price": int(negotiation["current_price"]) if negotiation else int(car["price"]),
             })
 

@@ -3556,6 +3556,7 @@ function openPaint3D() {
     inspection.paint.forEach(panel => { values[panel.key] = Number(panel.value); });
 
     Inspect3D.open({
+        car: item.car,
         title: item.car?.name || "Осмотр кузова",
         values,
         measured: inspection.paintMeasured[item.id] || (inspection.paintMeasured[item.id] = {}),
@@ -3922,7 +3923,7 @@ function loadElectric3D() {
     if (window.Electric3D) return Promise.resolve();
     if (!elecLoad) elecLoad = new Promise((res, rej) => {
         const s = document.createElement("script");
-        s.src = "/static/electric3d.js?v=2"; s.onload = res; s.onerror = () => { elecLoad = null; rej(new Error("Не загрузилось — проверь интернет")); };
+        s.src = "/static/electric3d.js?v=3"; s.onload = res; s.onerror = () => { elecLoad = null; rej(new Error("Не загрузилось — проверь интернет")); };
         document.head.appendChild(s);
     });
     return elecLoad;
@@ -4045,6 +4046,7 @@ function wreckView(car) {
 
 function workshopOpts(car) {
     return {
+        car,                                   // своя 3D-модель машины, если она есть
         issues: workshopIssues(car),
         title: `${car.name} · ${car.color_name.toLowerCase()}`,
         color: car.color,

@@ -251,7 +251,7 @@ def owned_districts(conn, season, pid=None):
 def car_brief(conn, car_id, pid):
     if not car_id:
         return None
-    c = conn.execute("""SELECT id, name, year, color, color_hex, brand, model, body FROM cars
+    c = conn.execute("""SELECT id, name, year, color, color_hex, brand, model, body, legend FROM cars
                         WHERE id=%s AND owner_id=%s AND status IN ('owned','listed')""", (car_id, pid)).fetchone()
     return dict(c) if c else None
 

@@ -133,6 +133,7 @@ window.Empire = (() => {
                 <button class="ml-car" onclick="showScreen('life')">${plateHTML(e.plate, "sm")}<small>${e.car ? esc(e.car.name) : "выбери личную тачку"}</small></button>`;
         }
         if (window.MenuCar && MenuCar.setColor) MenuCar.setColor(e.car ? e.car.color_hex : null);
+        if (window.MenuCar && MenuCar.setCar) MenuCar.setCar(e.car || null);     // своя 3D-модель, если она есть
         const badge = $("badge-story");
         if (badge) badge.classList.toggle("hidden", !(e.ready || e.biz_ready >= 1000));
         // блок «Онлайн»

@@ -979,7 +979,8 @@ window.Electric3D = (() => {
     S.speed = S.base = 1;
     refocus(0);
     st.ro = new ResizeObserver(() => refocus(0)); st.ro.observe(host);
-    A = K.makeCar(T, S, data.car?.color_hex || "#c43a31", {engine: true}); S.scene.add(A.root);
+    // прозвонка устроена под моторный отсек E34 (щиток, АКБ, разъёмы) — здесь машина всегда E34
+    A = K.makeCar(T, S, data.car?.color_hex || "#c43a31", {engine: true, data: await CarModel.fetchModel(CarModel.URL)}); S.scene.add(A.root);
     B = makeBay();
     makeLeads();
     S.scene.onBeforeRender = beforeRender;

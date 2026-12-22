@@ -5,7 +5,32 @@
 // +64 — тёмная отделка этой панели, 36 — окрашенный кузов (проёмы, подкапотное).
 window.CarModel = (() => {
 const URL = "/static/models/e34.bin?v=2";
-let data = null, loading = null;
+let data = null, loading = null, activeUrl = URL, ver = 0;
+
+// Своя модель у машин, для которых она есть: «копейка», «Волга» ГАЗ-21, Mark II X100, Supra A80, W140, E38, E60
+// (и легенды на их основе). Остальные — E34. В игре — средние версии (запечённый цвет, двери и капот на петлях).
+const GAME = {kopeika: "legends/kopeika_md.bin?v=1", supra: "legends/supra_md.bin?v=1", detochkin: "legends/detochkin_md.bin?v=1",
+              vladivostok: "legends/vladivostok_md.bin?v=1", w140: "legends/w140_md.bin?v=1", smotra: "legends/smotra_md.bin?v=1",
+              e38: "legends/e38_md.bin?v=1"};
+const MAP = [[/^ваз$/i, /^2101\b/, "kopeika"], [/^газ$/i, /^21\b/, "detochkin"], [/^toyota$/i, /mark\s*ii.*(x100|jzx100)/i, "vladivostok"],
+             [/^toyota$/i, /supra.*a80/i, "supra"], [/^mercedes/i, /w140/i, "w140"], [/^bmw$/i, /\be38\b/i, "e38"], [/^bmw$/i, /\be60\b/i, "smotra"]];
+function keyFor(car) {
+  if (!car) return null;
+  if (car.legend && GAME[car.legend]) return car.legend;
+  const b = String(car.brand || ""), m = String(car.model || "");
+  for (const [rb, rm, k] of MAP) if (rb.test(b) && rm.test(m)) return k;
+  // нет марки и модели — по названию объявления («ВАЗ 2101 «Копейка»»)
+  const n = String(car.name || "");
+  for (const [rb, rm, k] of MAP) { const mm = n.match(/^(\S+)\s+(.*)$/); if (mm && rb.test(mm[1]) && rm.test(mm[2])) return k; }
+  return null;
+}
+const urlFor = car => { const k = keyFor(car); return k ? "/static/models/" + GAME[k] : URL; };
+// Какую модель показывают сцены (меню, покупка, осмотр, ремонт, тест-драйв): машина или адрес; без аргумента — E34.
+function use(car) {
+  const url = typeof car === "string" ? car : car ? urlFor(car) : URL;
+  if (url !== activeUrl) { activeUrl = url; data = null; loading = null; ver++; }
+  return load();
+}
 
 // v2 (модели легенд для музея, tools/models/build_model.py): после цветов могут идти UV (uint16×2),
 // индексы — uint16, если вершин меньше 65 536.
@@ -34,11 +59,9 @@ function decode(buf) {
   return {head, meta: head.meta || {}, pos, nrm, ci, uv, idx, tid, tg};
 }
 
-// Любая модель по адресу (музей): кэш по адресу, повторно не качаем.
+// Любая модель по адресу (музей и игра): кэш по адресу, повторно не качаем.
 const files = {};
 function fetchModel(url) {
-  if (url === URL && data) return Promise.resolve(data);
-  if (url === URL) return load();
   if (!files[url]) files[url] = fetch(url).then(r => {
     if (!r.ok) throw new Error("модель не загрузилась");
     return r.arrayBuffer();
@@ -46,7 +69,7 @@ function fetchModel(url) {
   return files[url];
 }
 // Модель больше не нужна (дальний экспонат): забыть из кэша, чтобы не держать память.
-function forget(url) { if (url !== URL) delete files[url]; }
+function forget(url) { if (url !== URL && url !== activeUrl) delete files[url]; }
 // Геометрия по разобранной модели d (как geometry(), но для любой). keep(id, t) — какие треугольники оставить.
 // Вершины у всех кусков одной модели общие (кузов, стёкла, двери): в видеокарту они уходят один раз.
 function geometryOf(T, d, keep) {
@@ -69,10 +92,14 @@ function geometryOf(T, d, keep) {
 
 function load() {
   if (data) return Promise.resolve(data);
-  if (!loading) loading = fetch(URL).then(r => {
-    if (!r.ok) throw new Error("модель не загрузилась");
-    return r.arrayBuffer();
-  }).then(buf => (data = decode(buf))).catch(e => { loading = null; throw e; });
+  if (!loading) {
+    const url = activeUrl;
+    loading = fetchModel(url).then(d => { if (url === activeUrl) data = d; return d; }).catch(e => {
+      loading = null;
+      if (url !== URL && url === activeUrl) { activeUrl = URL; ver++; return load(); }   // своя модель не пришла — показываем E34
+      throw e;
+    });
+  }
   return loading;
 }
 
@@ -114,5 +141,7 @@ const VS = `
     gl_Position = projectionMatrix * viewMatrix * wp;
   }`;
 
-return {load, geometry, center, corners, VS, fetchModel, geometryOf, forget, URL, get meta() { return data ? data.meta : null; }, get ready() { return !!data; }};
+return {load, use, urlFor, keyFor, geometry, center, corners, VS, fetchModel, geometryOf, forget, URL,
+        get meta() { return data ? data.meta : null; }, get ready() { return !!data; }, get data() { return data; },
+        get version() { return ver; }, get active() { return activeUrl; }, get own() { return activeUrl !== URL; }};
 })();

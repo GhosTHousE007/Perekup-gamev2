@@ -68,7 +68,9 @@ function build3D(T) {
   };
 
   const scene = new T.Scene(), car = new T.Group(); scene.add(car);
-  car.add(new T.Mesh(CarModel.geometry(T), new T.ShaderMaterial({uniforms: shared, vertexShader: VS, fragmentShader: FS, side: T.DoubleSide})));
+  let D = CarModel.data;
+  const carMesh = new T.Mesh(CarModel.geometryOf(T, D), new T.ShaderMaterial({uniforms: shared, vertexShader: VS, fragmentShader: FS, side: T.DoubleSide}));
+  car.add(carMesh);
 
   // мягкая тень на полу (только в цветном проходе)
   {
@@ -264,7 +266,16 @@ function build3D(T) {
   }
   let active = false, running = false;
 
+  // своя модель машины: кузов и кадр — её (номера панелей те же, что у E34)
+  function setModel(d) {
+    if (!d || d === D) return;
+    D = d;
+    const old = carMesh.geometry; carMesh.geometry = CarModel.geometryOf(T, d); old.dispose();
+    corners.length = 0; ((d.meta && d.meta.pts) || []).forEach(p => corners.push(new T.Vector3(p[0], p[1], p[2])));
+    fitZ = 0;
+  }
   return {
+    setModel,
     start() {
       active = true; auto = true; yaw = 0.85; pitch = 0.22; zoom = 1; vYaw = 0; targetYaw = targetPitch = null; fitZ = 0;
       shared.uTint.value.forEach(v => v.set(0, 0, 0, 0)); shared.uFlashT.value = 0;
@@ -329,7 +340,9 @@ async function open(opts) {
   el.root.classList.remove("hidden");
   try {
     await Promise.all([loadThree(), CarModel.load()]);
+    const d = await CarModel.fetchModel(CarModel.urlFor(opts.car)).catch(() => CarModel.data);
     if (!api) api = build3D(window.THREE);
+    api.setModel(d);
     api.start();
   } catch (e) {
     console.error(e);

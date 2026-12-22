@@ -70,7 +70,9 @@ function buildCar(T, stage, cv, opts = {}) {
 
   const scene = new T.Scene(), car = new T.Group(); scene.add(car);
   let shadowMesh = null;
-  car.add(new T.Mesh(CarModel.geometry(T), new T.ShaderMaterial({uniforms: shared, vertexShader: VS, fragmentShader: FS, side: T.DoubleSide})));
+  let D = opts.data || CarModel.data, wantD = null;
+  const carMesh = new T.Mesh(CarModel.geometryOf(T, D), new T.ShaderMaterial({uniforms: shared, vertexShader: VS, fragmentShader: FS, side: T.DoubleSide}));
+  car.add(carMesh);
 
   // мягкая тень на полу (только в цветном проходе)
   {
@@ -156,8 +158,13 @@ function buildCar(T, stage, cv, opts = {}) {
   }
   new ResizeObserver(resize).observe(stage);
 
-  const corners = CarModel.corners(T);
-  if (opts.podium) for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; corners.push(new T.Vector3(Math.cos(a) * 3.0, -.2, Math.sin(a) * 3.0)); }
+  const corners = [];
+  const setCorners = () => {
+    corners.length = 0;
+    ((D.meta && D.meta.pts) || []).forEach(p => corners.push(new T.Vector3(p[0], p[1], p[2])));
+    if (opts.podium) for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; corners.push(new T.Vector3(Math.cos(a) * 3.0, -.2, Math.sin(a) * 3.0)); }
+  };
+  setCorners();
   const tmp = new T.Vector3();
   function placeCamera() {
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
@@ -205,8 +212,15 @@ function buildCar(T, stage, cv, opts = {}) {
     if (W && !fixedZ) fixedZ = baseZoom();
     fitZ = fixedZ; render(); requestAnimationFrame(loop);
   }
+  // своя модель машины («копейка», W140…) или E34
+  function setModel(d) {
+    if (!d || d === D) return;
+    D = d;
+    const old = carMesh.geometry; carMesh.geometry = CarModel.geometryOf(T, d); old.dispose();
+    setCorners(); fixedZ = 0; fitZ = 0;
+  }
   return {
-    ctl, setColor,
+    ctl, setColor, setModel, setModelFor: c => { wantD = CarModel.urlFor(c); return CarModel.fetchModel(wantD).then(d => { if (wantD === CarModel.urlFor(c)) setModel(d); }, () => {}); },
     start() { active = true; if (!running) { running = true; requestAnimationFrame(loop); } },
     stop() { active = false; },
     dispose() {
@@ -219,14 +233,15 @@ function buildCar(T, stage, cv, opts = {}) {
 }
 
 
-let wantColor = null;   // цвет личной тачки игрока
+let wantColor = null, wantCar = null;   // цвет и модель личной тачки игрока
 function setColor(hex) { wantColor = hex || null; if (car) car.setColor(wantColor); }
+function setCar(c) { wantCar = c || null; if (car) car.setModelFor(wantCar); }
 async function start() {
   wanted = true;
   try {
     await Promise.all([loadThree(), CarModel.load()]);
     // сцена — только область над плашками «живу» и номером: машину ничего не закрывает
-    if (!car) car = buildCar(window.THREE, document.getElementById("menu-car-stage") || document.getElementById("menu-car"), document.getElementById("menu-car-cv"), {color: wantColor});
+    if (!car) { car = buildCar(window.THREE, document.getElementById("menu-car-stage") || document.getElementById("menu-car"), document.getElementById("menu-car-cv"), {color: wantColor}); car.setModelFor(wantCar); }
     if (wanted) car.start();
   } catch (e) { console.error(e); }
 }
@@ -236,5 +251,5 @@ async function create(stage, cv, opts) {
   await Promise.all([loadThree(), CarModel.load()]);
   return buildCar(window.THREE, stage, cv, opts);
 }
-return {start, stop, create, setColor};
+return {start, stop, create, setColor, setCar};
 })();

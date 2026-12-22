@@ -1374,13 +1374,12 @@ def main():
             meta["paintRef"] = pr
         size = write_bin(os.path.join(out, f"{a.key}.bin"), hd, meta, uv=bool(atlas))
         written.append(f"{a.key}.bin ({fmt_n(sum(len(g['tri']) for g in hd))} тр., {fmt_mb(size)} МБ)")
-        # средняя версия для игры (покупка, осмотр, ремонт, тест-драйв): двери открываются, панели размечены
-        md = reduce_groups(groups, min(cfg.get("md", 90_000), hd_budget), cfg.get("keep_border", 2500))
-        meta_md = extra({**meta_for(md), **({"tex": meta["tex"]} if meta.get("tex") else {}),
-                         **({"paintRef": meta["paintRef"]} if meta.get("paintRef") else {})}, md)
-        if sum(len(g["tri"]) for g in md) < sum(len(g["tri"]) for g in hd):      # модель и так лёгкая — игра берёт полную
-            size = write_bin(os.path.join(out, f"{a.key}_md.bin"), md, meta_md, uv=bool(atlas))
-            written.append(f"{a.key}_md.bin ({fmt_n(sum(len(g['tri']) for g in md))} тр., {fmt_mb(size)} МБ)")
+        # средняя версия для игры (покупка, осмотр, ремонт, тест-драйв): двери открываются, панели размечены,
+        # текстура запечена в цвета вершин — шейдерам меню, мастерской и осмотра текстура не нужна
+        md = reduce_groups(build_groups(parts, use_tex=False), min(cfg.get("md", 90_000), hd_budget), cfg.get("keep_border", 2500))
+        meta_md = extra({**meta_for(md), **({"paintRef": meta["paintRef"]} if meta.get("paintRef") else {})}, md)
+        size = write_bin(os.path.join(out, f"{a.key}_md.bin"), md, meta_md, uv=False)
+        written.append(f"{a.key}_md.bin ({fmt_n(sum(len(g['tri']) for g in md))} тр., {fmt_mb(size)} МБ)")
     for p in parts:
         p["atlas"] = None
         p["grp"] = None                           # в лёгкой версии ничего не открывается
