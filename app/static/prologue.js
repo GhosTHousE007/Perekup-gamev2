@@ -979,7 +979,7 @@ window.Prologue = (() => {
             <div class="pm-mid"><small>на счету</small><div class="pm-money">180 000 ₽</div><div class="pm-stamps"></div></div>`;
         m.classList.add("on");
         await black(r, false, 350);
-        const money = m.querySelector(".pm-money"), t0 = performance.now(), D = 6600;
+        const money = m.querySelector(".pm-money"), t0 = performance.now(), D = 4900;     // к «Империи» на счету — уже миллиард
         const tickM = now => {
             const k = clamp((now - t0) / D, 0, 1), v = 180000 * Math.pow(1e9 / 180000, Math.pow(k, 1.6));
             money.textContent = rub(Math.round(v / (v > 1e6 ? 10000 : 1000)) * (v > 1e6 ? 10000 : 1000));
