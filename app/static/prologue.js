@@ -892,6 +892,7 @@ window.Prologue = (() => {
         await black(r, false, 600);
         caption(r, "Первое «ведро». Ночь в гараже.", { hold: 2.4 });
         SND.play("hood_open", .7);
+        if (car.engine) car.engine.visible = true;                              // мотор показывается, только когда капот открыт
         await S.tween(.9, k => { car.hinge.rotation.z = 1.0 * easeOut(k); });
         me.lean = .5; me.nod = .2;
         await arm(S, "me", "R", [1.1, .9, .1], .3);
@@ -904,6 +905,7 @@ window.Prologue = (() => {
         SND.play("hood_close", .75);
         await S.tween(.45, k => { car.hinge.rotation.z = 1.0 * (1 - k * k); });
         car.hinge.rotation.z = 0;
+        if (car.engine) car.engine.visible = false;
         // перекраска: горячая полоса идёт от морды к корме, камера едет вдоль борта вместе с ней
         walk(S, "me", [[3.55, -1.2], [3.4, -2.1]], 1.3);
         const WD = 3.2, wx = k => lerp(2.6, -2.6, k);
