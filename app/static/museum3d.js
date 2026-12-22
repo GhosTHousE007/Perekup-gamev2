@@ -545,6 +545,7 @@ window.Museum3D = (() => {
       <canvas class="mu-cv"></canvas><div class="mu-vign"></div>
       <div class="mu-load"><i></i><span>Открываем музей…</span></div>
       <div class="mu-top">
+        <button class="mu-ico mu-home" aria-label="Назад">‹</button>
         <div class="mu-title"><small>${mine ? "ТВОЙ МУЗЕЙ" : "МУЗЕЙ ИГРОКА"}</small><b></b></div>
         <div class="mu-tr"><button class="mu-ico mu-over" aria-label="Весь зал">◎</button></div>
       </div>
@@ -552,6 +553,7 @@ window.Museum3D = (() => {
       <button class="mu-nav prev" aria-label="Назад">‹</button><button class="mu-nav next" aria-label="Дальше">›</button>
       <div class="mu-card"><small></small><b></b><p></p><button class="mu-go"></button></div>
       <div class="mu-strip"></div>
+      <div class="mu-dock"></div>
       <div class="mu-hint">← свайп — по залу →</div>
       <div class="mu-view">
         <div class="mu-vtop"><button class="mu-back" aria-label="Закрыть">‹</button><div><small></small><b></b></div>
@@ -573,7 +575,7 @@ window.Museum3D = (() => {
     cv.addEventListener("webglcontextlost", e => { e.preventDefault(); if (S.dead) return; S.lost = true; S.dead = true; opts.onFail && opts.onFail(); }, false);
 
     const scene = new T.Scene(), world = new T.Group(); scene.add(world);
-    const camera = new T.PerspectiveCamera(46, 1, .1, 120);
+    const camera = new T.PerspectiveCamera(46, 1, .1, 140);
     S.scene = scene; S.world = world; S.camera = camera;
     const KEY = new T.Vector3(.15, 1, .3).normalize();
     const shared = {uCam: {value: new T.Vector3()}, uKey: {value: KEY}, uMirror: {value: 0}, uTime: {value: 0}};
@@ -726,8 +728,10 @@ window.Museum3D = (() => {
     function resize() {
       const r = host.getBoundingClientRect();
       if (!r.width || !r.height) return;
-      W = r.width; H = r.height; applyQ();
-      camera.aspect = W / H; camera.updateProjectionMatrix();
+      W = r.width; H = r.height; applyQ(); S.bandC = null;
+      camera.aspect = W / H;
+      if (S.mode !== "view" && !S.built) camera.fov = W / H < .8 ? 50 : 46;
+      camera.updateProjectionMatrix();
       if (S.built && !S.dead) draw(S);
     }
     S.resize = resize;
@@ -736,9 +740,12 @@ window.Museum3D = (() => {
 
     // кадр экспоната: камера на линии «центр зала → экспонат», машина в свободной полосе между шапкой и карточкой
     const vfov = () => camera.fov * Math.PI / 180, hfov = () => 2 * Math.atan(Math.tan(vfov() / 2) * (W / H || .6));
+    // машина должна влезть в полосу между подписями, а не во весь экран
+    const vfovBand = () => { const b = S.bandC || {top: 60, bottom: 150}; return 2 * Math.atan(Math.tan(vfov() / 2) * clamp((H - b.top - b.bottom) / (H || 1), .3, 1)); };
     function walkPose(a, pull = 0) {
-      const fit = 2.9 / Math.sin(Math.min(vfov(), hfov()) / 2 * .94);
-      const D = clamp(fit, 6.5, RE - 1.2) + pull;
+      // на узком экране камера отходит дальше, хоть за центр зала: машина целиком, постамент может уйти за края
+      const fit = 2.6 / Math.sin(Math.min(vfovBand(), hfov()) / 2 * .94);
+      const D = clamp(fit, 6.5, RE + 3.5) + pull;
       const dir = new T.Vector3(Math.cos(a), 0, Math.sin(a));
       const look = dir.clone().multiplyScalar(RE).setY(1.0);
       const pos = dir.clone().multiplyScalar(RE - D).setY(1.75 + pull * .28);
@@ -750,10 +757,16 @@ window.Museum3D = (() => {
     }
     S.cam = {pos: new T.Vector3(), look: new T.Vector3(), a: 0};
     // HUD сверху и снизу отнимают место — сдвигаем центр кадра
+    function band() {
+      const r = host.getBoundingClientRect(), ch = hud.chips.getBoundingClientRect(), cd = hud.card.getBoundingClientRect();
+      const top = ch.bottom > r.top ? ch.bottom - r.top + 6 : 60, bottom = cd.top > r.top ? r.bottom - cd.top + 6 : 150;
+      return {top: clamp(top, 40, H * .4), bottom: clamp(bottom, 60, H * .45)};
+    }
+    S.band = band;
     function frameOffset() {
       if (S.mode === "view" || S.mode === "over" || !W) { camera.clearViewOffset(); return; }
-      const top = 58, bottom = Math.min(H * .34, 150);
-      camera.setViewOffset(W, H, 0, (bottom - top) / 2 * .8, W, H);
+      const b = S.bandC || (S.bandC = band());
+      camera.setViewOffset(W, H, 0, (b.bottom - b.top) / 2, W, H);
     }
 
     // ---------------- режимы ----------------
@@ -774,15 +787,17 @@ window.Museum3D = (() => {
     S.walkPose = walkPose; S.overPose = overPose;
 
     // ---------------- HUD ----------------
-    const hud = {title: $(".mu-title b"), chips: $(".mu-chips"), card: $(".mu-card"), strip: $(".mu-strip"), view: $(".mu-view"), banner: $(".mu-banner")};
+    const hud = {title: $(".mu-title b"), chips: $(".mu-chips"), card: $(".mu-card"), strip: $(".mu-strip"), view: $(".mu-view"), banner: $(".mu-banner"), dock: $(".mu-dock")};
     S.hud = hud;
     hud.title.textContent = mine ? "Музей легенд" : `Музей · ${owner.nick || "игрока"}`;
-    renderChips(S);
+    renderChips(S); renderDock(S);
     hud.strip.innerHTML = S.ex.map(e => `<button class="mu-dot ${e.kind}" data-i="${e.i}" aria-label="Легенда ${e.slot.n}"><span>${e.slot.n}</span></button>`).join("");
     hud.strip.addEventListener("click", ev => { const b = ev.target.closest(".mu-dot"); if (b) { goTo(S, +b.dataset.i); buzz(); } });
     $(".mu-nav.prev").onclick = () => { goTo(S, S.cur - 1); buzz(); };
     $(".mu-nav.next").onclick = () => { goTo(S, S.cur + 1); buzz(); };
     $(".mu-over").onclick = () => { if (S.mode === "over") goTo(S, S.cur, true); else overview(S); buzz(); };
+    $(".mu-home").onclick = () => { buzz(); opts.onBack && opts.onBack(); };
+    hud.dock.addEventListener("click", ev => { const b = ev.target.closest("button[data-k]"); if (b) { buzz(); opts.onDock && opts.onDock(b.dataset.k, b); } });
     $(".mu-go").onclick = () => act(S, S.ex[S.cur]);
     $(".mu-back").onclick = () => closeView(S);
     $(".mu-lights").onclick = () => { S.lightsOn = !S.lightsOn; $(".mu-lights").classList.toggle("on", S.lightsOn); buzz("medium"); };
@@ -812,7 +827,7 @@ window.Museum3D = (() => {
     // загрузка моделей: текущий экспонат и соседи — сразу, остальные — потом
     loadModels(S);
     setTimeout(() => host.querySelector(".mu-load")?.classList.add("off"), 120);
-    if (opts.unveil != null) setTimeout(() => unveil(S, opts.unveil), 650);
+    if (opts.unveil != null) S.later = [{at: .65, fn: () => unveil(S, opts.unveil)}];
     return S;
   }
 
@@ -924,6 +939,10 @@ window.Museum3D = (() => {
   function step(S, dt) {
     const T = S.T;
     S.t += dt; S.shared.uTime.value = S.t;
+    if (S.later && S.later.length) {
+      const due = S.later.filter(l => l.at <= S.t); S.later = S.later.filter(l => l.at > S.t);
+      due.forEach(l => { try { l.fn(); } catch (e) { console.warn(e); } });
+    }
     const cam = S.cam;
     // вступление: зал тёмный, софиты включаются по кругу, камера спускается к первому экспонату
     if (S.mode === "intro") {
@@ -974,7 +993,7 @@ window.Museum3D = (() => {
       if (k >= 1) { S.fly = null; S.mode = "walk"; cam.a = S.cur * STEP; updateCard(S); }
     }
     if (S.mode === "view") stepView(S, dt);
-    const fovW = S.mode === "view" ? (S.W() / S.H() < .8 ? 58 : 50) : 46;
+    const fovW = S.mode === "view" ? (S.W() / S.H() < .8 ? 58 : 50) : (S.W() / S.H() < .8 ? 50 : 46);
     if (Math.abs(S.camera.fov - fovW) > .01) { S.camera.fov = lerp(S.camera.fov, fovW, 1 - Math.exp(-dt * 5)); S.camera.updateProjectionMatrix(); }
     // постаменты крутятся; текущий в осмотре — стоит
     S.ex.forEach(e => {
@@ -1091,21 +1110,24 @@ window.Museum3D = (() => {
     }
     S.hud.strip.querySelectorAll(".mu-dot").forEach(d => d.classList.toggle("cur", +d.dataset.i === S.cur));
     card.classList.remove("swap"); void card.offsetWidth; card.classList.add("swap");
+    S.bandC = null;
   }
   function renderChips(S) {
     const d = S.data;
-    S.hud.chips.innerHTML = `<span>🏛️ <b>${d.count}</b>/${d.total}</span>` +
-      (d.mine ? `<span>❤️ ${d.likes}</span><span>👁 ${d.visits}</span>`
-              : `<button class="mu-like ${d.liked ? "on" : ""}">${d.liked ? "❤️" : "🤍"} ${d.likes}</button><span>👁 ${d.visits}</span>`) +
+    S.hud.chips.innerHTML = `<span>🏛️ <b>${d.count}</b>/${d.total}</span><span>❤️ ${d.likes}</span><span>👁 ${d.visits}</span>` +
       (d.count ? `<span>🏆 #${d.rank}</span>` : "");
-    const lk = S.hud.chips.querySelector(".mu-like");
-    if (lk) lk.onclick = ev => S.opts.onLike && S.opts.onLike(ev.currentTarget);
+  }
+  // нижние кнопки: свой музей — «где искать» и «музеи игроков», в гостях — лайк и «мой музей»
+  function renderDock(S) {
+    const d = S.data;
+    S.hud.dock.innerHTML = (S.opts.dock || []).map(b => `<button data-k="${esc(b.k)}" class="${esc(b.cls || "")}">${b.html}</button>`).join("");
+    S.hud.dock.classList.toggle("off", !(S.opts.dock || []).length);
   }
 
   // ---------------- осмотр ----------------
   function openView(S, ex) {
     if (S.mode === "intro") skipIntro(S);
-    if (S.mode !== "walk" && S.mode !== "move") { if (S.mode === "over") { goTo(S, ex.i, true); setTimeout(() => openView(S, ex), 1550); } return; }
+    if (S.mode !== "walk" && S.mode !== "move") { if (S.mode === "over") { goTo(S, ex.i, true); after(S, 1.55, () => openView(S, ex)); } return; }
     S.cur = ex.i; S.mode = "view"; S.move = null; S.snap = false;
     const T = S.T, c = ex.P.clone().setY(HP + .62);
     const off = S.cam.pos.clone().sub(c);
@@ -1165,10 +1187,10 @@ window.Museum3D = (() => {
     ex.flash = 1; SND.lamp(); buzz("heavy");
     const b = S.hud.banner;
     b.querySelector("b").textContent = ex.slot.name || "";
-    setTimeout(() => {
-      if (S.dead) return;
+    // всё по часам сцены (а не таймерам браузера): пауза и запись видео идут ровно
+    after(S, .7, () => {
       b.classList.add("on"); S.host.classList.add("mu-has-banner");
-      setTimeout(() => { b.classList.remove("on"); S.host.classList.remove("mu-has-banner"); }, 5200);
+      after(S, 5.2, () => { b.classList.remove("on"); S.host.classList.remove("mu-has-banner"); });
       if (ex.kind === "car" && ex.cover) {
         ex.unveiling = {t: 0};
         SND.silk();
@@ -1176,8 +1198,9 @@ window.Museum3D = (() => {
       } else if (ex.kind === "car") {
         burst(S, ex); SND.silk();
       } else { burst(S, ex); try { Meet3D.kit().SND.play("success", .5); } catch (e) {} }
-    }, 700);
+    });
   }
+  function after(S, dt, fn) { (S.later = S.later || []).push({at: S.t + dt, fn}); }
   function stepUnveil(S, ex, dt) {
     const u = ex.unveiling; u.t += dt;
     const k = clamp(u.t / 1.7, 0, 1);
@@ -1243,11 +1266,12 @@ window.Museum3D = (() => {
         }
         return;
       }
-      if ((S.mode === "walk" || S.mode === "move") && pts.size === 1 && moved && Math.abs(e.clientX - downX) > Math.abs(e.clientY - downY)) {
-        if (!S.drag) { S.drag = true; S.mode = "walk"; S.move = null; S.snap = false; }
-        const k = 1.15 / Math.max(260, S.W());
-        S.cam.a -= dx * k * STEP * 2.2;
-        S.pull = Math.min(2.6, (S.pull || 0) + Math.abs(dx) * .01);
+      if ((S.mode === "walk" || S.mode === "move") && pts.size === 1 && moved && Math.abs(e.clientX - downX) > Math.abs(e.clientY - downY) * .8) {
+        if (!S.drag) { S.drag = true; S.dragFrom = S.cur * STEP; S.mode = "walk"; S.move = null; S.snap = false; }
+        // палец через всю ширину — ровно один экспонат; дальше соседнего не утащить
+        const k = (e.clientX - downX) / Math.max(260, S.W());
+        S.cam.a = S.dragFrom - clamp(k, -1.1, 1.1) * STEP * .95;
+        S.pull = Math.min(1.6, Math.abs(k) * 2.4);
         const now = performance.now(); vel = (e.clientX - lastX) / Math.max(1, now - lastT); lastX = e.clientX; lastT = now;
       }
     });
@@ -1259,10 +1283,11 @@ window.Museum3D = (() => {
       const now = performance.now();
       if (S.drag) {
         S.drag = false;
-        // докатиться по инерции до ближайшего экспоната
-        const throwA = -vel * 260 * (1.15 / Math.max(260, S.W())) * STEP * 2.2;
-        const target = Math.round(wrapA(S.cam.a + throwA) / STEP) % N;
-        const before = S.cur; S.cur = target; S.snap = true;
+        // перелистнуть на один: протянул больше пятой части экрана или быстро смахнул
+        const dx = e.clientX - downX, fast = Math.abs(vel) > .45 && Math.sign(vel) === Math.sign(dx);
+        const dir = (Math.abs(dx) > S.W() * .2 || fast) ? -Math.sign(dx) : 0;
+        const before = S.cur, target = ((before + dir) % N + N) % N;
+        S.cur = target; S.snap = true;
         if (target !== before) { present(S.ex[target]); updateCard(S); loadNear(S); buzz(); }
         return;
       }
@@ -1313,8 +1338,8 @@ window.Museum3D = (() => {
   }
   function api(S) {
     return {
-      goTo: i => goTo(S, i), unveil: i => unveil(S, i), open: i => { if (S.cur !== i) { goTo(S, i); setTimeout(() => openView(S, S.ex[i]), 1200); } else openView(S, S.ex[i]); },
-      update(data) { S.data = data; renderChips(S); },
+      goTo: i => goTo(S, i), unveil: i => unveil(S, i), open: i => { if (S.cur !== i) { goTo(S, i); after(S, 1.2, () => openView(S, S.ex[i])); } else openView(S, S.ex[i]); },
+      update(data, dock) { S.data = data; if (dock) S.opts.dock = dock; renderChips(S); renderDock(S); },
       closeView: () => closeView(S), get viewing() { return S.mode === "view"; },
     };
   }

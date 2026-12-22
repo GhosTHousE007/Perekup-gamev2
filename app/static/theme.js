@@ -1,5 +1,5 @@
 // Цвет интерфейса: все «оранжевые» цвета из стилей перекрашиваются в выбранный.
-// Работает по правилам CSS, поэтому фото машин, эмодзи и 3D не трогаются.
+// Работает по правилам CSS, поэтому фото машин, эмодзи и 3D не трогаются (и подписи 3D-музея — тоже).
 window.Theme = (() => {
 const THEMES = [
     { id: "orange", name: "Оранжевый", sw: "#ff9f32" },
@@ -49,9 +49,11 @@ function recolor(value, t) {
             return c ? (a ? `rgba(${c.join(", ")}${a})` : `rgb(${c.join(", ")})`) : m;
         });
 }
+// Музей легенд (.mu-*) — свой «латунный» зал: его подписи остаются золотыми, как и 3D вокруг них.
+const KEEP = /\.mu-/;
 function eachStyle(rules, fn) {
     for (const r of rules) {
-        if (r.style) fn(r.style);
+        if (r.style && !(r.selectorText && KEEP.test(r.selectorText))) fn(r.style);
         if (r.cssRules) eachStyle(r.cssRules, fn);
     }
 }

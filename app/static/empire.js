@@ -372,14 +372,53 @@ window.Empire = (() => {
         if (window.Museum3D) return Promise.resolve();
         if (!mu3dP) mu3dP = new Promise((res, rej) => {
             const s = document.createElement("script");
-            s.src = "/static/museum3d.js?v=1"; s.onload = res; s.onerror = () => { mu3dP = null; rej(new Error("3D-музей не загрузился")); };
+            s.src = "/static/museum3d.js?v=2"; s.onload = res; s.onerror = () => { mu3dP = null; rej(new Error("3D-музей не загрузился")); };
             document.head.appendChild(s);
         });
         return mu3dP;
     }
     const flat = v => { try { if (v !== undefined) localStorage.setItem("mu-2d", v ? "1" : "0"); return localStorage.getItem("mu-2d") === "1"; } catch (e) { return !!v; } };
     const can3D = () => { try { return !!(window.Meet3D && Meet3D.supported()); } catch (e) { return false; } };
-    function museumMode(m) { flat(m === "2d"); if (window.Museum3D) Museum3D.destroy(); museumCtl = null; loadMuseum(null, true); }
+    function museumMode(m) { closePanel(); flat(m === "2d"); if (window.Museum3D) Museum3D.destroy(); museumCtl = null; loadMuseum(null, true); }
+    // зал на весь экран: шапку прячем, страницу не листаем
+    function fullMuseum(on) {
+        $("screen-museum")?.classList.toggle("mu-full", !!on);
+        document.documentElement.classList.toggle("mu-lock", !!on);
+        if (on) window.scrollTo(0, 0);
+    }
+    let lastList = null, muLeave = 0;
+    const muDock = m => m.mine
+        ? [{k: "howto", html: "<i>📜</i> Где искать"}, {k: "players", html: "<i>🏛️</i> Музеи игроков"}]
+        : [{k: "like", cls: "like" + (m.liked ? " on" : ""), html: `<i>${m.liked ? "❤️" : "🤍"}</i> ${m.liked ? "Нравится" : "Лайкнуть"} <em>${m.likes}</em>`},
+           {k: "home", html: "<i>🏛️</i> Мой музей"}];
+    // выезжающая панель поверх зала: «Где искать легенды» и «Музеи игроков»
+    function muPanel(kind) {
+        const m = lastMuseum; if (!m) return;
+        let p = $("mu-pan");
+        if (!p) {
+            p = document.createElement("div"); p.id = "mu-pan"; p.className = "em-modal mu-pan-modal";
+            p.onclick = e => { if (e.target === p) closePanel(); };
+            document.body.appendChild(p);
+        }
+        const head = (ico, t, sub) => `<div class="mu-pan-h"><i>${ico}</i><div><b>${t}</b><small>${sub}</small></div><button class="mu-pan-x" onclick="Empire.closePanel()" aria-label="Закрыть">✕</button></div>`;
+        const html = kind === "howto"
+            ? head("📜", "Где искать легенды", `${m.count} из ${m.total} уже в музее`) + howtoHTML(m)
+              + `<button class="mu-switch big" onclick="Empire.museumMode('2d')">🗂 Показать зал списком</button>`
+            : head("🏛️", "Музеи игроков", "заходи в гости и ставь лайки")
+              + `<div class="mu-pan-me"><b>${m.count ? "#" + m.rank : "—"}</b><span>Твой музей: ${m.count} из ${m.total} · ❤️ ${m.likes} · 👁 ${m.visits}</span></div>`
+              + (lastList ? listHTML(m, lastList) : `<p class="muted">Загружаем…</p>`);
+        p.innerHTML = `<div class="em-sheet mu-pan"><div class="sheet-handle"></div>${html}</div>`;
+        p.classList.add("on"); hapt();
+        stagger(p.querySelector(".em-list") || p.querySelector(".em-howto"));
+        // потянуть панель за ручку вниз — закрыть
+        const sh = p.querySelector(".mu-pan");
+        let y0 = null, dy = 0;
+        sh.addEventListener("pointerdown", e => { if (sh.scrollTop > 0 || !e.target.closest(".sheet-handle, .mu-pan-h")) return; y0 = e.clientY; dy = 0; sh.style.transition = "none"; });
+        sh.addEventListener("pointermove", e => { if (y0 == null) return; dy = Math.max(0, e.clientY - y0); sh.style.transform = `translateY(${dy}px)`; });
+        const up = () => { if (y0 == null) return; y0 = null; sh.style.transition = "transform .25s ease"; sh.style.transform = ""; if (dy > 70) closePanel(); };
+        sh.addEventListener("pointerup", up); sh.addEventListener("pointercancel", up);
+    }
+    function closePanel() { const p = $("mu-pan"); if (p) p.classList.remove("on"); }
 
     const howtoHTML = m => `
             <div class="em-howto" id="em-howto">
@@ -400,6 +439,7 @@ window.Empire = (() => {
         if (pid !== undefined && pid !== null) page.museum.pid = pid || 0;
         const box = $("museum-body");
         const use3D = can3D() && !flat();
+        if (use3D) fullMuseum(true);
         if (use3D && !box.querySelector(".mu-stage")) box.innerHTML = `<div class="mu-stage"><div class="mu-load"><i></i><span>Открываем музей…</span></div></div>`;
         else box.innerHTML = box.innerHTML || `<p class="muted">Открываем музей…</p>`;
         let m, list = null;
@@ -410,21 +450,23 @@ window.Empire = (() => {
         } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
         if (use3D) {
             const o = m.owner || {};
-            box.innerHTML = `
-                <div class="mu-stage" id="mu-stage"></div>
-                <div class="mu-under"><span>${m.mine ? "Твоя коллекция легенд рынка" : `Коллекция игрока ${esc(o.nick || "")}${crown(o)}${o.online ? ` · <span class="em-live-on">в игре</span>` : ""}`}</span>
-                    <button class="mu-switch" onclick="Empire.museumMode('2d')">🗂 Списком</button></div>
-                ${m.mine ? "" : `<button class="secondary-button em-wide mu-guest-back" onclick="Empire.openMuseum(0)">‹ В свой музей</button>`}
-                ${howtoHTML(m)}${listHTML(m, list)}`;
+            if (list) lastList = list;
+            fullMuseum(true);
+            box.innerHTML = `<div class="mu-stage" id="mu-stage"></div>`;
             const unveil = museumOpts.unveil;
             museumOpts = {};
             try {
                 await loadMuseum3D();
                 if (currentScreen !== "museum" || !$("mu-stage")) return;
                 museumCtl = await Museum3D.mount($("mu-stage"), m, {
-                    unveil, startSlot: unveil,
-                    onLike: el => like(o.pid, el),
-                    onHint: s => { toast(`🔍 ${s.hint || "Легенды ищут на онлайн-торгах"}`, "info", 4000); $("em-howto")?.scrollIntoView({behavior: "smooth", block: "center"}); },
+                    unveil, startSlot: unveil, dock: muDock(m),
+                    onBack: () => goMenu(),
+                    onDock: (k, el) => {
+                        if (k === "howto" || k === "players") muPanel(k);
+                        else if (k === "like") like(o.pid, el);
+                        else if (k === "home") openMuseum(0);
+                    },
+                    onHint: () => muPanel("howto"),
                     onSoon: () => toast("Эта легенда появится в следующих обновлениях", "info", 3000),
                     onFail: () => { flat(true); museumCtl = null; loadMuseum(null, false); },
                 });
@@ -432,6 +474,7 @@ window.Empire = (() => {
             return;
         }
         const o = m.owner || {};
+        fullMuseum(false);
         box.innerHTML = `
             <div class="em-hero museum">
                 <small class="em-kicker">${m.mine ? "ТВОЙ МУЗЕЙ" : "МУЗЕЙ ИГРОКА"}</small>
@@ -481,7 +524,7 @@ window.Empire = (() => {
     }
     async function preloadMuseum() { try { lastMuseum = await api("/api/museum?pid=0"); } catch (e) {} }
     function openMuseum(pid, o) {
-        closeCard(); page.museum.pid = pid || 0; lastMuseum = null; museumOpts = o || {};
+        closeCard(); closePanel(); page.museum.pid = pid || 0; lastMuseum = null; museumOpts = o || {};
         if (window.Museum3D) Museum3D.destroy();
         museumCtl = null;
         if (currentScreen !== "museum") showScreen("museum"); else loadMuseum();
@@ -493,7 +536,7 @@ window.Empire = (() => {
             const r = await post("/api/museum/like", { car_id: pid });
             hapt("medium");
             if (r.liked) burst(x, y, { emoji: ["❤️", "💖", "✨"], n: 16 });
-            if (museumCtl && lastMuseum) { lastMuseum.liked = r.liked; lastMuseum.likes = r.likes; museumCtl.update(lastMuseum); return; }
+            if (museumCtl && lastMuseum) { lastMuseum.liked = r.liked; lastMuseum.likes = r.likes; museumCtl.update(lastMuseum, muDock(lastMuseum)); return; }
             await loadMuseum(null, false);
             const e2 = $("em-likes"); if (e2) { e2.classList.remove("em-pop"); void e2.offsetWidth; e2.classList.add("em-pop"); }
         } catch (e) { toast(e.message, "error"); }
@@ -859,7 +902,16 @@ window.Empire = (() => {
         if (name !== "leaders" && name !== "season") clearInterval(live);
         if (name === "story") loadStory();
         if (name === "life") loadLife();
-        if (name !== "museum" && window.Museum3D && Museum3D.active) { Museum3D.destroy(); museumCtl = null; }
+        // уходим из музея: зал уезжает вместе с экраном, а освобождаем его, когда анимация закончится
+        if (name !== "museum") {
+            closePanel();
+            clearTimeout(muLeave);
+            muLeave = setTimeout(() => {
+                if (currentScreen === "museum") return;
+                fullMuseum(false);
+                if (window.Museum3D && Museum3D.active) { Museum3D.destroy(); museumCtl = null; }
+            }, 480);
+        }
         if (name === "museum") loadMuseum();
         if (name === "leaders") { loadLeaders(); startLive("leaders"); }
         if (name === "season") { loadSeason(); startLive("season"); }
@@ -869,7 +921,7 @@ window.Empire = (() => {
     return {
         applyState, profileHTML, onScreen, plateHTML, burst,
         claim, repay, buyBiz, collect, house, plate, pickCar,
-        openMuseum, legend, preloadMuseum, like, museumMode, lb, card, closeCard, pickDistrict, seasonCity, focus,
+        openMuseum, legend, preloadMuseum, like, museumMode, closePanel, lb, card, closeCard, pickDistrict, seasonCity, focus,
         aucTab: setAucTab, openMp, backToMenu, mpPick, mpBuy, mpEnter, mpRefresh,
     };
 })();
