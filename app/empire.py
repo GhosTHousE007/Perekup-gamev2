@@ -218,9 +218,10 @@ RETIRED_NAMES = {"stalin": "ЗИС-115С «Сталинский броневик
 # 3D-модели экспонатов (файлы в static/models). hd — полная модель для осмотра, ld — лёгкая для зала.
 # credit — автор и лицензия (для CC BY подпись обязательна, её видно на табличке в музее).
 # Легенда без модели стоит под чехлом с табличкой «На реставрации», её история открывается как раньше.
-def _sf(key, author, uid, lic="CC BY 4.0"):
-    """Модель легенды с Sketchfab: полная (капот, двери, багажник открываются; салон) и лёгкая для зала."""
-    v = MODELS_V
+def _sf(key, author, uid, lic="CC BY 4.0", v=None):
+    """Модель легенды с Sketchfab: полная (капот, двери, багажник открываются; салон) и лёгкая для зала.
+    v — своя версия файла, если пересобрали только эту модель (чтобы остальные не качать заново)."""
+    v = v or MODELS_V
     return {"hd": f"legends/{key}.bin?v={v}", "ld": f"legends/{key}_ld.bin?v={v}",
             "credit": {"author": author, "license": lic + ", изменена", "url": f"https://sketchfab.com/3d-models/{uid}"}}
 
@@ -230,7 +231,7 @@ LEGEND_MODELS = {
     "kopeika": _sf("kopeika", "ivantrevojny", "906d7cb2312f43f1bfd302da56d7d34c", "Sketchfab Free Standard"),
     # та же E34, что во всей игре, но целиком: салон, мотор, двери, капот и багажник открываются
     "oom500": {"hd": f"legends/oom500.bin?v={MODELS_V}", "ld": f"legends/oom500_ld.bin?v={MODELS_V}"},
-    "supra": _sf("supra", "sudhakar2378", "172e4b0b890a463e80e4dc483fffe7a6"),
+    "supra": _sf("supra", "sudhakar2378", "172e4b0b890a463e80e4dc483fffe7a6", v=3),   # стёкла, салон, мотор, двери
     "detochkin": _sf("detochkin", "Nieve5677", "1ff56d18e9bb4af78cefbe8212711956"),
     "vladivostok": _sf("vladivostok", "own.guest", "383483429d0e43378b7e049804b08fc4"),
     "w140": _sf("w140", "Black Snow", "ad9650076f4c491eb90d65ccb1378b9a"),

@@ -9,7 +9,7 @@ let data = null, loading = null, activeUrl = URL, ver = 0;
 
 // Своя модель у машин, для которых она есть: «копейка», «Волга» ГАЗ-21, Mark II X100, Supra A80, W140, E38, E60, E34
 // (и легенды на их основе). Остальные — E34 без салона. В игре — средние версии (запечённый цвет, двери и капот на петлях).
-const GAME = {kopeika: "legends/kopeika_md.bin?v=2", supra: "legends/supra_md.bin?v=2", detochkin: "legends/detochkin_md.bin?v=2",
+const GAME = {kopeika: "legends/kopeika_md.bin?v=2", supra: "legends/supra_md.bin?v=3", detochkin: "legends/detochkin_md.bin?v=2",
               vladivostok: "legends/vladivostok_md.bin?v=2", w140: "legends/w140_md.bin?v=2", smotra: "legends/smotra_md.bin?v=2",
               e38: "legends/e38_md.bin?v=2", oom500: "legends/oom500_md.bin?v=2"};
 const MAP = [[/^ваз$/i, /^2101\b/, "kopeika"], [/^газ$/i, /^21\b/, "detochkin"], [/^toyota$/i, /mark\s*ii.*(x100|jzx100)/i, "vladivostok"],

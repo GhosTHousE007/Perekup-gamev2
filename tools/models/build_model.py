@@ -882,6 +882,213 @@ def _cyl(c, r, length, axis="y", seg=20, R=None, r2=None):
     return P @ M.T + c, np.array(T), N @ M.T
 
 
+def _soft(c, size, R=None, n=5.0, seg=12):
+    """Мягкая коробка (суперэллипсоид): подушки сидений, торпедо. n — насколько квадратная (2 — шар)."""
+    a = np.array(size, float) / 2
+    th = np.linspace(-math.pi / 2, math.pi / 2, seg + 1)
+    ph = np.linspace(-math.pi, math.pi, 2 * seg, endpoint=False)
+    sp = lambda v, k: np.sign(v) * np.abs(v) ** k
+    k = 2.0 / n
+    T_, P_ = np.meshgrid(th, ph, indexing="ij")
+    x = a[0] * sp(np.cos(T_), k) * sp(np.cos(P_), k)
+    y = a[1] * sp(np.sin(T_), k) * np.ones_like(P_)
+    z = a[2] * sp(np.cos(T_), k) * sp(np.sin(P_), k)
+    P = np.stack([x, y, z], -1).reshape(-1, 3)
+    N = np.sign(P) * np.abs(P / a) ** (n - 1) / a
+    N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+    N[~np.isfinite(N).all(1)] = [0, 1, 0]
+    T = []
+    L = 2 * seg
+    for i in range(seg):
+        for j in range(L):
+            a0, a1, b0, b1 = i * L + j, i * L + (j + 1) % L, (i + 1) * L + j, (i + 1) * L + (j + 1) % L
+            T += [[a0, b0, a1], [a1, b0, b1]]
+    if R is not None:
+        P, N = P @ R.T, N @ R.T
+    return P + c, np.array(T), N
+
+
+def _torus(c, R0, r, M, seg=40, segr=10):
+    """Бублик в плоскости XZ (ось Y), повёрнутый матрицей M: обод руля."""
+    u = np.linspace(0, 2 * math.pi, seg, endpoint=False)
+    v = np.linspace(0, 2 * math.pi, segr, endpoint=False)
+    U, V = np.meshgrid(u, v, indexing="ij")
+    cx, cz = np.cos(U), np.sin(U)
+    P = np.stack([(R0 + r * np.cos(V)) * cx, r * np.sin(V), (R0 + r * np.cos(V)) * cz], -1).reshape(-1, 3)
+    N = np.stack([np.cos(V) * cx, np.sin(V), np.cos(V) * cz], -1).reshape(-1, 3)
+    T = []
+    for i in range(seg):
+        for j in range(segr):
+            a0, a1 = i * segr + j, i * segr + (j + 1) % segr
+            b0, b1 = ((i + 1) % seg) * segr + j, ((i + 1) % seg) * segr + (j + 1) % segr
+            T += [[a0, a1, b0], [a1, b1, b0]]
+    return P @ M.T + c, np.array(T), N @ M.T
+
+
+def make_interior(e):
+    """Салон для модели, где внутри пусто: пол, сиденья, торпедо с приборами, руль, тоннель с ручкой КПП, педали,
+    обивка дверей (уезжает вместе с дверью: узлы interior_door_*), пол багажника.
+    e: {"x": [зад салона, торпедо], "y": пол, "w": половина ширины салона, "z": водитель по z (− слева, + справа),
+        "steer": [x, y, z, наклон, радиус], "rear": "2+2" | "bench" | "", "doors": {"door_fl": [x0, x1], ...},
+        "belt": высота подоконной линии, "trunk": [x0, x1, y] — пол багажника, цвета: color, seat, dash}."""
+    xr, xd = e["x"]; y0 = e["y"]; w = e["w"]; zd = e["z"]; belt = e.get("belt", y0 + .62)
+    col = tuple(e.get("color", (.1, .1, .11))); seatc = tuple(e.get("seat", (.13, .13, .14))); dashc = tuple(e.get("dash", (.08, .08, .09)))
+    fab = tuple(min(1, v * 1.5 + .03) for v in seatc)
+    out = {}
+
+    def add(node, geo, rgb, role="interior"):
+        P, T, N = geo
+        o = out.setdefault((node, rgb, role), {"P": [], "T": [], "N": [], "n": 0})
+        o["P"].append(P); o["N"].append(N); o["T"].append(T + o["n"]); o["n"] += len(P)
+
+    L = xd - xr
+    add("interior", _box([xr + L / 2, y0 + .01, 0], [L, .02, 2 * w]), tuple(v * .8 for v in col))        # ковёр
+    add("interior", _soft([xr + L * .62, y0 + .07, 0], [L * .62, .14, .24], n=6), col)                     # тоннель
+    # передние сиденья: подушка, спинка с боковинами, подголовник. hx — точка «таз водителя»: руль в 0,47 м перед ней
+    hx = (e["steer"][0] if e.get("steer") else xd - .2) - .47
+    xs = hx + .1
+    for zs in (zd, -zd):
+        add("interior", _soft([xs, y0 + .25, zs], [.5, .13, .5], n=5), seatc)
+        add("interior", _soft([xs + .02, y0 + .32, zs], [.42, .04, .3], n=4), fab)
+        Rb = _rot(rz=.28)
+        add("interior", _soft([hx - .14, y0 + .58, zs], [.13, .6, .5], Rb, n=5), seatc)
+        add("interior", _soft([hx - .09, y0 + .58, zs], [.05, .48, .3], Rb, n=4), fab)
+        for sb in (-1, 1):
+            add("interior", _soft([hx - .11, y0 + .53, zs + sb * .22], [.16, .5, .08], Rb, n=4), seatc)
+        add("interior", _soft([hx - .25, y0 + .97, zs], [.09, .2, .26], _rot(rz=.2), n=4), seatc)
+        add("interior", _cyl([hx - .22, y0 + .85, zs - .07], .008, .14, "y", 6, R=_rot(rz=.2)), (.5, .5, .52), "chrome")
+        add("interior", _cyl([hx - .22, y0 + .85, zs + .07], .008, .14, "y", 6, R=_rot(rz=.2)), (.5, .5, .52), "chrome")
+    # задние сиденья
+    if e.get("rear"):
+        xq = hx - .72
+        wide = e["rear"] == "bench"
+        for zs in ((0,) if wide else (zd * .92, -zd * .92)):
+            ww = 2 * w - .2 if wide else .44
+            add("interior", _soft([xq, y0 + .26, zs], [.46, .12, ww], n=5), seatc)
+            add("interior", _soft([xq - .25, y0 + .55, zs], [.12, .52, ww], _rot(rz=.32), n=5), seatc)
+    # торпедо: основание, козырёк над приборами, центральная консоль к тоннелю
+    yd = belt - .02
+    add("interior", _soft([xd + .1, yd - .2, 0], [.42, .4, 2 * w - .02], n=6), dashc)
+    add("interior", _soft([xd - .02, yd - .03, 0], [.3, .08, 2 * w - .06], n=5), tuple(v * 1.2 for v in dashc))
+    add("interior", _soft([xd - .06, yd - .28, 0], [.22, .42, .32], _rot(rz=-.35), n=5), dashc)
+    for i in range(3):                                                         # климат и магнитола
+        add("interior", _box([xd - .15 + i * .015, yd - .2 - i * .1, 0], [.02, .05, .22], _rot(rz=-.35)), (.03, .03, .035))
+    add("interior", _box([xd - .2, yd - .38, 0], [.02, .035, .18], _rot(rz=-.35)), (.35, .55, .3))     # подсветка
+    if e.get("steer"):
+        sx, sy, sz, tilt, r = e["steer"]
+        # козырёк приборов и три шкалы перед водителем
+        gx = min(sx + .23, xd - .13)                 # шкалы — на лицевой стороне торпедо, за ободом руля
+        # глаз водителя видит шкалы в просвет между ступицей и верхом обода: козырёк не ниже линии взгляда
+        add("interior", _soft([gx - .005, sy + .175, sz], [.07, .05, .46], n=5), tuple(v * 1.1 for v in dashc))
+        add("interior", _box([gx + .012, sy + .08, sz], [.012, .17, .44]), tuple(v * .7 for v in dashc))
+        for k, dz in enumerate((-.12, 0, .12)):
+            rr = .05 if k == 1 else .04
+            c3 = np.array([gx, sy + .08 + (.01 if k == 1 else 0), sz + dz])
+            add("interior", _cyl(c3, rr, .012, "x", 22), (.02, .02, .025))                       # ободок
+            add("interior", _cyl(c3 + [-.007, 0, 0], rr * .86, .004, "x", 22), (.62, .62, .6))   # светлая шкала
+            add("interior", _cyl(c3 + [-.01, 0, 0], rr * .18, .004, "x", 12), (.05, .05, .05))
+            add("interior", _box(c3 + [-.011, rr * .32, 0], [.003, rr * .66, .007], _rot(rx=.7)), (.95, .35, .1))
+        # руль: обод, три спицы, ступица, колонка в торпедо
+        M = _rot(rz=math.pi / 2 - tilt)                # ось руля — к водителю и вверх, верх обода дальше от него
+        add("interior", _torus(np.array([sx, sy, sz]), r, .017, M), (.05, .05, .055))
+        hub = np.array([sx + .02 * math.cos(tilt), sy - .02 * math.sin(tilt), sz])
+        add("interior", _cyl(hub, .06, .05, "y", 20, R=M), (.06, .06, .065))
+        for ang in (math.pi / 2, -math.pi / 2, math.pi):
+            d = M @ np.array([math.cos(ang), 0, math.sin(ang)])
+            add("interior", _box(hub + d * r * .5, [r * .9 if abs(math.cos(ang)) > .5 else .03, .015, .03 if abs(math.cos(ang)) > .5 else r * .9], M), (.07, .07, .075))
+        add("interior", _cyl([sx + .16, sy - .07, sz], .035, .28, "x", 12, R=_rot(rz=-tilt * .9)), (.04, .04, .045))
+        # педали
+        for k, dz in enumerate((-.09, 0, .09)):
+            add("interior", _box([xd + .05, y0 + .14, sz + dz * (1 if zd < 0 else -1) + (.04 if zd < 0 else -.04)], [.02, .08, .06 if k else .09], _rot(rz=.5)), (.2, .2, .22))
+    # ручка КПП и ручник
+    add("interior", _cyl([hx + .45, y0 + .28, 0], .012, .2, "y", 8, R=_rot(rz=-.2)), (.1, .1, .1))
+    add("interior", _soft([hx + .47, y0 + .39, 0], [.06, .06, .06], n=2.4), (.05, .05, .05))
+    add("interior", _box([hx + .16, y0 + .2, 0], [.2, .03, .04], _rot(rz=.25)), (.08, .08, .09))
+    # обивка дверей: панель, подлокотник, ручка — едут с дверью
+    for k, (x0, x1) in (e.get("doors") or {}).items():
+        sgn = 1 if k.endswith("r") else -1
+        zc = sgn * (w + .02)
+        node = "interior_" + k
+        add(node, _box([(x0 + x1) / 2, y0 + .1 + (belt - y0 - .12) / 2, zc], [x1 - x0, belt - y0 - .12, .04]), tuple(v * 1.15 for v in col))
+        add(node, _soft([(x0 + x1) / 2 - .05, y0 + .35, zc - sgn * .04], [(x1 - x0) * .55, .05, .07], n=5), seatc)
+        add(node, _box([x1 - .12, y0 + .5, zc - sgn * .025], [.1, .025, .02]), (.6, .6, .62), "chrome")
+    if e.get("trunk"):
+        t0, t1, ty = e["trunk"]
+        add("interior", _box([(t0 + t1) / 2, ty, 0], [t1 - t0, .02, 2 * w - .05]), tuple(v * .8 for v in col))
+    parts = []
+    for (node, rgb, role), o in out.items():
+        pr = _mk_part(node, np.concatenate(o["P"]), np.concatenate(o["T"]), np.concatenate(o["N"]), rgb, role)
+        pr["info"]["node"] = node
+        parts.append(pr)
+    return parts
+
+
+def glass_from_tex(parts, cfg):
+    """Окна, нарисованные на текстуре (модель — одна сетка): тёмные треугольники в области окна дают его контур
+    (выпуклая оболочка), по нему кузов режется ровно, внутри — стекло. regions: [{"box": [[x0,y0,z0],[x1,y1,z1]],
+    "plane": "xy" | "xz", "luma": порог, "inset": отступ}]."""
+    from scipy.spatial import ConvexHull
+    for reg in cfg.get("glass_tex") or []:
+        b0, b1 = np.array(reg["box"][0], float), np.array(reg["box"][1], float)
+        ax = (0, 1) if reg.get("plane", "xy") == "xy" else (0, 2)
+        other = 2 if ax == (0, 1) else 1
+        pts = []
+        for p in parts:
+            if p["img"] is None or p["uv"] is None or p["role"] in ("tire", "rim", "interior"):
+                continue
+            cen = p["pos"][p["tri"]].mean(1)
+            ins = ((cen >= b0) & (cen <= b1)).all(1)
+            if not ins.any():
+                continue
+            lum = luma(sample(p["img"], p["uv"][p["tri"][ins]].mean(1))[:, :3])
+            dark = np.nonzero(ins)[0][lum < reg.get("luma", .1)]
+            if len(dark):
+                pts.append(p["pos"][p["tri"][dark]].reshape(-1, 3)[:, ax])
+        if not pts:
+            log(f"  ! окно {reg.get('name', '')}: тёмного не нашлось"); continue
+        P2 = np.concatenate(pts)
+        hull = ConvexHull(P2)
+        poly = P2[hull.vertices]                                   # против часовой
+        # упрощаем оболочку: почти прямые углы выкидываем
+        keep = []
+        for i in range(len(poly)):
+            a, b, c = poly[i - 1], poly[i], poly[(i + 1) % len(poly)]
+            u, v = b - a, c - b
+            if abs(math.atan2(u[0] * v[1] - u[1] * v[0], u @ v)) > math.radians(reg.get("angle", 6)):
+                keep.append(b)
+        poly = np.array(keep)
+        planes = []
+        inset = reg.get("inset", .008)
+        for i in range(len(poly)):
+            a, b = poly[i], poly[(i + 1) % len(poly)]
+            d = b - a
+            n2 = np.array([d[1], -d[0]]) / max(np.linalg.norm(d), 1e-9)       # наружу (обход против часовой)
+            n3 = np.zeros(3); n3[ax[0]], n3[ax[1]] = n2
+            planes.append(list(n3) + [float(n2 @ a) - inset])
+        e3 = np.zeros(3); e3[other] = 1
+        planes.append(list(e3) + [float(b1[other])]); planes.append(list(-e3) + [float(-b0[other])])
+        n_in = 0
+        out = []
+        for p in parts:
+            if p["role"] in ("tire", "rim", "interior", "glass") or (p["pos"] @ e3).max() < b0[other] or (p["pos"] @ e3).min() > b1[other]:
+                out.append(p); continue
+            for pl in planes:
+                n = np.array(pl[:3]); nn = np.linalg.norm(n); _split_plane(p, n / nn, pl[3] / nn)
+            cen = p["pos"][p["tri"]].mean(1)
+            m = np.ones(len(cen), bool)
+            for pl in planes:
+                m &= cen @ np.array(pl[:3]) <= pl[3] + 1e-6
+            if m.any():
+                n_in += int(m.sum())
+                out.append({**p, "tri": p["tri"][m], "role": "glass", "info": {**p["info"], "mat": p["info"]["mat"] + " (стекло)"}})
+                if (~m).any():
+                    out.append({**p, "tri": p["tri"][~m]})
+            else:
+                out.append(p)
+        parts[:] = out
+        log(f"  окно {reg.get('name', '')}: контур из {len(poly)} сторон, {n_in} треугольников стекла")
+
+
 def make_engine(e):
     """Простой, но узнаваемый мотор в пустой моторный отсек: блок, головка, крышки, фильтр, радиатор, АКБ, бачки, шланги.
     e: {"x": [зад, перед], "y": пол, "w": ширина отсека, "kind": "i4" | "i6" | "v12"}."""
@@ -1423,8 +1630,12 @@ def main():
         parts = split_paint(parts, cfg)
     if not src_meta:
         orient(parts, cfg)
+    if cfg.get("glass_tex"):
+        glass_from_tex(parts, cfg)                    # окна нарисованы на текстуре — делаем настоящие стёкла
     if cfg.get("engine"):
         parts += make_engine(cfg["engine"])           # в модели нет мотора — ставим свой, капот открывается не в пустоту
+    if cfg.get("interior"):
+        parts += make_interior(cfg["interior"])       # внутри пусто — ставим салон
     hinges = assign_movables(parts, cfg)
     parts = split_panels(assign_panels(parts, hinges))
     nt = sum(len(p["tri"]) for p in parts)
