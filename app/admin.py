@@ -212,6 +212,9 @@ def sources_report(args=""):
         text = (f"📣 <b>{html.escape(name)}</b>\n\n"
                 f"Ссылка для поста (нажми, чтобы скопировать):\n<code>{M.source_link(name)}</code>\n\n"
                 + (M.source_line(rows[0]) if rows else "Пока никто не пришёл"))
+        if "adsgram" in name:
+            text += ("\n\nЕсли AdsGram просит макросы — ставь их после двойного подчёркивания:\n"
+                     f"<code>{M.source_link(name)}__{{campaign_id}}_{{click_id}}</code>")
         if cost is not None:
             text += f"\n\n✅ Записал цену поста: {M.money_text(cost)} ₽"
         elif not (rows and rows[0]["cost"]):

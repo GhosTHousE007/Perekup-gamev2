@@ -22,6 +22,15 @@ def test_source_is_remembered_once_and_only_for_new_players(client, M, player):
         assert conn.execute("SELECT source FROM player_sources WHERE player_id=%s", (pid,)).fetchone()["source"] == name
 
 
+def test_ad_network_macros_after_double_underscore_do_not_split_stats(client, M, player):
+    pid, _ = player
+    assert M.capture_start(pid, "src_AdsGram__98765_AbC-1") is True
+    with M.db() as conn:
+        r = conn.execute("SELECT source, click_id FROM player_sources WHERE player_id=%s", (pid,)).fetchone()
+    assert (r["source"], r["click_id"]) == ("adsgram", "98765_AbC-1")
+    assert M.source_name("adsgram__x") is None and M.source_name("ads_gram") == "ads_gram"
+
+
 def test_source_ignores_old_players_and_bad_codes(client, M, player):
     pid, _ = player
     for bad in ("src_", "src_a b", "src_" + "x" * 41, "ref_abc", "hello", ""):

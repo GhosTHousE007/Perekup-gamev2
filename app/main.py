@@ -455,8 +455,10 @@ def process_referrals(conn):
 # У каждого рекламного поста своя ссылка t.me/<бот>?startapp=src_<метка> (или ?start=src_<метка> — через чат бота).
 # Метка запоминается один раз и только у нового игрока. В боте /src по каждой метке видно, сколько людей открыли
 # игру, сколько начали играть и купили машину, сколько друзей они позвали и почём вышел игрок.
-SRC_RE = re.compile(r"^src_([a-z0-9_-]{1,40})$", re.I)
-SRC_NAME_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
+# После «__» может идти служебный хвост рекламной сети (макросы {campaign_id}_{click_id} у AdsGram и т.п.):
+# src_adsgram__123_abc → метка «adsgram», а хвост сохраняем отдельно, чтобы клики не дробили статистику.
+SRC_RE = re.compile(r"^src_([a-z0-9_-]{1,40}?)(?:__([a-z0-9_-]{1,60}))?$", re.I)
+SRC_NAME_RE = re.compile(r"^(?!.*__)[a-z0-9_-]{1,40}$")
 SRC_MILESTONES = {1, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000}
 
 
@@ -476,12 +478,14 @@ def capture_source(player_id, code, user=None):
     m = SRC_RE.match((code or "").strip())
     if not m:
         return False
-    name = m.group(1).lower()
+    name, click = m.group(1).lower().strip("_-"), m.group(2)
+    if not name or "__" in name:
+        return False
     with db() as conn:
         if not is_new_player(conn, player_id):
             return False
-        n = conn.execute("""INSERT INTO player_sources (player_id, source, created_at) VALUES (%s, %s, now())
-                            ON CONFLICT (player_id) DO NOTHING""", (player_id, name)).rowcount
+        n = conn.execute("""INSERT INTO player_sources (player_id, source, click_id, created_at) VALUES (%s, %s, %s, now())
+                            ON CONFLICT (player_id) DO NOTHING""", (player_id, name, click)).rowcount
         total = conn.execute("SELECT COUNT(*) AS n FROM player_sources WHERE source=%s",
                              (name,)).fetchone()["n"] if n else 0
     if not n:
@@ -1741,6 +1745,7 @@ def init_db():
                 created_at TIMESTAMPTZ NOT NULL DEFAULT now()
             )
         """)
+        add_column(conn, "player_sources", "click_id", "TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS player_sources_source ON player_sources (source)")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS ad_sources (
