@@ -1081,7 +1081,7 @@ function showScreen(name) {
     if (name === "settings") loadPhotoCredits();
     if (name === "shop") loadShop();
     if (name === "bank") loadBank();
-    if (name === "invite") loadInvite();
+    if (name === "invite") { loadInvite(); loadSocial(); }
     if (name === "map" && window.World) World.open();
     if (name === "tickets" && window.World) World.tickets();
     if (name === "auction" && window.Auction) Auction.open();
@@ -5058,4 +5058,41 @@ function shareInvite() {
     if (!inviteData) return;
     const url = `https://t.me/share/url?url=${encodeURIComponent(inviteData.link)}&text=${encodeURIComponent(inviteText())}`;
     if (tg?.openTelegramLink) tg.openTelegramLink(url); else window.open(url, "_blank");
+}
+
+// ---------- Подписка на соцсети: +250 000 ₽ ----------
+let socialItems = [], socialWait = 15;
+const socialOpenedAt = {};
+async function loadSocial() {
+    try { const d = await api("/api/social"); socialItems = d.items; socialWait = d.wait || 15; renderSocial(); }
+    catch (e) { const el = document.getElementById("soc-list"); if (el) el.innerHTML = `<p class="muted small">${safe(e.message || "Не удалось загрузить")}</p>`; }
+}
+function renderSocial() {
+    const el = document.getElementById("soc-list");
+    if (!el) return;
+    el.innerHTML = socialItems.map(s => {
+        let btn;
+        if (s.claimed) btn = `<button class="soc-btn done" disabled>✓ Получено</button>`;
+        else if (s.opened) btn = `<button class="soc-btn claim" onclick="claimSocial('${s.key}')">Забрать +${money(s.reward)}</button>`;
+        else btn = `<button class="soc-btn" onclick="openSocial('${s.key}')">Подписаться</button>`;
+        return `<div class="soc-row"><span class="soc-ic">${s.icon}</span><b>${safe(s.title)}</b>${btn}</div>`;
+    }).join("");
+}
+async function openSocial(key) {
+    const s = socialItems.find(x => x.key === key);
+    if (!s) return;
+    if (tg?.openLink) tg.openLink(s.url); else window.open(s.url, "_blank");
+    socialOpenedAt[key] = Date.now();
+    try { const d = await api(`/api/social/${key}/open`, {method: "POST"}); socialItems = d.items; renderSocial(); } catch (e) {}
+}
+async function claimSocial(key) {
+    try {
+        const d = await api(`/api/social/${key}/claim`, {method: "POST"});
+        socialItems = d.items; renderSocial();
+        tg?.HapticFeedback?.notificationOccurred?.("success");
+        toast(`+${money(d.reward)} на счёт. Спасибо за подписку!`, "success");
+        if (typeof loadState === "function") loadState();
+    } catch (e) {
+        toast(e.message || "Не получилось", "error");
+    }
 }

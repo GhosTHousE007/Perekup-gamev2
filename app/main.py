@@ -1609,6 +1609,16 @@ def init_db():
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS referrals_inviter ON referrals (inviter_id)")
+        # Награды за подписку на соцсети игры: открыл ссылку → через 15 с можно забрать
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS social_rewards (
+                player_id BIGINT NOT NULL,
+                network TEXT NOT NULL,
+                opened_at TIMESTAMPTZ,
+                claimed_at TIMESTAMPTZ,
+                PRIMARY KEY (player_id, network)
+            )
+        """)
         reviews.ensure_tables(conn, add_column)
         add_column(conn, "cars", "gone_reason", "TEXT")
         add_column(conn, "cars", "exchange", "TEXT")   # 'yes' — обмен уместен, 'no' — без обмена, 'none' — не указано
@@ -3401,6 +3411,80 @@ def api_subscription(x_telegram_init_data: str | None = Header(default=None)):
 
     subscribed = check_subscription(player_id, force=True)
     return {"subscribed": subscribed, "channel_url": CHANNEL_URL}
+
+
+# ---------------------------------------------------------
+# ПОДПИСКА НА СОЦСЕТИ: 250 000 ₽ за каждую
+# ---------------------------------------------------------
+# Instagram, TikTok и YouTube не дают проверить подписку без входа в аккаунт, поэтому честный минимум:
+# игрок открывает страницу из игры и забирает награду не раньше чем через 15 секунд, один раз на сеть.
+SOCIAL_REWARD = 250_000
+SOCIAL_WAIT = 15
+SOCIALS = {
+    "instagram": {"title": "Instagram", "icon": "📸", "url": "https://www.instagram.com/nepekyn1"},
+    "tiktok": {"title": "TikTok", "icon": "🎵", "url": "https://www.tiktok.com/@perekupminiapp"},
+    "youtube": {"title": "YouTube", "icon": "▶️", "url": "https://youtube.com/@perekupcargamebot"},
+}
+
+
+def socials_state(conn, pid):
+    rows = {r["network"]: r for r in conn.execute(
+        "SELECT network, opened_at, claimed_at FROM social_rewards WHERE player_id=%s", (pid,)).fetchall()}
+    out = []
+    for key, s_ in SOCIALS.items():
+        r = rows.get(key) or {}
+        out.append({"key": key, **s_, "reward": SOCIAL_REWARD, "opened": bool(r.get("opened_at")),
+                    "claimed": bool(r.get("claimed_at"))})
+    return out
+
+
+@app.get("/api/social")
+def api_social(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        return {"items": socials_state(conn, pid), "wait": SOCIAL_WAIT}
+
+
+@app.post("/api/social/{network}/open")
+def api_social_open(network: str, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    if network not in SOCIALS:
+        raise HTTPException(404, "Нет такой соцсети")
+    with db() as conn:
+        conn.execute("""INSERT INTO social_rewards (player_id, network, opened_at) VALUES (%s, %s, NOW())
+                        ON CONFLICT (player_id, network) DO UPDATE SET opened_at = COALESCE(social_rewards.opened_at, NOW())""",
+                     (pid, network))
+        return {"items": socials_state(conn, pid)}
+
+
+@app.post("/api/social/{network}/claim")
+def api_social_claim(network: str, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    if network not in SOCIALS:
+        raise HTTPException(404, "Нет такой соцсети")
+    with db() as conn:
+        r = conn.execute("SELECT opened_at, claimed_at FROM social_rewards WHERE player_id=%s AND network=%s FOR UPDATE",
+                         (pid, network)).fetchone()
+        if not r or not r["opened_at"]:
+            raise HTTPException(400, "Сначала открой страницу и подпишись")
+        if r["claimed_at"]:
+            raise HTTPException(400, "Награда за эту соцсеть уже получена")
+        left = SOCIAL_WAIT - (datetime.now(timezone.utc) - r["opened_at"]).total_seconds()
+        if left > 0:
+            raise HTTPException(400, f"Подпишись и вернись — забрать можно через {int(left) + 1} с")
+        conn.execute("UPDATE social_rewards SET claimed_at=NOW() WHERE player_id=%s AND network=%s", (pid, network))
+        row = conn.execute("UPDATE players SET balance = balance + %s WHERE id=%s RETURNING balance", (SOCIAL_REWARD, pid)).fetchone()
+        title = f"Подписка на {SOCIALS[network]['title']}"
+        log_transaction(conn, pid, "bonus", title, SOCIAL_REWARD)
+        add_notification(conn, pid, f"🎁 {title}: +{money_text(SOCIAL_REWARD)} ₽. Спасибо!")
+        p = conn.execute("SELECT nickname FROM players WHERE id=%s", (pid,)).fetchone() or {}
+        done = conn.execute("SELECT COUNT(*) n FROM social_rewards WHERE player_id=%s AND claimed_at IS NOT NULL", (pid,)).fetchone()["n"]
+        u = tg_user_of(x_telegram_init_data)
+        net = SOCIALS[network]
+        _notify_admin(f"{net['icon']} <b>Подписка на {net['title']}</b>\n\n"
+                      f"👤 {_who_html(pid, u.get('first_name'), u.get('last_name'), u.get('username'), p.get('nickname'))}\n"
+                      f"🎁 Получил +{money_text(SOCIAL_REWARD)} ₽ · соцсетей у него: {done} из {len(SOCIALS)}")
+        return {"ok": True, "reward": SOCIAL_REWARD, "balance": int(row["balance"]), "items": socials_state(conn, pid)}
 
 
 @app.get("/api/referrals")

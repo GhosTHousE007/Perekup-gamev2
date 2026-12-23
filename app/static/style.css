@@ -6152,3 +6152,11 @@ body.plg-on #toast-container, body.plg-on .tip-ov { opacity: 0; pointer-events: 
 .inv-row em{font-style:normal;font-size:12px;opacity:.6}
 .inv-row em.ok{color:#34c38f;opacity:1;font-weight:800}
 .inv-empty{text-align:center;padding:8px 24px}
+
+.soc-list{display:grid;gap:8px;margin-top:10px}
+.soc-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:var(--surface-2,rgba(127,127,127,.12))}
+.soc-row b{flex:1;font-size:15px}
+.soc-ic{font-size:22px}
+.soc-btn{border:0;border-radius:10px;padding:9px 12px;font-weight:800;font-size:13px;background:#2f6fd6;color:#fff}
+.soc-btn.claim{background:#ff9f32;color:#15110a}
+.soc-btn.done{background:transparent;color:#34c38f}
