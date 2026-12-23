@@ -183,3 +183,99 @@ def notify_all(text):
 
 def legends():
     return [(lg["key"], lg["name"], lg["where"]) for lg in E.LEGENDS]
+
+
+# ---------------- РЕКЛАМНЫЕ МЕТКИ И ПРИГЛАШЕНИЯ (/src, /refs) ----------------
+_MSK = timezone(timedelta(hours=3))
+
+
+def sources_report(args=""):
+    """/src — все метки; /src имя — ссылка для поста; /src имя 1500 — записать, сколько заплатили за пост."""
+    import html
+    parts = (args or "").split()
+    if parts:
+        name = M.source_name(parts[0])
+        if not name:
+            return None, "Имя метки — латиница, цифры, _ или -, до 40 символов. Например: /src avto1"
+        cost = None
+        if len(parts) > 1:
+            cost = parse_amount(parts[1])
+            if cost is None or cost < 0:
+                return None, "Цена поста — число в рублях. Например: /src avto1 1500"
+        with M.db() as conn:
+            if cost is None:
+                conn.execute("INSERT INTO ad_sources (name) VALUES (%s) ON CONFLICT (name) DO NOTHING", (name,))
+            else:
+                conn.execute("""INSERT INTO ad_sources (name, cost) VALUES (%s, %s)
+                                ON CONFLICT (name) DO UPDATE SET cost = EXCLUDED.cost""", (name, cost))
+            rows = M.source_rows(conn, name)
+        text = (f"📣 <b>{html.escape(name)}</b>\n\n"
+                f"Ссылка для поста (нажми, чтобы скопировать):\n<code>{M.source_link(name)}</code>\n\n"
+                + (M.source_line(rows[0]) if rows else "Пока никто не пришёл"))
+        if cost is not None:
+            text += f"\n\n✅ Записал цену поста: {M.money_text(cost)} ₽"
+        elif not (rows and rows[0]["cost"]):
+            text += f"\n\nКогда оплатишь пост, запиши цену: /src {html.escape(name)} 1500"
+        return text, None
+
+    with M.db() as conn:
+        rows = M.source_rows(conn)
+        week = conn.execute("""
+            SELECT (SELECT COUNT(*) FROM players WHERE joined_at > now() - interval '7 days') AS new,
+                   (SELECT COUNT(*) FROM player_sources s JOIN players p ON p.id = s.player_id
+                     WHERE s.created_at > now() - interval '7 days') AS ads,
+                   (SELECT COUNT(*) FROM referrals r JOIN players p ON p.id = r.invited_id
+                     WHERE r.created_at::timestamptz > now() - interval '7 days') AS refs
+        """).fetchone()
+    lines = ["📣 <b>Рекламные ссылки</b>"]
+    if not rows:
+        lines.append("\nПока ни одной. Создай ссылку для поста: /src <code>имя</code> — например /src avto1")
+    for r in rows[:15]:
+        lines.append(f"\n<b>{html.escape(r['name'])}</b>\n{M.source_line(r)}")
+    if len(rows) > 15:
+        lines.append(f"\n…и ещё {len(rows) - 15}. Одна метка: /src <code>имя</code>")
+    new, ads, refs = int(week["new"]), int(week["ads"]), int(week["refs"])
+    lines.append(f"\n📅 Новых игроков за 7 дней: <b>{new}</b>\n"
+                 f"из рекламы {ads} · по приглашениям {refs} · сами {max(0, new - ads - refs)}")
+    lines.append("\nНовая ссылка: /src <code>имя</code>\nЦена поста: /src <code>имя 1500</code>")
+    return "\n".join(lines), None
+
+
+def referrals_top(args=""):
+    """/refs — кто привёл больше всех друзей; /refs 24.12 — только с этой даты (для конкурса)."""
+    import html
+    since, label = None, "за всё время"
+    a = (args or "").strip()
+    if a:
+        m = re.fullmatch(r"(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?", a)
+        if not m:
+            return None, "Формат: /refs или /refs 24.12 — считать с этой даты"
+        today = datetime.now(_MSK)
+        year = int(m.group(3)) if m.group(3) else today.year
+        year = year + 2000 if year < 100 else year
+        try:
+            since = datetime(year, int(m.group(2)), int(m.group(1)), tzinfo=_MSK)
+        except ValueError:
+            return None, "Нет такой даты"
+        if not m.group(3) and since > today:
+            since = since.replace(year=year - 1)
+        label = f"с {since:%d.%m.%Y}"
+    with M.db() as conn:
+        rows = conn.execute("""
+            SELECT r.inviter_id AS id, p.nickname AS nick, COUNT(*) AS invited, COUNT(r.rewarded_at) AS done
+            FROM referrals r LEFT JOIN players p ON p.id = r.inviter_id
+            WHERE %(since)s::timestamptz IS NULL OR r.created_at::timestamptz >= %(since)s
+            GROUP BY r.inviter_id, p.nickname
+            ORDER BY COUNT(r.rewarded_at) DESC, COUNT(*) DESC, r.inviter_id
+            LIMIT 15
+        """, {"since": since}).fetchall()
+    if not rows:
+        return f"🔗 <b>Приглашения {label}</b>\n\nПока никого.", None
+    lines = [f"🔗 <b>Топ пригласивших {label}</b>", "засчитано (друг купил машину) / всего пришло", ""]
+    medals = ["🥇", "🥈", "🥉"]
+    for i, r in enumerate(rows):
+        nick = html.escape(r["nick"] or "без ника")
+        lines.append(f"{medals[i] if i < 3 else f'{i + 1}.'} <b>{nick}</b> <code>{r['id']}</code> — "
+                     f"{r['done']} / {r['invited']}")
+    lines.append("\nНаградить: /legend <code>ID</code> или /give <code>ID 5м за конкурс</code>")
+    return "\n".join(lines), None

@@ -363,6 +363,27 @@ def _notify_admin(text):
         print(f"[ADMIN NOTIFY ERROR] {type(error).__name__}: {error}")
 
 
+def is_new_player(conn, player_id):
+    """Новичок: записи ещё нет, либо она создана меньше 30 минут назад и без единой сделки.
+    Кто уже играл раньше — не новый друг и не новый игрок из рекламы."""
+    p = conn.execute("SELECT joined_at FROM players WHERE id=%s", (player_id,)).fetchone()
+    if not p:
+        return True
+    joined = p.get("joined_at")
+    if not joined or joined < datetime.now(timezone.utc) - timedelta(minutes=30):
+        return False
+    return not conn.execute("SELECT 1 FROM transactions WHERE player_id=%s LIMIT 1", (player_id,)).fetchone()
+
+
+def capture_start(player_id, code, user=None):
+    """Параметр ссылки, по которой открыли игру или бота: ref_<id> — друг, src_<метка> — реклама."""
+    if not code:
+        return False
+    if capture_referral(player_id, code, user):
+        return True
+    return capture_source(player_id, code, user)
+
+
 def capture_referral(invited_id, code, user=None):
     m = REF_RE.match((code or "").strip())
     if not m:
@@ -373,14 +394,8 @@ def capture_referral(invited_id, code, user=None):
     with db() as conn:
         if not conn.execute("SELECT 1 FROM players WHERE id=%s AND nickname IS NOT NULL", (inviter_id,)).fetchone():
             return False
-        p = conn.execute("SELECT joined_at FROM players WHERE id=%s", (invited_id,)).fetchone()
-        if p:
-            # Уже играл раньше — это не новый друг. Только что созданная запись без единой сделки ещё считается новой.
-            joined = p.get("joined_at")
-            if not joined or joined < datetime.now(timezone.utc) - timedelta(minutes=30):
-                return False
-            if conn.execute("SELECT 1 FROM transactions WHERE player_id=%s LIMIT 1", (invited_id,)).fetchone():
-                return False
+        if not is_new_player(conn, invited_id):
+            return False
         n = conn.execute("""INSERT INTO referrals (invited_id, inviter_id, created_at) VALUES (%s, %s, %s)
                             ON CONFLICT (invited_id) DO NOTHING""", (invited_id, inviter_id, now())).rowcount
     if n:
@@ -432,6 +447,115 @@ def process_referrals(conn):
             f"👤 Друг: {_who_html(invited, nick=nick)} купил первую машину\n"
             f"Баланс пригласившего: {money_text(int(inv.get('balance') or 0))} ₽")
     return paid
+
+
+# ---------------------------------------------------------
+# РЕКЛАМНЫЕ МЕТКИ: откуда пришёл игрок
+# ---------------------------------------------------------
+# У каждого рекламного поста своя ссылка t.me/<бот>?startapp=src_<метка> (или ?start=src_<метка> — через чат бота).
+# Метка запоминается один раз и только у нового игрока. В боте /src по каждой метке видно, сколько людей открыли
+# игру, сколько начали играть и купили машину, сколько друзей они позвали и почём вышел игрок.
+SRC_RE = re.compile(r"^src_([a-z0-9_-]{1,40})$", re.I)
+SRC_NAME_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
+SRC_MILESTONES = {1, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000}
+
+
+def source_link(name):
+    return f"https://t.me/{BOT_USERNAME}?startapp=src_{name}"
+
+
+def source_name(text):
+    """«src_Avto1», «avto1», «AVTO1» → «avto1». None — если метка не годится для ссылки."""
+    s = (text or "").strip().lower()
+    if s.startswith("src_"):
+        s = s[4:]
+    return s if SRC_NAME_RE.match(s) else None
+
+
+def capture_source(player_id, code, user=None):
+    m = SRC_RE.match((code or "").strip())
+    if not m:
+        return False
+    name = m.group(1).lower()
+    with db() as conn:
+        if not is_new_player(conn, player_id):
+            return False
+        n = conn.execute("""INSERT INTO player_sources (player_id, source, created_at) VALUES (%s, %s, now())
+                            ON CONFLICT (player_id) DO NOTHING""", (player_id, name)).rowcount
+        total = conn.execute("SELECT COUNT(*) AS n FROM player_sources WHERE source=%s",
+                             (name,)).fetchone()["n"] if n else 0
+    if not n:
+        return False
+    print(f"[SOURCE] {player_id} пришёл по метке {name} (#{total})")
+    if total in SRC_MILESTONES:
+        try:
+            if total == 1:
+                u = user or {}
+                _notify_admin(
+                    f"📣 <b>Реклама заработала: {html.escape(name)}</b>\n\n"
+                    f"Первый игрок по ссылке: {_who_html(player_id, u.get('first_name'), u.get('last_name'), u.get('username'))}\n\n"
+                    "Все ссылки и цифры — /src")
+            else:
+                with db() as conn:
+                    rows = source_rows(conn, name)
+                _notify_admin(f"📣 <b>{html.escape(name)}: уже {total} игроков</b>\n\n"
+                              + (source_line(rows[0]) if rows else "") + "\n\nВсе ссылки и цифры — /src")
+        except Exception as error:
+            print(f"[SOURCE NOTIFY ERROR] {type(error).__name__}: {error}")
+    return True
+
+
+def source_rows(conn, name=None):
+    """Цифры по меткам: и тем, по которым уже пришли люди, и созданным в /src, но ещё без игроков."""
+    return conn.execute("""
+        WITH s AS (
+            SELECT ps.source,
+                   COUNT(*) AS players,
+                   COUNT(p.nickname) AS named,
+                   COUNT(b.x) AS buyers,
+                   COUNT(*) FILTER (WHERE a.processed_at > now() - interval '1 day') AS active_day,
+                   MIN(ps.created_at) AS first_at
+            FROM player_sources ps
+            LEFT JOIN players p ON p.id = ps.player_id
+            LEFT JOIN player_activity a ON a.player_id = ps.player_id
+            LEFT JOIN LATERAL (SELECT 1 AS x FROM transactions t
+                               WHERE t.player_id = ps.player_id AND t.kind = 'buy' LIMIT 1) b ON true
+            WHERE %(name)s::text IS NULL OR ps.source = %(name)s
+            GROUP BY ps.source
+        ), f AS (
+            SELECT ps.source, COUNT(*) AS friends
+            FROM referrals r JOIN player_sources ps ON ps.player_id = r.inviter_id
+            WHERE %(name)s::text IS NULL OR ps.source = %(name)s
+            GROUP BY ps.source
+        )
+        SELECT COALESCE(s.source, c.name) AS name,
+               COALESCE(s.players, 0) AS players, COALESCE(s.named, 0) AS named,
+               COALESCE(s.buyers, 0) AS buyers, COALESCE(s.active_day, 0) AS active_day,
+               COALESCE(f.friends, 0) AS friends, COALESCE(c.cost, 0) AS cost, s.first_at
+        FROM s
+        FULL OUTER JOIN (SELECT * FROM ad_sources WHERE %(name)s::text IS NULL OR name = %(name)s) c
+             ON c.name = s.source
+        LEFT JOIN f ON f.source = COALESCE(s.source, c.name)
+        ORDER BY COALESCE(s.players, 0) DESC, COALESCE(c.cost, 0) DESC, 1
+    """, {"name": name}).fetchall()
+
+
+def source_line(r):
+    """Одна сводка по метке для бота: воронка, друзья и цена игрока."""
+    out = (f"👥 Открыли игру: <b>{r['players']}</b> · 🎮 начали играть: <b>{r['named']}</b>\n"
+           f"🚗 Купили машину: <b>{r['buyers']}</b> · 📅 заходили за сутки: {r['active_day']}")
+    if r["friends"]:
+        out += f"\n🔁 Позвали друзей: <b>{r['friends']}</b>"
+    cost = int(r["cost"] or 0)
+    if cost:
+        out += f"\n💸 Потрачено {money_text(cost)} ₽"
+        if r["players"]:
+            out += f" → <b>{money_text(round(cost / r['players']))} ₽</b> за игрока"
+        if r["buyers"]:
+            out += f", {money_text(round(cost / r['buyers']))} ₽ за купившего"
+    elif not r["players"]:
+        out = "Пока никто не пришёл"
+    return out
 
 
 def log_transaction(conn, player_id, kind, title, amount, car_id=None, profit=None):
@@ -1609,6 +1733,22 @@ def init_db():
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS referrals_inviter ON referrals (inviter_id)")
+        # Рекламные метки: с какой ссылки пришёл новый игрок, и сколько заплатили за каждый пост (/src в боте)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS player_sources (
+                player_id BIGINT PRIMARY KEY,
+                source TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS player_sources_source ON player_sources (source)")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS ad_sources (
+                name TEXT PRIMARY KEY,
+                cost BIGINT NOT NULL DEFAULT 0,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+        """)
         # Награды за подписку на соцсети игры: открыл ссылку → через 15 с можно забрать
         conn.execute("""
             CREATE TABLE IF NOT EXISTS social_rewards (
@@ -3402,9 +3542,9 @@ def api_subscription(x_telegram_init_data: str | None = Header(default=None)):
     code = start_param_of(x_telegram_init_data)
     if code:
         try:
-            capture_referral(player_id, code, tg_user_of(x_telegram_init_data))
+            capture_start(player_id, code, tg_user_of(x_telegram_init_data))
         except Exception as error:
-            print(f"[REFERRAL CAPTURE ERROR] {type(error).__name__}: {error}")
+            print(f"[START PARAM ERROR] {type(error).__name__}: {error}")
 
     if not BOT_TOKEN:
         return {"subscribed": True, "channel_url": CHANNEL_URL}

@@ -11,6 +11,7 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardMarkup,
     InlineKeyboardButton,
+    LinkPreviewOptions,
     WebAppInfo,
     Update,
 )
@@ -84,10 +85,10 @@ def build_dispatcher(bot):
             try:
                 from . import main as M
                 u = message.from_user
-                await asyncio.to_thread(M.capture_referral, u.id, payload,
+                await asyncio.to_thread(M.capture_start, u.id, payload,
                                         {"first_name": u.first_name, "last_name": u.last_name, "username": u.username})
             except Exception as error:
-                print(f"[REFERRAL START ERROR] {type(error).__name__}: {error}")
+                print(f"[START PAYLOAD ERROR] {type(error).__name__}: {error}")
 
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🚘 Играть", web_app=WebAppInfo(url=WEBAPP_URL))]
@@ -220,6 +221,8 @@ def build_dispatcher(bot):
             "/ban <code>ID|ник [причина]</code> · /unban <code>ID|ник</code>\n"
             "/msg <code>ID|ник текст</code> — уведомление игроку в игре\n"
             "/all <code>текст</code> — уведомление всем игрокам\n"
+            "/src — рекламные ссылки: кто сколько привёл · /src <code>имя [цена]</code> — новая ссылка\n"
+            "/refs <code>[с даты 24.12]</code> — топ пригласивших друзей\n"
             "/post — пост в канал · /tex — техработы",
             parse_mode="HTML")
 
@@ -395,6 +398,22 @@ def build_dispatcher(bot):
             await message.answer(f"⚠️ {n[1]}")
             return
         await message.answer(f"📢 Уведомление получили {n} игроков")
+
+    async def report_cmd(message, fn):
+        if not await guard(message):
+            return
+        from . import admin
+        text, err = await run(getattr(admin, fn), args_of(message))
+        await message.answer(text or f"⚠️ {err}", parse_mode="HTML",
+                             link_preview_options=LinkPreviewOptions(is_disabled=True))
+
+    @dp.message(Command("src"))
+    async def admin_sources(message: Message):
+        await report_cmd(message, "sources_report")
+
+    @dp.message(Command("refs"))
+    async def admin_refs(message: Message):
+        await report_cmd(message, "referrals_top")
 
     @dp.message(F.chat.type == "private")
     async def receive_post(message: Message):
@@ -590,6 +609,8 @@ async def start_bot():
                 BotCommand(command="unban", description="Разбанить"),
                 BotCommand(command="msg", description="Уведомление игроку"),
                 BotCommand(command="all", description="Уведомление всем"),
+                BotCommand(command="src", description="Реклама: кто сколько привёл"),
+                BotCommand(command="refs", description="Топ пригласивших"),
                 BotCommand(command="post", description="Пост в канал"),
                 BotCommand(command="tex", description="Техработы вкл/выкл"),
             ], scope=BotCommandScopeChat(chat_id=ADMIN_ID))
