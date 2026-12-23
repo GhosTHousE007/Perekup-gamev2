@@ -234,6 +234,7 @@ def build_dispatcher(bot):
             "/all <code>текст</code> — уведомление всем игрокам\n"
             "/src — рекламные ссылки: кто сколько привёл · /src <code>имя [цена]</code> — новая ссылка\n"
             "/refs <code>[с даты 24.12]</code> — топ пригласивших друзей\n"
+            "/del <code>номер или ссылка</code> — удалить служебную надпись из канала\n"
             "/team <code>[ID]</code> — кому ещё приходят уведомления о рефералах и подписках\n"
             "/post — пост в канал · /tex — техработы",
             parse_mode="HTML")
@@ -426,6 +427,44 @@ def build_dispatcher(bot):
     @dp.message(Command("refs"))
     async def admin_refs(message: Message):
         await report_cmd(message, "referrals_top")
+
+    @dp.message(Command("del"))
+    async def admin_del(message: Message):
+        # /del 33 или /del <ссылка> — убрать из канала служебную карточку, которую приложение не даёт стереть.
+        # Обычный пост без слова «да» не удаляем: сначала показываем его владельцу.
+        if not await guard(message):
+            return
+        a = args_of(message).split()
+        num = a[0].split("?")[0].rstrip("/").rsplit("/", 1)[-1] if a else ""
+        if not (num.isascii() and num.isdigit()) or int(num) < 1:
+            await message.answer("Формат: /del <code>номер или ссылка на сообщение канала</code>", parse_mode="HTML")
+            return
+        mid = int(num)
+        if not (len(a) > 1 and a[1].lower() == "да"):
+            try:
+                chat = await bot.get_chat(CHANNEL_ID)
+                protected = bool(chat.has_protected_content)
+                if not protected:
+                    await bot.forward_message(message.chat.id, CHANNEL_ID, mid)
+                ordinary = True
+            except Exception as error:
+                # Служебные сообщения Телеграм не пересылает — по этому их и отличаем от постов
+                if "can't be forwarded" not in str(error).lower():
+                    await message.answer(f"⚠️ Не нашёл сообщение №{mid}: {html.escape(str(error))}", parse_mode="HTML")
+                    return
+                ordinary = False
+            if ordinary:
+                await message.answer(f"Сообщение №{mid} — похоже, обычный пост, а не служебная надпись. Я его не тронул.\n"
+                                     f"Точно удалить: /del {mid} да")
+                return
+        try:
+            await bot.delete_message(CHANNEL_ID, mid)
+        except Exception as error:
+            await message.answer(f"⚠️ Не получилось удалить №{mid}: {html.escape(str(error))}\n\n"
+                                 "Проверь, что у бота в админах канала включено «Удаление сообщений». "
+                                 "Сообщения старше 48 часов бот может не удалить.", parse_mode="HTML")
+            return
+        await message.answer(f"🗑 Сообщение №{mid} удалено из канала.")
 
     @dp.message(Command("team"))
     async def admin_team(message: Message):
