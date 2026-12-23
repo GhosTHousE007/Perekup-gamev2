@@ -1,5 +1,6 @@
 import os
 import asyncio
+import html
 import re
 import math
 import json
@@ -314,6 +315,79 @@ def add_notification(conn, player_id, message, chat_id=None):
         (player_id, message, created_at, is_read, chat_id)
         VALUES (%s, %s, %s, 0, %s)
     """, (player_id, message, now(), chat_id))
+
+
+# ---------------------------------------------------------
+# ПРИГЛАШЕНИЯ ДРУЗЕЙ
+# ---------------------------------------------------------
+# Ссылка t.me/<бот>?startapp=ref_<id>. Друг засчитывается, если пришёл впервые (новый игрок), а награда —
+# 1 000 000 ₽ — приходит, когда он подписан на канал и купил первую машину, то есть правда играет.
+REF_REWARD = 1_000_000
+REF_RE = re.compile(r"^ref_?(\d{1,15})$")
+BOT_USERNAME = os.getenv("BOT_USERNAME", "perekupcargamebot")
+
+
+def ref_link(player_id):
+    return f"https://t.me/{BOT_USERNAME}?startapp=ref_{player_id}"
+
+
+def start_param_of(init_data):
+    try:
+        return dict(parse_qsl(init_data or "", keep_blank_values=True)).get("start_param") or ""
+    except Exception:
+        return ""
+
+
+def capture_referral(invited_id, code):
+    m = REF_RE.match((code or "").strip())
+    if not m:
+        return False
+    inviter_id = int(m.group(1))
+    if inviter_id == int(invited_id):
+        return False
+    with db() as conn:
+        if not conn.execute("SELECT 1 FROM players WHERE id=%s AND nickname IS NOT NULL", (inviter_id,)).fetchone():
+            return False
+        p = conn.execute("SELECT joined_at FROM players WHERE id=%s", (invited_id,)).fetchone()
+        if p:
+            # Уже играл раньше — это не новый друг. Только что созданная запись без единой сделки ещё считается новой.
+            joined = p.get("joined_at")
+            if not joined or joined < datetime.now(timezone.utc) - timedelta(minutes=30):
+                return False
+            if conn.execute("SELECT 1 FROM transactions WHERE player_id=%s LIMIT 1", (invited_id,)).fetchone():
+                return False
+        n = conn.execute("""INSERT INTO referrals (invited_id, inviter_id, created_at) VALUES (%s, %s, %s)
+                            ON CONFLICT (invited_id) DO NOTHING""", (invited_id, inviter_id, now())).rowcount
+    if n:
+        print(f"[REFERRAL] {invited_id} приглашён {inviter_id}")
+    return bool(n)
+
+
+def process_referrals(conn):
+    """Выплаты за друзей, которые начали играть. Возвращает [(кто пригласил, ник друга)] для сообщений в боте."""
+    rows = conn.execute("""
+        SELECT r.invited_id, r.inviter_id FROM referrals r
+        WHERE r.rewarded_at IS NULL
+          AND EXISTS (SELECT 1 FROM transactions t WHERE t.player_id = r.invited_id AND t.kind = 'buy')
+        ORDER BY r.created_at LIMIT 20
+    """).fetchall()
+    paid = []
+    for r in rows:
+        invited, inviter = int(r["invited_id"]), int(r["inviter_id"])
+        if invited in BANNED or inviter in BANNED:
+            continue
+        if BOT_TOKEN and not check_subscription(invited):
+            continue
+        if not conn.execute("UPDATE referrals SET rewarded_at=%s WHERE invited_id=%s AND rewarded_at IS NULL",
+                            (now(), invited)).rowcount:
+            continue
+        conn.execute("UPDATE players SET balance = balance + %s WHERE id=%s", (REF_REWARD, inviter))
+        row = conn.execute("SELECT nickname FROM players WHERE id=%s", (invited,)).fetchone()
+        nick = (row and row.get("nickname")) or "друг"
+        log_transaction(conn, inviter, "referral", f"Друг в игре: {nick}", REF_REWARD)
+        add_notification(conn, inviter, f"🎁 Твой друг {nick} начал играть — +{money_text(REF_REWARD)} ₽ за приглашение!")
+        paid.append((inviter, nick))
+    return paid
 
 
 def log_transaction(conn, player_id, kind, title, amount, car_id=None, profit=None):
@@ -1481,6 +1555,16 @@ def init_db():
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS transactions_player ON transactions (player_id, id DESC)")
+        # Приглашения: кто кого позвал и когда выплачена награда
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS referrals (
+                invited_id BIGINT PRIMARY KEY,
+                inviter_id BIGINT NOT NULL,
+                created_at TEXT,
+                rewarded_at TEXT
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS referrals_inviter ON referrals (inviter_id)")
         reviews.ensure_tables(conn, add_column)
         add_column(conn, "cars", "gone_reason", "TEXT")
         add_column(conn, "cars", "exchange", "TEXT")   # 'yes' — обмен уместен, 'no' — без обмена, 'none' — не указано
@@ -2033,6 +2117,7 @@ def market_worker_loop():
     print("[LIVE MARKET WORKER] Фоновая обработка запущена")
 
     last_refill = 0
+    last_ref = 0
 
     while not _market_worker_stop.is_set():
         try:
@@ -2040,6 +2125,18 @@ def market_worker_loop():
                 with db() as conn:
                     market_tick(conn)
                 last_refill = time.time()
+
+            if time.time() - last_ref > 60:
+                last_ref = time.time()
+                try:
+                    with db() as conn:
+                        paid = process_referrals(conn)
+                    for inviter, nick in paid:
+                        telegram_admin.notify_user_threadsafe(guard.LOOP, inviter,
+                            f"🎁 Твой друг <b>{html.escape(str(nick))}</b> начал играть в «Перекуп»!\n\n"
+                            f"+{money_text(REF_REWARD)} ₽ уже на твоём счету. Зови ещё — за каждого друга ещё миллион.")
+                except Exception as error:
+                    print(f"[REFERRAL WORKER ERROR] {type(error).__name__}: {error}")
 
             with db() as conn:
                 online_players = conn.execute("""
@@ -3248,12 +3345,33 @@ app.mount(
 @app.get("/api/subscription")
 def api_subscription(x_telegram_init_data: str | None = Header(default=None)):
     player_id = get_player_id(x_telegram_init_data)
+    code = start_param_of(x_telegram_init_data)
+    if code:
+        try:
+            capture_referral(player_id, code)
+        except Exception as error:
+            print(f"[REFERRAL CAPTURE ERROR] {type(error).__name__}: {error}")
 
     if not BOT_TOKEN:
         return {"subscribed": True, "channel_url": CHANNEL_URL}
 
     subscribed = check_subscription(player_id, force=True)
     return {"subscribed": subscribed, "channel_url": CHANNEL_URL}
+
+
+@app.get("/api/referrals")
+def api_referrals(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        rows = conn.execute("""
+            SELECT r.invited_id, r.created_at, r.rewarded_at, p.nickname FROM referrals r
+            LEFT JOIN players p ON p.id = r.invited_id
+            WHERE r.inviter_id=%s ORDER BY r.created_at DESC LIMIT 100
+        """, (pid,)).fetchall()
+    friends = [{"nick": r.get("nickname") or "Новичок", "rewarded": bool(r["rewarded_at"]), "since": r["created_at"]} for r in rows]
+    done = sum(1 for f in friends if f["rewarded"])
+    return {"link": ref_link(pid), "reward": REF_REWARD, "friends": friends,
+            "invited": len(friends), "rewarded": done, "earned": done * REF_REWARD}
 
 
 @app.post("/api/heartbeat")

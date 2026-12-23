@@ -1081,6 +1081,7 @@ function showScreen(name) {
     if (name === "settings") loadPhotoCredits();
     if (name === "shop") loadShop();
     if (name === "bank") loadBank();
+    if (name === "invite") loadInvite();
     if (name === "map" && window.World) World.open();
     if (name === "tickets" && window.World) World.tickets();
     if (name === "auction" && window.Auction) Auction.open();
@@ -5017,3 +5018,44 @@ async function loadAchievements() {
         }
     }, { passive: false });
 })();
+
+
+// ---------- Друзья: реферальная ссылка ----------
+let inviteData = null;
+async function loadInvite() {
+    const list = document.getElementById("inv-list");
+    try {
+        inviteData = await api("/api/referrals");
+        document.getElementById("inv-link").textContent = inviteData.link.replace("https://", "");
+        document.getElementById("inv-count").textContent = inviteData.invited;
+        document.getElementById("inv-done").textContent = inviteData.rewarded;
+        document.getElementById("inv-earned").textContent = money(inviteData.earned);
+        list.innerHTML = inviteData.friends.length ? inviteData.friends.map(f => `
+            <div class="inv-row"><span>👤 ${safe(f.nick)}</span>
+            <em class="${f.rewarded ? "ok" : ""}">${f.rewarded ? `+${money(inviteData.reward)}` : "ждём первую покупку"}</em></div>`).join("")
+            : `<p class="muted small inv-empty">Пока никого. Отправь ссылку — первый миллион ждёт 💰</p>`;
+    } catch (e) {
+        list.innerHTML = `<p class="muted small">${safe(e.message || "Не удалось загрузить")}</p>`;
+    }
+}
+function inviteText() {
+    return "Го в «Перекуп» — симулятор перекупа в Телеграме 🚗 Покупай вёдра, чини и продавай дороже. Заходи по моей ссылке 👇";
+}
+async function copyInvite() {
+    if (!inviteData) return;
+    const text = inviteData.link;
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+        const ta = document.createElement("textarea"); ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta); ta.select();
+        try { ok = document.execCommand("copy"); } catch (e2) {}
+        ta.remove();
+    }
+    tg?.HapticFeedback?.notificationOccurred?.(ok ? "success" : "error");
+    toast(ok ? "Ссылка скопирована" : "Не получилось — зажми ссылку и скопируй вручную", ok ? "success" : "error");
+}
+function shareInvite() {
+    if (!inviteData) return;
+    const url = `https://t.me/share/url?url=${encodeURIComponent(inviteData.link)}&text=${encodeURIComponent(inviteText())}`;
+    if (tg?.openTelegramLink) tg.openTelegramLink(url); else window.open(url, "_blank");
+}

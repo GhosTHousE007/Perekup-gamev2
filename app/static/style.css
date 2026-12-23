@@ -6138,3 +6138,17 @@ body.plg-on #toast-container, body.plg-on .tip-ov { opacity: 0; pointer-events: 
 @keyframes plgPulse { 50% { box-shadow: 0 14px 34px rgba(255, 138, 31, .45), 0 0 0 12px rgba(255, 170, 60, .06); } }
 .ps-hint { display: block; margin-top: 14px; font-size: 12px; color: #9a927f; }
 .ps-skip { margin-top: 22px; border: 0; background: none; color: #8d8576; font-size: 13px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+
+/* Друзья: приглашения */
+.inv-hero{text-align:center}
+.inv-big{font-size:34px;font-weight:900;color:#ff9f32;letter-spacing:-.5px;margin:4px 0 6px}
+.inv-link{margin:12px 0;padding:12px;border-radius:12px;background:var(--surface-2,rgba(127,127,127,.12));font-weight:700;font-size:13px;word-break:break-all;user-select:all;-webkit-user-select:all}
+.inv-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.inv-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0 16px 12px}
+.inv-stats>div{background:var(--card,rgba(127,127,127,.1));border-radius:14px;padding:12px 6px;text-align:center}
+.inv-stats b{display:block;font-size:18px;font-weight:900}
+.inv-stats span{font-size:11px;opacity:.65}
+.inv-row{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;margin:0 16px 8px;border-radius:12px;background:var(--card,rgba(127,127,127,.1));font-weight:700;font-size:14px}
+.inv-row em{font-style:normal;font-size:12px;opacity:.6}
+.inv-row em.ok{color:#34c38f;opacity:1;font-weight:800}
+.inv-empty{text-align:center;padding:8px 24px}

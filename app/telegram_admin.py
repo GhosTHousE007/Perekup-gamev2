@@ -79,6 +79,13 @@ def build_dispatcher(bot):
     @dp.message(CommandStart())
     async def start(message: Message):
         name = html.escape(message.from_user.first_name or "игрок")
+        payload = ((message.text or "").split(maxsplit=1) + [""])[1].strip()
+        if payload:
+            try:
+                from . import main as M
+                await asyncio.to_thread(M.capture_referral, message.from_user.id, payload)
+            except Exception as error:
+                print(f"[REFERRAL START ERROR] {type(error).__name__}: {error}")
 
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🚘 Играть", web_app=WebAppInfo(url=WEBAPP_URL))]
@@ -521,6 +528,20 @@ def notify_admin_threadsafe(loop, text):
             await _bot.send_message(ADMIN_ID, text, parse_mode="HTML")
         except Exception as error:
             print(f"[ADMIN NOTIFY ERROR] {type(error).__name__}: {error}")
+
+    asyncio.run_coroutine_threadsafe(send(), loop)
+
+
+def notify_user_threadsafe(loop, chat_id, text, play=True):
+    """Сообщение игроку из любого потока (награда за друга и т. п.). Молча пропускаем, если бот не может писать."""
+    if _bot is None or loop is None:
+        return
+
+    async def send():
+        try:
+            await _bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=play_keyboard() if play else None)
+        except Exception as error:
+            print(f"[USER NOTIFY ERROR] {chat_id}: {type(error).__name__}: {error}")
 
     asyncio.run_coroutine_threadsafe(send(), loop)
 
