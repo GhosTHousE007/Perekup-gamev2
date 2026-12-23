@@ -257,6 +257,17 @@ def promo_create(code, amount, max_uses, days=None):
     return _promo("create", code, amount, max_uses, days)
 
 
+def boost_code(pid):
+    """Личный код за голос за канал. Если человек уже играет — код придёт и в уведомления игры."""
+    from . import promo
+    with M.db() as conn:
+        row, new = promo.boost_code(conn, pid)
+        if new and conn.execute("SELECT 1 FROM players WHERE id=%s AND nickname IS NOT NULL", (pid,)).fetchone():
+            M.add_notification(conn, pid, f"⚡ Спасибо за голос за канал! Твой промокод на {M.money_text(int(row['amount']))} ₽: "
+                                          f"{row['code']}. Введи его в приложении «Промокод»")
+        return row, new
+
+
 def promo_off(code):
     return _promo("turn_off", code)
 

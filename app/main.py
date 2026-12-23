@@ -3680,7 +3680,7 @@ def api_promo_redeem(data: PromoIn, x_telegram_init_data: str | None = Header(de
         log_transaction(conn, pid, "bonus", title, amount)
         add_notification(conn, pid, f"🎟️ {title}: +{money_text(amount)} ₽")
         out = {"ok": True, "amount": amount, "balance": int(bal["balance"]), "items": promo.history(conn, pid)}
-    if row["used"] >= row["max_uses"]:
+    if row["used"] >= row["max_uses"] and not row["owner_id"]:
         _notify_admin(f"🎟️ <b>Промокод {html.escape(row['code'])} закончился</b>\n\n"
                       f"Все активации использованы: {row['used']} из {row['max_uses']}")
     return out

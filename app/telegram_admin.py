@@ -7,6 +7,7 @@ from datetime import timedelta
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
+    ChatBoostUpdated,
     ChatMemberUpdated,
     Message,
     CallbackQuery,
@@ -59,6 +60,19 @@ drafts = {}
 
 MSK = timedelta(hours=3)
 
+def _boost_link():
+    return f"https://t.me/boost/{CHANNEL_ID.lstrip('@')}"
+
+
+def _boost_text(row, new):
+    if row["used"]:
+        return "⚡ Ты уже получил промокод за голос и активировал его. Спасибо, что поддерживаешь канал!"
+    amount = f"{int(row['amount']):,}".replace(",", " ")
+    return (("⚡ <b>Спасибо за голос за наш канал!</b>" if new else "⚡ <b>Твой промокод за голос</b>")
+            + f"\n\nЛичный промокод на <b>{amount} ₽</b>:\n<code>{html.escape(row['code'])}</code>\n\n"
+              "Нажми на код, чтобы скопировать, и введи его в игре: телефон → «Промокод».")
+
+
 # Команда (/team): кроме владельца, им тоже приходят уведомления о рефералах и подписках.
 # Список хранится в базе (notify_team), здесь — копия, чтобы не ходить в базу на каждое уведомление.
 TEAM_IDS = set()
@@ -87,6 +101,60 @@ def play_keyboard():
 def build_dispatcher(bot):
     dp = Dispatcher()
 
+    async def send_boost_code(message):
+        """/boost: забрать код, если бот не смог написать сам (человек ещё не нажимал «Запустить»)."""
+        from . import admin
+        uid = message.from_user.id
+        try:
+            boosts = (await bot.get_user_chat_boosts(CHANNEL_ID, uid)).boosts
+        except Exception as error:
+            print(f"[BOOST CHECK ERROR] {type(error).__name__}: {error}")
+            await message.answer("⚠️ Не получилось проверить голос. Попробуй ещё раз через минуту.")
+            return
+        if not any(b.source.source == "premium" for b in boosts):
+            await message.answer(
+                "⚡ Проголосуй за наш канал и получи личный промокод на <b>500 000 ₽</b>.\n\n"
+                "Голосовать могут пользователи с Telegram Premium. После голоса код придёт сюда сам, "
+                "а если не пришёл — отправь /boost.",
+                parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="⚡ Проголосовать", url=_boost_link())]]))
+            return
+        row, new = await asyncio.to_thread(admin.boost_code, uid)
+        await message.answer(_boost_text(row, new), parse_mode="HTML", reply_markup=play_keyboard())
+
+    @dp.message(Command("boost"))
+    async def my_boost(message: Message):
+        await send_boost_code(message)
+
+    @dp.chat_boost()
+    async def channel_boost(event: ChatBoostUpdated):
+        # Голос за канал → личный промокод в личку. Бусты от розыгрышей и подарков каналу не считаем.
+        username = (event.chat.username or "").lower()
+        if CHANNEL_ID.startswith("@") and username != CHANNEL_ID[1:].lower():
+            return
+        source = event.boost.source
+        if source.source != "premium":
+            return
+        from . import admin
+        user = source.user
+        row, new = await asyncio.to_thread(admin.boost_code, user.id)
+        if not new:
+            return
+        try:
+            await bot.send_message(user.id, _boost_text(row, True), parse_mode="HTML", reply_markup=play_keyboard())
+            state = "промокод отправлен в личку"
+        except Exception as error:
+            print(f"[BOOST DM ERROR] {type(error).__name__}: {error}")
+            state = "бот не может ему написать: пусть отправит боту /boost"
+        if ADMIN_ID is not None:
+            name = html.escape(" ".join(x for x in (user.first_name, user.last_name) if x) or "Без имени")
+            who_ = f'<a href="tg://user?id={user.id}">{name}</a>' + (f" (@{html.escape(user.username)})" if user.username else "")
+            try:
+                await bot.send_message(ADMIN_ID, f"⚡ <b>Голос за канал</b>\n\n👤 {who_}\n🎟️ 500 000 ₽ — {state}", parse_mode="HTML")
+            except Exception as error:
+                print(f"[BOOST ADMIN NOTIFY ERROR] {type(error).__name__}: {error}")
+
     @dp.message(CommandStart())
     async def start(message: Message):
         name = html.escape(message.from_user.first_name or "игрок")
@@ -103,6 +171,10 @@ def build_dispatcher(bot):
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🚘 Играть", web_app=WebAppInfo(url=WEBAPP_URL))]
         ])
+
+        if payload == "boost":
+            await send_boost_code(message)
+            return
 
         lang = (message.from_user.language_code or "ru").lower()
         if not lang.startswith(("ru", "uk", "be", "kk")):
