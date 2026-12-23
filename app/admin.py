@@ -244,6 +244,27 @@ def sources_report(args=""):
     return "\n".join(lines), None
 
 
+def _promo(fn, *a):
+    from . import promo
+    try:
+        with M.db() as conn:
+            return getattr(promo, fn)(conn, *a), None
+    except promo.PromoError as error:
+        return None, str(error)
+
+
+def promo_create(code, amount, max_uses, days=None):
+    return _promo("create", code, amount, max_uses, days)
+
+
+def promo_off(code):
+    return _promo("turn_off", code)
+
+
+def promo_list():
+    return _promo("listing")
+
+
 def team_list():
     """/team — кому, кроме владельца, приходят уведомления о рефералах и подписках (ник — если человек играет)."""
     with M.db() as conn:

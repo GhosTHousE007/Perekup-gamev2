@@ -165,6 +165,11 @@
                     <span class="app-icon-label">Друзья</span>
                 </button>
 
+                <button class="app-icon" data-app="promo" onclick="showScreen('promo')">
+                    <span class="app-icon-tile" style="background:linear-gradient(135deg,#2fd0c8,#0f8f9e)">🏷️</span>
+                    <span class="app-icon-label">Промокод</span>
+                </button>
+
                 <button class="app-icon" data-app="auction" onclick="showScreen('auction')">
                     <span class="app-icon-tile app-auc">🔨<span id="badge-auction" class="badge hidden"></span></span>
                     <span class="app-icon-label">Аукцион</span>
@@ -569,6 +574,27 @@
                 <p class="muted small">Засчитываются только новые игроки, которые раньше не играли.</p>
             </div>
             <div id="inv-list" class="list"></div>
+        </section>
+
+
+        <!-- ПРОМОКОД -->
+        <section id="screen-promo" class="screen">
+            <div class="app-header">
+                <button class="back-button" onclick="goHome()">‹</button>
+                <div class="app-header-title">
+                    <div class="app-brand">🏷️ Промокод</div>
+                    <p>Введи код и получи деньги</p>
+                </div>
+            </div>
+            <form class="panel" onsubmit="redeemPromo(event)">
+                <input id="promo-input" class="promo-input" type="text" maxlength="40" autocomplete="off" autocorrect="off"
+                       autocapitalize="characters" spellcheck="false" enterkeyhint="done" placeholder="КОД" aria-label="Промокод">
+                <button id="promo-btn" class="primary-button promo-btn" type="submit">Активировать</button>
+                <p id="promo-msg" class="promo-msg" role="status"></p>
+                <p class="muted small">Каждый код срабатывает один раз. Новые коды — в нашем канале.</p>
+                <button type="button" class="secondary-button promo-btn" onclick="openPromoChannel()">📣 Открыть канал</button>
+            </form>
+            <div id="promo-list" class="list"></div>
         </section>
 
 

@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import html
 import os
+from datetime import timedelta
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
@@ -55,6 +56,8 @@ _last_error = None
 
 # Черновик поста: {"chat_id": ..., "message_id": ...} или {"waiting": True}
 drafts = {}
+
+MSK = timedelta(hours=3)
 
 # Команда (/team): кроме владельца, им тоже приходят уведомления о рефералах и подписках.
 # Список хранится в базе (notify_team), здесь — копия, чтобы не ходить в базу на каждое уведомление.
@@ -234,6 +237,7 @@ def build_dispatcher(bot):
             "/all <code>текст</code> — уведомление всем игрокам\n"
             "/src — рекламные ссылки: кто сколько привёл · /src <code>имя [цена]</code> — новая ссылка\n"
             "/refs <code>[с даты 24.12]</code> — топ пригласивших друзей\n"
+            "/promo <code>[код сумма активации]</code> — промокоды на деньги\n"
             "/del <code>номер или ссылка</code> — удалить служебную надпись из канала\n"
             "/team <code>[ID]</code> — кому ещё приходят уведомления о рефералах и подписках\n"
             "/post — пост в канал · /tex — техработы",
@@ -427,6 +431,54 @@ def build_dispatcher(bot):
     @dp.message(Command("refs"))
     async def admin_refs(message: Message):
         await report_cmd(message, "referrals_top")
+
+    @dp.message(Command("promo"))
+    async def admin_promo(message: Message):
+        # /promo — список; /promo НОВЫЙГОД 500к 100 [дней] — создать; /promo del НОВЫЙГОД — выключить
+        if not await guard(message):
+            return
+        from . import admin
+        a = args_of(message).split()
+        how = ("Создать: /promo <code>КОД СУММА АКТИВАЦИИ [ДНЕЙ]</code>\n"
+               "Например: /promo <code>НОВЫЙГОД 500к 100</code> — 500 000 ₽ первым ста игрокам\n"
+               "Со сроком: /promo <code>НОВЫЙГОД 500к 100 7</code> — ещё и только 7 дней\n"
+               "Выключить: /promo del <code>КОД</code>")
+        if not a:
+            rows, err = await run(admin.promo_list)
+            if err:
+                await message.answer(f"⚠️ {html.escape(err)}")
+                return
+            lines = ["🎟️ <b>Промокоды</b>", ""]
+            for r in rows:
+                off = ("выключен" if not r["active"] else "закончился" if r["used"] >= r["max_uses"]
+                       else "срок вышел" if r["expired"] else "")
+                till = f" · до {(r['expires_at'] + MSK):%d.%m %H:%M} МСК" if r["expires_at"] and not off else ""
+                lines.append(f"{'⚪️' if off else '🟢'} <code>{html.escape(r['code'])}</code> — {rub(r['amount'])} · "
+                             f"{r['used']} из {r['max_uses']}{till}{f' · {off}' if off else ''}")
+            if not rows:
+                lines.append("Пока ни одного.")
+            await message.answer("\n".join(lines + ["", how]), parse_mode="HTML")
+            return
+        if a[0].lower() in ("del", "off", "удалить", "выключить") and len(a) == 2:
+            r, err = await run(admin.promo_off, a[1])
+            await message.answer(f"⚠️ {html.escape(err)}" if err else
+                                 f"🗑 Промокод <code>{html.escape(r['code'])}</code> выключен. "
+                                 f"Успели активировать: {r['used']} из {r['max_uses']}.", parse_mode="HTML")
+            return
+        amount = admin.parse_amount(a[1]) if len(a) > 1 else None
+        nums = a[2:]
+        if amount is None or not 1 <= len(nums) <= 2 or not all(x.isascii() and x.isdigit() for x in nums):
+            await message.answer(how + "\n\nСумму пиши без пробелов: 500к, 2.5м, 1000000", parse_mode="HTML")
+            return
+        r, err = await run(admin.promo_create, a[0], amount, *map(int, nums))
+        if err:
+            await message.answer(f"⚠️ {html.escape(err)}")
+            return
+        till = f"\nДействует до {(r['expires_at'] + MSK):%d.%m %H:%M} МСК" if r["expires_at"] else "\nБез срока"
+        await message.answer(f"✅ Промокод создан: <code>{html.escape(r['code'])}</code>\n\n"
+                             f"Награда: <b>{rub(r['amount'])}</b>\nАктиваций: <b>{r['max_uses']}</b>, по одной на игрока{till}\n"
+                             f"Всего раздаст: {rub(int(r['amount']) * r['max_uses'])}\n\n"
+                             "Вводить в игре: телефон → «Промокод».", parse_mode="HTML")
 
     @dp.message(Command("del"))
     async def admin_del(message: Message):
@@ -745,6 +797,7 @@ async def start_bot():
                 BotCommand(command="all", description="Уведомление всем"),
                 BotCommand(command="src", description="Реклама: кто сколько привёл"),
                 BotCommand(command="refs", description="Топ пригласивших"),
+                BotCommand(command="promo", description="Промокоды: создать и список"),
                 BotCommand(command="team", description="Кому ещё приходят уведомления"),
                 BotCommand(command="post", description="Пост в канал"),
                 BotCommand(command="tex", description="Техработы вкл/выкл"),

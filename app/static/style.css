@@ -6160,3 +6160,11 @@ body.plg-on #toast-container, body.plg-on .tip-ov { opacity: 0; pointer-events: 
 .soc-btn{border:0;border-radius:10px;padding:9px 12px;font-weight:800;font-size:13px;background:#2f6fd6;color:#fff}
 .soc-btn.claim{background:#ff9f32;color:#15110a}
 .soc-btn.done{background:transparent;color:#34c38f}
+
+/* Промокод */
+.promo-input{width:100%;box-sizing:border-box;padding:15px 14px;border-radius:14px;border:1.5px solid rgba(127,127,127,.35);background:var(--surface-2,rgba(127,127,127,.12));color:inherit;font-size:20px;font-weight:800;text-align:center;text-transform:uppercase;letter-spacing:1px;outline:none}
+.promo-input:focus{border-color:#2fd0c8}
+.promo-btn{width:100%;margin-top:10px}
+.promo-msg{min-height:20px;margin:10px 0;text-align:center;font-weight:700}
+.promo-msg.ok{color:#34c38f}
+.promo-msg.bad{color:#f0605f}

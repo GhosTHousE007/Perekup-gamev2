@@ -42,6 +42,7 @@ from . import haggle
 from . import world
 from . import auction
 from . import electric
+from . import promo
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -1775,6 +1776,7 @@ def init_db():
                 added_at TIMESTAMPTZ NOT NULL DEFAULT now()
             )
         """)
+        promo.ensure_tables(conn)
         reviews.ensure_tables(conn, add_column)
         add_column(conn, "cars", "gone_reason", "TEXT")
         add_column(conn, "cars", "exchange", "TEXT")   # 'yes' — обмен уместен, 'no' — без обмена, 'none' — не указано
@@ -3641,6 +3643,47 @@ def api_social_claim(network: str, x_telegram_init_data: str | None = Header(def
                       f"👤 {_who_html(pid, u.get('first_name'), u.get('last_name'), u.get('username'), p.get('nickname'))}\n"
                       f"🎁 Получил +{money_text(SOCIAL_REWARD)} ₽ · соцсетей у него: {done} из {len(SOCIALS)}", team=True)
         return {"ok": True, "reward": SOCIAL_REWARD, "balance": int(row["balance"]), "items": socials_state(conn, pid)}
+
+
+# ---------------------------------------------------------
+# ПРОМОКОДЫ: создаются в боте командой /promo
+# ---------------------------------------------------------
+class PromoIn(BaseModel):
+    code: str
+
+
+promo_tries = guard.Buckets(1 / 15, 8)      # 8 попыток подряд, дальше одна в 15 секунд — чтобы коды не подбирали
+
+
+@app.get("/api/promo")
+def api_promo(x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    with db() as conn:
+        return {"items": promo.history(conn, pid)}
+
+
+@app.post("/api/promo")
+def api_promo_redeem(data: PromoIn, x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    if not promo_tries.take(pid):
+        raise HTTPException(429, "Слишком много попыток. Подожди минуту и попробуй снова")
+    with db() as conn:
+        if not conn.execute("SELECT 1 FROM players WHERE id=%s AND nickname IS NOT NULL", (pid,)).fetchone():
+            raise HTTPException(400, "Сначала начни игру и придумай ник")
+        try:
+            row = promo.redeem(conn, pid, data.code)
+        except promo.PromoError as error:
+            raise HTTPException(400, str(error))
+        amount = int(row["amount"])
+        bal = conn.execute("UPDATE players SET balance = balance + %s WHERE id=%s RETURNING balance", (amount, pid)).fetchone()
+        title = f"Промокод {row['code']}"
+        log_transaction(conn, pid, "bonus", title, amount)
+        add_notification(conn, pid, f"🎟️ {title}: +{money_text(amount)} ₽")
+        out = {"ok": True, "amount": amount, "balance": int(bal["balance"]), "items": promo.history(conn, pid)}
+    if row["used"] >= row["max_uses"]:
+        _notify_admin(f"🎟️ <b>Промокод {html.escape(row['code'])} закончился</b>\n\n"
+                      f"Все активации использованы: {row['used']} из {row['max_uses']}")
+    return out
 
 
 @app.get("/api/referrals")

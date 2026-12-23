@@ -1082,6 +1082,7 @@ function showScreen(name) {
     if (name === "shop") loadShop();
     if (name === "bank") loadBank();
     if (name === "invite") { loadInvite(); loadSocial(); }
+    if (name === "promo") loadPromo();
     if (name === "map" && window.World) World.open();
     if (name === "tickets" && window.World) World.tickets();
     if (name === "auction" && window.Auction) Auction.open();
@@ -5057,6 +5058,46 @@ async function copyInvite() {
 function shareInvite() {
     if (!inviteData) return;
     const url = `https://t.me/share/url?url=${encodeURIComponent(inviteData.link)}&text=${encodeURIComponent(inviteText())}`;
+    if (tg?.openTelegramLink) tg.openTelegramLink(url); else window.open(url, "_blank");
+}
+
+// ---------- Промокоды ----------
+function renderPromo(items) {
+    document.getElementById("promo-list").innerHTML = items.map(p =>
+        `<div class="inv-row"><span>🏷️ ${safe(p.code)}</span><em class="ok">+${money(p.amount)}</em></div>`).join("");
+}
+function promoMsg(text, kind = "") {
+    const el = document.getElementById("promo-msg");
+    el.textContent = text; el.className = `promo-msg ${kind}`;
+}
+async function loadPromo() {
+    promoMsg("");
+    try { renderPromo((await api("/api/promo")).items); } catch (e) {}
+}
+let promoBusy = false;
+async function redeemPromo(event) {
+    event.preventDefault();
+    const input = document.getElementById("promo-input"), btn = document.getElementById("promo-btn");
+    const code = input.value.trim();
+    if (promoBusy) return;
+    if (!code) { promoMsg("Введи промокод", "bad"); input.focus(); return; }
+    promoBusy = true; btn.disabled = true; promoMsg("");
+    try {
+        const d = await api("/api/promo", {method: "POST", body: JSON.stringify({code})});
+        input.value = ""; input.blur();
+        renderPromo(d.items);
+        promoMsg(`+${money(d.amount)} на счёт!`, "ok");
+        tg?.HapticFeedback?.notificationOccurred?.("success");
+        loadState().catch(() => {});
+    } catch (e) {
+        promoMsg(e.message || "Не получилось", "bad");
+        tg?.HapticFeedback?.notificationOccurred?.("error");
+    } finally {
+        promoBusy = false; btn.disabled = false;
+    }
+}
+function openPromoChannel() {
+    const url = "https://t.me/perekupappgame";
     if (tg?.openTelegramLink) tg.openTelegramLink(url); else window.open(url, "_blank");
 }
 

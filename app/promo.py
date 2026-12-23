@@ -1,0 +1,105 @@
+"""Промокоды: владелец создаёт их в боте (/promo), игроки вводят в игре и получают деньги."""
+import re
+from datetime import datetime, timedelta, timezone
+
+MAX_AMOUNT = 1_000_000_000_000
+MAX_USES = 1_000_000
+MAX_DAYS = 3650
+CODE_RE = re.compile(r"[A-ZА-Я0-9_-]{3,24}")
+# «ПЕРЕКУП» с русской и с латинской «Е» на вид одинаковы — считаем их одним кодом
+_LOOKALIKE = str.maketrans("АВЕКМНОРСТУХ", "ABEKMHOPCTYX")
+
+
+class PromoError(Exception):
+    """Текст показываем игроку или владельцу как есть."""
+
+
+def clean(text):
+    """Как код показываем: заглавные буквы, без пробелов. None — такой код невозможен."""
+    s = re.sub(r"\s+", "", str(text or "")).upper().replace("Ё", "Е")
+    return s if CODE_RE.fullmatch(s) else None
+
+
+def key_of(code):
+    return code.translate(_LOOKALIKE)
+
+
+def ensure_tables(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS promo_codes (
+            id BIGSERIAL PRIMARY KEY,
+            code_key TEXT NOT NULL UNIQUE,
+            code TEXT NOT NULL,
+            amount BIGINT NOT NULL CHECK (amount > 0),
+            max_uses INTEGER NOT NULL CHECK (max_uses > 0),
+            used INTEGER NOT NULL DEFAULT 0,
+            active BOOLEAN NOT NULL DEFAULT TRUE,
+            expires_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS promo_uses (
+            promo_id BIGINT NOT NULL REFERENCES promo_codes(id) ON DELETE CASCADE,
+            player_id BIGINT NOT NULL,
+            amount BIGINT NOT NULL,
+            used_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            PRIMARY KEY (promo_id, player_id)
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS promo_uses_player ON promo_uses (player_id, used_at DESC)")
+
+
+def create(conn, code, amount, max_uses, days=None):
+    c = clean(code)
+    if not c:
+        raise PromoError("Код — от 3 до 24 знаков: буквы, цифры, «-» и «_»")
+    if not 1 <= amount <= MAX_AMOUNT:
+        raise PromoError("Сумма — от 1 ₽ до 1 трлн ₽")
+    if not 1 <= max_uses <= MAX_USES:
+        raise PromoError("Активаций — от 1 до 1 000 000")
+    if days is not None and not 1 <= days <= MAX_DAYS:
+        raise PromoError("Срок — от 1 до 3650 дней")
+    expires = datetime.now(timezone.utc) + timedelta(days=days) if days else None
+    row = conn.execute("""INSERT INTO promo_codes (code_key, code, amount, max_uses, expires_at) VALUES (%s,%s,%s,%s,%s)
+                          ON CONFLICT (code_key) DO NOTHING RETURNING *""",
+                       (key_of(c), c, amount, max_uses, expires)).fetchone()
+    if not row:
+        raise PromoError(f"Промокод {c} уже был. Придумай другой код")
+    return row
+
+
+def turn_off(conn, code):
+    c = clean(code)
+    row = c and conn.execute("UPDATE promo_codes SET active=FALSE WHERE code_key=%s RETURNING *", (key_of(c),)).fetchone()
+    if not row:
+        raise PromoError("Такого промокода нет. Список: /promo")
+    return row
+
+
+def listing(conn, limit=30):
+    return conn.execute("""SELECT *, (expires_at IS NOT NULL AND expires_at <= now()) AS expired
+                           FROM promo_codes ORDER BY created_at DESC LIMIT %s""", (limit,)).fetchall()
+
+
+def redeem(conn, pid, code):
+    """Засчитать активацию (деньги начисляет вызывающий в той же транзакции). Строка кода блокируется:
+    последнюю активацию не заберут двое."""
+    c = clean(code)
+    row = c and conn.execute("SELECT * FROM promo_codes WHERE code_key=%s FOR UPDATE", (key_of(c),)).fetchone()
+    if not row:
+        raise PromoError("Такого промокода нет. Проверь, правильно ли ввёл")
+    if conn.execute("SELECT 1 FROM promo_uses WHERE promo_id=%s AND player_id=%s", (row["id"], pid)).fetchone():
+        raise PromoError("Ты уже активировал этот промокод")
+    if not row["active"] or (row["expires_at"] and row["expires_at"] <= datetime.now(timezone.utc)):
+        raise PromoError("Этот промокод больше не действует")
+    if row["used"] >= row["max_uses"]:
+        raise PromoError("Активации закончились — кто-то успел раньше")
+    conn.execute("INSERT INTO promo_uses (promo_id, player_id, amount) VALUES (%s,%s,%s)", (row["id"], pid, row["amount"]))
+    return conn.execute("UPDATE promo_codes SET used=used+1 WHERE id=%s RETURNING *", (row["id"],)).fetchone()
+
+
+def history(conn, pid):
+    return [{"code": r["code"], "amount": int(r["amount"])} for r in conn.execute(
+        """SELECT c.code, u.amount FROM promo_uses u JOIN promo_codes c ON c.id=u.promo_id
+           WHERE u.player_id=%s ORDER BY u.used_at DESC LIMIT 30""", (pid,)).fetchall()]
