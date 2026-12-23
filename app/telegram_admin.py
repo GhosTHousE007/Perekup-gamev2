@@ -56,6 +56,13 @@ _last_error = None
 # Черновик поста: {"chat_id": ..., "message_id": ...} или {"waiting": True}
 drafts = {}
 
+# Команда (/team): кроме владельца, им тоже приходят уведомления о рефералах и подписках.
+# Список хранится в базе (notify_team), здесь — копия, чтобы не ходить в базу на каждое уведомление.
+TEAM_IDS = set()
+
+TEAM_NOTE = ("✅ Ты в команде игры <b>ПЕРЕКУП</b>. Сюда будут приходить уведомления: кто пришёл по реферальной "
+             "ссылке, кому начислили за друга, кто подписался на канал, Instagram, TikTok и YouTube.")
+
 
 def is_admin(user_id):
     return ADMIN_ID is not None and user_id == ADMIN_ID
@@ -111,6 +118,8 @@ def build_dispatcher(bot):
                 reply_markup=keyboard,
                 parse_mode="HTML"
             )
+            if message.from_user.id in TEAM_IDS:
+                await message.answer(TEAM_NOTE, parse_mode="HTML")
             return
 
         await message.answer(
@@ -124,6 +133,8 @@ def build_dispatcher(bot):
             reply_markup=keyboard,
             parse_mode="HTML"
         )
+        if message.from_user.id in TEAM_IDS:
+            await message.answer(TEAM_NOTE, parse_mode="HTML")
 
     @dp.message(Command("myid"))
     async def my_id(message: Message):
@@ -223,6 +234,7 @@ def build_dispatcher(bot):
             "/all <code>текст</code> — уведомление всем игрокам\n"
             "/src — рекламные ссылки: кто сколько привёл · /src <code>имя [цена]</code> — новая ссылка\n"
             "/refs <code>[с даты 24.12]</code> — топ пригласивших друзей\n"
+            "/team <code>[ID]</code> — кому ещё приходят уведомления о рефералах и подписках\n"
             "/post — пост в канал · /tex — техработы",
             parse_mode="HTML")
 
@@ -415,6 +427,66 @@ def build_dispatcher(bot):
     async def admin_refs(message: Message):
         await report_cmd(message, "referrals_top")
 
+    @dp.message(Command("team"))
+    async def admin_team(message: Message):
+        # /team — список; /team 565233120 — добавить; /team del 565233120 (или /team -565233120) — убрать
+        if not await guard(message):
+            return
+        from . import admin
+        a = args_of(message).replace(",", " ").split()
+        if not a:
+            rows = await run(admin.team_list)
+            if isinstance(rows, tuple):
+                await message.answer(f"⚠️ {rows[1]}")
+                return
+            lines = ["👥 <b>Кому приходят уведомления</b>",
+                     "рефералы, выплаты за друзей, подписки на канал и соцсети", "", "• ты — владелец"]
+            lines += [f"• {html.escape(r['nick'] or 'без ника')} <code>{r['chat_id']}</code>" for r in rows]
+            lines += ["", "Добавить: /team <code>ID</code>", "Убрать: /team del <code>ID</code>",
+                      "Свой ID человек узнаёт в боте командой /myid"]
+            await message.answer("\n".join(lines), parse_mode="HTML")
+            return
+        remove = False
+        if a[0].lower() in ("del", "rm", "-", "убрать", "удалить"):
+            remove, a = True, a[1:]
+        elif a[0].startswith("-"):
+            remove, a[0] = True, a[0][1:]
+        if len(a) != 1 or not a[0].isdigit() or not 4 <= len(a[0]) <= 15:
+            await message.answer("Формат: /team <code>ID</code> — добавить, /team del <code>ID</code> — убрать.\n"
+                                 "Свой ID человек узнаёт в боте командой /myid", parse_mode="HTML")
+            return
+        chat_id = int(a[0])
+        if remove:
+            ok = await run(admin.team_remove, chat_id)
+            if isinstance(ok, tuple):
+                await message.answer(f"⚠️ {ok[1]}")
+                return
+            TEAM_IDS.discard(chat_id)
+            await message.answer(f"🗑 <code>{chat_id}</code> больше не получает уведомления." if ok
+                                 else f"<code>{chat_id}</code> и так нет в списке.", parse_mode="HTML")
+            return
+        if chat_id == ADMIN_ID:
+            await message.answer("Это ты — тебе уведомления и так приходят.")
+            return
+        ok = await run(admin.team_add, chat_id)
+        if isinstance(ok, tuple):
+            await message.answer(f"⚠️ {ok[1]}")
+            return
+        TEAM_IDS.add(chat_id)
+        try:
+            await bot.send_message(chat_id, TEAM_NOTE, parse_mode="HTML")
+            delivered = True
+        except Exception as error:
+            print(f"[TEAM ADD] {chat_id}: {type(error).__name__}: {error}")
+            delivered = False
+        if delivered:
+            await message.answer(f"✅ <code>{chat_id}</code> в команде — проверочное сообщение ему дошло. "
+                                 "Теперь уведомления о рефералах и подписках приходят и ему.", parse_mode="HTML")
+        else:
+            await message.answer(f"✅ <code>{chat_id}</code> в команде, но бот пока не может ему написать.\n\n"
+                                 "Пусть откроет @perekupcargamebot и нажмёт «Запустить» — после этого уведомления "
+                                 "начнут приходить сами, повторять /team не нужно.", parse_mode="HTML")
+
     @dp.message(F.chat.type == "private")
     async def receive_post(message: Message):
         if not is_admin(message.from_user.id):
@@ -507,8 +579,8 @@ def build_dispatcher(bot):
 
     @dp.chat_member()
     async def channel_member(event: ChatMemberUpdated):
-        # Уведомление админу о новом подписчике канала
-        if ADMIN_ID is None or event.chat.type != "channel":
+        # Уведомление владельцу и команде (/team) о новом подписчике канала
+        if (ADMIN_ID is None and not TEAM_IDS) or event.chat.type != "channel":
             return
         username = (event.chat.username or "").lower()
         if CHANNEL_ID.startswith("@") and username != CHANNEL_ID[1:].lower():
@@ -527,14 +599,7 @@ def build_dispatcher(bot):
             total_line = f"\n👥 Всего подписчиков: {total}"
         except Exception:
             total_line = ""
-        try:
-            await bot.send_message(
-                ADMIN_ID,
-                f"🎉 Новый подписчик в канале!\n\n👤 {who}{total_line}",
-                parse_mode="HTML",
-            )
-        except Exception as error:
-            print(f"[CHANNEL JOIN NOTIFY ERROR] {type(error).__name__}: {error}")
+        await _send_team(bot, f"🎉 Новый подписчик в канале!\n\n👤 {who}{total_line}")
 
     return dp
 
@@ -551,6 +616,28 @@ def notify_admin_threadsafe(loop, text):
             print(f"[ADMIN NOTIFY ERROR] {type(error).__name__}: {error}")
 
     asyncio.run_coroutine_threadsafe(send(), loop)
+
+
+def _recipients():
+    """Владелец первым, дальше команда из /team — без повторов."""
+    ids = [ADMIN_ID] if ADMIN_ID is not None else []
+    return ids + [i for i in sorted(TEAM_IDS) if i != ADMIN_ID]
+
+
+async def _send_team(bot, text):
+    for chat_id in _recipients():
+        try:
+            await bot.send_message(chat_id, text, parse_mode="HTML")
+        except Exception as error:
+            # Чаще всего человек ещё не нажал «Запустить» в боте — остальным всё равно отправляем
+            print(f"[TEAM NOTIFY ERROR] {chat_id}: {type(error).__name__}: {error}")
+
+
+def notify_team_threadsafe(loop, text):
+    """Владельцу и команде из /team (рефералы, выплаты за друзей, подписки) — из любого потока."""
+    if _bot is None or loop is None:
+        return
+    asyncio.run_coroutine_threadsafe(_send_team(_bot, text), loop)
 
 
 def notify_user_threadsafe(loop, chat_id, text, play=True):
@@ -594,6 +681,14 @@ async def start_bot():
 
     _bot = Bot(BOT_TOKEN)
     _dp = build_dispatcher(_bot)
+    try:
+        from . import admin
+        rows = await asyncio.to_thread(admin.team_list)
+        TEAM_IDS.clear()
+        TEAM_IDS.update(int(r["chat_id"]) for r in rows)
+        print(f"[TELEGRAM BOT] команда для уведомлений: {len(TEAM_IDS)} чел.")
+    except Exception as error:
+        print(f"[TELEGRAM BOT] команда для уведомлений не загружена: {type(error).__name__}: {error}")
     if ADMIN_ID is not None:
         # Меню команд видно только владельцу игры
         try:
@@ -611,6 +706,7 @@ async def start_bot():
                 BotCommand(command="all", description="Уведомление всем"),
                 BotCommand(command="src", description="Реклама: кто сколько привёл"),
                 BotCommand(command="refs", description="Топ пригласивших"),
+                BotCommand(command="team", description="Кому ещё приходят уведомления"),
                 BotCommand(command="post", description="Пост в канал"),
                 BotCommand(command="tex", description="Техработы вкл/выкл"),
             ], scope=BotCommandScopeChat(chat_id=ADMIN_ID))

@@ -356,9 +356,13 @@ def _who_html(uid, first=None, last=None, username=None, nick=None):
     return out + f" <code>{uid}</code>"
 
 
-def _notify_admin(text):
+def _notify_admin(text, team=False):
+    """Сообщение владельцу в бот. team=True — ещё и команде из /team (рефералы, выплаты за друзей, подписки)."""
     try:
-        telegram_admin.notify_admin_threadsafe(guard.LOOP, text)
+        if team:
+            telegram_admin.notify_team_threadsafe(guard.LOOP, text)
+        else:
+            telegram_admin.notify_admin_threadsafe(guard.LOOP, text)
     except Exception as error:
         print(f"[ADMIN NOTIFY ERROR] {type(error).__name__}: {error}")
 
@@ -410,7 +414,7 @@ def capture_referral(invited_id, code, user=None):
                 f"👤 Пришёл: {_who_html(invited_id, u.get('first_name'), u.get('last_name'), u.get('username'))}\n"
                 f"🎁 Пригласил: {_who_html(inviter_id, nick=inv.get('nickname'))}\n"
                 f"👥 Всего приглашённых у него: {total}\n\n"
-                f"Миллион придёт пригласившему, когда новичок купит первую машину.")
+                f"Миллион придёт пригласившему, когда новичок купит первую машину.", team=True)
         except Exception as error:
             print(f"[REFERRAL NOTIFY ERROR] {type(error).__name__}: {error}")
     return bool(n)
@@ -445,7 +449,7 @@ def process_referrals(conn):
             "💰 <b>Выплата за друга</b>\n\n"
             f"🎁 {_who_html(inviter, nick=inv.get('nickname'))} получил +{money_text(REF_REWARD)} ₽\n"
             f"👤 Друг: {_who_html(invited, nick=nick)} купил первую машину\n"
-            f"Баланс пригласившего: {money_text(int(inv.get('balance') or 0))} ₽")
+            f"Баланс пригласившего: {money_text(int(inv.get('balance') or 0))} ₽", team=True)
     return paid
 
 
@@ -1762,6 +1766,13 @@ def init_db():
                 opened_at TIMESTAMPTZ,
                 claimed_at TIMESTAMPTZ,
                 PRIMARY KEY (player_id, network)
+            )
+        """)
+        # Команда: кому, кроме владельца, приходят уведомления о рефералах и подписках (/team в боте)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS notify_team (
+                chat_id BIGINT PRIMARY KEY,
+                added_at TIMESTAMPTZ NOT NULL DEFAULT now()
             )
         """)
         reviews.ensure_tables(conn, add_column)
@@ -3628,7 +3639,7 @@ def api_social_claim(network: str, x_telegram_init_data: str | None = Header(def
         net = SOCIALS[network]
         _notify_admin(f"{net['icon']} <b>Подписка на {net['title']}</b>\n\n"
                       f"👤 {_who_html(pid, u.get('first_name'), u.get('last_name'), u.get('username'), p.get('nickname'))}\n"
-                      f"🎁 Получил +{money_text(SOCIAL_REWARD)} ₽ · соцсетей у него: {done} из {len(SOCIALS)}")
+                      f"🎁 Получил +{money_text(SOCIAL_REWARD)} ₽ · соцсетей у него: {done} из {len(SOCIALS)}", team=True)
         return {"ok": True, "reward": SOCIAL_REWARD, "balance": int(row["balance"]), "items": socials_state(conn, pid)}
 
 

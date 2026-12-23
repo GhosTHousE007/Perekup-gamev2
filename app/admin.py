@@ -244,6 +244,24 @@ def sources_report(args=""):
     return "\n".join(lines), None
 
 
+def team_list():
+    """/team — кому, кроме владельца, приходят уведомления о рефералах и подписках (ник — если человек играет)."""
+    with M.db() as conn:
+        return conn.execute("""SELECT t.chat_id, p.nickname AS nick FROM notify_team t
+                               LEFT JOIN players p ON p.id = t.chat_id ORDER BY t.added_at""").fetchall()
+
+
+def team_add(chat_id):
+    with M.db() as conn:
+        return conn.execute("INSERT INTO notify_team (chat_id) VALUES (%s) ON CONFLICT DO NOTHING",
+                            (int(chat_id),)).rowcount > 0
+
+
+def team_remove(chat_id):
+    with M.db() as conn:
+        return conn.execute("DELETE FROM notify_team WHERE chat_id=%s", (int(chat_id),)).rowcount > 0
+
+
 def referrals_top(args=""):
     """/refs — кто привёл больше всех друзей; /refs 24.12 — только с этой даты (для конкурса)."""
     import html
