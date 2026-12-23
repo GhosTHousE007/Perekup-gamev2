@@ -338,7 +338,32 @@ def start_param_of(init_data):
         return ""
 
 
-def capture_referral(invited_id, code):
+def tg_user_of(init_data):
+    """Имя и username из подписанных данных Telegram (для сообщения админу)."""
+    try:
+        return json.loads(dict(parse_qsl(init_data or "", keep_blank_values=True)).get("user") or "{}")
+    except Exception:
+        return {}
+
+
+def _who_html(uid, first=None, last=None, username=None, nick=None):
+    name = " ".join(x for x in (first, last) if x) or nick or "Без имени"
+    out = f'<a href="tg://user?id={uid}">{html.escape(name)}</a>'
+    if username:
+        out += f" (@{html.escape(username)})"
+    if nick and nick != name:
+        out += f" · в игре: <b>{html.escape(nick)}</b>"
+    return out + f" <code>{uid}</code>"
+
+
+def _notify_admin(text):
+    try:
+        telegram_admin.notify_admin_threadsafe(guard.LOOP, text)
+    except Exception as error:
+        print(f"[ADMIN NOTIFY ERROR] {type(error).__name__}: {error}")
+
+
+def capture_referral(invited_id, code, user=None):
     m = REF_RE.match((code or "").strip())
     if not m:
         return False
@@ -360,6 +385,19 @@ def capture_referral(invited_id, code):
                             ON CONFLICT (invited_id) DO NOTHING""", (invited_id, inviter_id, now())).rowcount
     if n:
         print(f"[REFERRAL] {invited_id} приглашён {inviter_id}")
+        try:
+            with db() as conn:
+                inv = conn.execute("SELECT nickname FROM players WHERE id=%s", (inviter_id,)).fetchone() or {}
+                total = conn.execute("SELECT COUNT(*) n FROM referrals WHERE inviter_id=%s", (inviter_id,)).fetchone()["n"]
+            u = user or {}
+            _notify_admin(
+                "🔗 <b>Новый игрок по реферальной ссылке</b>\n\n"
+                f"👤 Пришёл: {_who_html(invited_id, u.get('first_name'), u.get('last_name'), u.get('username'))}\n"
+                f"🎁 Пригласил: {_who_html(inviter_id, nick=inv.get('nickname'))}\n"
+                f"👥 Всего приглашённых у него: {total}\n\n"
+                f"Миллион придёт пригласившему, когда новичок купит первую машину.")
+        except Exception as error:
+            print(f"[REFERRAL NOTIFY ERROR] {type(error).__name__}: {error}")
     return bool(n)
 
 
@@ -387,6 +425,12 @@ def process_referrals(conn):
         log_transaction(conn, inviter, "referral", f"Друг в игре: {nick}", REF_REWARD)
         add_notification(conn, inviter, f"🎁 Твой друг {nick} начал играть — +{money_text(REF_REWARD)} ₽ за приглашение!")
         paid.append((inviter, nick))
+        inv = conn.execute("SELECT nickname, balance FROM players WHERE id=%s", (inviter,)).fetchone() or {}
+        _notify_admin(
+            "💰 <b>Выплата за друга</b>\n\n"
+            f"🎁 {_who_html(inviter, nick=inv.get('nickname'))} получил +{money_text(REF_REWARD)} ₽\n"
+            f"👤 Друг: {_who_html(invited, nick=nick)} купил первую машину\n"
+            f"Баланс пригласившего: {money_text(int(inv.get('balance') or 0))} ₽")
     return paid
 
 
@@ -3348,7 +3392,7 @@ def api_subscription(x_telegram_init_data: str | None = Header(default=None)):
     code = start_param_of(x_telegram_init_data)
     if code:
         try:
-            capture_referral(player_id, code)
+            capture_referral(player_id, code, tg_user_of(x_telegram_init_data))
         except Exception as error:
             print(f"[REFERRAL CAPTURE ERROR] {type(error).__name__}: {error}")
 

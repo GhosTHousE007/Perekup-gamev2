@@ -83,7 +83,9 @@ def build_dispatcher(bot):
         if payload:
             try:
                 from . import main as M
-                await asyncio.to_thread(M.capture_referral, message.from_user.id, payload)
+                u = message.from_user
+                await asyncio.to_thread(M.capture_referral, u.id, payload,
+                                        {"first_name": u.first_name, "last_name": u.last_name, "username": u.username})
             except Exception as error:
                 print(f"[REFERRAL START ERROR] {type(error).__name__}: {error}")
 
