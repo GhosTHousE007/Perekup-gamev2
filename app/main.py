@@ -2872,10 +2872,37 @@ def reply_mentions_wrong_price(reply, allowed):
     allowed = [int(item) for item in allowed if item]
 
     for amount in extract_prices(reply):
-        if not any(abs(amount - item) <= max(1000, item * 0.01) for item in allowed):
+        # Допуск — только на округление в речи («45,3 млн»): лишняя тысяча на дешёвой машине — это уже другая цена.
+        if not any(abs(amount - item) <= item * 0.002 for item in allowed):
             return True
 
     return False
+
+
+# Сделку закрывает только кнопка. ИИ любит «оформить» машину словами — такие ответы заменяем.
+SOLD_CLAIM = re.compile(
+    r"\bоформил|\bпоздравля\w+ с (?:покупк|приобрет|сделк)|\bс покупк\w+ (?:тебя|вас)|\b(?:считай\w*,? |уже |теперь |она |машина )(?:твоя|ваша)\b"
+    r"|\b(?:твоя|ваша) теперь\b|\bсделка (?:закрыта|состоялась|завершена)|\bбереги(?:те)? мою\b"
+    r"|\bcongrat|\b(?:it'?s|she'?s|car is) (?:all )?yours\b", re.I)
+AGREE_CLAIM = re.compile(
+    r"\b(?:договорились|по рукам|забирай(?:те)?|уговорил\w*|так и быть)\b|(?<!не )\b(?:согласен|согласна)\b|\b(?:deal|agreed)\b", re.I)
+
+
+def claims_sold(reply):
+    return bool(SOLD_CLAIM.search(str(reply or "").replace("ё", "е")))
+
+
+def claims_agreement(reply):
+    return bool(AGREE_CLAIM.search(str(reply or "").replace("ё", "е")))
+
+
+def seller_promised(history, message, current):
+    """Продавец сам недавно назвал эту цену (раньше ИИ мог оговориться на тысячу) — слово держит."""
+    proposed = offered_price(message)
+    if proposed is None or not 0 < current - proposed <= max(1000, current * 0.01):
+        return None
+    said = [h["message"] for h in history if h["sender"] == "seller"][-6:]
+    return proposed if any(proposed in extract_prices(m) for m in said) else None
 
 
 BARGAIN_WORDS = [
@@ -2912,7 +2939,7 @@ def negotiate_price(message, current_price, minimum_price, rounds, patience):
 
         gap = current_price - proposed
 
-        if gap <= current_price * 0.02 and proposed >= minimum_price:
+        if gap <= max(1000, current_price * 0.02) and proposed >= minimum_price:
             return proposed, "accepted", rounds + 1
 
         counter = max(
@@ -3003,7 +3030,8 @@ def seller_decide(message, verdict, neg, minimum, character):
         if proposed < minimum * 0.9:
             upd["mood"] = mood - 1
             return price, "insult", reason, upd
-        if price - proposed <= price * 0.02 and proposed >= minimum:
+        # на дешёвых машинах 2% — это копейки: из-за последней тысячи продавец не упирается
+        if price - proposed <= max(1000, price * 0.02) and proposed >= minimum:
             return proposed, "accepted", reason, upd
         if new_args:
             counter = max(minimum, round_price(price - (price - proposed) * 0.3 * ch["concede"]))
@@ -3013,7 +3041,7 @@ def seller_decide(message, verdict, neg, minimum, character):
             return current, "final", "", upd
         if weak >= 1 + ch["weak"]:
             return current, "need_reason", "", upd
-        counter = max(minimum, round_price(current - (current - proposed) * 0.18 * ch["concede"]))
+        counter = max(minimum, round_price(current - (current - proposed) * 0.18 * ch["concede"], 1000 if current >= 100_000 else 500))
         return (counter, "counter", "", upd) if counter < current else (current, "need_reason", "", upd)
 
     if new_args:
@@ -5106,8 +5134,12 @@ def api_buyer_chat_send(
         )
 
         # ИИ не должен называть суммы, о которых не договаривались.
-        if reply_mentions_wrong_price(reply, [new_offer, chat["price"], low]):
+        asked = offered_price(message, ref=new_offer)
+        if reply_mentions_wrong_price(reply, [new_offer, chat["price"], low]) or claims_sold(reply):
             reply = fallback
+        elif decision not in ("accepted", "agreed_hold", "leave_deal") and asked is not None and asked > new_offer \
+                and claims_agreement(reply):
+            reply = fallback          # игрок просит больше, решения согласиться не было
 
         # ---------- ШАГ 3: сохраняем ответ ----------
         with db() as conn:
@@ -6824,6 +6856,12 @@ def api_chat_send(
             minimum = int(negotiation["min_price"] or car["min_price"])
 
             new_price, result, reason, upd = seller_decide(message, verdict, negotiation, minimum, character)
+            if result not in ("blocked", "rude", "rude_up", "accepted") and negotiation.get("exchange_state") != "appraised":
+                said = conn.execute("""SELECT sender, message FROM chat_messages WHERE player_id=%s AND car_id=%s
+                                       ORDER BY id DESC LIMIT 30""", (pid, car_id)).fetchall()[::-1]
+                promised = seller_promised(said, message, new_price)
+                if promised and upd.get("mood", 0) >= 0:
+                    new_price, result, reason = promised, "accepted", ""
             rounds = int(negotiation["rounds"]) + (1 if result in ("counter", "argument", "accepted") else 0)
 
             conn.execute("""
@@ -6896,7 +6934,9 @@ def api_chat_send(
                "Не предлагай встретиться или посмотреть машину: вы уже на месте. " if at_meeting else "")
             + defects_text
             + SELLER_INSTRUCTIONS[result].format(price=new_price, reason=reason)
-            + " Не называй других сумм и не говори, что машина уже продана. "
+            + " Не называй других сумм и не соглашайся на другую цену. Машина ещё не продана: сделка оформляется только кнопкой "
+            "«Купить» в приложении. Не говори, что вы всё оформили, и не поздравляй с покупкой — если покупатель готов, "
+            + ("скажи нажать «Купить». " if negotiation["inspected"] else "позови его сначала на осмотр. ")
             + ("" if at_meeting else "Время встречи сам не назначай: если покупатель хочет посмотреть машину, "
                "предложи ему выбрать время осмотра в приложении. ")
             + 
@@ -6909,6 +6949,9 @@ def api_chat_send(
             "argument": f"Справедливо. Ладно, {money_text(new_price)} ₽.",
             "rude": f"Давайте без грубостей. Цена — {money_text(new_price)} ₽.",
             "rude_up": f"С таким тоном — {money_text(new_price)} ₽.",
+            "accepted": f"Договорились, {money_text(new_price)} ₽.",
+            "insult": f"Нет, это несерьёзно. Цена — {money_text(new_price)} ₽.",
+            "final": f"{money_text(new_price)} ₽ — это моя последняя цена.",
         }.get(result, f"Цена — {money_text(new_price)} ₽. Что ещё хотите узнать?")
         if negotiation.get("exchange_state") == "appraised" and negotiation.get("exchange_appraisal") is not None \
                 and result not in ("blocked", "rude", "rude_up"):
@@ -6922,8 +6965,14 @@ def api_chat_send(
         allowed = [new_price, negotiation["original_price"]]
         if negotiation.get("exchange_state") == "appraised" and negotiation.get("exchange_appraisal") is not None:
             allowed += [int(negotiation["exchange_appraisal"]), abs(new_price - int(negotiation["exchange_appraisal"]))]
+        asked = offered_price(message)
         if reply_mentions_wrong_price(reply, allowed):
             reply = fallback
+        elif claims_sold(reply):
+            reply = (f"Цена — {money_text(new_price)} ₽. Готов забрать — жми «Купить»." if negotiation["inspected"]
+                     else f"Цена — {money_text(new_price)} ₽. Сначала приезжай на осмотр.")
+        elif asked is not None and asked < new_price and claims_agreement(reply):
+            reply = fallback          # игрок назвал меньше, решения уступить не было, а ИИ «согласился»
 
         # ---------- ШАГ 3: сохраняем ----------
         with db() as conn:

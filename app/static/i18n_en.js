@@ -108,7 +108,7 @@ window.I18N_EN_P = Object.assign(window.I18N_EN_P || {}, {
 "Просят на {#} ₽ меньше, чем стоит на ходу.": "Asking {1} ₽ less than it's worth when running.",
 "Восстановишь и продашь по рынку — заработаешь около {#} ₽.": "Restore it and sell at market price — you'll make about {1} ₽.",
 "Твоя цена на {#}% выше рынка.": "Your price is {1}% above market.", "Твоя цена на {#}% ниже рынка.": "Your price is {1}% below market.",
-"Чтобы заработать, продавай дороже {#} ₽ и трат на ремонт.": "To make a profit, sell for more than {1} ₽ plus repair costs.", "Средний рынок {#} ₽": "Market average {1} ₽", "на {#}% выше": "{1}% above", "на {#}% ниже": "{1}% below",
+"Чтобы заработать, продавай дороже {#} ₽ и трат на ремонт.": "To make a profit, sell for more than {1} ₽ plus repair costs.", "Средний рынок {#} ₽": "Market average {1} ₽", "Договорились, {#} ₽.": "Deal, {1} ₽.", "Нет, это несерьёзно. Цена — {#} ₽.": "No, that's not serious. The price is {1} ₽.", "{#} ₽ — это моя последняя цена.": "{1} ₽ is my final price.", "Цена — {#} ₽. Готов забрать — жми «Купить».": "The price is {1} ₽. Ready to take it? Tap «Buy».", "Цена — {#} ₽. Сначала приезжай на осмотр.": "The price is {1} ₽. Come for an inspection first.", "на {#}% выше": "{1}% above", "на {#}% ниже": "{1}% below",
 "на {#}% выше рынка": "{1}% above market", "на {#}% ниже рынка": "{1}% below market", "на {#}% дороже рынка — почти никто не напишет": "{1}% above market — almost nobody will write",
 "В плюс уйдёшь, если продашь дороже {#} ₽": "You'll make a profit if you sell for more than {1} ₽", "Заработаешь до {#} ₽": "You'll earn up to {1} ₽",
 "Продашь в минус: −{#} ₽": "You'd lose {1} ₽",
