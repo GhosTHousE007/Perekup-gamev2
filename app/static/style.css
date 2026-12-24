@@ -143,6 +143,12 @@ body {
     overflow-x: hidden;
 }
 
+/* body не должен быть отдельной прокруткой: листается только страница (html). С Chrome 144 прокрутка внутри body
+   с overscroll-behavior не доходит до страницы, и на Android палец двигал её лишь за нижнюю панель. */
+body {
+    overflow-x: clip;
+}
+
 .screen {
     position: relative;
     display: none;
@@ -3673,7 +3679,8 @@ body.on-menu .app { padding-bottom: 0; }
 body.on-menu main { padding-top: 0; padding-bottom: 0; }
 
 /* Игра не «пружинит» и не уезжает целиком при свайпе */
-html, body { overscroll-behavior: none; }
+html { overscroll-behavior: none; }
+body { overscroll-behavior: auto; }
 /* На рабочем столе телефона дата уже есть в большом виджете */
 body.on-home #sb-date { visibility: hidden; }
 /* Рабочий стол: фон игры тянется до самого верха, без тёмной полосы под кнопками Telegram */
