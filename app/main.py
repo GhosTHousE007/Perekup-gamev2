@@ -17,7 +17,7 @@ import urllib.parse
 import ssl
 
 from contextlib import contextmanager, asynccontextmanager
-from functools import wraps
+from functools import lru_cache, wraps
 from datetime import datetime, timezone, timedelta
 from urllib.parse import parse_qsl
 
@@ -37,6 +37,7 @@ from . import maintenance
 from . import reviews
 from . import car_specs
 from . import body as bodywork
+from . import parts as pricing
 from . import car_catalog
 from . import progress
 from . import haggle
@@ -118,6 +119,9 @@ def close_pool():
         _pool = None
 
 
+_current = threading.local()          # соединение, с которым сейчас работает этот поток
+
+
 @contextmanager
 def db():
     if _pool is None:
@@ -125,7 +129,24 @@ def db():
 
     # Пул сам делает commit при успехе и rollback при ошибке.
     with _pool.connection() as conn:
+        before = getattr(_current, "conn", None)
+        _current.conn = conn
+        try:
+            yield conn
+        finally:
+            _current.conn = before
+
+
+@contextmanager
+def db_read():
+    """Дочитать что-то внутри уже открытой транзакции — тем же соединением. Второе из пула брать нельзя:
+    при наплыве игроков все держат по одному, ждут второго, и сервер замирает."""
+    conn = getattr(_current, "conn", None)
+    if conn is not None:
         yield conn
+    else:
+        with db() as conn:
+            yield conn
 
 
 def retry_deadlock(fn):
@@ -926,6 +947,27 @@ PARTS = {key: {"title": title, "icon": icon, "price": price, "category": cat}
          for key, title, icon, price, cat in PARTS_LIST}
 PART_CATEGORIES = ["Кузов", "Оптика и стёкла", "Двигатель и коробка", "Ходовая", "Электрика"]
 
+
+@lru_cache(maxsize=None)
+def part_price(part, cls=0):
+    """Цена новой детали для машин этого класса: чем дороже машина, тем дороже деталь (см. parts.py)."""
+    return pricing.price(part, PARTS[part]["price"], cls)
+
+
+def part_title(part, cls=0):
+    return pricing.title(part, PARTS[part]["title"], cls)
+
+
+def part_name(part, cls=0):
+    """Название с классом: «Капот для машин 8–15 млн ₽». У деталей на машины до миллиона — просто название."""
+    return part_title(part, cls) + (f" {pricing.label(cls)}" if cls else "")
+
+
+def car_class(car):
+    """Класс запчастей этой машины. Считается от цены машины без поломок — за время владения не меняется."""
+    return pricing.class_of(car_base(car))
+
+
 # Какие запчасти нужны, чтобы убрать неисправность. Кузов и фара считаются отдельно — по машине.
 DEFECT_PARTS = {
     "Проблемы с коробкой передач": ["gearbox_kit", "gearbox_oil"],
@@ -991,24 +1033,27 @@ def make_wreck(price, rng=random):
     """Битая машина: что разбито и чего нет, сколько стоит как есть. None — если не выйдет выгодно.
     После восстановления машина стоит чуть меньше целой: история ДТП всё равно всплывёт."""
     full_price = int(price * 0.92)
+    cls = pricing.class_of(full_price)
     kind = rng.choice(list(WRECK_KINDS))
     title, pool = WRECK_KINDS[kind]
     main = pool[:2]
     rest = rng.sample(pool[2:], rng.randint(1, min(4, len(pool) - 2)))
     chosen = main + rest
     # Детали не должны стоить больше 45% машины — иначе это хлам, а не машина под восстановление.
-    while chosen and sum(PARTS[p]["price"] for p in chosen) > full_price * 0.45:
+    while chosen and sum(part_price(p, cls) for p in chosen) > full_price * 0.45:
         chosen.pop()
     if len(chosen) < 2:
         return None
     parts = [{"part": p, "missing": p in WRECK_CAN_MISS and rng.random() < 0.4} for p in chosen]
-    cost = sum(PARTS[p["part"]]["price"] for p in parts)
+    return {"kind": kind, "title": title, "full": int(full_price), "parts": parts, **wreck_price(full_price, parts, rng)}
+
+
+def wreck_price(full_price, parts, rng=random):
+    """Сколько просят за битую и на сколько она сейчас дешевле целой."""
+    cost = sum(part_price(p["part"], pricing.class_of(full_price)) for p in parts)
     step = 5000 if full_price < 1_000_000 else 10000
-    asking = max(full_price * 0.3, full_price * rng.uniform(0.55, 0.68) - cost * rng.uniform(0.3, 0.6))
-    asking = max(5000, int(round(asking / step) * step))
-    value = int(asking * rng.uniform(1.04, 1.1))
-    return {"kind": kind, "title": title, "full": int(full_price), "asking": asking,
-            "loss": max(0, int(full_price) - value), "parts": parts}
+    asking = max(5000, int(round(pricing.wreck_asking(full_price, cost, rng) / step) * step))
+    return {"asking": asking, "loss": max(0, int(full_price) - int(asking * rng.uniform(1.04, 1.1)))}
 
 
 def wreck_text(w):
@@ -1035,13 +1080,31 @@ def wreck_public(w):
     return {"title": w["title"], "fixed": bool(w.get("fixed")),
             "parts": [{"part": p["part"], "title": PARTS[p["part"]]["title"], "icon": PARTS[p["part"]]["icon"],
                        "missing": p["missing"]} for p in w["parts"]],
-            "parts_cost": sum(PARTS[p["part"]]["price"] for p in w["parts"])}
+            "parts_cost": sum(part_price(p["part"], pricing.class_of(w["full"])) for p in w["parts"])}
 
 
 def car_base(car):
     """Цена машины «как целая»: у битой — сколько она стоит после восстановления."""
     w = parse_wreck(car.get("wreck"))
     return int(w["full"]) if w else int(car.get("price") or 0)
+
+
+
+def nice_price(value):
+    """Ровная цена для глаз: до миллиона — до тысяч, дальше — до десятков и сотен тысяч."""
+    value = int(value or 0)
+    step = 1000 if value < 1_000_000 else 10_000 if value < 10_000_000 else 100_000 if value < 1_000_000_000 else 1_000_000
+    return int(round(value / step)) * step
+
+
+def market_avg(car, mine=False):
+    """Средний рынок: сколько стоит такая машина без скрытых поломок. Это та же цена, от которой считают покупатели.
+    У чужого объявления — по городу продавца, у своей машины (mine) — по городу, где она сейчас."""
+    if mine:
+        return nice_price(car_base(car) * city_factor(car))
+    w = parse_wreck(car.get("wreck"))
+    return nice_price(w["full"] if w else car.get("market_price") or car.get("price") or 0)
+
 
 # Инструмент для замены каждой детали. Головка — под размер болтов этой детали.
 _BODY10 = ["ratchet", "s10"]
@@ -1113,18 +1176,20 @@ def repair_jobs(car):
 
 def defect_loss(base, defect, jobs=(), car_id=None):
     """Насколько неисправность роняет цену. Ремонт всегда окупается: потеря не меньше 1.5 цены запчастей."""
-    loss = base * DEFECT_PENALTY.get(defect, 0.06)
+    loss = base * (pricing.nostart_share(base) if defect == electric.NO_START else DEFECT_PENALTY.get(defect, 0.06))
+    cls = pricing.class_of(base)
     if defect in electric.ALL and car_id is not None:
         # электрику чинит одна деталь — настоящая причина, а не всё, что можно поменять наугад
-        parts_price = PARTS[electric.cause(car_id, defect)]["price"]
+        parts_price = part_price(electric.cause(car_id, defect), cls)
     else:
-        parts_price = sum(PARTS[j["part"]]["price"] for j in jobs if j["defect"] == defect)
+        parts_price = sum(part_price(j["part"], cls) for j in jobs if j["defect"] == defect)
     return max(loss, parts_price * 1.5)
 
 
 def car_value(car, assume_repaired=False):
     """Реальная рыночная стоимость. Каждая поставленная запчасть возвращает часть цены."""
     base = car_base(car)
+    cls = pricing.class_of(base)
     defects = parse_defects(car.get("hidden_defects"))
     jobs = repair_jobs(car) if car.get("id") is not None else []
     loss = 0
@@ -1133,8 +1198,8 @@ def car_value(car, assume_repaired=False):
     if w and not assume_repaired:
         mine = [j for j in jobs if j.get("wreck")]
         if mine:
-            total = sum(PARTS[j["part"]]["price"] for j in mine)
-            left = sum(PARTS[j["part"]]["price"] for j in mine if not j["done"])
+            total = sum(part_price(j["part"], cls) for j in mine)
+            left = sum(part_price(j["part"], cls) for j in mine if not j["done"])
             loss += w["loss"] * left / max(1, total)
         else:
             loss += w["loss"]
@@ -1150,8 +1215,8 @@ def car_value(car, assume_repaired=False):
             continue
         if assume_repaired:
             continue
-        total = sum(PARTS[j["part"]]["price"] for j in mine)
-        left = sum(PARTS[j["part"]]["price"] for j in mine if not j["done"])
+        total = sum(part_price(j["part"], cls) for j in mine)
+        left = sum(part_price(j["part"], cls) for j in mine if not j["done"])
         loss += full * left / max(1, total)
     value = max(base * floor, base - loss) + bodywork.bonus(car)
     # Цена задана в одном городе, а продаётся машина там, где стоит сейчас.
@@ -1162,7 +1227,7 @@ def car_value(car, assume_repaired=False):
 def city_factor(car):
     city, pc = car.get("city"), car.get("price_city")
     if "city" not in car and car.get("id") is not None:
-        with db() as c2:
+        with db_read() as c2:
             row = c2.execute("SELECT city, price_city FROM cars WHERE id=%s", (car["id"],)).fetchone()
         if row:
             city, pc = row["city"], row["price_city"]
@@ -1248,7 +1313,8 @@ def generate_market_car(conn, listed_at=None, city=None, cheap=False):
         for key in ("price", "min_price", "market_price"):
             if car.get(key):
                 car[key] = max(step, int(round(car[key] * ck / step) * step))
-    wreck = make_wreck(car["price"]) if random.random() < WRECK_CHANCE and car["price"] >= 150_000 else None
+    market = int(car.get("market_price") or car["price"])
+    wreck = make_wreck(market) if random.random() < WRECK_CHANCE and car["price"] >= 150_000 else None
     if wreck:
         car["tag"] = "wreck"
     now_dt = datetime.now(timezone.utc)
@@ -1275,10 +1341,8 @@ def generate_market_car(conn, listed_at=None, city=None, cheap=False):
         removed = [WRECK_PREFIX + p["part"] for p in wreck["parts"] if p["missing"]]
     elif car["price"] >= 80_000 and random.random() < NOSTART_CHANCE:
         # «Не заводится, продаю как есть»: продавец не искал причину и сбросил цену.
-        # Часто там аккумулятор, предохранитель или масса — копейки, если прозвонить мультиметром.
-        step = 5000 if car["price"] < 1_000_000 else 10000
-        car["price"] = max(step, int(round(car["price"] * random.uniform(.66, .76) / step) * step))
-        car["min_price"] = max(5000, int(round(car["price"] * random.uniform(.86, .93) / 5000) * 5000))
+        # Часто там аккумулятор, предохранитель или масса — дёшево, если прозвонить мультиметром.
+        car["price"], car["min_price"] = nostart_price(market)
         car["tag"] = "nostart"
         description = random.choice(electric.NOSTART_TEXTS)
         defects = [d for d in defects if d not in electric.ALL] + [electric.NO_START]
@@ -1305,6 +1369,13 @@ def generate_market_car(conn, listed_at=None, city=None, cheap=False):
         json.dumps(wreck, ensure_ascii=False) if wreck else None, json.dumps(removed), car["city"],
         pick_exchange_flag(),
     ))
+
+
+def nostart_price(market, rng=random):
+    """Цена и минимум для машины, которая не заводится: заметно ниже рынка."""
+    step = 5000 if market < 1_000_000 else 10000
+    price = max(step, int(round(market * (1 - pricing.nostart_share(market)) * rng.uniform(.98, 1.06) / step) * step))
+    return price, max(5000, int(round(price * rng.uniform(.86, .93) / 5000) * 5000))
 
 
 def market_count(conn):
@@ -1348,6 +1419,25 @@ def ensure_buckets(conn):
     for name in world.CITIES:
         for _ in range(max(0, BUCKETS.get(name, 2) - have.get(name, 0))):
             generate_market_car(conn, city=name, cheap=True)
+
+
+def reprice_special(conn):
+    """Один раз после обновления цен на запчасти: битые и «не заводится» на рынке пересчитываем по новым правилам."""
+    if not war.once(conn, "parts-by-price"):
+        return
+    for car in conn.execute("""SELECT id, price, market_price, tag, wreck FROM cars
+                               WHERE status='market' AND owner_id IS NULL AND legend IS NULL AND tag IN ('wreck', 'nostart')
+                               FOR UPDATE SKIP LOCKED""").fetchall():
+        market = int(car["market_price"] or car["price"])
+        w = parse_wreck(car["wreck"])
+        if w:
+            full = int(market * .92)
+            w.update(full=full, **wreck_price(full, w["parts"]))
+            price, low = w["asking"], max(5000, int(round(w["asking"] * random.uniform(.84, .92) / 5000) * 5000))
+        else:
+            price, low = nostart_price(market)
+        conn.execute("UPDATE cars SET price=%s, min_price=%s, wreck=%s WHERE id=%s",
+                     (price, low, json.dumps(w, ensure_ascii=False) if w else None, car["id"]))
 
 
 def heal_legends(conn):
@@ -1447,8 +1537,10 @@ def market_tick(conn):
     """Живой рынок: старые объявления уходят (их купил кто-то другой),
     новые выкладываются в случайные моменты."""
     # Каждый шаг — отдельной вложенной транзакцией: ошибка в одном не откатывает остальные.
-    for name, step in (("mp_tick", empire_routes.mp_tick),            # онлайн-торги: закрываем лоты, даже если в зале никого
+    for name, step in (("reprice", reprice_special),                  # один раз: битые и «не заводится» — по новым ценам деталей
+                       ("mp_tick", empire_routes.mp_tick),            # онлайн-торги: закрываем лоты, даже если в зале никого
                        ("season_settle", empire_routes.season_settle),  # награды прошедших сезонов
+                       ("war", war.tick),                               # война районов: доход за день, новые районы, напоминания
                        ("buckets", ensure_buckets),                     # дешёвые машины для старта с 50 000 ₽
                        ("legends", ensure_market_legends),              # «Копейка за миллиард» всегда ждёт на рынке
                        ("retire_legends", empire_routes.retire_legends),  # убранные из музея легенды → замена
@@ -1723,6 +1815,7 @@ def init_db():
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS old_parts_player ON player_old_parts (player_id, id DESC)")
+        add_column(conn, "player_old_parts", "cls", "SMALLINT NOT NULL DEFAULT 0")   # от какой машины деталь (parts.py)
 
         # Старые «наборы» запчастей заменили отдельными деталями — возвращаем за них деньги.
         old_prices = {"gearbox_kit": None, "oil_seals": 12_000, "suspension": 28_000, "brakes": 14_000,
@@ -2049,6 +2142,7 @@ def init_db():
 
         ensure_market(conn)
         empire_routes.init_tables(conn)
+        war.init_tables(conn)
 
 
 # ---------------------------------------------------------
@@ -2230,6 +2324,8 @@ def process_live_activity(conn, player_id):
 
     rep_chance, rep_offer = reviews.market_effect(reviews.player_rating(conn, player_id)["effective"]) \
         if listings else (1.0, 1.0)
+    district_perk = war.perk(conn, player_id) if listings else None
+    buyer_wait = war.PERKS["buyers"]["k"] if district_perk == "buyers" else 1.0
 
     for row in listings:
         listing = dict(row)
@@ -2244,11 +2340,14 @@ def process_live_activity(conn, player_id):
             "body_work": listing["body_work"],
             "wreck": listing["wreck"],
         }))
+        # бонус района: битые и дорогие машины там берут охотнее
+        perk_k = war.buyer_k(district_perk, value, bool(active_wreck(listing)))
+        value = int(value * perk_k)
         ratio = int(listing["price"]) / value
 
         # Скрытые дефекты покупатель до осмотра не видит: в первом предложении
         # он ориентируется на то, как машина выглядит в объявлении.
-        offer_value = max(value, 0.92 * car_value({
+        offer_value = max(value, 0.92 * perk_k * car_value({
             "id": listing["car_id"],
             "price": listing["car_price"],
             "hidden_defects": listing["hidden_defects"],
@@ -2302,7 +2401,7 @@ def process_live_activity(conn, player_id):
         if next_buyer is None or next_buyer < current_time - timedelta(minutes=5):
             conn.execute(
                 "UPDATE sale_listings SET next_buyer_at=%s WHERE id=%s",
-                (current_time + timedelta(seconds=random.randint(30, 60)), listing_id)
+                (current_time + timedelta(seconds=random.randint(30, 60) * buyer_wait), listing_id)
             )
             continue
 
@@ -2332,7 +2431,7 @@ def process_live_activity(conn, player_id):
 
         conn.execute(
             "UPDATE sale_listings SET next_buyer_at=%s WHERE id=%s",
-            (current_time + timedelta(seconds=random.randint(30, 60)), listing_id)
+            (current_time + timedelta(seconds=random.randint(30, 60) * buyer_wait), listing_id)
         )
 
     conn.execute(
@@ -2365,6 +2464,11 @@ def market_worker_loop():
                             f"+{money_text(REF_REWARD)} ₽ уже на твоём счету. Зови ещё — за каждого друга ещё миллион.")
                 except Exception as error:
                     print(f"[REFERRAL WORKER ERROR] {type(error).__name__}: {error}")
+
+            try:
+                war.send_outbox()
+            except Exception as error:
+                print(f"[WAR OUTBOX ERROR] {type(error).__name__}: {error}")
 
             with db() as conn:
                 online_players = conn.execute("""
@@ -3769,6 +3873,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
                    c.description, c.status, c.purchase_price,
                    c.hidden_defects, c.known_defects, c.city, c.arrive_at, COALESCE(c.spot, 'garage') AS spot, c.legend,
                    c.brand, c.model, c.body, c.color, c.color_hex, c.market_price,
+                   c.price, c.price_city, c.wreck, c.repairs_done, c.body_work,
                    CASE WHEN sl.id IS NULL THEN 0 ELSE 1 END AS is_listed,
                    sl.price AS listing_price
             FROM cars c
@@ -3781,6 +3886,9 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
 
         for car in garage:
             item = dict(car)
+            item.update(own_worth(item))
+            for secret in ("price", "price_city", "wreck", "repairs_done", "body_work"):
+                item.pop(secret)
             # Игрок осматривал машину перед покупкой, поэтому знает дефекты.
             hidden = item.pop("hidden_defects")
             known = item.pop("known_defects")
@@ -3835,7 +3943,7 @@ PUBLIC_CAR_FIELDS = """
     id, id AS car_id, name, year, mileage, condition,
     price, description, seller_name, seller_id, status,
     brand, model, body, gearbox, color, color_hex, city, owners, photos,
-    tag, views, listed_at, wreck, exchange
+    tag, views, listed_at, wreck, exchange, market_price
 """
 
 MARKET_SORTS = {
@@ -3855,6 +3963,9 @@ def market_car_json(row):
         item["model"] = parts[1] if len(parts) > 1 else ""
     if item.get("listed_at") is not None and hasattr(item["listed_at"], "isoformat"):
         item["listed_at"] = item["listed_at"].isoformat()
+    if "market_price" in item:
+        item["avg"] = market_avg(item)
+        item.pop("market_price")
     if "wreck" in item:
         item["wreck"] = wreck_public(parse_wreck(item["wreck"]))
     return item
@@ -4082,6 +4193,7 @@ def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(defaul
         if mine is not None:
             item["mine"] = True
             item["listed"] = bool(mine)
+            item.update(own_worth(conn.execute("SELECT * FROM cars WHERE id=%s", (car_id,)).fetchone()))
             if mine:
                 item["price"] = int(mine["price"])
                 item["views"] = int(mine["views"] or 0)
@@ -4138,7 +4250,7 @@ def build_report(car):
     span_days = max(200, (now_ - start).days)
     at = lambda f: start + timedelta(days=int(span_days * f))
     km_at = lambda f: int(round(true_km * f / 100) * 100)
-    price_now = car_base(car)
+    price_now = car_base({**car, "price": car.get("market_price") or car.get("price")})
     price_at = lambda f: round_price(price_now * (1.09 ** ((1 - f) * span_days / 365)), 5000)
     issues = []
 
@@ -4180,7 +4292,7 @@ def build_report(car):
     if wreck:
         crashes.append({"date": _rdate(now_ - timedelta(days=rng.randint(25, 70))), "type": "Столкновение", "where": wreck["title"],
                         "parts": [PARTS[p["part"]]["title"] for p in wreck["parts"]],
-                        "cost": round_price(sum(PARTS[p["part"]]["price"] for p in wreck["parts"]) * rng.uniform(1.6, 2.4), 1000),
+                        "cost": round_price(wreck_public(wreck)["parts_cost"] * rng.uniform(1.6, 2.4), 1000),
                         "gibdd": True, "note": "Оформлено в ГИБДД"})
     if crashes:
         issues.append(f"ДТП: {len(crashes)}" + (" — одно не оформлялось в ГИБДД" if any(not c["gibdd"] for c in crashes) else ""))
@@ -4198,7 +4310,7 @@ def build_report(car):
     if (per_year > 32_000 and rng.random() < .6) or rng.random() < .05:
         f0 = rng.uniform(.1, .6)
         taxi.append({"kind": "Такси", "org": rng.choice(_ORGS), "from": _rdate(at(f0)), "to": _rdate(at(min(.98, f0 + rng.uniform(.15, .35))))})
-    elif per_year > 25_000 and int(car.get("price") or 0) < 2_500_000 and rng.random() < .15:
+    elif per_year > 25_000 and price_now < 2_500_000 and rng.random() < .15:
         f0 = rng.uniform(.2, .7)
         taxi.append({"kind": "Каршеринг", "org": rng.choice(_SHARE), "from": _rdate(at(f0)), "to": _rdate(at(min(.98, f0 + .2)))})
     if taxi:
@@ -4230,7 +4342,7 @@ def build_report(car):
 
 
 def _report_car(conn, pid, car_id):
-    car = conn.execute("""SELECT id, name, year, mileage, price, owners, hidden_defects, wreck, status, owner_id
+    car = conn.execute("""SELECT id, name, year, mileage, price, market_price, owners, hidden_defects, wreck, status, owner_id
                           FROM cars WHERE id=%s""", (car_id,)).fetchone()
     if not car or (car["owner_id"] not in (None, pid)):
         raise HTTPException(404, "Объявление не найдено")
@@ -4385,7 +4497,7 @@ def api_favorites(x_telegram_init_data: str | None = Header(default=None)):
             SELECT c.id, c.name, c.year, c.mileage, c.condition,
                    c.price, c.description, c.seller_name, c.status,
                    c.brand, c.model, c.body, c.gearbox, c.color, c.color_hex,
-                   c.city, c.photos, c.tag, c.listed_at, c.views,
+                   c.city, c.photos, c.tag, c.listed_at, c.views, c.market_price, c.wreck,
                    c.owner_id, c.gone_reason, f.created_at AS favorite_at
             FROM favorites f
             JOIN cars c ON c.id=f.car_id
@@ -4445,6 +4557,7 @@ def api_my_listings(x_telegram_init_data: str | None = Header(default=None)):
                    sl.price, sl.created_at, sl.views, sl.favorites,
                    c.name, c.year, c.mileage, c.condition, COALESCE(sl.ad_text, '') AS description, sl.ad_custom,
                    c.purchase_price, c.body, c.color_hex, sl.disclosed, c.known_defects, c.hidden_defects,
+                   c.price AS car_price, c.city, c.price_city, c.wreck, c.repairs_done, c.body_work,
                    (SELECT COUNT(*) FROM buyer_chats bc
                     WHERE bc.listing_id=sl.id) AS contacts
             FROM sale_listings sl
@@ -4458,7 +4571,9 @@ def api_my_listings(x_telegram_init_data: str | None = Header(default=None)):
             item = dict(item)
             item["car_defects"] = car_known_defects(item)
             item["disclosed"] = parse_defects(item["disclosed"])
-            item.pop("hidden_defects", None); item.pop("known_defects", None)
+            item.update(own_worth({**item, "id": item["car_id"], "price": item["car_price"]}))
+            for secret in ("hidden_defects", "known_defects", "car_price", "price_city", "wreck", "repairs_done", "body_work"):
+                item.pop(secret, None)
             out.append(item)
         return out
 
@@ -5321,6 +5436,9 @@ def workshop_view(conn, pid, car):
     level = feature_level(conn, pid)
     groups = []
     wreck = active_wreck(car)
+    k = war.perk_k(conn, pid, "parts")
+    cls = pricing.class_of(base)
+    mine_stock = class_stock(stock, cls)          # детали со склада, которые подходят этой машине
 
     def job_level(j):
         key = j["id"].split(":")[1] if j["id"].startswith(("panel:", WRECK_PREFIX)) else j["part"]
@@ -5331,24 +5449,25 @@ def workshop_view(conn, pid, car):
         if not mine:
             groups.append({"defect": d, "fixable": False, "jobs": []})
             continue
-        total = sum(PARTS[j["part"]]["price"] for j in mine)
+        total = sum(part_price(j["part"], cls) for j in mine)
         loss = wreck["loss"] if wreck and d == wreck_title(wreck) else defect_loss(base, d, mine, car["id"])
         elec = d in electric.ALL
         if elec:
-            total = max(1, sum(PARTS[j["part"]]["price"] for j in mine if j.get("exact")))
+            total = max(1, sum(part_price(j["part"], cls) for j in mine if j.get("exact")))
         groups.append({
             "defect": d, "fixable": True, "wreck": bool(wreck) and d == wreck_title(wreck),
             "elec": elec, "blind": elec and not car["elec_known"],
             "cause": next((f["text"] for f in electric.findings(car["id"], defects) if f["defect"] == d), None)
                      if elec and car["elec_known"] else None,
             "jobs": [{
-                "id": j["id"], "part": j["part"], "title": PARTS[j["part"]]["title"],
-                "icon": PARTS[j["part"]]["icon"], "done": j["done"], "price": PARTS[j["part"]]["price"],
+                "id": j["id"], "part": j["part"], "title": part_title(j["part"], cls),
+                "buy": pricing.key(j["part"], cls),       # под этим ключом деталь в магазине
+                "icon": PARTS[j["part"]]["icon"], "done": j["done"], "price": war.sale_price(part_price(j["part"], cls), k),
                 "removed": not j["done"] and j["id"] in removed,
-                "qty": stock.get(j["part"], 0),
+                "qty": mine_stock.get(j["part"], 0),
                 "tools": PART_TOOLS.get(j["part"], []),
                 "missing": [t for t in PART_TOOLS.get(j["part"], []) if t not in owned],
-                "gain": 0 if j.get("blind") else int(loss * PARTS[j["part"]]["price"] / max(1, total)),
+                "gain": 0 if j.get("blind") else int(loss * part_price(j["part"], cls) / max(1, total)),
                 "need_level": job_level(j),
                 "locked": level < job_level(j),
                 "blind": bool(j.get("blind")),
@@ -5380,14 +5499,31 @@ def workshop_view(conn, pid, car):
             "level": progress.TOOL_LEVEL.get(electric.TOOL, 1), "diagnosed": car["elec_known"],
             "issues": [d for d in defects if d in electric.ALL],
         },
-        "body": bodywork.view({**car, "price": car_base(car)}, {k: p["price"] for k, p in PARTS.items()}, stock, owned, PART_TOOLS, replaced_panels(car), accident_panels(car)),
+        "parts_cls": cls, "parts_for": pricing.label(cls),
+        "body": body_view(conn, pid, car, stock, owned, k),
         "paint_code": PAINT_CODES.get(color_name, "303"),
-        "supplies_info": {k: {"title": v[0], "icon": v[1], "price": v[2], "pack": v[3]} for k, v in bodywork.SUPPLIES.items()},
+        "supplies_info": {i: {"title": v[0], "icon": v[1], "price": war.sale_price(v[2], k), "pack": v[3]} for i, v in bodywork.SUPPLIES.items()},
     }
 
 
 PAINT_CODES = {"Серебристый": "354", "Чёрный": "668", "Белый": "040", "Тёмно-синий": "303", "Красный": "3R3",
                "Тёмно-зелёный": "6V4", "Графитовый": "1G3", "Бежевый": "4T3"}
+
+
+def class_stock(stock, cls):
+    """Склад глазами одной машины: под обычными именами — только детали её класса, расходники — все."""
+    return {**{i: n for i, n in stock.items() if i.startswith(bodywork.SUP_KEY)},
+            **{part: stock[pricing.key(part, cls)] for part in PARTS if stock.get(pricing.key(part, cls))}}
+
+
+def body_view(conn, pid, car, stock, owned, k):
+    """Кузов машины для мастерской: цены деталей и материалов — по классу этой машины. k — скидка района."""
+    base = car_base(car)
+    cls = pricing.class_of(base)
+    return bodywork.view({**car, "price": base}, {i: war.sale_price(part_price(i, cls), k) for i in PARTS},
+                         class_stock(stock, cls), owned, PART_TOOLS, replaced_panels(car), accident_panels(car),
+                         lambda price: war.sale_price(price, k),
+                         lambda flow, gain, sup: war.sale_price(pricing.paint_fee(flow, gain, base, sup), k))
 
 
 def replaced_panels(car):
@@ -5426,7 +5562,8 @@ def api_workshop_body(data: BodyWorkInput, x_telegram_init_data: str | None = He
 
         owned = player_tools(conn, pid, car.get("city"))
         stock = player_parts(conn, pid)
-        view = bodywork.view({**car, "price": car_base(car)}, {k: p["price"] for k, p in PARTS.items()}, stock, owned, PART_TOOLS, replaced_panels(car), accident_panels(car))
+        view = body_view(conn, pid, car, stock, owned, war.perk_k(conn, pid, "parts"))
+        cls = car_class(car)
         panel = next((p for p in view["panels"] if p["key"] == data.panel), None)
         if not panel or panel.get("done"):
             raise HTTPException(400, "С этой деталью делать нечего")
@@ -5437,8 +5574,15 @@ def api_workshop_body(data: BodyWorkInput, x_telegram_init_data: str | None = He
             raise HTTPException(400, "Не хватает инструмента: " + ", ".join(SHOP_ITEMS[t]["title"] for t in opt["missing_tools"] if t in SHOP_ITEMS))
         if opt.get("missing_supplies"):
             raise HTTPException(400, "Не хватает расходников: " + ", ".join(bodywork.SUPPLIES[s][0] for s in opt["missing_supplies"]))
-        if opt.get("part") and not stock.get(opt["part"]):
-            raise HTTPException(400, f"Нет детали на складе: {PARTS[opt['part']]['title']}")
+        if opt.get("part") and not stock.get(pricing.key(opt["part"], cls)):
+            raise HTTPException(400, f"Нет детали на складе: {part_name(opt['part'], cls)}")
+        fee = int(opt.get("fee") or 0)
+        if fee:
+            # краска по коду и материалы под дорогую машину — сверх обычных расходников
+            if not conn.execute("UPDATE players SET balance=balance-%s WHERE id=%s AND balance>=%s RETURNING balance",
+                                (fee, pid, fee)).fetchone():
+                raise HTTPException(400, f"Не хватает денег на краску и материалы: нужно {money_text(fee)} ₽")
+            log_transaction(conn, pid, "shop", f"Краска и материалы: {car['name']}", -fee, car_id=car["id"])
 
         before = car_value(car)
         base_thick = next((p["value"] for p in paint_report(car) if p["key"] == data.panel), 120)
@@ -5451,7 +5595,8 @@ def api_workshop_body(data: BodyWorkInput, x_telegram_init_data: str | None = He
                 # деталь после ДТП: обычная замена — старая уедет на склад б/у, неисправность закроется
                 apply_job(conn, pid, car, job_id, "replace", owned)
             else:
-                conn.execute("UPDATE player_parts SET qty=qty-1 WHERE player_id=%s AND part=%s AND qty>0", (pid, opt["part"]))
+                conn.execute("UPDATE player_parts SET qty=qty-1 WHERE player_id=%s AND part=%s AND qty>0",
+                             (pid, pricing.key(opt["part"], cls)))
 
         rng = random.Random(f"bodyw:{car['id']}:{data.panel}:{quality}")
         gain = int(round(opt["gain"] * (.45 + .55 * quality / 100) / 500) * 500)
@@ -5602,8 +5747,29 @@ def equipment_city(conn, pid):
     return row["home_city"]
 
 
+def shop_classes(conn, pid, stock, want=None):
+    """Для каких машин показать запчасти: классы машин из гаража и того, что уже лежит на складе.
+    Возвращает (выбранный класс, список для переключателя)."""
+    cars = conn.execute("""
+        SELECT id, name, price, wreck, COALESCE(spot, 'garage') AS spot FROM cars
+        WHERE owner_id=%s AND status IN ('owned', 'listed') AND legend IS NULL
+        ORDER BY (COALESCE(spot, 'garage')='workshop') DESC, id DESC
+    """, (pid,)).fetchall()
+    names, have = {}, {}
+    for car in cars:
+        names.setdefault(car_class(dict(car)), []).append(car["name"])
+    for item, qty in stock.items():
+        part, cls = pricing.split(item)
+        if part in PARTS and cls is not None:
+            have[cls] = have.get(cls, 0) + int(qty)
+    if want is None or not 0 <= want < len(pricing.STEPS):
+        want = car_class(dict(cars[0])) if cars else max(have, default=0)
+    return want, [{"cls": c, "label": pricing.LABELS[c], "cars": names.get(c, [])[:3], "more": max(0, len(names.get(c, [])) - 3),
+                   "stock": have.get(c, 0)} for c in sorted({want, *names, *have})]
+
+
 @app.get("/api/shop")
-def api_shop(x_telegram_init_data: str | None = Header(default=None)):
+def api_shop(cls: int | None = None, x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
@@ -5612,9 +5778,14 @@ def api_shop(x_telegram_init_data: str | None = Header(default=None)):
         balance = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
 
         stock = player_parts(conn, pid)
+        k = war.perk_k(conn, pid, "parts")
+        cls, classes = shop_classes(conn, pid, stock, cls)
 
         return {
             "balance": balance,
+            "cls": cls,
+            "classes": classes,
+            "discount": round((1 - k) * 100),
             "equipment_city": shop_city,
             "items": [
                 {"id": key, **item, "owned": key in owned, "portable": item.get("group") in world.PORTABLE_GROUPS}
@@ -5622,12 +5793,13 @@ def api_shop(x_telegram_init_data: str | None = Header(default=None)):
             ],
             "categories": PART_CATEGORIES,
             "parts": [
-                {"id": key, "title": p["title"], "icon": p["icon"], "price": p["price"],
-                 "category": p["category"], "qty": stock.get(key, 0)}
+                {"id": pricing.key(key, cls), "title": part_title(key, cls), "icon": p["icon"], "category": p["category"],
+                 "price": war.sale_price(part_price(key, cls), k), "back": part_back(key, cls),
+                 "qty": stock.get(pricing.key(key, cls), 0)}
                 for key, p in PARTS.items()
             ],
             "supplies": [
-                {"id": bodywork.SUP_KEY + key, "title": v[0], "icon": v[1], "price": v[2], "pack": v[3],
+                {"id": bodywork.SUP_KEY + key, "title": v[0], "icon": v[1], "price": war.sale_price(v[2], k), "pack": v[3],
                  "description": v[4], "qty": stock.get(bodywork.SUP_KEY + key, 0)}
                 for key, v in bodywork.SUPPLIES.items()
             ],
@@ -5665,8 +5837,9 @@ def api_shop_buy(
 ):
     pid = player_id_from_header(x_telegram_init_data)
 
-    if data.item in PARTS:
-        return buy_part(pid, data.item)
+    part, cls = pricing.split(data.item)
+    if part in PARTS and cls is not None:
+        return buy_part(pid, part, cls)
     if data.item.startswith(bodywork.SUP_KEY) and data.item[len(bodywork.SUP_KEY):] in bodywork.SUPPLIES:
         return buy_supply(pid, data.item[len(bodywork.SUP_KEY):])
 
@@ -5722,6 +5895,7 @@ def player_parts(conn, pid):
 def buy_supply(pid, key):
     title, _, price, pack, _ = bodywork.SUPPLIES[key]
     with db() as conn:
+        price = war.sale_price(price, war.perk_k(conn, pid, "parts"))
         paid = conn.execute("""
             UPDATE players SET balance=balance-%s
             WHERE id=%s AND balance>=%s
@@ -5737,15 +5911,16 @@ def buy_supply(pid, key):
         return {"ok": True, "balance": paid["balance"], "message": f"{title} — +{pack} шт. на складе"}
 
 
-def buy_part(pid, key):
-    part = PARTS[key]
+def buy_part(pid, key, cls=0):
+    name = part_name(key, cls)
 
     with db() as conn:
+        price = war.sale_price(part_price(key, cls), war.perk_k(conn, pid, "parts"))
         paid = conn.execute("""
             UPDATE players SET balance=balance-%s
             WHERE id=%s AND balance>=%s
             RETURNING balance
-        """, (part["price"], pid, part["price"])).fetchone()
+        """, (price, pid, price)).fetchone()
 
         if not paid:
             raise HTTPException(400, "Недостаточно денег")
@@ -5753,11 +5928,35 @@ def buy_part(pid, key):
         conn.execute("""
             INSERT INTO player_parts (player_id, part, qty) VALUES (%s, %s, 1)
             ON CONFLICT (player_id, part) DO UPDATE SET qty=player_parts.qty+1
-        """, (pid, key))
+        """, (pid, pricing.key(key, cls)))
 
-        log_transaction(conn, pid, "shop", f"Запчасть: {part['title']}", -part["price"])
+        log_transaction(conn, pid, "shop", f"Запчасть: {name}", -price)
 
-        return {"ok": True, "balance": paid["balance"], "message": f"{part['title']} — на складе!"}
+        return {"ok": True, "balance": paid["balance"], "message": f"{part_title(key, cls)} — на складе!"}
+
+
+def part_back(key, cls=0):
+    """За сколько магазин заберёт новую деталь обратно."""
+    return int(part_price(key, cls) * pricing.RETURN_K)
+
+
+@app.post("/api/shop/return")
+def api_shop_return(data: ShopInput, x_telegram_init_data: str | None = Header(default=None)):
+    """Лишняя новая деталь (машину продал или купил не то) — обратно в магазин за полцены."""
+    pid = player_id_from_header(x_telegram_init_data)
+    key, cls = pricing.split(data.item)
+    if key not in PARTS or cls is None:
+        raise HTTPException(404, "Такой детали нет")
+
+    with db() as conn:
+        if not conn.execute("""UPDATE player_parts SET qty=qty-1 WHERE player_id=%s AND part=%s AND qty>0 RETURNING qty""",
+                            (pid, pricing.key(key, cls))).fetchone():
+            raise HTTPException(400, "Этой детали на складе нет")
+        price = part_back(key, cls)
+        paid = conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s RETURNING balance", (price, pid)).fetchone()
+        log_transaction(conn, pid, "shop", f"Возврат в магазин: {part_name(key, cls)}", price)
+        return {"ok": True, "balance": paid["balance"],
+                "message": f"{part_title(key, cls)} — вернул в магазин, +{money_text(price)} ₽"}
 
 
 class RepairInput(BaseModel):
@@ -5789,22 +5988,22 @@ def old_part_wear(car_id, job_id, part):
     return rng.randint(25, 95)
 
 
-def old_sell_price(part, wear):
+def old_sell_price(part, wear, cls=0):
     """Б/у продаётся дешевле при большом износе, совсем убитую берут только на лом."""
-    return round_price(PARTS[part]["price"] * max(.05, .42 * (1 - wear / 100)), 10)
+    return round_price(part_price(part, cls) * max(.05, .42 * (1 - wear / 100)), 10)
 
 
-def old_restore_cost(part, wear):
+def old_restore_cost(part, wear, cls=0):
     """Восстановление дорожает квадратично: слегка уставшую — дёшево, убитую — дороже новой."""
-    return round_price(PARTS[part]["price"] * (.1 + 1.25 * (wear / 100) ** 2), 10)
+    return round_price(part_price(part, cls) * (.1 + 1.25 * (wear / 100) ** 2), 10)
 
 
 def old_can_restore(part, wear):
     return part not in NOT_RESTORABLE and wear < 95
 
 
-def old_best_way(part, wear):
-    if old_can_restore(part, wear) and old_restore_cost(part, wear) < PARTS[part]["price"] - old_sell_price(part, wear):
+def old_best_way(part, wear, cls=0):
+    if old_can_restore(part, wear) and old_restore_cost(part, wear, cls) < part_price(part, cls) - old_sell_price(part, wear, cls):
         return "restore"
     return "sell"
 
@@ -5815,22 +6014,22 @@ def store_old_part(conn, pid, car, job):
         # поменяли наугад исправную деталь — она живая, её можно продать
         wear = random.Random(f"wear:{car['id']}:{job['id']}:ok").randint(12, 38)
     conn.execute("""
-        INSERT INTO player_old_parts (player_id, part, wear, car_name, created_at)
-        VALUES (%s, %s, %s, %s, %s)
-    """, (pid, job["part"], wear, car["name"], now()))
+        INSERT INTO player_old_parts (player_id, part, wear, car_name, created_at, cls)
+        VALUES (%s, %s, %s, %s, %s, %s)
+    """, (pid, job["part"], wear, car["name"], now(), car_class(car)))
     return wear
 
 
 def old_part_json(row):
-    part, wear = row["part"], int(row["wear"])
-    p = PARTS[part]
+    part, wear, cls = row["part"], int(row["wear"]), int(row.get("cls") or 0)
     can = old_can_restore(part, wear)
     return {
-        "id": row["id"], "part": part, "title": p["title"], "icon": p["icon"], "price": p["price"],
+        "id": row["id"], "part": part, "title": part_title(part, cls), "icon": PARTS[part]["icon"], "price": part_price(part, cls),
+        "for": pricing.label(cls) if cls else "",
         "wear": wear, "car_name": row["car_name"] or "", "broken": wear >= BROKEN_WEAR,
         "consumable": part in NOT_RESTORABLE, "can_restore": can,
-        "sell": old_sell_price(part, wear), "restore": old_restore_cost(part, wear) if can else None,
-        "best": old_best_way(part, wear),
+        "sell": old_sell_price(part, wear, cls), "restore": old_restore_cost(part, wear, cls) if can else None,
+        "best": old_best_way(part, wear, cls),
     }
 
 
@@ -5844,7 +6043,8 @@ def apply_job(conn, pid, car, job_id, mode, owned):
     if job["done"]:
         raise HTTPException(400, "Уже поставлено")
 
-    part = PARTS[job["part"]]
+    cls = car_class(car)
+    title = part_title(job["part"], cls)
     lacking = [t for t in PART_TOOLS.get(job["part"], []) if t not in owned]
     if lacking:
         raise HTTPException(400, "Не хватает инструмента: " + ", ".join(SHOP_ITEMS[t]["title"] for t in lacking))
@@ -5862,16 +6062,16 @@ def apply_job(conn, pid, car, job_id, mode, owned):
         removed.add(job["id"])
         car["repairs_removed"] = json.dumps(sorted(removed))
         conn.execute("UPDATE cars SET repairs_removed=%s WHERE id=%s", (car["repairs_removed"], car["id"]))
-        return {"fixed": False, "stored": 1, "message": f"Снято: {part['title']}"}
+        return {"fixed": False, "stored": 1, "message": f"Снято: {title}"}
 
     used = conn.execute("""
         UPDATE player_parts SET qty=qty-1
         WHERE player_id=%s AND part=%s AND qty>0
         RETURNING qty
-    """, (pid, job["part"])).fetchone()
+    """, (pid, pricing.key(job["part"], cls))).fetchone()
 
     if not used:
-        raise HTTPException(400, f"Нет на складе: {part['title']}. Купи в магазине")
+        raise HTTPException(400, f"Нет на складе: {part_name(job['part'], cls)}. Купи в магазине")
 
     # Старая деталь уезжает на склад б/у. Если её уже сняли раньше — снимать нечего.
     stored = 0
@@ -5931,8 +6131,8 @@ def apply_job(conn, pid, car, job_id, mode, owned):
         return {"fixed": True, "stored": stored, "message": f"Исправлено: {lower_first(defect)}!"}
     if elec:
         return {"fixed": False, "stored": stored, "missed": True,
-                "message": f"Поставили: {part['title'].lower()} — не помогло 🤷 Причина в другом"}
-    return {"fixed": False, "stored": stored, "message": f"Поставили: {part['title']}"}
+                "message": f"Поставили: {title.lower()} — не помогло 🤷 Причина в другом"}
+    return {"fixed": False, "stored": stored, "message": f"Поставили: {title}"}
 
 
 @app.post("/api/workshop/repair")
@@ -6056,9 +6256,12 @@ def api_electric_done(car_id: int, data: ElecDoneInput, x_telegram_init_data: st
                 car["known_defects"] = json.dumps(known, ensure_ascii=False)
                 conn.execute("UPDATE cars SET known_defects=%s WHERE id=%s", (car["known_defects"], car_id))
         stock = player_parts(conn, pid)
+        k = war.perk_k(conn, pid, "parts")
+        cls = car_class(car)
         return {
-            "found": [{**f, "title": PARTS[f["part"]]["title"], "icon": PARTS[f["part"]]["icon"],
-                       "price": PARTS[f["part"]]["price"], "qty": stock.get(f["part"], 0)} for f in found],
+            "found": [{**f, "title": part_title(f["part"], cls), "icon": PARTS[f["part"]]["icon"],
+                       "price": war.sale_price(part_price(f["part"], cls), k),
+                       "qty": stock.get(pricing.key(f["part"], cls), 0)} for f in found],
             "xp": xp, "first": first, "car": workshop_view(conn, pid, car),
         }
 
@@ -6073,7 +6276,7 @@ def api_storage(x_telegram_init_data: str | None = Header(default=None)):
 
     with db() as conn:
         rows = conn.execute("""
-            SELECT id, part, wear, car_name FROM player_old_parts
+            SELECT id, part, wear, car_name, cls FROM player_old_parts
             WHERE player_id=%s ORDER BY id DESC
         """, (pid,)).fetchall()
         balance = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
@@ -6098,14 +6301,15 @@ def api_storage_sell(data: OldPartInput, x_telegram_init_data: str | None = Head
         need_level(conn, pid, progress.STORAGE_LEVEL, "Склад б/у")
         row = conn.execute("""
             DELETE FROM player_old_parts WHERE id=%s AND player_id=%s
-            RETURNING part, wear
+            RETURNING part, wear, cls
         """, (data.id, pid)).fetchone()
 
         if not row or row["part"] not in PARTS:
             raise HTTPException(404, "Детали нет на складе")
 
-        price = old_sell_price(row["part"], row["wear"])
-        title = PARTS[row["part"]]["title"]
+        cls = int(row["cls"] or 0)
+        price = old_sell_price(row["part"], row["wear"], cls)
+        title = part_title(row["part"], cls)
         paid = conn.execute(
             "UPDATE players SET balance=balance+%s WHERE id=%s RETURNING balance", (price, pid)
         ).fetchone()
@@ -6124,7 +6328,7 @@ def api_storage_restore(data: OldPartInput, x_telegram_init_data: str | None = H
             raise HTTPException(400, "Нужна ультразвуковая ванна — купи в магазине")
 
         row = conn.execute("""
-            SELECT id, part, wear FROM player_old_parts
+            SELECT id, part, wear, cls FROM player_old_parts
             WHERE id=%s AND player_id=%s FOR UPDATE
         """, (data.id, pid)).fetchone()
 
@@ -6133,8 +6337,9 @@ def api_storage_restore(data: OldPartInput, x_telegram_init_data: str | None = H
         if not old_can_restore(row["part"], row["wear"]):
             raise HTTPException(400, "Эту деталь не восстановить — только продать")
 
-        cost = old_restore_cost(row["part"], row["wear"])
-        title = PARTS[row["part"]]["title"]
+        cls = int(row["cls"] or 0)
+        cost = old_restore_cost(row["part"], row["wear"], cls)
+        title = part_title(row["part"], cls)
         paid = conn.execute("""
             UPDATE players SET balance=balance-%s
             WHERE id=%s AND balance>=%s
@@ -6148,7 +6353,7 @@ def api_storage_restore(data: OldPartInput, x_telegram_init_data: str | None = H
         conn.execute("""
             INSERT INTO player_parts (player_id, part, qty) VALUES (%s, %s, 1)
             ON CONFLICT (player_id, part) DO UPDATE SET qty=player_parts.qty+1
-        """, (pid, row["part"]))
+        """, (pid, pricing.key(row["part"], cls)))
         log_transaction(conn, pid, "storage", f"Восстановлена: {title}", -cost)
 
         return {"ok": True, "balance": paid["balance"], "wear_after": random.randint(*RESTORED_WEAR),
@@ -6416,14 +6621,15 @@ def do_deal(conn, pid, chat_id):
         progress.track(conn, pid, "profit", profit)
         if profit >= 50_000:
             progress.track(conn, pid, "profit_sale_50k")
-    empire_routes.on_sale(conn, pid, chat["car_id"], final_price, profit)
-    xp_reward(conn, pid, 60 + min(300, max(0, (profit or 0) // 5_000)))
+    fight = empire_routes.on_sale(conn, pid, chat["car_id"], final_price, profit)
+    xp_reward(conn, pid, (60 + min(300, max(0, (profit or 0) // 5_000))) * war.perk_k(conn, pid, "xp"))
 
     return {
         "ok": True,
         "price": final_price,
         "profit": profit,
-        "message": f"Сделка завершена! Получено {money_text(final_price)} ₽.{profit_text}"
+        "message": f"Сделка завершена! Получено {money_text(final_price)} ₽.{profit_text}",
+        "war": fight,
     }
 
 
@@ -6476,10 +6682,11 @@ def check_market_car(car):
 
 def public_car(car):
     return {
-        key: car.get(key)
-        for key in ("id", "name", "year", "mileage", "condition",
-                    "price", "description", "seller_name", "status",
-                    "brand", "model", "body", "color", "color_hex", "city", "gearbox")
+        **{key: car.get(key)
+           for key in ("id", "name", "year", "mileage", "condition",
+                       "price", "description", "seller_name", "status",
+                       "brand", "model", "body", "color", "color_hex", "city", "gearbox")},
+        "avg": market_avg(car, mine=car.get("owner_id") is not None),
     }
 
 
@@ -6887,7 +7094,9 @@ def do_buy(conn, pid, car_id):
     fork_listing(conn, pid, car_id)        # у других игроков это объявление остаётся
     conn.execute("""
         UPDATE cars
-        SET owner_id=%s, status='owned', spot=NULL, purchase_price=%s, known_defects=%s, hidden_from='{}'
+        SET owner_id=%s, status='owned', spot=NULL, purchase_price=%s, known_defects=%s, hidden_from='{}',
+            -- дальше машина стоит как в среднем на рынке, а не сколько просил продавец (у битой цена целой — в wreck)
+            price=CASE WHEN wreck IS NULL THEN COALESCE(market_price, price) ELSE price END
         WHERE id=%s
     """, (pid, final_price, negotiation["found_defects"], car_id))
 
@@ -6902,7 +7111,7 @@ def do_buy(conn, pid, car_id):
 
     progress.track(conn, pid, "buy")
     progress.track(conn, pid, "buy_price", final_price, mode="max")
-    xp_reward(conn, pid, 40)
+    xp_reward(conn, pid, 40 * war.perk_k(conn, pid, "xp"))
     log_transaction(conn, pid, "buy", f"Покупка: {car['name']}", -final_price, car_id=car_id)
     add_notification(conn, pid, f"Ты купил {car['name']} за {money_text(final_price)} ₽")
 
@@ -6991,6 +7200,14 @@ def surcharge_phrase(d, who="seller"):
     if who == "seller":
         return f"с вас доплата {money_text(d)} ₽" if d > 0 else f"я вам доплачиваю {money_text(-d)} ₽"
     return f"моя доплата {money_text(d)} ₽" if d > 0 else f"с вас доплата мне {money_text(-d)} ₽"
+
+
+def own_worth(car):
+    """Своя машина: средний рынок (avg), сколько она стоит сейчас с известными поломками и ремонтом (worth), за сколько куплена."""
+    car = dict(car)
+    known = car["known_defects"] if car.get("known_defects") is not None else car.get("hidden_defects")
+    return {"avg": market_avg(car, mine=True), "worth": nice_price(car_value({**car, "hidden_defects": known})),
+            "bought": int(car["purchase_price"]) if car.get("purchase_price") is not None else None}
 
 
 def exchange_car_row(conn, pid, car_id):
@@ -7346,6 +7563,7 @@ def do_exchange(conn, pid, car_id):
     # Отдаём свои машины: снимаем с продажи, закрываем переписки с покупателями.
     values = [max(1, car_value(dict(r))) for r in rows]
     total_v = sum(values)
+    fights = []
     for r, v in zip(rows, values):
         share = round_price(appraisal * v / total_v)
         conn.execute("UPDATE cars SET owner_id=NULL, status='sold', spot=NULL WHERE id=%s", (r["id"],))
@@ -7360,10 +7578,11 @@ def do_exchange(conn, pid, car_id):
         progress.track(conn, pid, "sell")
         if profit and profit > 0:
             progress.track(conn, pid, "profit", profit)
-        empire_routes.on_sale(conn, pid, r["id"], share, profit)
+        fights.append(empire_routes.on_sale(conn, pid, r["id"], share, profit))
 
     fork_listing(conn, pid, car_id)        # у других игроков это объявление остаётся
-    conn.execute("UPDATE cars SET owner_id=%s, status='owned', spot=NULL, purchase_price=%s, known_defects=%s, hidden_from='{}' WHERE id=%s",
+    conn.execute("""UPDATE cars SET owner_id=%s, status='owned', spot=NULL, purchase_price=%s, known_defects=%s, hidden_from='{}',
+                    price=CASE WHEN wreck IS NULL THEN COALESCE(market_price, price) ELSE price END WHERE id=%s""",
                  (pid, price, neg["found_defects"], car_id))
     if car.get("legend"):
         empire_routes.put_in_museum(conn, pid, car["legend"], car_id)
@@ -7373,7 +7592,7 @@ def do_exchange(conn, pid, car_id):
     log_transaction(conn, pid, "buy", f"Обмен: получил {car['name']}", -price, car_id=car_id)
     progress.track(conn, pid, "buy")
     progress.track(conn, pid, "buy_price", price, mode="max")
-    xp_reward(conn, pid, 60)
+    xp_reward(conn, pid, 60 * war.perk_k(conn, pid, "xp"))
     given = ", ".join(r["name"] for r in rows)
     cash = ("без доплаты" if abs(d) < 1000 else
             f"с твоей доплатой {money_text(d)} ₽" if d > 0 else f"с доплатой тебе {money_text(-d)} ₽")
@@ -7391,7 +7610,7 @@ def do_exchange(conn, pid, car_id):
         if car.get("seller_id") else None
     ensure_market(conn)
     return {
-        "ok": True, "price": price, "surcharge": d,
+        "ok": True, "price": price, "surcharge": d, "war": war.merge_sales(fights),
         "message": f"Обмен состоялся: {given} → {car['name']} {cash}",
         "review_seller": {"car_id": car_id, "car_name": car["name"], "seller_id": seller_row["id"],
                           "name": seller_row["name"], "rating": round(float(seller_row["rating"]), 1)} if seller_row else None,
@@ -7787,7 +8006,7 @@ def skip_rate(conn, pid):
 
 
 def skip_price(conn, pid, seconds):
-    return max(100, -(-int(max(0, seconds) / 3600 * skip_rate(conn, pid)) // 100) * 100)
+    return max(100, -(-int(max(0, seconds) / 3600 * skip_rate(conn, pid) * war.perk_k(conn, pid, "skip")) // 100) * 100)
 
 
 def pay_skip(conn, pid, seconds, what):
@@ -9078,6 +9297,7 @@ def health():
 # ---------------------------------------------------------
 # «С НУЛЯ ДО ИМПЕРИИ»: сюжет, статус, музей, лидеры, сезон, онлайн-аукцион
 # ---------------------------------------------------------
-from . import empire_routes  # noqa: E402
+from . import empire_routes, war  # noqa: E402
 
 app.include_router(empire_routes.router)
+app.include_router(war.router)

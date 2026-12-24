@@ -23,9 +23,9 @@ window.Unlock = (() => {
         { id: "tickets", sel: ".app-icon[data-app=\"tickets\"]", icon: "🎟️", title: "Билеты", en_title: "Tickets",
           text: "Поезда и самолёты в другие города — там свои цены и машины", en_text: "Trains and planes to other cities — with their own prices and cars",
           need: s => s.lvl >= 3 || s.deals >= 2, go: () => showScreen("tickets") },
-        { id: "online", sel: "#menu-online", icon: "🟢", title: "Онлайн: лидеры и сезон", en_title: "Online: leaderboards and season",
-          text: "Соревнуйся с живыми игроками: таблицы лидеров и недельный сезон за районы города", en_text: "Compete with real players: leaderboards and a weekly season for city districts",
-          need: s => s.lvl >= 3 || s.deals >= 3, go: () => showScreen("leaders") },
+        { id: "online", sel: "#menu-online", icon: "🟢", title: "Онлайн: лидеры и районы", en_title: "Online: leaderboards and districts",
+          text: "Соревнуйся с живыми игроками: таблицы лидеров и война за районы города", en_text: "Compete with real players: leaderboards and the war for city districts",
+          need: s => s.lvl >= 3 || s.deals >= 1, go: () => showScreen("season") },
         { id: "auction", sel: ".app-icon[data-app=\"auction\"]", icon: "🔨", title: "Аукцион", en_title: "Auction",
           text: "Городские автоторги: лоты дешевле рынка, но без осмотра", en_text: "City car auctions: lots below market price, but no inspection",
           need: s => s.lvl >= 4 || s.deals >= 6, go: () => showScreen("auction") },
@@ -94,7 +94,7 @@ window.Unlock = (() => {
     function later() {
         if (shown || !queue.length) return;
         const hiddenEl = id => { const e = document.getElementById(id); return !e || e.classList.contains("hidden"); };
-        const busy = !hiddenEl("lvlpop") || !hiddenEl("nick-modal") || !hiddenEl("world-pick") || document.querySelector(".tip-ov, #ride, .em-leg-card, .ride, #plg");
+        const busy = !hiddenEl("lvlpop") || !hiddenEl("nick-modal") || !hiddenEl("world-pick") || !hiddenEl("war-pick") || document.querySelector(".tip-ov, #ride, .em-leg-card, .ride, #plg");
         if (busy) { setTimeout(later, 900); return; }
         card(queue.splice(0));
     }

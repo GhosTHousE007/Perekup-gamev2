@@ -378,7 +378,24 @@ def district_shapes(city):
         river.append((cx + ux * t - uy * w, cy + uy * t + ux * w))
     river_d = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in river)
     outline_d = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in outline) + " Z"
-    return {"districts": out, "river": river_d, "outline": outline_d}
+    return {"districts": out, "river": river_d, "outline": outline_d, "roads": _roads(city, rad)}
+
+
+def _roads(city, rad):
+    """Улицы для карты: кольца и лучи от центра. Свой генератор — границы районов от него не меняются."""
+    rng = random.Random(f"roads:{city}")
+    pt = lambda a, k: f"{150 + math.cos(a) * rad(a) * k:.1f},{150 + math.sin(a) * rad(a) * k:.1f}"
+    out = []
+    for k in (0.24, 0.5, 0.76):
+        k += rng.uniform(-0.03, 0.03)
+        ph = rng.uniform(0, math.tau)
+        out.append("M" + " L".join(pt(math.tau * i / 40, k * (1 + 0.05 * math.sin(4 * math.tau * i / 40 + ph))) for i in range(40)) + " Z")
+    rot, n = rng.uniform(0, math.tau), 13
+    for i in range(n):
+        a = rot + math.tau * (i + rng.uniform(-0.22, 0.22)) / n
+        lo = rng.choice([0, 0.24, 0.24, 0.5])
+        out.append("M" + " L".join(pt(a + 0.05 * math.sin(k * 5 + i), k) for k in [lo + (1 - lo) * j / 5 for j in range(6)]))
+    return " ".join(out)
 
 
 # ---------------- онлайн-торги: зал как на обычном аукционе, но ставят только живые игроки ----------------
@@ -512,13 +529,13 @@ HARD_ACHIEVEMENTS = [
     {"id": "h_repair1000", "icon": "🛠️", "title": "Замени 1000 деталей", "key": "repair", "goal": 1000, "xp": 3000, "money": 1_000_000, "tier": 2},
     {"id": "h_deal10m", "icon": "💥", "title": "Заработай 10 млн на одной сделке", "key": "best_profit", "goal": 10_000_000, "xp": 4000, "money": 0, "tier": 2},
     {"id": "h_profit100m", "icon": "💰", "title": "Заработай 100 000 000 ₽ прибыли", "key": "profit", "goal": 100_000_000, "xp": 6000, "money": 5_000_000, "tier": 2},
-    {"id": "h_districts5", "icon": "🏳️", "title": "Владей 5 районами одновременно", "sub": "Районы текущего сезона, в любых городах", "key": "@districts", "goal": 5, "xp": 5000, "money": 2_000_000, "tier": 2},
+    {"id": "h_districts5", "icon": "🏳️", "title": "Держи с командой 3 района сразу", "sub": "Война районов: свой район и два чужих", "key": "@districts", "goal": 3, "xp": 5000, "money": 2_000_000, "tier": 2},
     {"id": "h_penthouse", "icon": "🌆", "title": "Живи в пентхаусе", "sub": "Шесть ступеней жилья: от общаги до пентхауса", "key": "@house", "goal": 5, "xp": 4000, "money": 0, "tier": 2},
     {"id": "h_plate", "icon": "🔢", "title": "Получи легендарный номер", "sub": "Номер вида А001АА: обычный → красивый → зеркальный → блатной → легендарный", "key": "@plate", "goal": 4, "xp": 3000, "money": 0, "tier": 2},
     {"id": "h_sell1000", "icon": "🏭", "title": "Продай 1000 машин", "key": "sell", "goal": 1000, "xp": 20000, "money": 10_000_000, "tier": 3},
     {"id": "h_profit1b", "icon": "🏦", "title": "Заработай 1 000 000 000 ₽ прибыли", "key": "profit", "goal": 1_000_000_000, "xp": 30000, "money": 0, "tier": 3},
     {"id": "h_balance500m", "icon": "🪙", "title": "Накопи 500 000 000 ₽ на счету", "key": "@balance", "goal": 500_000_000, "xp": 20000, "money": 0, "tier": 3},
-    {"id": "h_city", "icon": "👑", "title": "Хозяин города: все районы города твои", "sub": "Все районы одного города в одном сезоне", "key": "@city_full", "goal": 1, "xp": 25000, "money": 10_000_000, "tier": 3},
+    {"id": "h_city", "icon": "👑", "title": "Хозяева города: все районы у твоей команды", "sub": "Удержать все открытые районы города к концу сезона", "key": "@city_full", "goal": 1, "xp": 25000, "money": 10_000_000, "tier": 3},
     {"id": "h_season", "icon": "🥇", "title": "Стань «Топ перекуп города» по итогам сезона", "sub": "1-е место в своём городе в конце сезона", "key": "season_wins", "goal": 1, "xp": 15000, "money": 0, "tier": 3},
     {"id": "h_museum", "icon": "🏛️", "title": "Собери все 10 легенд музея", "sub": "Титул «Легенда рынка»", "key": "@museum", "goal": 10, "xp": 50000, "money": 0, "tier": 3},
 ]

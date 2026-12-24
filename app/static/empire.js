@@ -141,7 +141,7 @@ window.Empire = (() => {
         const cnt = $("mo-count");
         if (cnt) cnt.textContent = `${num(e.online || 0)} в игре`;
         const sd = $("mo-season");
-        if (sd) { sd.textContent = e.districts ? `🏳️${e.districts}` : `${e.season_days} дн.`; sd.classList.remove("hidden"); }
+        if (sd && !(e.war && e.war.on)) { sd.textContent = e.districts ? `🏳️${e.districts}` : `${e.season_days} дн.`; sd.classList.remove("hidden"); }
         // «Торги»: свой билет, «LIVE» в первые минуты часа или время следующих торгов
         const mt = document.querySelector(".menu-online .mo-hot");
         if (mt) {
@@ -619,7 +619,8 @@ window.Empire = (() => {
                 <div><span>Достижения</span><b>${p.ach} / ${p.ach_total}${p.ach_hard ? ` · 🔥${p.ach_hard}` : ""}</b></div>
                 <div><span>Сезон</span><b>${num(p.season_points)} очк.</b></div>
             </div>
-            <div class="em-card-sec"><small>🏳️ Районы</small>${p.districts.length ? p.districts.map(x => `<span>${esc(x.name)} · ${esc(cityName(x.city))}</span>`).join("") : `<em>пока нет</em>`}</div>
+            ${p.team ? `<div class="em-card-sec"><small>⚔️ Команда</small><span class="wr-tm" style="--c:${p.team.color}">${esc(p.team.name)} · ${esc(cityName(p.team.city))}</span></div>` : ""}
+            <div class="em-card-sec"><small>🏳️ ${p.team ? "Держат районы" : "Районы"}</small>${p.districts.length ? p.districts.map(x => `<span>${esc(x.name)} · ${esc(cityName(x.city))}</span>`).join("") : `<em>пока нет</em>`}</div>
             <div class="em-card-sec"><small>📖 Сюжет</small><span>глава ${Math.min(5, p.chapter)} · ${esc(p.chapter_title)}</span><small>🏙️</small><span>${esc(p.city || "—")}</span></div>
             <button class="primary-button em-wide" onclick="Empire.openMuseum(${p.me ? 0 : p.pid})">🏛️ ${p.me ? "Мой музей" : "Зайти в музей"} · ${p.museum}/10 · ❤️ ${p.likes}</button>
             <button class="secondary-button em-wide" onclick="Empire.closeCard()">Закрыть</button>
@@ -650,7 +651,7 @@ window.Empire = (() => {
         const mine = SD.districts.filter(x => x.mine).length;
         const foreign = SD.districts.filter(x => x.owner && !x.mine).length;
         const y = window.scrollY;
-        box.innerHTML = `
+        box.innerHTML = `${window.War ? War.soonHTML() : ""}
             <div class="em-hero season">
                 <small class="em-kicker">СЕЗОН ${SD.season} · ещё ${SD.days_left} ${plural(SD.days_left, "день", "дня", "дней")}</small>
                 <h2>Топ перекуп города</h2>
@@ -916,7 +917,8 @@ window.Empire = (() => {
         }
         if (name === "museum") loadMuseum();
         if (name === "leaders") { loadLeaders(); startLive("leaders"); }
-        if (name === "season") { loadSeason(); startLive("season"); }
+        if (name !== "season" && window.War) War.stop();
+        if (name === "season") { if (window.War && War.on()) War.open(); else { loadSeason(); startLive("season"); } }
         if (name === "auction") aucTabs();
     }
 

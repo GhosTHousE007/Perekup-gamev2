@@ -171,6 +171,7 @@
             const r = await api(`/api/exchange/${carId || currentCarId}/deal`, { method: "POST" });
             haptic("success");
             toast(r.message, "success", 5000);
+            if (window.War) War.onDeal(r.war);
             await loadState().catch(() => {});
             if (!fromInspection) { currentCarId = null; showScreen("garage"); }
             if (r.review_seller && window.Rating) Rating.askReview(r.review_seller);

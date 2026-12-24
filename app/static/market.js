@@ -116,6 +116,48 @@
     const title = c => `${esc(c.brand)} ${esc(clean(c.model))}, ${c.year}, ${kms(c.mileage)}`;
     const heart = on => `<svg width="22" height="22" viewBox="0 0 24 24" fill="${on ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2"><path d="M12 20s-7-4.3-8.8-8.6C1.8 8 4 4.8 7.3 4.8c1.9 0 3.4 1 4.7 2.8 1.3-1.8 2.8-2.8 4.7-2.8 3.3 0 5.5 3.2 4.1 6.6C19 15.7 12 20 12 20z"/></svg>`;
 
+    // ---------- средний рынок ----------
+    // avg — сколько стоит такая машина без скрытых поломок: от этой же цены считают покупатели.
+    const nice = v => { const st = v < 1e6 ? 1e3 : v < 1e7 ? 1e4 : v < 1e9 ? 1e5 : 1e6; return Math.round(v / st) * st; };
+    const avgKind = c => c.wreck && !c.wreck.fixed ? "wreck" : c.tag === "nostart" ? "nostart" : "";
+    const AVG_T = { "": "Средний рынок", wreck: "После ремонта", nostart: "На ходу" };
+    function avgPct(c) {
+        if (!c.avg || !c.price) return null;
+        const d = Math.round((c.price / c.avg - 1) * 100);
+        return { d, cls: d <= -2 ? "g" : d >= 2 ? "r" : "", t: d < 0 ? `−${-d}%` : d > 0 ? `+${d}%` : "0%" };
+    }
+    const avgChip = c => { const p = avgPct(c); return p ? `<em class="mk-pct ${p.cls}">${p.t}</em>` : ""; };
+    const avgLine = (c, chip = true) => avgPct(c) ? `<div class="mk-avg"><span>${AVG_T[avgKind(c)]}</span><b>${rub(c.avg)}</b>${chip ? avgChip(c) : ""}</div>` : "";
+    // В объявлении: рынок, за сколько брать и за сколько продавать.
+    function avgBox(c) {
+        const p = avgPct(c);
+        if (!p) return "";
+        const kind = avgKind(c), avg = Number(c.avg), price = Number(c.price), diff = Math.abs(price - avg), parts = Number(c.wreck?.parts_cost || 0);
+        const row = (a, b, cls = "") => `<div class="${cls}"><small>${a}</small><b>${b}</b></div>`;
+        const head = `<div class="mk-ab-h"><span>📊 ${kind === "wreck" ? "Рынок после ремонта" : kind === "nostart" ? "Рынок на ходу" : "Средний рынок"}</span><b>${rub(avg)}</b></div>`;
+        const sell = row("Продавать", `от ${rub(avg)}`);
+        if (c.mine) {
+            const worth = Number(c.worth || avg), own = c.listed ? Math.round((price / worth - 1) * 100) : null;
+            return `<div class="mk-avgbox">${head}
+                <div class="mk-ab-r">${row("Стоит сейчас", rub(worth))}${c.bought ? row("Куплена за", rub(c.bought)) : ""}</div>
+                <p>${own == null ? (c.bought ? `Чтобы заработать, продавай дороже ${rub(c.bought)} и трат на ремонт.` : "")
+                    : own > 0 ? `Твоя цена на ${own}% выше рынка.` : own < 0 ? `Твоя цена на ${-own}% ниже рынка.` : "Твоя цена — по рынку."}</p></div>`;
+        }
+        if (kind === "wreck") {
+            const total = price + parts;
+            return `<div class="mk-avgbox g">${head}
+                <div class="mk-ab-r">${row("Купить + детали", `≈ ${rub(nice(total))}`)}${sell}</div>
+                <p>${total < avg ? `Восстановишь и продашь по рынку — заработаешь около ${rub(nice(avg - total))}.` : "На деталях выйдет дороже целой — торгуйся."}</p></div>`;
+        }
+        const good = nice(kind ? price : Math.min(avg * .95, price));
+        const line = kind ? `Просят на ${rub(diff)} меньше, чем стоит на ходу. Причину найдёт мультиметр.`
+            : p.cls === "g" ? `Просят на ${rub(diff)} ниже рынка (${p.t}).` : p.cls === "r" ? `Просят на ${rub(diff)} выше рынка (${p.t}) — торгуйся.` : "Просят по рынку — торгуйся, чтобы заработать.";
+        return `<div class="mk-avgbox ${p.cls}">${head}
+            <div class="mk-ab-l">${line}</div>
+            <div class="mk-ab-r">${row("Покупать", `до ${rub(good)}`)}${sell}</div>
+            <p>Это цена машины без скрытых поломок. Нашёл проблему на осмотре — вычти ремонт.</p></div>`;
+    }
+
     function card(c) {
         const b = BADGE[c.tag];
         const on = favs.has(Number(c.id));
@@ -123,7 +165,8 @@
         return `<div class="mk-card ${lk ? "mk-locked" : ""}">
             <button class="mk-open" onclick="Market.openAd(${Number(c.id)})">${ph(c, `<span class="mk-cnt">1 из ${Number(c.photos) || 1}</span>${lk ? `<span class="mk-badge lock">🔒 ${lvlFor(Number(c.price))} ур.</span>` : b ? `<span class="mk-badge ${b[0]}">${b[1]}</span>` : ""}`)}</button>
             <div class="mk-ct"><button class="mk-t" onclick="Market.openAd(${Number(c.id)})">${title(c)}</button><button class="mk-heart ${on ? "on" : ""}" data-fav="${Number(c.id)}" onclick="Market.fav(${Number(c.id)})">${heart(on)}</button></div>
-            <div class="mk-pr">${rub(c.price)}</div>
+            <div class="mk-pr">${rub(c.price)}${avgChip(c)}</div>
+            ${avgLine(c, false)}
             <div class="mk-mt">${window.World ? World.cityTag(c.city) : esc(c.city || "Москва")} · <span data-ago="${esc(c.listed_at || "")}">${ago(c.listed_at)}</span></div>
         </div>`;
     }
@@ -422,6 +465,7 @@
             <div class="mk-dbody">
                 <div class="mk-dprice">${rub(c.price)}</div>
                 <div class="mk-dname">${title(c)}</div>
+                ${avgBox(c)}
                 <div class="mk-tags">${b ? `<span class="${b[0]}">● ${b[1]}</span>` : ""}<span>${esc(c.condition)} состояние</span>${c.owners ? `<span>${c.owners} ${plural(c.owners, "владелец", "владельца", "владельцев")}</span>` : ""}${!c.mine && window.Exchange ? Exchange.flagChip(c.exchange) : ""}</div>
                 <div class="mk-addr">${window.World ? World.adCity(c.city) : esc(c.city || "Москва")}</div>
                 ${c.wreck && !c.wreck.fixed ? wreckHTML(c.wreck) : ""}
@@ -542,7 +586,7 @@
     }
 
     window.Market = {
-        open, refresh, openAd, closeAd, report, closeReport, write, fav, openSearch, suggest, applyQuery, suggPick, openFilters, applyFilters,
+        open, refresh, openAd, closeAd, avgLine, report, closeReport, write, fav, openSearch, suggest, applyQuery, suggPick, openFilters, applyFilters,
         openBrands, renderBrands, tBrand, brandsDone, openModels, tModel, closeSheet, carSVG,
         more: () => load(true),
         modelsDone: () => { closeSheet("mk-model"); renderFilters(); },

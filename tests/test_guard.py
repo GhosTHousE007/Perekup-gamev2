@@ -44,3 +44,43 @@ def test_money_watch_alerts_on_sudden_wealth(client, M, player, monkeypatch):
         guard._snap["at"] -= 700                      # «прошло 10 минут»
         guard.money_watch(conn)
     assert any(str(pid) in s for s in sent)
+
+
+def test_many_deals_at_once_do_not_freeze_server(client, M, monkeypatch):
+    """Вечерняя война: все продают в одну минуту. Сделка не должна брать второе соединение с базой —
+    иначе десять одновременных продаж занимают весь пул и ждут друг друга."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from conftest import _ids
+    n = M.DB_POOL_SIZE + 6
+    ready = threading.Barrier(M.DB_POOL_SIZE, timeout=3)
+    jobs = []
+    for _ in range(n):
+        pid = next(_ids)
+        h = {"X-Telegram-Init-Data": f"dev:{pid}"}
+        M.guard.ips.state.clear()
+        assert client.get("/api/state", headers=h).status_code == 200
+        car = market_car(M, 300_000, owner_id=pid, status="listed")
+        with M.db() as conn:
+            lid = conn.execute("""INSERT INTO sale_listings (player_id, car_id, price, created_at, views, favorites, active)
+                                  VALUES (%s,%s,300000,%s,0,0,1) RETURNING id""", (pid, car, M.now())).fetchone()["id"]
+            chat = conn.execute("""INSERT INTO buyer_chats (player_id, listing_id, buyer_name, budget, offer, inspected, status,
+                                                            created_at, patience, buyer_accepted)
+                                   VALUES (%s,%s,'Иван',300000,300000,1,'active',%s,5,1) RETURNING id""",
+                                (pid, lid, M.now())).fetchone()["id"]
+        jobs.append((chat, h))
+    real = M.city_factor
+
+    def together(car):                     # весь пул занят, и каждый хочет ещё прочитать город машины
+        if "city" not in car:
+            try:
+                ready.wait()
+            except threading.BrokenBarrierError:
+                pass
+        return real(car)
+
+    monkeypatch.setattr(M, "city_factor", together)
+    M.guard.ips.state.clear()
+    with ThreadPoolExecutor(n) as ex:
+        codes = list(ex.map(lambda j: client.post("/api/buyer/deal", json={"chat_id": j[0]}, headers=j[1]).status_code, jobs))
+    assert codes == [200] * n

@@ -198,10 +198,13 @@ def supply_cost(need):
     return round(sum(SUPPLIES[s][2] / SUPPLIES[s][3] * n for s, n in need.items()))
 
 
-def view(car, part_prices, stock, tools_owned, part_tools, replaced=(), accident=()):
+def view(car, part_prices, stock, tools_owned, part_tools, replaced=(), accident=(), sale=lambda price: price,
+         fee=lambda flow, gain, supplies: 0):
     """Кузов машины для мастерской: детали с износом, дефектами, вариантами и тем, чего не хватает.
     replaced — детали, которые уже заменили обычным ремонтом (после ДТП): они новые, без дефектов.
-    accident — детали после ДТП, которые ещё ждут замены: подкрашивать их нет смысла."""
+    accident — детали после ДТП, которые ещё ждут замены: подкрашивать их нет смысла.
+    sale — цена расходника для этого игрока (скидка района).
+    fee — доплата за краску и материалы под дорогую машину (parts.paint_fee): списывается, когда работа сделана."""
     price = int(car.get("price") or 0)
     work = parse_work(car.get("body_work"))
     raw, k = _scale(car["id"], car.get("condition"), price)
@@ -226,9 +229,10 @@ def view(car, part_prices, stock, tools_owned, part_tools, replaced=(), accident
                 if opt.get("disabled"):
                     continue
                 need = opt.get("supplies", {})
-                opt["cost"] = supply_cost(need)
+                opt["fee"] = fee(opt["flow"], opt["gain"], supply_cost(need))
+                opt["cost"] = supply_cost(need) + opt["fee"]
                 opt["missing_supplies"] = {s: n - stock.get(SUP_KEY + s, 0) for s, n in need.items() if stock.get(SUP_KEY + s, 0) < n}
-                opt["missing_cost"] = sum(SUPPLIES[s][2] * -(-n // SUPPLIES[s][3]) for s, n in opt["missing_supplies"].items())
+                opt["missing_cost"] = sum(sale(SUPPLIES[s][2]) * -(-n // SUPPLIES[s][3]) for s, n in opt["missing_supplies"].items())
                 tools = list(opt.get("tools", []))
                 if opt.get("part"):
                     tools += [t for t in part_tools.get(key, []) if t not in tools]

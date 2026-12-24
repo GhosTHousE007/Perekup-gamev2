@@ -1072,7 +1072,7 @@ function showScreen(name) {
     if (name === "tasks") loadTasks();
     if (name === "achievements") loadAchievements();
     if (name === "profile") loadProfile();
-    if (name !== "shop") { shopNeed = null; toolNeed = null; }
+    if (name !== "shop") { shopNeed = null; toolNeed = null; shopCls = null; }
     if (name === "favorites") loadFavorites();
     if (name === "notifications") loadNotifications();
     if (name === "messages") { if (msgEdit) toggleMsgEdit(false); loadMessages(); }
@@ -1304,6 +1304,7 @@ async function loadState() {
         applyProgressState(gameState);
         applyWorldState(gameState);
         if (window.Empire) Empire.applyState(gameState);
+        if (window.War) War.applyState(gameState);
         if (window.LegendFX) LegendFX.offer(gameState.empire?.new_legends);   // выбил легенду — праздник
         renderHomeAppointments();
         const aucBadge = document.getElementById("badge-auction");
@@ -1369,6 +1370,7 @@ async function loadMyListings(silent = false) {
                 </div>
 
                 <strong class="listing-price">${money(item.price)}</strong>
+                ${ownAvgHTML(item, item.price)}
                 ${item.purchase_price ? `<p class="muted small">Куплено за ${money(item.purchase_price)}</p>` : ""}
 
                 <div class="listing-stat-grid">
@@ -1452,6 +1454,7 @@ async function loadFavorites() {
                 </div>
 
                 <strong class="listing-price">${money(car.price)}</strong>
+                ${window.Market ? Market.avgLine(car) : ""}
                 <p class="muted small">${safe(car.description || "")}</p>
 
                 ${car.available
@@ -1513,6 +1516,7 @@ async function loadGarage() {
 
                 <div class="car-condition">${safe(car.condition || "")}</div>
                 ${car.purchase_price ? `<p class="muted small">Куплено за ${money(car.purchase_price)}</p>` : ""}
+                ${car.legend ? "" : ownAvgHTML(car)}
                 ${car.is_listed ? `<p class="muted small">Цена в объявлении: ${money(car.listing_price)}</p>` : ""}
                 ${defectsHTML(car.defects)}
 
@@ -1555,8 +1559,11 @@ async function prepareListing(carId) {
             ${car.purchase_price ? `<p>Куплено за <strong>${money(car.purchase_price)}</strong></p>` : ""}
             ${defectsHTML(car.defects)}
         `;
+        listingCar = car;
+        renderListingAvg();
 
         document.getElementById("listing-price").value = "";
+        listingPlus();
         const lt = document.getElementById("listing-text"); if (lt) lt.value = "";
         listingDefects = car.defects || [];
         listingMarks = new Set(listingDefects);
@@ -1566,6 +1573,53 @@ async function prepareListing(carId) {
     } catch (error) {
         toast(error.message, "error");
     }
+}
+
+// Средний рынок своей машины: сколько стоит без поломок и сколько — сейчас, с тем, что игрок про неё знает.
+function ownAvgHTML(car, asked = 0) {
+    if (!car.avg) return "";
+    const differs = Math.abs(car.worth / car.avg - 1) > .01;
+    const base = car.worth || car.avg, d = asked ? Math.round((asked / base - 1) * 100) : 0;
+    return `<div class="own-avg"><span>📊 Средний рынок</span><b>${money(car.avg)}</b></div>
+        ${differs ? `<div class="own-avg"><span>${car.worth < car.avg ? "🔧 С поломками стоит" : "✨ После кузовных работ"}</span><b>${money(car.worth)}</b></div>` : ""}
+        ${asked ? `<div class="own-avg ${d > 12 ? "r" : "g"}"><span>🏷 Твоя цена</span><b>${d > 0 ? `на ${d}% выше` : d < 0 ? `на ${-d}% ниже` : "по рынку"}</b></div>` : ""}`;
+}
+
+let listingCar = null;
+const niceStep = v => v < 1e6 ? 1e3 : v < 1e7 ? 1e4 : v < 1e9 ? 1e5 : 1e6;
+const niceSum = v => Math.round(v / niceStep(v)) * niceStep(v);
+const shortSum = v => v >= 1e9 ? `${(v / 1e9).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} млрд ₽`
+    : v >= 1e7 ? `${(v / 1e6).toLocaleString("ru-RU", { maximumFractionDigits: 1 })} млн ₽` : money(v);
+
+// Подсказка цены при продаже: рынок, быстрые кнопки и сколько заработаешь.
+function renderListingAvg() {
+    const box = document.getElementById("listing-avg"), car = listingCar;
+    if (!box) return;
+    if (!car?.avg) { box.innerHTML = ""; return; }
+    const base = car.worth || car.avg;
+    box.innerHTML = `${ownAvgHTML(car)}
+        <div class="la-chips">${[["По рынку", 1], ["+5%", 1.05], ["+10%", 1.1], ["+15%", 1.15]].map(([t, k]) =>
+            `<button type="button" onclick="setListingPrice(${niceSum(base * k)})"><b>${t}</b><small>${shortSum(niceSum(base * k))}</small></button>`).join("")}</div>
+        <p>Покупатели торгуются: ставь на 5–10% выше рынка, тогда продашь примерно по рынку.</p>`;
+}
+
+function setListingPrice(value) {
+    const input = document.getElementById("listing-price");
+    if (!input) return;
+    input.value = value;
+    listingPlus();
+}
+
+function listingPlus() {
+    const box = document.getElementById("listing-plus"), car = listingCar;
+    if (!box) return;
+    const price = Number(document.getElementById("listing-price")?.value) || 0;
+    const bought = Number(car?.purchase_price || 0), base = Number(car?.worth || car?.avg || 0);
+    if (!price || !base) { box.innerHTML = bought ? `В плюс уйдёшь, если продашь дороже ${money(bought)}` : ""; box.className = "la-plus"; return; }
+    const gain = price - bought, over = Math.round((price / base - 1) * 100);
+    box.className = "la-plus " + (bought && gain < 0 ? "r" : over > 30 ? "o" : "g");
+    box.innerHTML = [bought ? (gain >= 0 ? `Заработаешь до ${money(gain)}` : `Продашь в минус: −${money(-gain)}`) : "",
+        over > 30 ? `на ${over}% дороже рынка — почти никто не напишет` : over > 0 ? `на ${over}% выше рынка` : over < 0 ? `на ${-over}% ниже рынка` : "по рынку"].filter(Boolean).join(" · ");
 }
 
 async function createListing() {
@@ -1770,6 +1824,7 @@ async function openSellerChat(carId, from) {
         document.getElementById("chat-title").textContent = currentSellerName;
         chatHeader("chat", result.seller, currentSellerName, result.car);
         document.getElementById("chat-carname").textContent = `${result.car.name}, ${result.car.year}`;
+        document.getElementById("chat-avg").textContent = result.car.avg ? `Средний рынок ${money(result.car.avg)}` : "Цена сейчас";
 
         document.getElementById("chat-car-info").innerHTML = `
             <div id="chat-inspection"></div>
@@ -2346,6 +2401,7 @@ async function completeBuyerDeal() {
 
         toast(result.message || "Автомобиль продан!", "success", 6000);
         haptic("success");
+        if (window.War) War.onDeal(result.war);
 
         currentBuyerChatId = null;
         currentBuyerState = { inspected: false, accepted: false, status: "active" };
@@ -3217,6 +3273,7 @@ async function inspectionAccept() {
         document.getElementById("insp-closed-block").classList.remove("hidden");
         if (result.museum != null && window.Empire && !window.LegendFX) setTimeout(() => Empire.preloadMuseum().then(() => Empire.legend(result.museum)), 1400);
         if (result.review_seller && window.Rating) Rating.askReview(result.review_seller);
+        if (window.War) War.onDeal(result.war);
 
         await loadState().catch(() => {});
         refreshUnreadCounts();
@@ -3249,6 +3306,7 @@ async function inspectionDecline() {
 
 let shopTab = "tools";
 let shopData = null;
+let shopCls = null;          // для машин какой цены показаны запчасти; null — сервер выберет по гаражу
 
 function focusPart(id) {
     const card = document.getElementById(`part-${id}`);
@@ -3273,7 +3331,7 @@ async function loadShop() {
     if (!shopData) container.innerHTML = "<p class='muted'>Загружаем товары...</p>";
 
     try {
-        shopData = await api("/api/shop");
+        shopData = await api("/api/shop" + (shopCls == null ? "" : `?cls=${Number(shopCls)}`));
         document.getElementById("shop-balance").textContent = money(shopData.balance);
         renderShop();
     } catch (error) {
@@ -3290,7 +3348,12 @@ function renderShop() {
         const byId = Object.fromEntries(parts.map(p => [p.id, p]));
         let need = "";
 
-        if (shopNeed) {
+        if (shopNeed && shopNeed.cls !== shopData.cls) {
+            // переключились на другую машину — список мастерской остаётся под рукой
+            need = `<div class="need-card"><div class="need-head">
+                <div><small>🔧 Список из мастерской</small><b>${safe(shopNeed.carName)}</b></div>
+                <button class="need-back" onclick="setShopClass(${Number(shopNeed.cls)})">Показать ›</button></div></div>`;
+        } else if (shopNeed) {
             const rows = Object.entries(shopNeed.parts).map(([id, n]) => {
                 const p = byId[id];
                 if (!p) return "";
@@ -3305,6 +3368,7 @@ function renderShop() {
                     </div>`;
             }).join("");
             const allOk = Object.entries(shopNeed.parts).every(([id, n]) => (byId[id]?.qty || 0) >= n);
+            const lack = neededParts();
             need = `
                 <div class="need-card">
                     <div class="need-head">
@@ -3312,11 +3376,12 @@ function renderShop() {
                         <button class="need-back" onclick="backToWorkshop()">${allOk ? "Всё есть — ставить ›" : "‹ В мастерскую"}</button>
                     </div>
                     ${rows}
+                    ${lack.length > 1 ? `<button class="need-all" onclick="buyNeeded()">🛒 Купить всё · ${money(lack.reduce((sum, x) => sum + x.price, 0))}</button>` : ""}
                 </div>`;
         }
 
         const cats = shopData.categories || [];
-        container.innerHTML = need + cats.map(cat => `
+        container.innerHTML = need + shopClassHTML(shopData) + cats.map(cat => `
             <div class="part-cat">${safe(cat)}</div>
             <div class="part-grid">
                 ${parts.filter(p => p.category === cat).map(p => `
@@ -3328,10 +3393,14 @@ function renderShop() {
                             ${p.qty ? `<span class="part-qty">×${Number(p.qty)}</span>` : ""}
                         </div>
                         <button class="part-buy" onclick="buyTool('${safe(p.id)}', '${safe(p.title)}', ${Number(p.price)})">Купить</button>
+                        ${p.qty ? `<button class="part-back" onclick="returnPart('${safe(p.id)}', '${safe(p.title)}', ${Number(p.back)})">Вернуть · +${money(p.back)}</button>` : ""}
                     </article>
                 `).join("")}
             </div>
         `).join("");
+
+        const chips = container.querySelector(".pc-chips"), on = chips?.querySelector(".on");
+        if (on) chips.scrollLeft = on.offsetLeft - (chips.clientWidth - on.offsetWidth) / 2;
 
         if (shopNeed?.focus) {
             const focus = shopNeed.focus;
@@ -3354,6 +3423,72 @@ function renderShop() {
     if (toolNeed?.tool && !toolNeed.scrolled) {
         toolNeed.scrolled = true;
         setTimeout(() => document.getElementById("tl-" + toolNeed?.tool)?.scrollIntoView({ behavior: "smooth", block: "center" }), 300);
+    }
+}
+
+// Для какой машины детали: чем дороже машина, тем дороже деталь — и на машину другого класса она не встанет.
+function shopClassHTML(d) {
+    const list = d.classes || [];
+    if (!list.length) return "";
+    const cur = list.find(c => c.cls === d.cls) || list[0];
+    const chip = c => `
+        <button class="pc-chip ${c.cls === d.cls ? "on" : ""}" onclick="setShopClass(${Number(c.cls)})">
+            <b>${c.cars.length ? safe(c.cars[0]) + (c.cars.length + c.more > 1 ? ` +${c.cars.length + c.more - 1}` : "") : c.stock ? "Есть на складе" : "Любая машина"}</b>
+            <small>${safe(c.label)}</small>
+        </button>`;
+    return `
+        <div class="pc-box">
+            <div class="pc-t">🚗 Для какой машины детали</div>
+            <div class="pc-chips">${list.map(chip).join("")}</div>
+            <p>Чем дороже машина, тем дороже детали. Эти подойдут машинам ${safe(cur.label)}.</p>
+        </div>`;
+}
+
+function setShopClass(cls) {
+    if (shopData && shopData.cls === cls) return;
+    shopCls = cls;
+    loadShop();
+}
+
+// Чего ещё не хватает из списка мастерской: по одной записи на каждую штуку.
+function neededParts() {
+    const byId = Object.fromEntries((shopData?.parts || []).map(p => [p.id, p]));
+    return Object.entries(shopNeed?.parts || {}).flatMap(([id, n]) =>
+        byId[id] ? Array(Math.max(0, n - byId[id].qty)).fill(byId[id]) : []);
+}
+
+let needBuying = false;
+async function buyNeeded() {
+    const lack = neededParts();
+    if (!lack.length || needBuying) return;
+    const sum = lack.reduce((a, x) => a + x.price, 0);
+    if (!(await askConfirm(`Купить всё из списка за ${money(sum)}?`))) return;
+    needBuying = true;
+    try {
+        for (const p of lack) await api("/api/shop/buy", { method: "POST", body: JSON.stringify({ item: p.id }) });
+        toast("Все детали на складе — можно ставить", "success");
+        haptic("success");
+        try { window.Repair?.sfx?.coins(); } catch (e) {}
+    } catch (error) {
+        toast(error.message, "error");
+    } finally {
+        needBuying = false;
+        loadShop();
+        loadState().catch(() => {});
+    }
+}
+
+async function returnPart(id, title, price) {
+    if (!(await askConfirm(`Вернуть «${title}» в магазин за ${money(price)}? Это половина цены новой.`))) return;
+    try {
+        const result = await api("/api/shop/return", { method: "POST", body: JSON.stringify({ item: id }) });
+        toast(result.message, "success");
+        haptic("success");
+        try { window.Repair?.sfx?.coins(); } catch (e) {}
+        loadShop();
+        loadState().catch(() => {});
+    } catch (error) {
+        toast(error.message, "error");
     }
 }
 
@@ -3471,7 +3606,7 @@ function paintShopHTML(data) {
 
 async function buyTool(id, title, price) {
     const isPart = (shopData?.parts || []).some(p => p.id === id);
-    if (!isPart && price >= 10000 && !(await askConfirm(`Купить «${title}» за ${money(price)}?`))) return;
+    if (price >= (isPart ? 300000 : 10000) && !(await askConfirm(`Купить «${title}» за ${money(price)}?`))) return;
 
     try {
         const result = await api("/api/shop/buy", {
@@ -3877,7 +4012,7 @@ function workshopListHTML(car) {
                     const alsoRow = also.length ? `<div class="ws-also">🔗 Заодно: ${also.map(x => safe(x.title)).join(", ")}</div>` : "";
                     if (j.removed) cls += " removed";
                     if (rm) state = `<div class="ws-acts">${state}${rm}</div>`;
-                    const tap = !j.done && !j.qty ? `onclick="goPartsShop('${safe(j.part)}')"` : "";
+                    const tap = !j.done && !j.qty ? `onclick="goPartsShop('${safe(j.buy || j.part)}')"` : "";
                     const toolsRow = j.done || !(j.tools || []).length ? "" : `<div class="ws-tools">${j.tools.map(t => `<span class="ws-tool ${lacking.includes(t) ? "miss" : ""}">${safe(toolShort(car, t))}</span>`).join("")}</div>`;
                     return `
                         <div class="ws-part ${cls}" ${tap}>
@@ -4160,7 +4295,7 @@ async function startRepair(jobId) {
     if (!car || repairBusy || !window.Repair) return;
     const job = workshopJobs(car).find(j => j.id === jobId);
     if (!job || job.done) return;
-    if (!job.qty) return goPartsShop(job.part);
+    if (!job.qty) return goPartsShop(job.buy || job.part);
     if ((job.missing || []).length) return openToolShop(job.missing[0]);
 
     const extra = repairCompanions(car, job);
@@ -4283,8 +4418,9 @@ let shopNeed = null;
 function goPartsShop(focusPart = null) {
     if (workshopCar) {
         const count = {};
-        workshopJobs(workshopCar).filter(j => !j.done && !j.blind).forEach(j => { count[j.part] = (count[j.part] || 0) + 1; });
-        shopNeed = { carId: workshopCar.id, carName: workshopCar.name, parts: count, focus: focusPart };
+        workshopJobs(workshopCar).filter(j => !j.done && !j.blind).forEach(j => { const id = j.buy || j.part; count[id] = (count[id] || 0) + 1; });
+        shopNeed = { carId: workshopCar.id, carName: workshopCar.name, parts: count, focus: focusPart, cls: workshopCar.parts_cls || 0 };
+        shopCls = shopNeed.cls;
     }
     Workshop3D.close();
     shopTab = "parts";
@@ -4389,7 +4525,7 @@ function bodyCardHTML(key, lines = []) {
         const job = workshopJobs(workshopCar).find(j => (j.id === "panel:" + key || j.id === "wreck:" + key) && !j.done);
         const btn = !job ? ""
             : job.locked ? `<button class="bw-go dark" onclick="showLocked(${Number(job.need_level)}, '${safe(job.title)}', 'Эту работу в мастерской можно делать с ${Number(job.need_level)} уровня')">🔒 ${Number(job.need_level)} ур.</button>`
-            : !job.qty ? `<button class="bw-go dark" onclick="goPartsShop('${safe(job.part)}')">🔩 Купить деталь · ${money(job.price)}</button>`
+            : !job.qty ? `<button class="bw-go dark" onclick="goPartsShop('${safe(job.buy || job.part)}')">🔩 Купить деталь · ${money(job.price)}</button>`
             : (job.missing || []).length ? `<button class="bw-go dark" onclick="openToolShop('${safe(job.missing[0])}')">🧰 Нужен инструмент: ${safe(job.missing.map(paintToolShort).join(", "))}</button>`
             : `<button class="bw-go" onclick="startRepair('${safe(job.id)}')">${job.removed ? "🔧 Поставить деталь" : "🔁 Заменить деталь"}</button>`;
         return `<div class="bw-card">${head}${defs}${info}
@@ -4410,12 +4546,12 @@ function bodyCardHTML(key, lines = []) {
         if (lackTools.length) btn = `<button class="bw-go dark" onclick="openPaintTool('${safe(lackTools[0])}', '${safe(key)}')">🧰 Нужно: ${safe(lackTools.map(paintToolShort).join(", "))}</button>`;
         else if (o.part && !o.part_qty) btn = `<button class="bw-go dark" onclick="goBodyPartShop('${safe(key)}')">🔩 Купить деталь · ${money(o.part_price)}</button>`;
         else if (lackSup.length) btn = `<button class="bw-go buy" onclick="buyBodySupplies('${safe(key)}', '${k}')">🛒 Докупить расходники · ${money(o.missing_cost)}</button>`;
-        else btn = `<button class="bw-go" onclick="startBodyWork('${safe(key)}', '${k}')">${isPolish(o.flow) ? "Полировать" : k === "replace" ? "Заменить и покрасить" : "Начать"}</button>`;
+        else btn = `<button class="bw-go" onclick="startBodyWork('${safe(key)}', '${k}')">${isPolish(o.flow) ? "Полировать" : k === "replace" ? "Заменить и покрасить" : "Начать"}${o.fee ? ` · −${money(o.fee)}` : ""}</button>`;
         return `
             <div class="bw-op ${p.best === k ? "best" : ""}">${p.best === k ? `<em class="bw-badge">выгоднее</em>` : ""}
                 <div class="bw-op-t"><i>${ICON[k]}</i><b>${safe(label)}</b><em>до +${money(o.gain)}</em></div>
                 <p>${safe(o.desc)}</p>
-                <div class="bw-op-s"><em>износ ${Number(p.wear)}% → ${Number(o.to)}%</em><em>${o.part ? "деталь + расходники" : "расходники"} ~${money(cost)}</em></div>
+                <div class="bw-op-s"><em>износ ${Number(p.wear)}% → ${Number(o.to)}%</em><em>${o.part ? (o.fee ? "деталь + материалы" : "деталь + расходники") : o.fee ? "краска и материалы" : "расходники"} ~${money(cost)}</em></div>
                 <div class="bw-op-th">Толщиномер после: <u>${safe(o.thick)}</u></div>
                 ${btn}
             </div>`;
@@ -4441,9 +4577,10 @@ function openPaintTool(toolId, panel = null) {
 }
 
 function goBodyPartShop(key) {
-    goPartsShop(key);
+    const id = workshopCar?.parts_cls ? `${key}@${workshopCar.parts_cls}` : key;     // деталь под класс этой машины
+    goPartsShop(id);
     if (shopNeed) {
-        shopNeed.parts[key] = Math.max(shopNeed.parts[key] || 0, 1);
+        shopNeed.parts[id] = Math.max(shopNeed.parts[id] || 0, 1);
         shopNeed.panel = key;
     }
 }
@@ -4486,6 +4623,8 @@ async function startBodyWork(key, action) {
     if ((o.missing_tools || []).length) return openPaintTool(o.missing_tools[0], key);
     if (o.part && !o.part_qty) return goBodyPartShop(key);
     if (Object.keys(o.missing_supplies || {}).length) return buyBodySupplies(key, action);
+    // краску и материалы под дорогую машину оплачиваем в конце работы — проверяем деньги заранее
+    if (o.fee && Number(gameState?.balance ?? Infinity) < o.fee) return toast(`Не хватает денег на краску и материалы: нужно ${money(o.fee)}`, "error");
 
     repairBusy = true;
     let paused = false;
@@ -4507,7 +4646,7 @@ async function startBodyWork(key, action) {
                 const wearAfter = Math.round(o.to + (p.wear - o.to) * (1 - q / 100) * .55);
                 const gain = Math.round(o.gain * (.45 + .55 * q / 100) / 500) * 500;
                 return {
-                    stats: [[`${p.wear}% → ${wearAfter}%`, "износ"], ["+" + money(gain), "к цене"], [Number(o.cost || 0).toLocaleString("ru-RU"), "расходники, ₽"]],
+                    stats: [[`${p.wear}% → ${wearAfter}%`, "износ"], ["+" + money(gain), "к цене"], [Number(o.cost || 0).toLocaleString("ru-RU"), o.fee ? "материалы, ₽" : "расходники, ₽"]],
                     used: Object.entries(o.supplies || {}).map(([id, n]) => `${(car.supplies_info?.[id]?.title || id).toLowerCase()}${n > 1 ? ` ×${n}` : ""}`).join(", ")
                 };
             }
@@ -4591,7 +4730,7 @@ function storageItemHTML(it) {
         <article class="st-item ${it.broken ? "bad" : it.wear >= 40 ? "mid" : ""}" id="st-${Number(it.id)}">
             <div class="st-head">
                 <div class="st-icon">${it.icon}</div>
-                <div class="st-name"><b>${safe(it.title)}</b><small>${it.car_name ? `с ${safe(it.car_name)} · ` : ""}б/у</small></div>
+                <div class="st-name"><b>${safe(it.title)}</b><small>${it.car_name ? `с ${safe(it.car_name)} · ` : ""}б/у${it.for ? ` · ${safe(it.for)}` : ""}</small></div>
                 ${it.broken ? `<span class="st-pill">Сломана</span>` : ""}
             </div>
             <div class="st-wear-row"><span>Износ</span><b style="color:${col}">${Number(it.wear)}%</b></div>
