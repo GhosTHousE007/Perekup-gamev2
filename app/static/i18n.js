@@ -4,7 +4,7 @@ window.I18N = (() => {
 const KEY = "ui-lang";
 let lang = "ru";
 try { lang = localStorage.getItem(KEY) || "ru"; } catch (e) {}
-if (lang === "en") document.write('<script src="/static/i18n_en.js?v=23"><\/script>');
+if (lang === "en") document.write('<script src="/static/i18n_en.js?v=24"><\/script>');
 
 const CY = /[А-Яа-яЁё]/;
 const TR = {а:"a",б:"b",в:"v",г:"g",д:"d",е:"e",ё:"yo",ж:"zh",з:"z",и:"i",й:"y",к:"k",л:"l",м:"m",н:"n",о:"o",п:"p",р:"r",с:"s",т:"t",у:"u",ф:"f",х:"kh",ц:"ts",ч:"ch",ш:"sh",щ:"shch",ъ:"",ы:"y",ь:"",э:"e",ю:"yu",я:"ya"};

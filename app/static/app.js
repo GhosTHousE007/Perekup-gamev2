@@ -1559,7 +1559,7 @@ async function prepareListing(carId) {
             ${car.purchase_price ? `<p>Куплено за <strong>${money(car.purchase_price)}</strong></p>` : ""}
             ${defectsHTML(car.defects)}
         `;
-        listingCar = car;
+        listingCar = { ...car, newbie: Number(state.newbie_sales || 0) };
         renderListingAvg();
 
         document.getElementById("listing-price").value = "";
@@ -1600,7 +1600,8 @@ function renderListingAvg() {
     box.innerHTML = `${ownAvgHTML(car)}
         <div class="la-chips">${[["По рынку", 1], ["+5%", 1.05], ["+10%", 1.1], ["+15%", 1.15]].map(([t, k]) =>
             `<button type="button" onclick="setListingPrice(${niceSum(base * k)})"><b>${t}</b><small>${shortSum(niceSum(base * k))}</small></button>`).join("")}</div>
-        <p>Покупатели торгуются: ставь на 5–10% выше рынка, тогда продашь примерно по рынку.</p>`;
+        <p>Покупатели торгуются: ставь на 5–10% выше рынка, тогда продашь примерно по рынку.</p>
+        ${car.newbie && base < 1e6 ? `<p class="la-new">🤝 Новичкам легче: на машины до миллиона покупатели пишут чаще и дают больше. Осталось таких продаж: ${car.newbie}</p>` : ""}`;
 }
 
 function setListingPrice(value) {

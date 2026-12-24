@@ -5,6 +5,8 @@
 
 Машины поделены на классы — по цене машины без поломок. Деталь для одного класса на другой не ставится: иначе капот
 покупали бы для «ведра», а ставили на гиперкар. Класс 0 — машины до миллиона: у них базовые цены, как и были.
+Машины дешевле 600 тысяч — классы 14–16 (номера 1–13 уже лежат на складах игроков): детали с разборки, дешевле базовых.
+Иначе ремонт «ведра» стоил бы дороже самой машины, а поломки съедали бы полцены — новичку было не заработать.
 """
 import bisect
 import math
@@ -12,8 +14,11 @@ import math
 # С какой цены машины начинается класс.
 STEPS = [0, 1_000_000, 2_000_000, 4_000_000, 8_000_000, 15_000_000, 30_000_000, 60_000_000, 120_000_000,
          250_000_000, 500_000_000, 1_000_000_000, 2_000_000_000, 4_000_000_000]
-LABELS = ["до 1 млн ₽", "1–2 млн ₽", "2–4 млн ₽", "4–8 млн ₽", "8–15 млн ₽", "15–30 млн ₽", "30–60 млн ₽", "60–120 млн ₽",
-          "120–250 млн ₽", "250–500 млн ₽", "500 млн – 1 млрд ₽", "1–2 млрд ₽", "2–4 млрд ₽", "от 4 млрд ₽"]
+CHEAP = [(100_000, 14, 50_000), (300_000, 15, 130_000), (600_000, 16, 340_000)]     # (машины дешевле, класс, по какой машине считаем детали)
+CHEAP_REF = {cls: ref for _, cls, ref in CHEAP}
+LABELS = ["600 тыс. – 1 млн ₽", "1–2 млн ₽", "2–4 млн ₽", "4–8 млн ₽", "8–15 млн ₽", "15–30 млн ₽", "30–60 млн ₽", "60–120 млн ₽",
+          "120–250 млн ₽", "250–500 млн ₽", "500 млн – 1 млрд ₽", "1–2 млрд ₽", "2–4 млрд ₽", "от 4 млрд ₽",
+          "до 100 тыс. ₽", "100–300 тыс. ₽", "300–600 тыс. ₽"]
 REF = 1.3              # цены класса считаем по машине чуть дороже его нижней границы
 
 # Какую часть цены машины стоит деталь.
@@ -44,7 +49,16 @@ PAINT_SHARE_OTHER = .35
 
 def class_of(price):
     """Класс запчастей для машины такой цены."""
-    return max(0, bisect.bisect_right(STEPS, int(price or 0)) - 1)
+    price = int(price or 0)
+    for limit, cls, _ in CHEAP:
+        if price < limit:
+            return cls
+    return max(0, bisect.bisect_right(STEPS, price) - 1)
+
+
+def order(cls):
+    """Для сортировки: от дешёвых машин к дорогим."""
+    return cls - 100 if cls in CHEAP_REF else cls
 
 
 def nice(value):
@@ -60,11 +74,13 @@ def price(part, base, cls):
     """Цена новой детали. base — базовая цена из списка запчастей, дешевле неё деталь не бывает."""
     if cls <= 0:
         return int(base)
+    if cls in CHEAP_REF:
+        return min(int(base), nice(CHEAP_REF[cls] * SHARE.get(part, .015)))
     return max(int(base), nice(STEPS[min(cls, len(STEPS) - 1)] * REF * SHARE.get(part, .015)))
 
 
 def title(part, base_title, cls):
-    return TITLES.get(part, base_title) if cls > 0 else base_title
+    return TITLES.get(part, base_title) if cls > 0 and cls not in CHEAP_REF else base_title
 
 
 def label(cls):
@@ -82,14 +98,14 @@ def split(item):
     part, _, tail = str(item).partition("@")
     if not tail:
         return part, 0
-    if not tail.isdigit() or not 0 < int(tail) < len(STEPS):
+    if not tail.isdigit() or not 0 < int(tail) < len(LABELS):
         return part, None
     return part, int(tail)
 
 
 def paint_fee(flow, gain, car_price, supplies):
     """Доплата за краску и материалы под дорогую машину: сверх обычных расходников. Дешевле миллиона — нет."""
-    if class_of(car_price) == 0:
+    if car_price < STEPS[1]:
         return 0
     fee = gain * PAINT_SHARE.get(flow, PAINT_SHARE_OTHER) - supplies
     return nice(fee) if fee >= 500 else 0
@@ -106,6 +122,6 @@ def nostart_share(price_):
 
 def wreck_asking(full, cost, rng):
     """Сколько просят за битую. Вместе с деталями выходит заметно дешевле целой — за это и берут под восстановление."""
-    k = min(1.0, class_of(full) / 3)
+    k = 0 if full < STEPS[1] else min(1.0, class_of(full) / 3)
     asking = full * rng.uniform(.72 + .05 * k, .80 + .04 * k) - cost * rng.uniform(.9, 1.2)
     return max(full * .3, asking)

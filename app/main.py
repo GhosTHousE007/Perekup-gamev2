@@ -2303,6 +2303,22 @@ def pick_buyer_profile(conn, listing, existing_names):
     }
 
 
+# Первые продажи: на недорогие машины покупатели приходят чаще и дают больше. С каждой продажей помощь тает.
+NEWBIE_SALES = 10
+NEWBIE_PRICE = 1_000_000
+
+
+def newbie_help(conn, player_id):
+    """1.0 — ещё ничего не продал, 0 — продал десять машин и играет наравне со всеми."""
+    sold = conn.execute("SELECT COUNT(*) AS n FROM transactions WHERE player_id=%s AND kind='sell'", (player_id,)).fetchone()["n"]
+    return max(0.0, 1 - sold / NEWBIE_SALES)
+
+
+def newbie_k(help_, value):
+    """На сколько дороже готовы взять машину у новичка: до +18%."""
+    return 1 + .18 * help_ if help_ and value < NEWBIE_PRICE else 1.0
+
+
 def process_live_activity(conn, player_id):
     """
     Просмотры: каждые 15–20 секунд, 1–4 просмотра.
@@ -2326,6 +2342,10 @@ def process_live_activity(conn, player_id):
         if listings else (1.0, 1.0)
     district_perk = war.perk(conn, player_id) if listings else None
     buyer_wait = war.PERKS["buyers"]["k"] if district_perk == "buyers" else 1.0
+    help_ = newbie_help(conn, player_id) if listings else 0.0
+    if help_:
+        rep_chance, rep_offer = max(1.0, rep_chance), max(1.0, rep_offer)     # первый плохой отзыв не ставит на игре крест
+        buyer_wait *= 1 - .4 * help_
 
     for row in listings:
         listing = dict(row)
@@ -2341,7 +2361,7 @@ def process_live_activity(conn, player_id):
             "wreck": listing["wreck"],
         }))
         # бонус района: битые и дорогие машины там берут охотнее
-        perk_k = war.buyer_k(district_perk, value, bool(active_wreck(listing)))
+        perk_k = war.buyer_k(district_perk, value, bool(active_wreck(listing))) * newbie_k(help_, value)
         value = int(value * perk_k)
         ratio = int(listing["price"]) / value
 
@@ -2362,7 +2382,7 @@ def process_live_activity(conn, player_id):
                 "hidden_defects": json.dumps(sorted(marks), ensure_ascii=False),
                 "repairs_done": listing["repairs_done"], "body_work": listing["body_work"], "wreck": listing["wreck"],
             })
-            offer_value = max(value, min(offer_value, told))
+            offer_value = max(value, min(offer_value, told * perk_k))
 
         # ---------- ПРОСМОТРЫ ----------
         next_views = parse_datetime(listing["next_views_at"])
@@ -3945,6 +3965,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             "levelups": json.loads(player.get("levelup_queue") or "[]"),
             **{k: v for k, v in tasks_now.items() if k in ("ready", "ach_ready")},
             "tasks_ready": tasks_now["ready"],
+            "newbie_sales": max(0, NEWBIE_SALES - int(profit["deals"])),      # сколько ещё продаж помогаем новичку
             "limits": {
                 "price_cap": progress.price_cap(int(player["level"] or 1)),
                 "garage_slots": slots_for(conn, pid),
@@ -5545,7 +5566,18 @@ PAINT_CODES = {"Серебристый": "354", "Чёрный": "668", "Белы
 def class_stock(stock, cls):
     """Склад глазами одной машины: под обычными именами — только детали её класса, расходники — все."""
     return {**{i: n for i, n in stock.items() if i.startswith(bodywork.SUP_KEY)},
-            **{part: stock[pricing.key(part, cls)] for part in PARTS if stock.get(pricing.key(part, cls))}}
+            **{part: n for part in PARTS if (n := sum(stock.get(k, 0) for k in part_keys(part, cls)))}}
+
+
+def part_keys(part, cls):
+    """Какие детали со склада подходят машине: своего класса, а на «ведро» — ещё и обычные базовые."""
+    return [pricing.key(part, cls)] + ([part] if cls in pricing.CHEAP_REF else [])
+
+
+def take_part(conn, pid, part, cls):
+    """Снять деталь со склада. False — подходящей нет."""
+    return any(conn.execute("UPDATE player_parts SET qty=qty-1 WHERE player_id=%s AND part=%s AND qty>0 RETURNING qty",
+                            (pid, key)).fetchone() for key in part_keys(part, cls))
 
 
 def body_view(conn, pid, car, stock, owned, k):
@@ -5606,7 +5638,7 @@ def api_workshop_body(data: BodyWorkInput, x_telegram_init_data: str | None = He
             raise HTTPException(400, "Не хватает инструмента: " + ", ".join(SHOP_ITEMS[t]["title"] for t in opt["missing_tools"] if t in SHOP_ITEMS))
         if opt.get("missing_supplies"):
             raise HTTPException(400, "Не хватает расходников: " + ", ".join(bodywork.SUPPLIES[s][0] for s in opt["missing_supplies"]))
-        if opt.get("part") and not stock.get(pricing.key(opt["part"], cls)):
+        if opt.get("part") and not class_stock(stock, cls).get(opt["part"]):
             raise HTTPException(400, f"Нет детали на складе: {part_name(opt['part'], cls)}")
         fee = int(opt.get("fee") or 0)
         if fee:
@@ -5627,8 +5659,7 @@ def api_workshop_body(data: BodyWorkInput, x_telegram_init_data: str | None = He
                 # деталь после ДТП: обычная замена — старая уедет на склад б/у, неисправность закроется
                 apply_job(conn, pid, car, job_id, "replace", owned)
             else:
-                conn.execute("UPDATE player_parts SET qty=qty-1 WHERE player_id=%s AND part=%s AND qty>0",
-                             (pid, pricing.key(opt["part"], cls)))
+                take_part(conn, pid, opt["part"], cls)
 
         rng = random.Random(f"bodyw:{car['id']}:{data.panel}:{quality}")
         gain = int(round(opt["gain"] * (.45 + .55 * quality / 100) / 500) * 500)
@@ -5794,10 +5825,10 @@ def shop_classes(conn, pid, stock, want=None):
         part, cls = pricing.split(item)
         if part in PARTS and cls is not None:
             have[cls] = have.get(cls, 0) + int(qty)
-    if want is None or not 0 <= want < len(pricing.STEPS):
+    if want is None or not 0 <= want < len(pricing.LABELS):
         want = car_class(dict(cars[0])) if cars else max(have, default=0)
     return want, [{"cls": c, "label": pricing.LABELS[c], "cars": names.get(c, [])[:3], "more": max(0, len(names.get(c, [])) - 3),
-                   "stock": have.get(c, 0)} for c in sorted({want, *names, *have})]
+                   "stock": have.get(c, 0)} for c in sorted({want, *names, *have}, key=pricing.order)]
 
 
 @app.get("/api/shop")
@@ -6096,13 +6127,7 @@ def apply_job(conn, pid, car, job_id, mode, owned):
         conn.execute("UPDATE cars SET repairs_removed=%s WHERE id=%s", (car["repairs_removed"], car["id"]))
         return {"fixed": False, "stored": 1, "message": f"Снято: {title}"}
 
-    used = conn.execute("""
-        UPDATE player_parts SET qty=qty-1
-        WHERE player_id=%s AND part=%s AND qty>0
-        RETURNING qty
-    """, (pid, pricing.key(job["part"], cls))).fetchone()
-
-    if not used:
+    if not take_part(conn, pid, job["part"], cls):
         raise HTTPException(400, f"Нет на складе: {part_name(job['part'], cls)}. Купи в магазине")
 
     # Старая деталь уезжает на склад б/у. Если её уже сняли раньше — снимать нечего.
@@ -6293,7 +6318,7 @@ def api_electric_done(car_id: int, data: ElecDoneInput, x_telegram_init_data: st
         return {
             "found": [{**f, "title": part_title(f["part"], cls), "icon": PARTS[f["part"]]["icon"],
                        "price": war.sale_price(part_price(f["part"], cls), k),
-                       "qty": stock.get(pricing.key(f["part"], cls), 0)} for f in found],
+                       "qty": class_stock(stock, cls).get(f["part"], 0)} for f in found],
             "xp": xp, "first": first, "car": workshop_view(conn, pid, car),
         }
 
@@ -6504,6 +6529,8 @@ def do_buyer_inspection(conn, pid, chat_id):
     value = car_value({"id": chat["car_id"], "price": chat["car_price"],
                        "hidden_defects": json.dumps(defects, ensure_ascii=False), "repairs_done": chat["repairs_done"],
                        "body_work": chat.get("body_work"), "wreck": chat.get("wreck")})
+    help_ = newbie_help(conn, pid)
+    value = int(value * newbie_k(help_, value))
     progress.track(conn, pid, "buyer_inspect")
     offer = int(chat["offer"])
     budget = int(chat["budget"])
@@ -6515,7 +6542,7 @@ def do_buyer_inspection(conn, pid, chat_id):
     told = [d for d in defects if d in disclosed]
 
     eff = reviews.player_rating(conn, pid)["effective"]
-    if len(surprises) >= 3 and random.random() < (0.35 if eff >= 3.5 else 0.55):
+    if len(surprises) >= 3 and help_ < .5 and random.random() < (0.35 if eff >= 3.5 else 0.55):
         result = "refused"
 
     elif surprises and offer > value * 1.1:

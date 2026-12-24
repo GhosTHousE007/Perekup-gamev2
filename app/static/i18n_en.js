@@ -79,7 +79,7 @@ window.I18N_EN_P = Object.assign(window.I18N_EN_P || {}, {
 /*WAR-END*/
 /*PARTS-BEGIN*/
 Object.assign(window.I18N_EN, {
-"до 1 млн ₽": "up to 1M ₽", "1–2 млн ₽": "1–2M ₽", "2–4 млн ₽": "2–4M ₽", "4–8 млн ₽": "4–8M ₽", "8–15 млн ₽": "8–15M ₽", "15–30 млн ₽": "15–30M ₽", "30–60 млн ₽": "30–60M ₽",
+"600 тыс. – 1 млн ₽": "600k – 1M ₽", "300–600 тыс. ₽": "300–600k ₽", "до 100 тыс. ₽": "up to 100k ₽", "100–300 тыс. ₽": "100–300k ₽", "1–2 млн ₽": "1–2M ₽", "2–4 млн ₽": "2–4M ₽", "4–8 млн ₽": "4–8M ₽", "8–15 млн ₽": "8–15M ₽", "15–30 млн ₽": "15–30M ₽", "30–60 млн ₽": "30–60M ₽",
 "60–120 млн ₽": "60–120M ₽", "120–250 млн ₽": "120–250M ₽", "250–500 млн ₽": "250–500M ₽", "500 млн – 1 млрд ₽": "500M – 1B ₽", "1–2 млрд ₽": "1–2B ₽", "2–4 млрд ₽": "2–4B ₽",
 "от 4 млрд ₽": "over 4B ₽", "🚗 Для какой машины детали": "🚗 Which car are the parts for", "Есть на складе": "In storage", "Любая машина": "Any car", "Показать ›": "Show ›",
 "Все детали на складе — можно ставить": "All parts are in storage — ready to install", "Блок предохранителей": "Fuse box", "Блок реле": "Relay module",
@@ -108,7 +108,7 @@ window.I18N_EN_P = Object.assign(window.I18N_EN_P || {}, {
 "Просят на {#} ₽ меньше, чем стоит на ходу.": "Asking {1} ₽ less than it's worth when running.",
 "Восстановишь и продашь по рынку — заработаешь около {#} ₽.": "Restore it and sell at market price — you'll make about {1} ₽.",
 "Твоя цена на {#}% выше рынка.": "Your price is {1}% above market.", "Твоя цена на {#}% ниже рынка.": "Your price is {1}% below market.",
-"Чтобы заработать, продавай дороже {#} ₽ и трат на ремонт.": "To make a profit, sell for more than {1} ₽ plus repair costs.", "Средний рынок {#} ₽": "Market average {1} ₽", "Договорились, {#} ₽.": "Deal, {1} ₽.", "Нет, это несерьёзно. Цена — {#} ₽.": "No, that's not serious. The price is {1} ₽.", "{#} ₽ — это моя последняя цена.": "{1} ₽ is my final price.", "Цена — {#} ₽. Готов забрать — жми «Купить».": "The price is {1} ₽. Ready to take it? Tap «Buy».", "Цена — {#} ₽. Сначала приезжай на осмотр.": "The price is {1} ₽. Come for an inspection first.", "на {#}% выше": "{1}% above", "на {#}% ниже": "{1}% below",
+"Чтобы заработать, продавай дороже {#} ₽ и трат на ремонт.": "To make a profit, sell for more than {1} ₽ plus repair costs.", "🤝 Новичкам легче: на машины до миллиона покупатели пишут чаще и дают больше. Осталось таких продаж: {#}": "🤝 Easier for newcomers: for cars under a million buyers write more often and pay more. Sales like this left: {1}", "Средний рынок {#} ₽": "Market average {1} ₽", "Договорились, {#} ₽.": "Deal, {1} ₽.", "Нет, это несерьёзно. Цена — {#} ₽.": "No, that's not serious. The price is {1} ₽.", "{#} ₽ — это моя последняя цена.": "{1} ₽ is my final price.", "Цена — {#} ₽. Готов забрать — жми «Купить».": "The price is {1} ₽. Ready to take it? Tap «Buy».", "Цена — {#} ₽. Сначала приезжай на осмотр.": "The price is {1} ₽. Come for an inspection first.", "на {#}% выше": "{1}% above", "на {#}% ниже": "{1}% below",
 "на {#}% выше рынка": "{1}% above market", "на {#}% ниже рынка": "{1}% below market", "на {#}% дороже рынка — почти никто не напишет": "{1}% above market — almost nobody will write",
 "В плюс уйдёшь, если продашь дороже {#} ₽": "You'll make a profit if you sell for more than {1} ₽", "Заработаешь до {#} ₽": "You'll earn up to {1} ₽",
 "Продашь в минус: −{#} ₽": "You'd lose {1} ₽",

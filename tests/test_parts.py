@@ -16,8 +16,9 @@ TOOLS = ["ratchet", "jack", "s8", "s10", "s13", "s16", "s17", "s19", "multimeter
 def test_cheap_cars_keep_old_prices(M):
     for part, p in M.PARTS.items():
         assert M.part_price(part, 0) == p["price"] and M.part_title(part, 0) == p["title"]
-    assert P.class_of(0) == P.class_of(999_999) == 0 and P.class_of(1_000_000) == 1
-    assert len(P.STEPS) == len(P.LABELS) and P.STEPS == sorted(P.STEPS)
+    assert P.class_of(600_000) == P.class_of(999_999) == 0 and P.class_of(1_000_000) == 1
+    assert P.class_of(0) == P.class_of(99_999) == 14 and P.class_of(100_000) == P.class_of(299_999) == 15 and P.class_of(400_000) == 16
+    assert len(P.STEPS) + len(P.CHEAP) == len(P.LABELS) and P.STEPS == sorted(P.STEPS)
     assert set(P.SHARE) == set(M.PARTS), "у каждой детали должна быть своя доля"
 
 
@@ -134,7 +135,7 @@ def test_cheap_part_does_not_fit_expensive_car(client, M, player):
 def test_old_stock_still_works_on_cheap_cars_and_restored_part_keeps_class(client, M, player):
     pid, h = player
     ready(M, pid)
-    cheap = own_car(M, pid, 400_000, ["Не работает кондиционер"])
+    cheap = own_car(M, pid, 700_000, ["Не работает кондиционер"])
     with M.db() as conn:
         conn.execute("INSERT INTO player_parts VALUES (%s, 'ac_compressor', 1)", (pid,))              # запас до обновления
         conn.execute("""INSERT INTO player_old_parts (player_id, part, wear, car_name, created_at, cls)
@@ -155,7 +156,7 @@ def test_shop_shows_prices_for_garage_cars_and_takes_parts_back(client, M, playe
     d = client.get("/api/shop", headers=h).json()
     assert d["cls"] == 0 and [c["cls"] for c in d["classes"]] == [0]                    # гараж пуст — базовые цены
     own_car(M, pid, 38_000_000)
-    own_car(M, pid, 420_000)
+    own_car(M, pid, 720_000)
     d = client.get("/api/shop?cls=6", headers=h).json()
     assert d["cls"] == 6 and [c["cls"] for c in d["classes"]] == [0, 6] and d["classes"][1]["cars"] == ["Тест Гипер"]
     hood = next(p for p in d["parts"] if p["id"] == "hood@6")
@@ -265,3 +266,53 @@ def test_special_listings_are_repriced_once(client, M, player):
         M.reprice_special(conn)
         assert conn.execute("SELECT price FROM cars WHERE id=%s", (ids[0],)).fetchone()["price"] == rows[0]["price"]
         conn.execute("UPDATE cars SET status='gone' WHERE id = ANY(%s)", (ids,))
+
+
+def test_bucket_is_not_eaten_by_repairs(M):
+    """«Ведро» за 40 тысяч с поломками не стоит полцены, а ремонт дешевле, чем он вернёт."""
+    rng = random.Random(3)
+    for price in (25_000, 45_000, 99_000, 150_000, 290_000, 310_000, 590_000):
+        for _ in range(200):
+            car_id, defect = rng.randint(1, 10**7), rng.choice([d for d in M.DEFECTS if d not in M.UNFIXABLE])
+            car = {"id": car_id, "price": price, "hidden_defects": json.dumps([defect]), "elec_known": True, "city": None}
+            cost = sum(M.part_price(j["part"], M.car_class(car)) for j in M.repair_jobs(car))
+            lost = price - M.car_value(car)
+            assert lost <= price * .23 and cost < lost, (price, defect, cost, lost)
+
+
+def test_newbie_help_fades(M):
+    assert M.newbie_k(1, 50_000) > M.newbie_k(.5, 50_000) > M.newbie_k(0, 50_000) == 1
+    assert M.newbie_k(1, 5_000_000) == 1
+
+
+@needs_db
+def test_first_car_sells(client, M, player):
+    """Жалоба игрока: купил за 40, выставил за 60 — и никто не пишет."""
+    pid, h = player
+    with M.db() as conn:
+        assert M.newbie_help(conn, pid) == 1
+    car = own_car(M, pid, 48_000, ["Изношена резина", "Горит Check Engine"], cond="Среднее")
+    assert client.get("/api/state", headers=h).json()["newbie_sales"] == 10
+    r = client.post("/api/listings/create", json={"car_id": car, "price": 60_000}, headers=h)
+    assert r.status_code == 200, r.text
+    for _ in range(25):
+        with M.db() as conn:
+            conn.execute("UPDATE sale_listings SET next_buyer_at=NOW() - INTERVAL '1 second' WHERE car_id=%s", (car,))
+            M.process_live_activity(conn, pid)
+    with M.db() as conn:
+        offers = [r["offer"] for r in conn.execute("""SELECT bc.offer FROM buyer_chats bc JOIN sale_listings sl ON sl.id=bc.listing_id
+                                                      WHERE sl.car_id=%s""", (car,)).fetchall()]
+    assert offers and max(offers) > 48_000 * .8 * 1.2
+
+
+@needs_db
+def test_base_part_from_old_stock_fits_a_bucket(client, M, player):
+    pid, h = player
+    ready(M, pid)
+    car = own_car(M, pid, 60_000, ["Не работает кондиционер"])
+    with M.db() as conn:
+        conn.execute("INSERT INTO player_parts VALUES (%s, 'ac_compressor', 1)", (pid,))
+    job = client.get(f"/api/workshop/{car}", headers=h).json()["groups"][0]["jobs"][0]
+    assert job["qty"] == 1 and job["buy"] == "ac_compressor@14" and job["price"] < 5_000
+    assert client.post("/api/workshop/repair", json={"car_id": car, "job": job["id"]}, headers=h).json()["fixed"]
+    assert not stock(M, pid).get("ac_compressor")

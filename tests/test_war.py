@@ -399,9 +399,10 @@ def test_other_perks(client, M, W):
     assert W.buyer_k(None, 5_000_000, True) == 1.0
 
 
-def test_buyers_perk_speeds_up_real_listing(client, M, W):
+def test_buyers_perk_speeds_up_real_listing(client, M, W, monkeypatch):
     """Покупатели на объявление: с бонусом следующий приходит через 21–42 с, без него — через 30–60."""
     from datetime import datetime, timezone
+    monkeypatch.setattr(M, "newbie_help", lambda *a: 0.0)      # без помощи новичкам
     waits = {}
     for district in (A, C):
         pid, _ = mk(client, M, district)
