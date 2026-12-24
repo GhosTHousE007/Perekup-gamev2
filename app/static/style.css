@@ -6175,3 +6175,48 @@ body.plg-on #toast-container, body.plg-on .tip-ov { opacity: 0; pointer-events: 
 .promo-msg{min-height:20px;margin:10px 0;text-align:center;font-weight:700}
 .promo-msg.ok{color:#34c38f}
 .promo-msg.bad{color:#f0605f}
+
+/* ---------- Средний рынок в объявлениях ---------- */
+.mk-avg{display:flex;flex-wrap:wrap;align-items:baseline;gap:1px 5px;margin-top:3px;font-size:12px;line-height:1.3;color:#9aa1ae}
+.mk-avg b{font-weight:700;color:#cfd4dd;white-space:nowrap}
+.mk-pct{display:inline-block;font-style:normal;font-weight:800;font-size:11px;line-height:1.35;padding:1px 6px;border-radius:7px;background:rgba(255,255,255,.08);color:#cfd4dd}
+.mk-pr .mk-pct{margin-left:6px;vertical-align:2px}
+.mk-pct.g{background:rgba(60,207,122,.16);color:#5fe3a1}
+.mk-pct.r{background:rgba(255,104,84,.18);color:#ff9583}
+.mk-avgbox{margin-top:14px;padding:13px 14px;border-radius:16px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1)}
+.mk-avgbox.g{background:rgba(60,207,122,.08);border-color:rgba(60,207,122,.35)}
+.mk-avgbox.r{background:rgba(255,104,84,.08);border-color:rgba(255,104,84,.38)}
+.mk-ab-h{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 10px}
+.mk-ab-h span{font-size:14px;font-weight:700}.mk-ab-h b{font-size:18px;font-weight:800;white-space:nowrap}
+.mk-ab-l{margin-top:4px;font-size:13.5px;line-height:1.35;color:#c6ccd6}
+.mk-avgbox.g .mk-ab-l{color:#7fe6b0}.mk-avgbox.r .mk-ab-l{color:#ffaa9a}
+.mk-ab-r{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.mk-ab-r>div{min-width:0;padding:8px 10px;border-radius:12px;background:rgba(0,0,0,.22)}
+.mk-ab-r small{display:block;font-size:11.5px;color:#9aa1ae}.mk-ab-r b{display:block;margin-top:1px;font-size:14px;font-weight:800;overflow-wrap:anywhere}
+.mk-avgbox p{margin:9px 0 0;font-size:12px;line-height:1.4;color:#9aa1ae}
+.own-avg{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-top:6px;font-size:13px}
+.own-avg span{opacity:.75}.own-avg b{font-weight:800;white-space:nowrap}
+.own-avg.g b{color:#38d39a}.own-avg.r b{color:#ff8a76}
+.listing-avg{margin:12px 0 14px}
+.listing-avg p{margin:8px 0 0;font-size:12px;line-height:1.4;opacity:.7}
+.la-chips{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
+.la-chips button{min-width:0;padding:8px 2px;border:1px solid rgba(255,176,40,.4);border-radius:12px;background:rgba(255,176,40,.1);color:inherit;font:inherit}
+.la-chips b{display:block;font-size:13px;font-weight:800}.la-chips small{display:block;margin-top:1px;font-size:10.5px;opacity:.8;overflow-wrap:anywhere}
+.la-chips button:active{transform:scale(.97)}
+.la-plus{min-height:18px;margin:6px 0 0;font-size:13px;font-weight:700;opacity:.9}
+.la-plus.g{color:#38d39a}.la-plus.r{color:#ff6b6b}.la-plus.o{color:#ff8a76}
+
+/* ---------- Запчасти под машину ---------- */
+.pc-box{margin:4px 0 2px;padding:12px;border-radius:18px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08)}
+.pc-t{font-size:14px;font-weight:800}
+.pc-chips{position:relative;display:flex;gap:8px;margin:9px -12px 0;padding:0 12px 2px;overflow-x:auto;scrollbar-width:none}
+.pc-chips::-webkit-scrollbar{display:none}
+.pc-chip{flex:none;max-width:170px;padding:8px 12px;border:1px solid rgba(255,255,255,.14);border-radius:13px;background:rgba(255,255,255,.05);color:inherit;font:inherit;text-align:left}
+.pc-chip b{display:block;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc-chip small{display:block;margin-top:1px;font-size:11.5px;opacity:.7;white-space:nowrap}
+.pc-chip.on{border-color:#ffb028;background:rgba(255,176,40,.16)}
+.pc-chip.on small{opacity:1;color:#ffb028;font-weight:700}
+.pc-box p{margin:9px 0 0;font-size:12px;line-height:1.4;opacity:.7}
+.need-all{width:100%;height:40px;margin-top:8px;border:0;border-radius:12px;background:#ffb028;color:#1a1200;font-weight:800;font-size:14px}
+.need-all:active{transform:scale(.98)}
+.part-back{height:26px;border:0;border-radius:9px;background:rgba(255,255,255,.08);color:inherit;font-size:11.5px;font-weight:600;opacity:.85}

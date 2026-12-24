@@ -401,5 +401,19 @@ window.NewYear = (() => {
     const ren = s => s.replace(/#ny(Tree|Glow)/g, "#nyc$1");
     const cityTree = (x, y, k) => ren(bigTree(x, y, k));
     const cityDefs = `<linearGradient id="nycTree" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2f9e68"/><stop offset="1" stop-color="#0d5443"/></linearGradient><radialGradient id="nycGlow"><stop offset="0" stop-color="#ffe9a8" stop-opacity=".9"/><stop offset=".4" stop-color="#ffd36a" stop-opacity=".35"/><stop offset="1" stop-color="#ffd36a" stop-opacity="0"/></radialGradient>`;
-    return { on, year: YEAR, cityTree, cityDefs, fireworks, toggle, toggleSnow, splash, dressCar };
+
+    // ---------- война районов: зима на карте, гирлянда, колпак на гербе ----------
+    // Ёлки и снеговик стоят по углам карты — подписи районов они не закрывают.
+    function mapDecor() {
+        const c = ["#1f6a55", "#154a3e", "#e6efff"];
+        const man = `<g transform="translate(27 292)"><ellipse cy="1" rx="13" ry="3.2" fill="#0b1230" opacity=".4"/><circle cy="-7" r="8.4" fill="#e4edff"/><circle cy="-19" r="6.3" fill="#eef4ff"/><circle cy="-28.6" r="4.8" fill="#fff"/>
+            <path d="M-5.6 -24.6 Q0 -21.6 5.6 -24.6 L5.2 -22 Q0 -19.4 -5.2 -22Z M2.4 -22.6 l3.6 7.4 l-3 .8 l-2.6 -7Z" fill="#e5394a"/><path d="M.6 -28.4 L7.4 -26.8 L.6 -26.6Z" fill="#ff9f32"/>
+            <g fill="#1c2340"><circle cx="-1.7" cy="-30" r=".8"/><circle cx="1.9" cy="-30" r=".8"/><circle cy="-18.6" r=".9"/><circle cy="-15" r=".9"/></g>
+            <path d="M-6 -20 L-13 -26 M-11 -24.4 L-14 -23.4 M6 -20 L13 -25 M11 -23.8 L14 -22.4" stroke="#7a5236" stroke-width="1.3" stroke-linecap="round" fill="none"/>
+            <path d="M-4.6 -32 Q-3 -40 6 -40.6 Q3 -37 4.6 -32Z" fill="#e5394a"/><rect x="-5.4" y="-33.6" width="10.8" height="3" rx="1.5" fill="#fff"/><circle cx="6.4" cy="-40.4" r="1.9" fill="#fff"/></g>`;
+        const id = ++gid;                                  // свои имена градиентов: одинаковые на спрятанном экране гасят заливку
+        return `<defs>${cityDefs}</defs><g class="ny-map">${fir(13, 46, 30, ...c)}${fir(31, 30, 21, ...c)}${fir(287, 48, 30, ...c)}${fir(269, 31, 21, ...c)}${fir(8, 268, 27, ...c)}${fir(293, 268, 26, ...c)}${man}${cityTree(270, 297, .25)}</g>`.replace(/nyc(Tree|Glow)/g, `nyc$1m${id}`);
+    }
+    const gar = (swags, drop, step, cls = "") => `<div class="ny-gar ${cls}">${garland(swags, drop, step)}</div>`;
+    return { on, year: YEAR, cityTree, cityDefs, fireworks, toggle, toggleSnow, splash, dressCar, mapDecor, gar, hat: () => HAT.replace(/nyHat/g, "nyHat" + (++gid)) };
 })();

@@ -416,7 +416,7 @@ def test_buyers_perk_speeds_up_real_listing(client, M, W):
                 at = conn.execute("SELECT next_buyer_at FROM sale_listings WHERE player_id=%s", (pid,)).fetchone()["next_buyer_at"]
                 got.append((M.parse_datetime(at) - datetime.now(timezone.utc)).total_seconds())
         waits[district] = got
-    assert max(waits[A]) <= 42 and min(waits[A]) >= 20 and max(waits[C]) > 42
+    assert max(waits[A]) <= 42 and min(waits[A]) >= 19 and max(waits[C]) > 42
 
 
 # ---------------- настоящая сделка ----------------

@@ -480,7 +480,7 @@ _last_tick = 0.0
 _done = set()                  # про эти дела точно знаем, что они сделаны, — базу не спрашиваем
 
 
-def _once(conn, key):
+def once(conn, key):
     """True — если это дело ещё не делали."""
     if key in _done:
         return False
@@ -500,7 +500,7 @@ def tick(conn, every=30):
     if not is_on(now):
         return
     season = E.season_now(now)
-    if _once(conn, f"season:{season['n']}"):
+    if once(conn, f"season:{season['n']}"):
         # новый сезон: карта чистая, каждый район снова у своих — без новостей «отбили»
         for st in states(conn).values():
             for d in st["opened"]:
@@ -511,7 +511,7 @@ def tick(conn, every=30):
     for st in states(conn).values():
         sync_holders(conn, st)
     remind(conn, now)
-    if _once(conn, f"clean:{now:%Y-%m-%d}"):
+    if once(conn, f"clean:{now:%Y-%m-%d}"):
         conn.execute("DELETE FROM war_points WHERE day < %s", (now.date() - timedelta(days=60),))
         conn.execute("DELETE FROM war_player_days WHERE day < %s", (now.date() - timedelta(days=60),))
         conn.execute("DELETE FROM war_events WHERE at < NOW() - INTERVAL '60 days'")
@@ -544,7 +544,7 @@ def close_days(conn, now):
     today = (now - timedelta(seconds=30)).date()
     d = max(war_start().date(), today - timedelta(days=E.SEASON_DAYS))
     while d < today:
-        if _once(conn, f"day:{d}"):
+        if once(conn, f"day:{d}"):
             close_day(conn, d, now)
         d += timedelta(days=1)
 
@@ -584,7 +584,7 @@ def remind(conn, now):
     start = datetime.fromisoformat(h["starts_at"])
     if h["live"] or not start - timedelta(minutes=REMIND_MIN) <= now < start:
         return 0
-    if not _once(conn, f"remind:{now:%Y-%m-%d}"):
+    if not once(conn, f"remind:{now:%Y-%m-%d}"):
         return 0
     sent = 0
     for st in states(conn).values():

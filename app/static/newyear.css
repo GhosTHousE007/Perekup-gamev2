@@ -121,3 +121,36 @@ body.on-home .ny-corner, body.on-menu .ny-corner, body.locked .ny-corner, body.w
 @media (prefers-reduced-motion: reduce) { .ny-bl, .ny-pulse, .ny-drive, .ny-wh, .ny-smoke, .ny-swing { animation: none; } .ny-drive { transform: translate(190px, 2px); } }
 .ny-on .app-header { position: relative; z-index: 4; }
 .ny-on .app-header p { text-shadow: 0 0 6px #0f1220, 0 0 3px #0f1220; }
+
+/* ---------- война районов ---------- */
+.ny-on #war-pick { padding-top: calc(var(--top-safe) + 46px); background:
+    radial-gradient(ellipse at 15% -8%, rgba(96, 132, 255, .26), transparent 55%),
+    radial-gradient(ellipse at 100% 24%, rgba(190, 92, 214, .16), transparent 52%), linear-gradient(180deg, #0c1022, #12151f); }
+.wr-topgar { position: absolute; z-index: 1; left: 0; right: 0; top: calc(var(--top-safe) - 4px); max-width: 650px; margin: 0 auto; }
+.ny-on .wr-board { position: relative; padding-top: 26px; border-color: #3b4a80; background: radial-gradient(circle at 50% 40%, #2b3868, #141b35 76%); }
+.ny-on .wr-pick .wr-board { padding-top: 10px; }
+.wr-gar { position: absolute; z-index: 1; left: 0; right: 0; top: 4px; }
+/* снежные шапки: на карточках, карте, вариантах района и полоске в меню */
+.ny-on .wr-hero, .ny-on .wr-pan, .ny-on .wr-duo-i, .ny-on .wr-hour, .ny-on .menu-war { position: relative; }
+.ny-on .wr-board::before, .ny-on .wr-hero::before, .ny-on .wr-pan::before, .ny-on .wr-duo-i::before, .ny-on .wr-hour::before, .ny-on .wr-opt::before, .ny-on .menu-war::before {
+    content: ""; position: absolute; z-index: 2; left: 5px; right: 5px; top: -6px; height: 14px; background: var(--ny-cap-xl) 0 0 / 100% 100% no-repeat; pointer-events: none; filter: drop-shadow(0 1.5px 1px rgba(20, 35, 90, .28)); }
+.ny-on .wr-duo-i::before { background-image: var(--ny-cap-m); } .ny-on .wr-duo-i:nth-child(2)::before { background-image: var(--ny-cap-m2); }
+.ny-on .wr-duo-i { padding-top: 13px; }
+.ny-on .wr-opt::before { height: 11px; top: -5px; } .ny-on .wr-opts { gap: 11px; }
+.ny-on .menu-war::before { height: 11px; top: -5px; }
+/* зимняя карта: снег по краям, белые границы и замёрзшая река */
+.ny-on .wr-slab { fill: #7189cb; } .ny-on .wr-slab.b { fill: #dfe9ff; } .ny-on .wr-base { fill: #222d51; }
+.ny-on .wr-d.shut { fill: #2c385f !important; }
+.ny-on .wr-roads { stroke: rgba(235, 242, 255, .26); }
+.ny-on .wr-river { stroke: #a5cdf2; opacity: .9; } .ny-on .wr-river2 { stroke: #fff; animation-duration: 9s; }
+.ny-on .wr-lines path { stroke: rgba(236, 243, 255, .8); stroke-width: 2.2; }
+.ny-on .wr-tag.shut .nm { fill: #aebbe0; }
+.ny-map { pointer-events: none; }
+/* герб с колпаком */
+.ny-crest { position: relative; flex: none; display: grid; }
+.ny-crest .ny-hat { z-index: 2; width: 36px; right: -13px; top: -15px; transform: rotate(16deg); filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .35)); }
+.ny-crest.xl { width: 104px; margin: 0 auto 12px; animation: em-drop .7s .1s cubic-bezier(.2, .9, .3, 1) both; }
+.ny-crest.xl .wr-sh { margin: 0; animation: none; }
+.ny-crest.xl .ny-hat { width: 70px; right: -26px; top: -30px; }
+.wr-cgar { position: absolute; left: -4px; right: -4px; top: -2px; }
+.ny-on .wr-card-in { padding-top: 48px; }

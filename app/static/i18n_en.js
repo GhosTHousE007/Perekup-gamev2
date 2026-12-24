@@ -77,3 +77,40 @@ window.I18N_EN_P = Object.assign(window.I18N_EN_P || {}, {
 "Сезон {#}: районы команды «{}» — {#}": "Season {1}: districts of team «{2}» — {3}", "Сезон {#}: лучшая команда страны": "Season {1}: best team of the country"
 });
 /*WAR-END*/
+/*PARTS-BEGIN*/
+Object.assign(window.I18N_EN, {
+"до 1 млн ₽": "up to 1M ₽", "1–2 млн ₽": "1–2M ₽", "2–4 млн ₽": "2–4M ₽", "4–8 млн ₽": "4–8M ₽", "8–15 млн ₽": "8–15M ₽", "15–30 млн ₽": "15–30M ₽", "30–60 млн ₽": "30–60M ₽",
+"60–120 млн ₽": "60–120M ₽", "120–250 млн ₽": "120–250M ₽", "250–500 млн ₽": "250–500M ₽", "500 млн – 1 млрд ₽": "500M – 1B ₽", "1–2 млрд ₽": "1–2B ₽", "2–4 млрд ₽": "2–4B ₽",
+"от 4 млрд ₽": "over 4B ₽", "🚗 Для какой машины детали": "🚗 Which car are the parts for", "Есть на складе": "In storage", "Любая машина": "Any car", "Показать ›": "Show ›",
+"Все детали на складе — можно ставить": "All parts are in storage — ready to install", "Блок предохранителей": "Fuse box", "Блок реле": "Relay module",
+"Силовой жгут массы": "Ground harness", "Этой детали на складе нет": "You don't have this part in storage", "Такой детали нет": "No such part", "материалы, ₽": "materials, ₽",
+"Средний рынок": "Market average", "После ремонта": "After repair", "На ходу": "When running", "📊 Рынок после ремонта": "📊 Market value after repair",
+"📊 Рынок на ходу": "📊 Market value when running", "📊 Средний рынок": "📊 Market average", "Продавать": "Sell", "Покупать": "Buy", "Стоит сейчас": "Worth now", "Куплена за": "Bought for",
+"Купить + детали": "Price + parts", "Твоя цена — по рынку.": "Your price is at market level.",
+"На деталях выйдет дороже целой — торгуйся.": "With parts it costs more than an intact one — haggle.", "Причину найдёт мультиметр.": "A multimeter will find the cause.",
+"Просят по рынку — торгуйся, чтобы заработать.": "Priced at market — haggle to make a profit.",
+"Это цена машины без скрытых поломок. Нашёл проблему на осмотре — вычти ремонт.": "This is the price of a car with no hidden faults. Found a problem during the inspection? Subtract the repair.",
+"🔧 С поломками стоит": "🔧 Worth with faults", "✨ После кузовных работ": "✨ After body work", "🏷 Твоя цена": "🏷 Your price", "по рынку": "at market price", "По рынку": "Market",
+"Покупатели торгуются: ставь на 5–10% выше рынка, тогда продашь примерно по рынку.": "Buyers haggle: ask 5–10% above market and you'll sell at about the market price.",
+});
+window.I18N_EN_P = Object.assign(window.I18N_EN_P || {}, {
+"Чем дороже машина, тем дороже детали. Эти подойдут машинам {}.": "The more expensive the car, the more its parts cost. These fit cars worth {1}.",
+"{} для машин {}": "{1} for cars worth {2}", "для машин {}": "for cars worth {1}", "с {} · б/у · для машин {}": "from {1} · used · for cars worth {2}",
+"б/у · для машин {}": "used · for cars worth {1}", "🛒 Купить всё · {} ₽": "🛒 Buy all · {1} ₽", "Вернуть · +{} ₽": "Return · +{1} ₽",
+"Купить всё из списка за {} ₽?": "Buy everything on the list for {1} ₽?",
+"Вернуть «{}» в магазин за {} ₽? Это половина цены новой.": "Return «{1}» to the shop for {2} ₽? That's half the price of a new one.",
+"{} — вернул в магазин, +{} ₽": "{1} — returned to the shop, +{2} ₽", "Возврат в магазин: {}": "Shop return: {1}", "Краска и материалы: {}": "Paint and materials: {1}",
+"Не хватает денег на краску и материалы: нужно {} ₽": "Not enough money for paint and materials: you need {1} ₽", "деталь + материалы ~{} ₽": "part + materials ~{1} ₽",
+"краска и материалы ~{} ₽": "paint and materials ~{1} ₽", "Начать · −{} ₽": "Start · −{1} ₽", "Полировать · −{} ₽": "Polish · −{1} ₽",
+"Заменить и покрасить · −{} ₽": "Replace and paint · −{1} ₽", "до {#} ₽": "up to {1} ₽", "от {#} ₽": "from {1} ₽", "Просят на {#} ₽ ниже рынка ({}).": "Asking {1} ₽ below market ({2}).",
+"Просят на {#} ₽ выше рынка ({}) — торгуйся.": "Asking {1} ₽ above market ({2}) — haggle.",
+"Просят на {#} ₽ меньше, чем стоит на ходу. Причину найдёт мультиметр.": "Asking {1} ₽ less than it's worth when running. A multimeter will find the cause.",
+"Просят на {#} ₽ меньше, чем стоит на ходу.": "Asking {1} ₽ less than it's worth when running.",
+"Восстановишь и продашь по рынку — заработаешь около {#} ₽.": "Restore it and sell at market price — you'll make about {1} ₽.",
+"Твоя цена на {#}% выше рынка.": "Your price is {1}% above market.", "Твоя цена на {#}% ниже рынка.": "Your price is {1}% below market.",
+"Чтобы заработать, продавай дороже {#} ₽ и трат на ремонт.": "To make a profit, sell for more than {1} ₽ plus repair costs.", "на {#}% выше": "{1}% above", "на {#}% ниже": "{1}% below",
+"на {#}% выше рынка": "{1}% above market", "на {#}% ниже рынка": "{1}% below market", "на {#}% дороже рынка — почти никто не напишет": "{1}% above market — almost nobody will write",
+"В плюс уйдёшь, если продашь дороже {#} ₽": "You'll make a profit if you sell for more than {1} ₽", "Заработаешь до {#} ₽": "You'll earn up to {1} ₽",
+"Продашь в минус: −{#} ₽": "You'd lose {1} ₽",
+});
+/*PARTS-END*/

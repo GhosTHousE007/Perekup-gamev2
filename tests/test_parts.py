@@ -1,0 +1,267 @@
+"""Запчасти по цене машины и средний рынок: чем дороже машина, тем дороже деталь, и наоборот её не обмануть."""
+import json
+import random
+
+import pytest
+
+from app import body as B
+from app import electric as E
+from app import parts as P
+from conftest import balance, needs_db, set_player
+
+TOOLS = ["ratchet", "jack", "s8", "s10", "s13", "s16", "s17", "s19", "multimeter", "us_bath", "sander", "paint_gun", "polisher", "ir_lamp", "spotter"]
+
+
+# ---------------- без базы: цены ----------------
+def test_cheap_cars_keep_old_prices(M):
+    for part, p in M.PARTS.items():
+        assert M.part_price(part, 0) == p["price"] and M.part_title(part, 0) == p["title"]
+    assert P.class_of(0) == P.class_of(999_999) == 0 and P.class_of(1_000_000) == 1
+    assert len(P.STEPS) == len(P.LABELS) and P.STEPS == sorted(P.STEPS)
+    assert set(P.SHARE) == set(M.PARTS), "у каждой детали должна быть своя доля"
+
+
+def test_price_follows_the_car(M):
+    # пример игрока: капот на машину за 500 миллионов больше не стоит 13 тысяч
+    cls = P.class_of(500_000_000)
+    assert 8_000_000 < M.part_price("hood", cls) < 20_000_000
+    for part in M.PARTS:
+        prices = [M.part_price(part, c) for c in range(len(P.STEPS))]
+        assert prices == sorted(prices), part
+        for c in range(3, len(P.STEPS)):
+            assert prices[c] == pytest.approx(P.STEPS[c] * P.REF * P.SHARE[part], rel=.06), (part, c)
+
+
+def test_part_never_gives_crazy_profit(M):
+    """Деталь всегда окупается, но не возвращает больше шести своих цен (кроме «не заводится») — на любой машине дороже миллиона."""
+    rng = random.Random(4)
+    for price in (1_000_000, 1_900_000, 7_900_000, 45_000_000, 505_000_000, 990_000_000):
+        for _ in range(250):
+            car_id, defect = rng.randint(1, 10**7), rng.choice([d for d in M.DEFECTS if d not in M.UNFIXABLE] + [E.NO_START])
+            car = {"id": car_id, "price": price, "hidden_defects": json.dumps([defect]), "elec_known": True, "city": None}
+            jobs = M.repair_jobs(car)
+            cost = sum(M.part_price(j["part"], M.car_class(car)) for j in jobs)
+            gain = M.defect_loss(price, defect, jobs, car_id)
+            assert cost * 1.45 <= gain <= cost * (20 if defect == E.NO_START else 6), (price, defect, cost, gain)
+
+
+def test_wreck_and_nostart_leave_profit_at_any_price(M):
+    rng = random.Random(8)
+    for market in (200_000, 700_000, 3_000_000, 38_000_000, 505_000_000):
+        for _ in range(200):
+            w = M.make_wreck(market, rng)
+            if w:
+                cost = M.wreck_public(w)["parts_cost"]
+                assert w["asking"] + cost < w["full"] * .93 and w["asking"] >= w["full"] * .25
+                assert w["loss"] >= 0 and w["full"] == int(market * .92)
+            price, low = M.nostart_price(market, rng)
+            assert low < price < market * .97 and price > market * .7
+
+
+def test_keys(M):
+    assert P.key("hood", 0) == "hood" and P.split("hood") == ("hood", 0)
+    assert P.split(P.key("hood", 5)) == ("hood", 5)
+    for bad in ("hood@99", "hood@0", "hood@-1", "hood@x"):
+        assert P.split(bad)[1] is None, bad
+
+
+def test_paint_materials_cost_follows_gain():
+    assert P.paint_fee("rust", 20_000, 900_000, 3_000) == 0            # дешёвые — только обычные расходники
+    fee = P.paint_fee("dent", 12_000_000, 505_000_000, 3_300)
+    assert 3_500_000 < fee < 4_800_000
+    # без денег на материалы полировка тоже не бесплатная
+    assert P.paint_fee("polish", 4_000_000, 505_000_000, 175) > 1_000_000
+
+
+# ---------------- с базой ----------------
+def own_car(M, pid, price, defects=(), cond="Хорошее", wreck=None):
+    with M.db() as conn:
+        return conn.execute("""
+            INSERT INTO cars (owner_id, name, brand, model, year, mileage, condition, price, min_price, status,
+                              market_price, body, color, color_hex, hidden_defects, purchase_price, wreck, city, price_city)
+            VALUES (%s, 'Тест Гипер', 'Тест', 'Гипер', 2020, 12000, %s, %s, %s, 'owned',
+                    %s, 'coupe', 'Белый', '#e9ecef', %s, %s, %s, 'Москва', 'Москва')
+            RETURNING id
+        """, (pid, cond, price, price, price, json.dumps(list(defects), ensure_ascii=False), int(price * .8),
+              json.dumps(wreck, ensure_ascii=False) if wreck else None)).fetchone()["id"]
+
+
+def ready(M, pid, money=3_000_000_000):
+    set_player(M, pid, level=20, total_xp=90_000, balance=money)
+    with M.db() as conn:
+        for t in TOOLS:
+            conn.execute("INSERT INTO player_tools (player_id, tool, bought_at) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING", (pid, t, M.now()))
+
+
+def stock(M, pid):
+    with M.db() as conn:
+        return M.player_parts(conn, pid)
+
+
+@needs_db
+def test_cheap_part_does_not_fit_expensive_car(client, M, player):
+    pid, h = player
+    ready(M, pid)
+    car = own_car(M, pid, 505_000_000, ["Трещина на лобовом стекле"])
+    view = client.get(f"/api/workshop/{car}", headers=h).json()
+    job = view["groups"][0]["jobs"][0]
+    assert job["part"] == "windshield" and job["buy"] == "windshield@10" and job["price"] > 5_000_000 and job["qty"] == 0
+    assert view["parts_for"] == "для машин 500 млн – 1 млрд ₽"
+
+    # деталь для дешёвой машины на гиперкар не ставится
+    assert client.post("/api/shop/buy", json={"item": "windshield"}, headers=h).status_code == 200
+    assert client.get(f"/api/workshop/{car}", headers=h).json()["groups"][0]["jobs"][0]["qty"] == 0
+    r = client.post("/api/workshop/repair", json={"car_id": car, "job": job["id"]}, headers=h)
+    assert r.status_code == 400 and "для машин 500 млн" in r.json()["detail"]
+
+    before = balance(M, pid)
+    assert client.post("/api/shop/buy", json={"item": job["buy"]}, headers=h).status_code == 200
+    assert before - balance(M, pid) == job["price"]
+    r = client.post("/api/workshop/repair", json={"car_id": car, "job": job["id"]}, headers=h).json()
+    assert r["fixed"] and job["price"] * 1.4 < r["gain"] < job["price"] * 6
+    left = stock(M, pid)
+    assert left.get("windshield") == 1 and "windshield@10" not in left
+
+    # снятая деталь помнит, от какой она машины
+    old = client.get("/api/storage", headers=h).json()["items"][0]
+    assert old["part"] == "windshield" and old["price"] == M.part_price("windshield", 10) and "500 млн" in old["for"]
+    before = balance(M, pid)
+    client.post("/api/storage/sell", json={"id": old["id"]}, headers=h)
+    assert balance(M, pid) - before == old["sell"] < old["price"] * .43
+
+
+@needs_db
+def test_old_stock_still_works_on_cheap_cars_and_restored_part_keeps_class(client, M, player):
+    pid, h = player
+    ready(M, pid)
+    cheap = own_car(M, pid, 400_000, ["Не работает кондиционер"])
+    with M.db() as conn:
+        conn.execute("INSERT INTO player_parts VALUES (%s, 'ac_compressor', 1)", (pid,))              # запас до обновления
+        conn.execute("""INSERT INTO player_old_parts (player_id, part, wear, car_name, created_at, cls)
+                        VALUES (%s, 'hood', 30, 'Тест', %s, 7)""", (pid, M.now()))
+    job = client.get(f"/api/workshop/{cheap}", headers=h).json()["groups"][0]["jobs"][0]
+    assert job["qty"] == 1 and job["buy"] == "ac_compressor" and job["price"] == M.PARTS["ac_compressor"]["price"]
+    assert client.post("/api/workshop/repair", json={"car_id": cheap, "job": job["id"]}, headers=h).json()["fixed"]
+
+    old = next(x for x in client.get("/api/storage", headers=h).json()["items"] if x["part"] == "hood")
+    assert client.post("/api/storage/restore", json={"id": old["id"]}, headers=h).status_code == 200
+    assert stock(M, pid).get("hood@7") == 1 and "hood" not in stock(M, pid)
+
+
+@needs_db
+def test_shop_shows_prices_for_garage_cars_and_takes_parts_back(client, M, player):
+    pid, h = player
+    ready(M, pid)
+    d = client.get("/api/shop", headers=h).json()
+    assert d["cls"] == 0 and [c["cls"] for c in d["classes"]] == [0]                    # гараж пуст — базовые цены
+    own_car(M, pid, 38_000_000)
+    own_car(M, pid, 420_000)
+    d = client.get("/api/shop?cls=6", headers=h).json()
+    assert d["cls"] == 6 and [c["cls"] for c in d["classes"]] == [0, 6] and d["classes"][1]["cars"] == ["Тест Гипер"]
+    hood = next(p for p in d["parts"] if p["id"] == "hood@6")
+    assert hood["price"] == M.part_price("hood", 6) and hood["back"] == hood["price"] // 2
+    assert client.get("/api/shop?cls=99", headers=h).json()["cls"] in (0, 6)
+
+    # лишнюю деталь магазин берёт обратно за полцены, а чужую или несуществующую — нет
+    assert client.post("/api/shop/return", json={"item": "hood@6"}, headers=h).status_code == 400
+    client.post("/api/shop/buy", json={"item": "hood@6"}, headers=h)
+    before = balance(M, pid)
+    assert client.post("/api/shop/return", json={"item": "hood@6"}, headers=h).status_code == 200
+    assert balance(M, pid) - before == hood["back"] and "hood@6" not in stock(M, pid)
+    assert client.post("/api/shop/return", json={"item": "hood@6"}, headers=h).status_code == 400
+    for bad in ("hood@77", "нет такой", "sup:paint"):
+        assert client.post("/api/shop/return", json={"item": bad}, headers=h).status_code == 404
+    assert client.post("/api/shop/buy", json={"item": "hood@77"}, headers=h).status_code == 404
+
+
+@needs_db
+def test_paint_on_expensive_car_charges_materials(client, M, player):
+    pid, h = player
+    ready(M, pid)
+    with M.db() as conn:
+        for s in B.SUPPLIES:
+            conn.execute("INSERT INTO player_parts VALUES (%s, %s, 20)", (pid, B.SUP_KEY + s))
+    for _ in range(12):
+        car = own_car(M, pid, 505_000_000, cond="Уставшее")
+        body = client.get(f"/api/workshop/{car}", headers=h).json()["body"]
+        found = [(p, a, o) for p in body["panels"] for a, o in (p.get("options") or {}).items() if not o.get("disabled") and not o.get("part")]
+        if found:
+            break
+    panel, action, opt = found[0]
+    assert opt["fee"] > 300_000 and opt["cost"] >= opt["fee"] and opt["fee"] < opt["gain"] * .5
+    r = client.post("/api/workshop/body", json={"car_id": car, "panel": panel["key"], "action": action, "quality": 100}, headers=h)
+    assert r.status_code == 200, r.text
+    with M.db() as conn:                      # за работу дают ещё и опыт, а с новым уровнем — деньги: смотрим в банк
+        paid = conn.execute("SELECT amount FROM transactions WHERE player_id=%s AND title LIKE 'Краска и материалы%%'", (pid,)).fetchall()
+    assert [t["amount"] for t in paid] == [-opt["fee"]] and r.json()["gain"] > opt["fee"]
+
+    set_player(M, pid, balance=1000)
+    rest = [(p, a, o) for p in client.get(f"/api/workshop/{car}", headers=h).json()["body"]["panels"]
+            for a, o in (p.get("options") or {}).items() if not o.get("disabled") and not o.get("part")]
+    if rest:
+        p, a, _ = rest[0]
+        r = client.post("/api/workshop/body", json={"car_id": car, "panel": p["key"], "action": a, "quality": 100}, headers=h)
+        assert r.status_code == 400 and "краску и материалы" in r.json()["detail"] and balance(M, pid) == 1000
+
+
+@needs_db
+def test_average_market_is_the_price_buyers_use(client, M, player):
+    """«Средний рынок» в объявлении — не картинка: после покупки машина столько и стоит."""
+    pid, h = player
+    ready(M, pid)
+    with M.db() as conn:
+        conn.execute("UPDATE players SET home_city=NULL, city=NULL WHERE id=%s", (pid,))
+        car = conn.execute("""
+            INSERT INTO cars (owner_id, name, brand, model, year, mileage, condition, price, min_price, status, seller_name, market_price,
+                              body, color_hex, hidden_defects, city, price_city, expires_at, listed_at)
+            VALUES (NULL, 'Тест Рынок', 'Тест', 'Рынок', 2015, 90000, 'Хорошее', 930000, 800000, 'market', 'Олег', 1000000,
+                    'sedan', '#ffffff', '[]', 'Москва', 'Москва', NOW() + INTERVAL '5 hours', NOW()) RETURNING id""").fetchone()["id"]
+    ad = client.get(f"/api/market/car/{car}", headers=h).json()
+    assert ad["avg"] == 1_000_000 and ad["price"] == 930_000 and "market_price" not in ad
+    row = next(c for c in client.get("/api/listings?q=Тест Рынок&v=2", headers=h).json()["items"] if c["id"] == car)
+    assert row["avg"] == 1_000_000
+    client.post("/api/chat/open", json={"car_id": car}, headers=h)
+    client.post("/api/inspect", json={"car_id": car}, headers=h)
+    r = client.post("/api/buy", json={"car_id": car}, headers=h)
+    assert r.status_code == 200, r.text
+    mine = next(c for c in client.get("/api/state", headers=h).json()["garage"] if c["id"] == car)
+    assert mine["avg"] == mine["worth"] == 1_000_000 and mine["purchase_price"] == 930_000
+    assert not {"wreck", "price_city", "body_work", "repairs_done"} & set(mine)
+    with M.db() as conn:
+        assert M.car_value(dict(conn.execute("SELECT * FROM cars WHERE id=%s", (car,)).fetchone())) == 1_000_000
+    own = client.get(f"/api/market/car/{car}", headers=h).json()
+    assert own["mine"] and own["avg"] == 1_000_000 and own["bought"] == 930_000
+
+
+@needs_db
+def test_worth_counts_only_what_player_knows(client, M, player):
+    pid, h = player
+    ready(M, pid)
+    car = own_car(M, pid, 10_000_000, ["Изношена резина", "Скручен пробег"])
+    with M.db() as conn:
+        conn.execute("UPDATE cars SET known_defects=%s WHERE id=%s", (json.dumps(["Изношена резина"], ensure_ascii=False), car))
+    mine = next(c for c in client.get("/api/state", headers=h).json()["garage"] if c["id"] == car)
+    assert mine["defects"] == ["Изношена резина"]
+    assert 9_300_000 < mine["worth"] < mine["avg"] == 10_000_000          # про скрутку игрок не знает — и мы не подсказываем
+
+
+@needs_db
+def test_special_listings_are_repriced_once(client, M, player):
+    with M.db() as conn:
+        conn.execute("DELETE FROM war_log WHERE key='parts-by-price'")
+        w = M.make_wreck(40_000_000)
+        w.update(asking=1_000_000, loss=1)
+        ids = [conn.execute("""
+            INSERT INTO cars (owner_id, name, brand, model, year, mileage, condition, price, min_price, status, seller_name, market_price, tag, wreck,
+                              body, color_hex, hidden_defects, city, price_city, expires_at, listed_at)
+            VALUES (NULL, 'Тест Особая', 'Тест', 'Особая', 2015, 90000, 'Хорошее', 1000000, 900000, 'market', 'Олег', 40000000, %s, %s,
+                    'sedan', '#ffffff', '[]', 'Москва', 'Москва', NOW() + INTERVAL '5 hours', NOW()) RETURNING id""", (tag, wr)).fetchone()["id"]
+               for tag, wr in (("wreck", json.dumps(w, ensure_ascii=False)), ("nostart", None))]
+        M.war._done.discard("parts-by-price")
+        M.reprice_special(conn)
+        rows = [conn.execute("SELECT price, min_price, wreck FROM cars WHERE id=%s", (i,)).fetchone() for i in ids]
+        assert 20_000_000 < rows[0]["price"] < 34_000_000 and json.loads(rows[0]["wreck"])["asking"] == rows[0]["price"]
+        assert 32_000_000 < rows[1]["price"] < 39_000_000 and all(r["min_price"] < r["price"] for r in rows)
+        M.reprice_special(conn)
+        assert conn.execute("SELECT price FROM cars WHERE id=%s", (ids[0],)).fetchone()["price"] == rows[0]["price"]
+        conn.execute("UPDATE cars SET status='gone' WHERE id = ANY(%s)", (ids,))

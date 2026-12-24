@@ -102,9 +102,13 @@ window.War = (() => {
             <g class="wr-lines">${d.districts.map(x => `<path d="${x.path}"/>`).join("")}</g>
             ${home ? `<path d="${home.path}" class="wr-glow" style="--c:${home.color}"/><path d="${home.path}" class="wr-home"/>` : ""}
             ${cur ? `<path d="${cur.path}" class="wr-sel"/>` : `<path d="" class="wr-sel"/>`}
-            ${o.pick ? "" : arrows(d)}${tags}</svg>`;
+            ${ny() ? ny().mapDecor() : ""}${o.pick ? "" : arrows(d)}${tags}</svg>`;
     }
     const shield = (color, icon, cls = "") => `<span class="wr-sh ${cls}" style="--c:${color}"><i>${icon}</i></span>`;
+    // Новый год (newyear.js): ёлки на карте, гирлянда над ней, колпак на гербе. Выключен — пусто
+    const ny = () => window.NewYear && NewYear.on && NewYear.mapDecor ? NewYear : null;
+    const nyGar = (...a) => ny() ? ny().gar(...a) : "";
+    const crest = (color, icon, cls) => ny() ? `<span class="ny-crest ${cls}">${shield(color, icon, cls)}${ny().hat()}</span>` : shield(color, icon, cls);
 
     // =================================================================
     // ВЫБОР РАЙОНА (обязательный) И СМЕНА
@@ -129,7 +133,7 @@ window.War = (() => {
         K.change = change; K.sel = null;
         const box = $("war-pick");
         const start = new Date(K.starts_at);
-        box.innerHTML = `<div class="wr-pick">
+        box.innerHTML = `${nyGar(4, 11, 16, "wr-topgar")}<div class="wr-pick">
             ${change ? `<button class="wr-x" onclick="War.closePick()" aria-label="Закрыть">✕</button>` : ""}
             <small class="wr-kick">📍 ${esc(K.city)}</small>
             <h2>${change ? "Сменить район" : "Выбери свой район"}</h2>
@@ -195,7 +199,7 @@ window.War = (() => {
     function card(color, icon, kick, title, rows, btn, emoji) {
         const el = document.createElement("div");
         el.className = "wr-card";
-        el.innerHTML = `<div class="wr-card-in" style="--c:${color}"><div class="wr-rays"></div>${shield(color, icon, "xl")}
+        el.innerHTML = `<div class="wr-card-in" style="--c:${color}"><div class="wr-rays"></div>${nyGar(3, 12, 16, "wr-cgar")}${crest(color, icon, "xl")}
             <small class="wr-kick">${kick}</small><h2>${title}</h2>
             <div class="wr-card-rows">${rows.filter(Boolean).map(r => `<div>${r}</div>`).join("")}</div>
             <button class="primary-button full big">${btn}</button></div>`;
@@ -241,7 +245,7 @@ window.War = (() => {
         const y = window.scrollY;
         box.innerHTML = `<div class="wr">${heroHTML()}${duoHTML()}
             <div class="em-chips wr-cities">${d.cities.slice().sort((a, b) => b.home - a.home).map(c => `<button class="${c.name === d.city ? "on" : ""}" onclick="War.town('${esc(c.name)}')">${c.home ? "★ " : ""}${esc(cityName(c.name))}${c.taken ? ` <i>⚔️${c.taken}</i>` : ""}</button>`).join("")}</div>
-            <div class="wr-board" id="wr-map">${mapSVG(d, { sel: d.districts.findIndex(x => x.name === sel), target: d.me && d.me.city === d.city ? d.me.target : null, still: !anim })}
+            <div class="wr-board" id="wr-map">${nyGar(3, 9, 15, "wr-gar")}${mapSVG(d, { sel: d.districts.findIndex(x => x.name === sel), target: d.me && d.me.city === d.city ? d.me.target : null, still: !anim })}
                 <div class="wr-legend">${d.legend.map(l => `<span class="${l.me ? "me" : ""}"><i style="background:${l.color}"></i>${esc(l.team)} · ${l.held}</span>`).join("")}</div></div>
             <div id="wr-panel">${panelHTML()}</div>
             ${feedHTML()}${crewHTML()}${ratingHTML()}${prizesHTML()}${rulesHTML()}${footHTML()}</div>`;
@@ -259,7 +263,7 @@ window.War = (() => {
             <button class="primary-button full" onclick="War.openPick()">Выбрать район</button></div>`;
         return `<div class="wr-hero" style="--c:${m.color}">
             <small class="wr-kick">${kick}</small>
-            <div class="wr-hero-h">${shield(m.color, m.perk.icon, "lg")}<div><h2>${esc(m.district)}</h2><small>${esc(cityName(m.city))} · ${people(m.people)}${m.online ? ` · <u>${m.online} в игре</u>` : ""}</small></div>
+            <div class="wr-hero-h">${crest(m.color, m.perk.icon, "lg")}<div><h2>${esc(m.district)}</h2><small>${esc(cityName(m.city))} · ${people(m.people)}${m.online ? ` · <u>${m.online} в игре</u>` : ""}</small></div>
                 <div class="wr-held"><b>${m.held}<small>/${m.opened}</small></b><small>${plural(m.held, "район", "района", "районов")}</small></div></div>
             <div class="wr-perk ${m.perk_on ? "" : "off"}">${m.perk.icon} ${esc(m.perk.short)}<em>${m.perk_on ? "работает" : "не работает"}</em></div>
             ${m.perk_on ? "" : `<div class="wr-alarm">🚨 ${m.holder ? `Район захватила команда «${esc(m.holder)}»` : "Район пока ничей"}. ${m.target === m.district ? "Твои продажи его отбивают" : "Верни удар на свой район — нажми на него на карте"}</div>`}</div>`;
