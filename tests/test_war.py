@@ -231,6 +231,8 @@ def test_empty_district_must_be_fed(client, M, W):
     tick(M, W)
     client.post("/api/war/target", json={"district": C}, headers=ha)
     assert sell(M, a)["taken"]                             # 40 ≥ 30 — пустой район взят
+    with M.db() as conn:
+        conn.execute("UPDATE war_events SET at=NOW() - INTERVAL '9 hours'")
     W.at(3)                                                # ночью 40 → 27: уже не удержать
     tick(M, W)
     with M.db() as conn:
@@ -332,7 +334,7 @@ def test_lost_district_push_only_in_daytime(client, M, W):
     assert sell(M, a)["taken"]
     with M.db() as conn:
         assert conn.execute("SELECT COUNT(*) AS n FROM war_outbox").fetchone()["n"] == 0
-        conn.execute("DELETE FROM war_points"); conn.execute("DELETE FROM war_holders")
+        conn.execute("DELETE FROM war_points"); conn.execute("DELETE FROM war_holders"); conn.execute("DELETE FROM war_events")
     W.at(2, 15)
     assert sell(M, a, 3)["need"] == 0
     with M.db() as conn:
