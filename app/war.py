@@ -515,7 +515,7 @@ def tick(conn, every=30):
         conn.execute("DELETE FROM war_points WHERE day < %s", (now.date() - timedelta(days=60),))
         conn.execute("DELETE FROM war_player_days WHERE day < %s", (now.date() - timedelta(days=60),))
         conn.execute("DELETE FROM war_events WHERE at < NOW() - INTERVAL '60 days'")
-        conn.execute("DELETE FROM war_log WHERE at < NOW() - INTERVAL '120 days' AND key NOT LIKE 'season:%%'")
+        conn.execute("DELETE FROM war_log WHERE at < NOW() - INTERVAL '120 days' AND key NOT LIKE 'season:%'")
 
 
 def grow(conn):

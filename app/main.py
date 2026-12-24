@@ -118,6 +118,9 @@ def close_pool():
         _pool = None
 
 
+_current = threading.local()          # соединение, с которым сейчас работает этот поток
+
+
 @contextmanager
 def db():
     if _pool is None:
@@ -125,7 +128,24 @@ def db():
 
     # Пул сам делает commit при успехе и rollback при ошибке.
     with _pool.connection() as conn:
+        before = getattr(_current, "conn", None)
+        _current.conn = conn
+        try:
+            yield conn
+        finally:
+            _current.conn = before
+
+
+@contextmanager
+def db_read():
+    """Дочитать что-то внутри уже открытой транзакции — тем же соединением. Второе из пула брать нельзя:
+    при наплыве игроков все держат по одному, ждут второго, и сервер замирает."""
+    conn = getattr(_current, "conn", None)
+    if conn is not None:
         yield conn
+    else:
+        with db() as conn:
+            yield conn
 
 
 def retry_deadlock(fn):
@@ -1162,7 +1182,7 @@ def car_value(car, assume_repaired=False):
 def city_factor(car):
     city, pc = car.get("city"), car.get("price_city")
     if "city" not in car and car.get("id") is not None:
-        with db() as c2:
+        with db_read() as c2:
             row = c2.execute("SELECT city, price_city FROM cars WHERE id=%s", (car["id"],)).fetchone()
         if row:
             city, pc = row["city"], row["price_city"]
