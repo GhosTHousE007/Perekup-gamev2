@@ -91,7 +91,7 @@ window.War = (() => {
             return `<g class="wr-tag ${i === o.sel ? "sel" : ""} ${x.open ? "" : "shut"}" style="--k:${i}" transform="translate(${tagX(x)},${(x.ly + (x.open ? 6 : 2) - low / 2).toFixed(1)})" onclick="War.${o.pick ? "choose" : "select"}(${i})">
                 ${x.open ? flag(o.pick ? x.color : x.holder_color, !o.pick && !x.holder) : `<text class="lk" y="-8">🔒</text>`}${mark}
                 ${n.map((t, k) => `<text class="nm" y="${4 + k * 10}">${k === 0 && x.home ? "★ " : ""}${esc(t)}</text>`).join("")}
-                ${x.open ? (o.pick ? `<text class="sb" y="${15 + low}">${x.people ? `${x.people} чел.` : "пусто"}</text>` : `<g transform="translate(0,${low})">${power(x, 9)}</g>`) : ""}</g>`;
+                ${x.open ? (o.pick || o.pre ? `<text class="sb" y="${15 + low}">${x.people ? `${x.people} чел.` : "пусто"}</text>` : `<g transform="translate(0,${low})">${power(x, 9)}</g>`) : ""}</g>`;
         }).join("");
         return `<svg viewBox="0 0 300 306" class="wr-map ${o.still ? "still" : ""}">
             <defs><pattern id="wr-free" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#242934"/><line x1="0" y1="0" x2="0" y2="7" stroke="#343b49" stroke-width="3"/></pattern>
@@ -102,7 +102,7 @@ window.War = (() => {
             <g class="wr-lines">${d.districts.map(x => `<path d="${x.path}"/>`).join("")}</g>
             ${home ? `<path d="${home.path}" class="wr-glow" style="--c:${home.color}"/><path d="${home.path}" class="wr-home"/>` : ""}
             ${cur ? `<path d="${cur.path}" class="wr-sel"/>` : `<path d="" class="wr-sel"/>`}
-            ${ny() ? ny().mapDecor() : ""}${o.pick ? "" : arrows(d)}${tags}</svg>`;
+            ${ny() ? ny().mapDecor() : ""}${o.pick || o.pre ? "" : arrows(d)}${tags}</svg>`;
     }
     const shield = (color, icon, cls = "") => `<span class="wr-sh ${cls}" style="--c:${color}"><i>${icon}</i></span>`;
     // Новый год (newyear.js): ёлки на карте, гирлянда над ней, колпак на гербе. Выключен — пусто
@@ -221,8 +221,25 @@ window.War = (() => {
     // =================================================================
     // ЭКРАН ВОЙНЫ
     // =================================================================
-    const on = () => !!(B && B.on);
-    function open() { sel = null; city = ""; load(); startLive(); }
+    const on = () => !!((B && B.on) || (D && D.on));
+    // До старта на экране две вкладки: новая карта команд и первый сезон, который ещё доигрывают
+    let tab = "war";
+    const old = () => tab === "old" && !on();
+    function open() {
+        sel = null; city = "";
+        if (old()) return openOld();
+        load(); startLive();
+    }
+    function openOld() { stop(); if (window.Empire) Empire.oldSeason(); }
+    function setTab(t) {
+        if (tab === t) return;
+        tab = t; hapt();
+        if (window.Empire) Empire.oldStop();
+        window.scrollTo(0, 0);
+        open();
+    }
+    const tabsHTML = days => `<div class="em-seg wr-tabs"><button class="${tab === "war" ? "on" : ""}" onclick="War.tab('war')">⚔️ Война районов</button>
+        <button class="${tab === "old" ? "on" : ""}" onclick="War.tab('old')">🏁 Сезон 1${days ? ` · ${days} ${plural(days, "день", "дня", "дней")}` : ""}</button></div>`;
     function startLive() {
         clearInterval(live);
         live = setInterval(() => {
@@ -239,12 +256,14 @@ window.War = (() => {
         try { d = await api(`/api/war?city=${encodeURIComponent(city || "")}`); }
         catch (e) { if (anim) box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
         if (typeof currentScreen !== "undefined" && currentScreen !== "season") return;
+        if (!d.on && tab === "old") return;              // пока грузилось, ушли на вкладку первого сезона
         D = d; city = d.city; sync(d.hour);
+        if (B) B.on = d.on;
         if (B) { B.hour = d.hour; if (d.me) B.ready = d.me.ready; strip(); badge(); }
         if (!d.districts.some(x => x.name === sel)) sel = (d.districts.find(x => x.home) || d.districts[0]).name;
         const y = window.scrollY;
-        box.innerHTML = `<div class="wr">${heroHTML()}${duoHTML()}
-            <div class="em-chips wr-cities">${d.cities.slice().sort((a, b) => b.home - a.home).map(c => `<button class="${c.name === d.city ? "on" : ""}" onclick="War.town('${esc(c.name)}')">${c.home ? "★ " : ""}${esc(cityName(c.name))}${c.taken ? ` <i>⚔️${c.taken}</i>` : ""}</button>`).join("")}</div>
+        box.innerHTML = !d.on ? preHTML(anim) : `<div class="wr">${heroHTML()}${duoHTML()}
+            ${citiesHTML()}
             <div class="wr-board" id="wr-map">${nyGar(3, 9, 15, "wr-gar")}${mapSVG(d, { sel: d.districts.findIndex(x => x.name === sel), target: d.me && d.me.city === d.city ? d.me.target : null, still: !anim })}
                 <div class="wr-legend">${d.legend.map(l => `<span class="${l.me ? "me" : ""}"><i style="background:${l.color}"></i>${esc(l.team)} · ${l.held}</span>`).join("")}</div></div>
             <div id="wr-panel">${panelHTML()}</div>
@@ -254,6 +273,26 @@ window.War = (() => {
         if (anim && !calm()) { [...w.children].forEach((c, i) => c.style.setProperty("--i", Math.min(i, 12))); w.classList.add("in"); setTimeout(() => w.classList.remove("in"), 2200); }
         if (!anim) window.scrollTo(0, y);
     }
+
+    // ---------- до старта: своя команда, карта и отсчёт ----------
+    const startDay = () => new Date(D.starts_at).toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/Moscow" });
+    function preHTML(anim) {
+        const m = D.me, c = D.cfg;
+        const hero = !m ? `<div class="wr-hero" style="--c:#8a96a8"><small class="wr-kick">Старт: ${startDay()}</small><h2>Война районов</h2><p>Выбери район, чтобы вступить в команду.</p>
+                <button class="primary-button full" onclick="War.openPick()">Выбрать район</button></div>`
+            : `<div class="wr-hero" style="--c:${m.color}"><small class="wr-kick">Старт: ${startDay()}</small>
+                <div class="wr-hero-h">${crest(m.color, m.perk.icon, "lg")}<div><h2>${esc(m.district)}</h2><small>${esc(cityName(m.city))} · ${people(m.people)}${m.online ? ` · <u>${m.online} в игре</u>` : ""}</small></div></div>
+                <div class="wr-perk">${m.perk.icon} ${esc(m.perk.short)}<em>уже работает</em></div></div>`;
+        return `<div class="wr wr-pre">${tabsHTML(D.days_left)}${hero}
+            <div class="wr-duo"><div class="wr-duo-i"><small>⏳ До старта войны</small><b data-wr-until="${D.starts_at}">${clock(new Date(D.starts_at) - now())}</b><span>собирай команду</span></div>
+                <div class="wr-duo-i"><small>💰 Доход района</small><b>${rub(c.income)}</b><span>в день каждому, кто продаёт</span></div></div>
+            ${citiesHTML()}
+            <div class="wr-board" id="wr-map">${nyGar(3, 9, 15, "wr-gar")}${mapSVG(D, { pre: true, sel: D.districts.findIndex(x => x.name === sel), still: !anim })}
+                <div class="wr-legend">${D.legend.map(l => `<span class="${l.me ? "me" : ""}"><i style="background:${l.color}"></i>${esc(l.team)} · ${l.people}</span>`).join("")}</div></div>
+            <div id="wr-panel">${panelHTML()}</div>
+            ${crewHTML()}${rulesHTML()}${prizesHTML()}${footHTML()}</div>`;
+    }
+    const citiesHTML = () => `<div class="em-chips wr-cities">${D.cities.slice().sort((a, b) => b.home - a.home).map(c => `<button class="${c.name === D.city ? "on" : ""}" onclick="War.town('${esc(c.name)}')">${c.home ? "★ " : ""}${esc(cityName(c.name))}${D.on && c.taken ? ` <i>⚔️${c.taken}</i>` : ""}</button>`).join("")}</div>`;
 
     const WHY = { small: "вас мало", lost: "ваш район захвачен", many: "у вас несколько районов" };
     function heroHTML() {
@@ -288,6 +327,10 @@ window.War = (() => {
         const ours = m && m.city === D.city;
         if (!x.open) return `<div class="wr-pan shut"><div class="wr-pan-h"><b>🔒 ${esc(x.name)}</b><em>закрыт</em></div>
             <p>Откроется, когда в городе будет ${x.opens_at} игроков. Сейчас ${D.people}.</p><div class="wr-bar"><i style="width:${Math.min(100, D.people / x.opens_at * 100)}%"></i></div></div>`;
+        if (!D.on) return `<div class="wr-pan" style="--c:${x.color}"><div class="wr-pan-h"><b>${esc(x.name)}</b><em class="${x.home ? "c" : ""}">${x.home ? "наш район" : x.people ? "соседи" : "пусто"}</em></div>
+            <small class="wr-pan-p">${x.perk.icon} ${esc(x.perk.text)} · ${people(x.people)}</small>
+            <p>${x.home ? "Чем больше своих к старту, тем сильнее район." : ours ? "Со старта войны сюда можно нападать: продавай машины и забирай район." : m ? `Ты за «${esc(m.district)}», ${esc(cityName(m.city))} — здесь можно только смотреть` : "Выбери район, чтобы вступить в команду."}</p>
+            ${x.home ? `<button class="primary-button full" onclick="War.invite()">👥 Позвать друга в команду</button>` : ""}</div>`;
         const chip = !x.holder ? `<em>ничей</em>` : x.holder === x.name ? `<em style="--c:${x.color}" class="c">${x.home ? "наш район" : "держат свои"}</em>`
             : `<em style="--c:${x.holder_color}" class="c">${x.mine ? "взяли мы" : `захватил «${esc(x.holder)}»`}</em>`;
         const top = Math.max(1, ...x.power.map(p => p.v));
@@ -329,8 +372,8 @@ window.War = (() => {
         if (!m || !D.crew || D.city !== m.city) return "";
         return `<div class="tk-sec"><b>👥 Команда «${esc(m.district)}»</b><small>${people(m.people)}</small></div>
             <div class="em-list">${D.crew.map((r, i) => `<button class="em-row ${r.me ? "me" : ""}" style="--r:${i}" onclick="Empire.card(${r.pid})"><span class="em-rank">${r.rank}</span>${ava(r)}
-                <div><b>${esc(r.nick)}${r.me ? " <i>· ты</i>" : ""}</b><small>${r.today ? `сегодня продаж: ${r.today}` : "сегодня ещё не продавал"}${r.attack ? ` · ⚔️ ${esc(r.attack)}` : ""}</small></div><em>${num(r.points)} <small>очк.</small></em></button>`).join("")}</div>
-            <button class="secondary-button full wr-inv" onclick="War.invite()">👥 Позвать друга в команду</button>`;
+                <div><b>${esc(r.nick)}${r.me ? " <i>· ты</i>" : ""}</b><small>${!D.on ? `${r.level} ур.` : r.today ? `сегодня продаж: ${r.today}` : "сегодня ещё не продавал"}${D.on && r.attack ? ` · ⚔️ ${esc(r.attack)}` : ""}</small></div>${D.on ? `<em>${num(r.points)} <small>очк.</small></em>` : ""}</button>`).join("")}</div>
+            ${D.on ? `<button class="secondary-button full wr-inv" onclick="War.invite()">👥 Позвать друга в команду</button>` : ""}`;
     }
 
     function ratingHTML() {
@@ -476,13 +519,6 @@ window.War = (() => {
         el.classList.remove("hidden");
         el.classList.toggle("mo-hot", isLive(B.hour) || B.lost);
     }
-    // До старта войны: плашка над старой картой сезона
-    function soonHTML() {
-        if (!B || B.on || !B.district) return "";
-        return `<div class="wr-hour wr-soon" style="--c:${B.color}"><i>⚔️</i><div><b>Скоро война районов</b><small>Ты за «${esc(B.district)}», в команде ${people(B.people)}. ${esc(B.perk.text)} — уже работает</small></div>
-            <em data-wr-until="${B.starts_at}">${clock(new Date(B.starts_at) - now())}</em></div>`;
-    }
-
-    return { applyState, on, open, stop, openPick, closePick, choose, join, select, town, rate, target, claim, notify, invite, onDeal, soonHTML,
+    return { applyState, on, open, stop, tab: setTab, tabsHTML, get old() { return old(); }, nyMap: () => ny() ? ny().mapDecor() : "", nyGar, openPick, closePick, choose, join, select, town, rate, target, claim, notify, invite, onDeal,
         get brief() { return B; }, _card: card };
 })();

@@ -168,7 +168,10 @@ function current() {
     if (ws && !ws.classList.contains("hidden") && visible(ws)) return "ws";
     const k = typeof currentScreen !== "undefined" ? currentScreen : null;
     if (k === "menu" && seen.has("menu") && !seen.has("menu2")) return "menu2";
-    if (k === "season" && window.War && War.on()) return document.querySelector("#season-body .wr") ? "war" : null;
+    if (k === "season" && window.War) {
+        if (document.querySelector("#season-body .wr")) return War.on() ? "war" : null;      // до старта карта войны без подсказок
+        if (War.on()) return null;
+    }
     if (k === "auction" && document.getElementById("mp-body") && !document.getElementById("mp-body").classList.contains("hidden")) return "mp";
     return k;
 }

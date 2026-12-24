@@ -890,7 +890,7 @@ def api_war(city: str = Query(default=""), x_telegram_init_data: str | None = He
         info = R.player_rows(conn, [r["player_id"] for r in [*top, *shown, *events] if r["player_id"]])
         who = lambda p: info.get(int(p or 0), {"pid": int(p or 0), "nick": "Игрок", "level": 1})
         view = {
-            **out, "season": s["n"], "days_left": R.days_left(s["end"]), "ends_at": s["end"].isoformat(), "hour": war_hour(now),
+            **out, "on": is_on(now), "starts_at": war_start().isoformat(), "season": s["n"], "days_left": R.days_left(s["end"]), "ends_at": s["end"].isoformat(), "hour": war_hour(now),
             "opened": len(st["opened"]), "attacks": attacks, "online_now": R.online_count(conn),
             "cities": [{"name": c, "home": c == mine, "people": sum(m["n"] for m in everyone[c]["members"].values()),
                         "taken": sum(1 for d, g in everyone[c]["holders"].items() if g and g != d)} for c in world.CITIES],

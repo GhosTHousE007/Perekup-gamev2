@@ -33,7 +33,9 @@ Object.assign(window.I18N_EN, {
 "вас мало": "your team is small", "ваш район захвачен": "your district was taken", "у вас несколько районов": "you hold several districts",
 "📰 Что произошло": "📰 What happened", "сегодня ещё не продавал": "no sales today", "👥 Позвать друга в команду": "👥 Invite a friend to the team", "🏙️ Топ города": "🏙️ Top of the city", "🇷🇺 Команды страны": "🇷🇺 Teams of the country",
 "· твоя": "· yours", "Пока никто не продавал. Стань первым!": "Nobody has sold yet. Be the first!", "🎁 Призы сезона": "🎁 Season prizes", "🥇🥈🥉 Топ-3 игрока города": "🥇🥈🥉 Top 3 players of the city", "🏳️ Районы команды": "🏳️ Team districts", "🏆 Лучшая команда страны": "🏆 Best team of the country",
-"Как это работает": "How it works", "Очки защищают свой район или бьют по соседнему — выбираешь на карте": "Points defend your district or hit a neighbouring one — you choose on the map",
+"уже работает": "already active", "⏳ До старта войны": "⏳ Until the war starts", "собирай команду": "gather your team", "в день каждому, кто продаёт": "a day to everyone who sells", "соседи": "neighbours",
+"Чем больше своих к старту, тем сильнее район.": "The more teammates by the start, the stronger the district.", "Со старта войны сюда можно нападать: продавай машины и забирай район.": "Once the war starts you can attack it: sell cars and take the district.",
+"понедельник, 28 декабря": "Monday, December 28", "🏁 Сезон 1": "🏁 Season 1", "Как это работает": "How it works", "Очки защищают свой район или бьют по соседнему — выбираешь на карте": "Points defend your district or hit a neighbouring one — you choose on the map",
 "Каждую ночь сила тает на треть, поэтому лидера всегда можно догнать": "Every night power melts by a third, so the leader can always be caught", "Новые районы открываются, когда в городе становится больше игроков": "New districts open when more players join the city",
 "🔔 Напоминания бота о войне": "🔔 Bot reminders about the war", "🔁 Сменить район": "🔁 Change district", "Скоро война районов": "District war is coming", "Война районов начнётся через": "District war starts in", "Война идёт — сила ×2": "War is on — power ×2",
 "Доход района ждёт тебя": "District income is waiting", "Продай сегодня машину": "Sell a car today", "🔥 Война районов началась! Час сила от продаж вдвое больше": "🔥 The district war has begun! Sales give double power for an hour", "сила": "power",
@@ -43,7 +45,7 @@ Object.assign(window.I18N_EN, {
 "Доход района": "District income", "(×2), первая за день": "(×2), first today", ", первая за день": ", first today", "(×2)": "(×2)"
 });
 window.I18N_EN_P = Object.assign(window.I18N_EN_P || {}, {
-"Занять «{}»": "Take «{1}»", "Перейти в «{}»": "Move to «{1}»", "Сменить можно через {#} день": "You can change in {1} day", "Сменить можно через {#} дня": "You can change in {1} days", "Сменить можно через {#} дней": "You can change in {1} days",
+"Старт: {}": "Starts: {1}", "🏁 Сезон 1 · {}": "🏁 Season 1 · {1}", "Занять «{}»": "Take «{1}»", "Перейти в «{}»": "Move to «{1}»", "Сменить можно через {#} день": "You can change in {1} day", "Сменить можно через {#} дня": "You can change in {1} days", "Сменить можно через {#} дней": "You can change in {1} days",
 "Война начнётся в понедельник, {}. Бонус района работает сразу. Сменить район можно раз в неделю.": "The war starts on Monday, {1}. The district perk works right away. You can change districts once a week.",
 "👥 {#} человек": "👥 {1} {1|player|players}", "👥 {#} человека": "👥 {1} players", "👥 {#} человек · ": "👥 {1} {1|player|players} · ", "👥 {#} человека · ": "👥 {1} players · ", "{#} человек": "{1} {1|player|players}", "{#} человека": "{1} players", "{#} чел.": "{1} pl.",
 "👥 В команде {#} человек": "👥 {1} {1|player|players} in the team", "👥 В команде {#} человека": "👥 {1} players in the team", "💰 Подъёмные: +{#} ₽": "💰 Welcome money: +{1} ₽",

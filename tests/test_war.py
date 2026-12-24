@@ -510,3 +510,16 @@ def test_owner_report(client, M, W):
     sell(M, pid)
     text, err = admin.war_report()
     assert not err and "Выбрали район: <b>2</b>" in text and f"{A} — 1 чел." in text and "Сегодня продавали: <b>1</b>" in text
+
+
+def test_new_map_is_visible_before_the_start(client, M, W, monkeypatch):
+    """До понедельника экран «Районы» уже показывает команды и открытые районы, но войны ещё нет."""
+    from app import empire as E
+    monkeypatch.setattr(W, "WAR_SEASON", E.season_now()["n"] + 1)
+    pid, h = mk(client, M, A)
+    d = client.get("/api/war", headers=h).json()
+    assert d["on"] is False and d["starts_at"] == W.war_start().isoformat()
+    assert sum(x["open"] for x in d["districts"]) == W.OPEN_MIN and d["me"]["district"] == A and d["me"]["perk_on"]
+    assert d["attacks"] == [] and any(r["me"] for r in d["crew"])
+    monkeypatch.setattr(W, "WAR_SEASON", E.season_now()["n"])
+    assert client.get("/api/war", headers=h).json()["on"] is True

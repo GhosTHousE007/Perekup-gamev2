@@ -641,6 +641,7 @@ window.Empire = (() => {
         try { d = await api(`/api/season?city=${encodeURIComponent(P.city || "")}`); }
         catch (e) { if (anim) box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
         if (!anim && currentScreen !== "season") return;
+        if (window.War && !War.old) return;          // пока грузилось, ушли на карту войны
         const prevPts = SD && SD.city === d.city ? SD.my_points : 0;
         SD = d;
         P.city = SD.city;
@@ -651,7 +652,7 @@ window.Empire = (() => {
         const mine = SD.districts.filter(x => x.mine).length;
         const foreign = SD.districts.filter(x => x.owner && !x.mine).length;
         const y = window.scrollY;
-        box.innerHTML = `${window.War ? War.soonHTML() : ""}
+        box.innerHTML = `${window.War ? War.tabsHTML(SD.days_left) : ""}
             <div class="em-hero season">
                 <small class="em-kicker">СЕЗОН ${SD.season} · ещё ${SD.days_left} ${plural(SD.days_left, "день", "дня", "дней")}</small>
                 <h2>Топ перекуп города</h2>
@@ -663,7 +664,7 @@ window.Empire = (() => {
                 </div>
             </div>
             <div class="em-chips">${SD.cities.map(c => `<button class="${c.name === SD.city ? "on" : ""}" onclick="Empire.seasonCity('${esc(c.name)}')">${esc(cityName(c.name))}${c.mine ? ` <i>🏳️${c.mine}</i>` : ""}</button>`).join("")}</div>
-            <div class="em-mapbox">${mapSVG(SD, P.sel)}
+            <div class="em-mapbox">${window.War ? War.nyGar(3, 9, 15, "wr-gar") : ""}${mapSVG(SD, P.sel)}
                 <div class="em-legend"><span><i class="me"></i>мои · ${mine}</span><span><i class="foe"></i>чужие · ${foreign}</span><span><i class="free"></i>ничьи · ${SD.districts.length - mine - foreign}</span></div>
                 <div class="em-live em-live-map"><i style="${phase(1600)}"></i>онлайн · ${num(SD.online_now)} в игре</div>
             </div>
@@ -698,7 +699,7 @@ window.Empire = (() => {
             ${paths}
             <g clip-path="url(#em-clip)"><path d="${d.river}" class="em-river"/><path d="${d.river}" class="em-river2" style="${phase(4000)}"/></g>
             <path d="${d.districts[sel] ? d.districts[sel].path : ""}" class="em-selo" style="${phase(1800)}"/>
-            ${labels}
+            ${window.War ? War.nyMap() : ""}${labels}
         </svg>`;
     }
 
@@ -745,6 +746,10 @@ window.Empire = (() => {
             if (pin) pin.classList.add("drop");
         } catch (e) { toast(e.message, "error"); }
     }
+
+    // Первый сезон: доигрывают до старта войны районов (вкладка на экране «Районы»)
+    function oldSeason() { loadSeason(); startLive("season"); }
+    function oldStop() { clearInterval(live); }
 
     // Онлайн-экраны обновляются сами, пока открыты
     function startLive(name) {
@@ -918,14 +923,14 @@ window.Empire = (() => {
         if (name === "museum") loadMuseum();
         if (name === "leaders") { loadLeaders(); startLive("leaders"); }
         if (name !== "season" && window.War) War.stop();
-        if (name === "season") { if (window.War && War.on()) War.open(); else { loadSeason(); startLive("season"); } }
+        if (name === "season") { if (window.War) War.open(); else oldSeason(); }
         if (name === "auction") aucTabs();
     }
 
     return {
         applyState, profileHTML, onScreen, plateHTML, burst,
         claim, repay, buyBiz, collect, house, plate, pickCar,
-        openMuseum, legend, preloadMuseum, like, museumMode, closePanel, lb, card, closeCard, pickDistrict, seasonCity, focus,
+        openMuseum, legend, preloadMuseum, like, museumMode, closePanel, lb, card, closeCard, pickDistrict, seasonCity, focus, oldSeason, oldStop,
         aucTab: setAucTab, openMp, backToMenu, mpPick, mpBuy, mpEnter, mpRefresh,
     };
 })();

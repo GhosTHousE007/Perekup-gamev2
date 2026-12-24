@@ -116,7 +116,7 @@ body.locked .ny-snow { z-index: 1000000; }
 .ny-swing { animation: nySwing 3.6s ease-in-out infinite alternate; }
 .ny-swing + .ny-swing { animation-duration: 4.4s; animation-delay: -1.7s; }
 @keyframes nySwing { from { transform: rotate(-5deg) } to { transform: rotate(5deg) } }
-body.on-home .ny-corner, body.on-menu .ny-corner, body.locked .ny-corner, body.with-tabbar .ny-corner, body.ny-nocorner .ny-corner { opacity: 0; }
+body.on-home .ny-corner, body.on-menu .ny-corner, body.locked .ny-corner, body.with-tabbar .ny-corner, body.ny-nocorner .ny-corner, body.ny-scrolled .ny-corner { opacity: 0; }
 @media (min-width: 651px) { .ny-corner { right: calc(50vw - 325px); } }
 @media (prefers-reduced-motion: reduce) { .ny-bl, .ny-pulse, .ny-drive, .ny-wh, .ny-smoke, .ny-swing { animation: none; } .ny-drive { transform: translate(190px, 2px); } }
 .ny-on .app-header { position: relative; z-index: 4; }
@@ -154,3 +154,11 @@ body.on-home .ny-corner, body.on-menu .ny-corner, body.locked .ny-corner, body.w
 .ny-crest.xl .ny-hat { width: 70px; right: -26px; top: -30px; }
 .wr-cgar { position: absolute; left: -4px; right: -4px; top: -2px; }
 .ny-on .wr-card-in { padding-top: 48px; }
+/* карта первого сезона (вкладка до старта войны) */
+.ny-on .em-mapbox { position: relative; padding-top: 26px; border-color: #3b4a80; background: radial-gradient(circle at 50% 40%, #2b3868, #141b35 76%); }
+.ny-on .em-hero.season { overflow: visible; } .ny-on .em-dist { position: relative; }
+.ny-on .em-mapbox::before, .ny-on .em-hero.season::before, .ny-on .em-dist::before {
+    content: ""; position: absolute; z-index: 2; left: 5px; right: 5px; top: -6px; height: 14px; background: var(--ny-cap-xl) 0 0 / 100% 100% no-repeat; pointer-events: none; filter: drop-shadow(0 1.5px 1px rgba(20, 35, 90, .28)); }
+.ny-on .em-out { fill: #222d51; stroke: #dfe9ff; stroke-width: 5; }
+.ny-on .em-d { stroke: rgba(236, 243, 255, .85); }
+.ny-on .em-river { stroke: #a5cdf2; opacity: .9; }

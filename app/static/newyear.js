@@ -374,6 +374,9 @@ window.NewYear = (() => {
         put1("#screen-menu .menu-profile", HAT, "beforeend");
         splash(document.getElementById("subscription-gate"));
         document.body.insertAdjacentHTML("beforeend", `<div class="ny-corner">${branch()}</div>`);
+        // ветка прикреплена к углу экрана: как только листаем — прячется, чтобы не закрывать цены и подписи
+        const under = () => document.body.classList.toggle("ny-scrolled", window.scrollY > 16);
+        addEventListener("scroll", under, { passive: true }); under();
         settings(); tick(); setInterval(tick, 1000); Snow.start();
     }
     // заставка загрузки (и экран обновления — он из тех же классов)

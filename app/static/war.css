@@ -170,3 +170,5 @@
 @media (max-height: 760px) { #screen-menu .menu-car { min-height: 46px; } }
 @media (max-height: 700px) { .menu-war:not(.live):not(.cash):not(.bad) { display: none; } }
 @media (max-height: 680px) { #screen-menu .menu-row3 .menu-tile small { display: none; } }
+.wr-tabs { margin-bottom: 14px; }
+.wr-pre .wr-hero-h { margin-bottom: 11px; }
