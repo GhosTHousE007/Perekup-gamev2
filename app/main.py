@@ -17,6 +17,7 @@ import urllib.parse
 import ssl
 
 from contextlib import contextmanager, asynccontextmanager
+from functools import wraps
 from datetime import datetime, timezone, timedelta
 from urllib.parse import parse_qsl
 
@@ -125,6 +126,21 @@ def db():
     # Пул сам делает commit при успехе и rollback при ошибке.
     with _pool.connection() as conn:
         yield conn
+
+
+def retry_deadlock(fn):
+    """Два игрока одновременно тронули одни и те же записи — база отменяет одно из действий целиком.
+    Повторяем его сами. Только для функций, где пишет ОДИН db(): отменённая попытка не оставляет следов."""
+    @wraps(fn)
+    def run(*args, **kwargs):
+        for attempt in range(3):
+            try:
+                return fn(*args, **kwargs)
+            except psycopg.errors.DeadlockDetected:
+                print(f"[DEADLOCK] {fn.__name__}: повтор {attempt + 1}")
+                time.sleep(random.uniform(0.05, 0.25))
+        return fn(*args, **kwargs)
+    return run
 
 
 def columns(conn, table):
@@ -3737,6 +3753,7 @@ def api_heartbeat(x_telegram_init_data: str | None = Header(default=None)):
 # ---------------------------------------------------------
 
 @app.get("/api/state")
+@retry_deadlock
 def api_state(x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
 
@@ -6422,6 +6439,7 @@ def api_buyer_inspect(
 
 
 @app.post("/api/buyer/deal")
+@retry_deadlock
 def api_buyer_deal(
     data: DealInput,
     x_telegram_init_data: str | None = Header(default=None)
@@ -6927,6 +6945,7 @@ def api_inspect(
 
 
 @app.post("/api/buy")
+@retry_deadlock
 def api_buy(
     data: FavoriteInput,
     x_telegram_init_data: str | None = Header(default=None)
@@ -7384,6 +7403,7 @@ class SurchargeInput(BaseModel):
 
 
 @app.post("/api/appointments/{appointment_id}/exchange-bargain")
+@retry_deadlock
 def api_appointment_exchange_bargain(appointment_id: int, data: SurchargeInput,
                                      x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
@@ -7397,6 +7417,7 @@ def api_appointment_exchange_bargain(appointment_id: int, data: SurchargeInput,
 
 
 @app.post("/api/exchange/{car_id}/deal")
+@retry_deadlock
 def api_exchange_deal(car_id: int, x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
     with db() as conn:
@@ -7854,6 +7875,7 @@ def api_sleep(x_telegram_init_data: str | None = Header(default=None)):
 
 
 @app.get("/api/appointments")
+@retry_deadlock
 def api_appointments(x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
 
@@ -7862,6 +7884,7 @@ def api_appointments(x_telegram_init_data: str | None = Header(default=None)):
 
 
 @app.post("/api/appointments")
+@retry_deadlock
 def api_appointment_create(
     data: AppointmentInput,
     x_telegram_init_data: str | None = Header(default=None)
@@ -7955,6 +7978,7 @@ def api_appointment_create(
 
 
 @app.post("/api/appointments/{appointment_id}/inspect")
+@retry_deadlock
 def api_appointment_inspect(
     appointment_id: int,
     x_telegram_init_data: str | None = Header(default=None)
@@ -8002,6 +8026,7 @@ def api_appointment_inspect(
 
 
 @app.post("/api/appointments/{appointment_id}/bargain")
+@retry_deadlock
 def api_appointment_bargain(
     appointment_id: int,
     data: PriceInput,
@@ -8078,6 +8103,7 @@ def api_appointment_bargain(
 
 
 @app.post("/api/appointments/{appointment_id}/accept")
+@retry_deadlock
 def api_appointment_accept(
     appointment_id: int,
     x_telegram_init_data: str | None = Header(default=None)
@@ -8105,6 +8131,7 @@ def api_appointment_accept(
 
 
 @app.post("/api/appointments/{appointment_id}/decline")
+@retry_deadlock
 def api_appointment_decline(
     appointment_id: int,
     x_telegram_init_data: str | None = Header(default=None)
