@@ -71,8 +71,9 @@ window.War = (() => {
         const at = Object.fromEntries(d.districts.map(x => [x.name, { lx: tagX(x), ly: x.ly }]));
         return (d.attacks || []).filter(a => at[a.from] && at[a.to]).slice(0, 6).map(a => {
             const p = at[a.from], q = at[a.to], dx = q.lx - p.lx, dy = q.ly - p.ly, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
-            const x1 = p.lx + ux * 26, y1 = p.ly + uy * 24, x2 = q.lx - ux * 30, y2 = q.ly - uy * 28;
-            const cx = (x1 + x2) / 2 - uy * 16, cy = (y1 + y2) / 2 + ux * 16;
+            // встречные стрелки расходятся в стороны, чтобы не сливались
+            const x1 = p.lx + ux * 26 - uy * 7, y1 = p.ly + uy * 24 + ux * 7, x2 = q.lx - ux * 30 - uy * 7, y2 = q.ly - uy * 28 + ux * 7;
+            const cx = (x1 + x2) / 2 - uy * 17, cy = (y1 + y2) / 2 + ux * 17;
             const ang = Math.atan2(y2 - cy, x2 - cx) * 180 / Math.PI;
             return `<g class="wr-arr" style="--c:${a.color}"><path class="bg" d="M${x1.toFixed(1)},${y1.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}"/>
                 <path class="fg" d="M${x1.toFixed(1)},${y1.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}"/>

@@ -166,3 +166,6 @@
 @media (prefers-reduced-motion: reduce) {
     .wr-map *, .wr.in > *, .wr-opt, .wr-rays, .wr-card .wr-sh, .wr-card-in, .wr-duo-i.live, .menu-war.live { animation: none !important; }
 }
+/* низкий экран: спокойная полоска не нужна (есть значок на «Районах»), а плашки не наезжают на «Телефон» */
+@media (max-height: 760px) { #screen-menu .menu-car { min-height: 46px; } }
+@media (max-height: 700px) { .menu-war:not(.live):not(.cash):not(.bad) { display: none; } }

@@ -858,12 +858,11 @@ def api_war(city: str = Query(default=""), x_telegram_init_data: str | None = He
         everyone = states(conn)
         st = everyone[city]
         out = _map(st, gang)
-        aims = {r["d"]: int(r["n"]) for r in conn.execute("""
-            SELECT COALESCE(m.target, m.district) AS d, COUNT(*) AS n
-            FROM district_members m JOIN player_activity a ON a.player_id=m.player_id
-            WHERE m.city=%s AND m.target IS NOT NULL AND a.online_until > NOW() - INTERVAL '1 day' GROUP BY 1""", (city,)).fetchall()}
-        for d in out["districts"]:
-            d["aimed"] = aims.get(d["name"], 0)
+        aims = conn.execute("""
+            SELECT m.target, m.district, COUNT(*) AS n FROM district_members m JOIN player_activity a ON a.player_id=m.player_id
+            WHERE m.city=%s AND m.target IS NOT NULL AND a.online_until > NOW() - INTERVAL '1 day' GROUP BY 1, 2""", (city,)).fetchall()
+        for d in out["districts"]:       # нападают — все, кто целится в район, кроме его хозяев
+            d["aimed"] = sum(int(r["n"]) for r in aims if r["target"] == d["name"] and r["district"] != d.get("holder"))
         attacks = [{"from": r["gang"], "to": r["district"], "v": int(r["points"]), "color": color_of(city, r["gang"])}
                    for r in conn.execute("""SELECT district, gang, points FROM war_points
                                             WHERE city=%s AND day=%s AND gang<>district AND points>0 ORDER BY points DESC""",

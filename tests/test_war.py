@@ -187,8 +187,11 @@ def test_capture_and_recapture(client, M, W):
     r = sell(M, a)                                         # 40 против 40 — свой район ещё держится
     assert r["attack"] and not r["taken"] and r["need"] == 1
     assert client.get("/api/state", headers=hb).json()["empire"]["war"]["perk_on"]
+    aimed = lambda h: next(x for x in client.get("/api/war", headers=h).json()["districts"] if x["name"] == B)["aimed"]
+    assert aimed(hb) == 1
     r = sell(M, a)
     assert r["taken"] and r["held"] == 2 and r["income"] == 200_000 and r["need"] == 0
+    assert aimed(hb) == 0                                  # район уже наш: это не нападение, а оборона
     st = client.get("/api/state", headers=hb).json()["empire"]["war"]
     assert st["lost"] and not st["perk_on"] and st["holder"] == A and st["held"] == 0
     assert any("захватила твой район" in x for x in notes(M, b)) and any("взяла район" in x for x in notes(M, a))
