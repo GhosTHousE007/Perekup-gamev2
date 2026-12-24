@@ -42,9 +42,9 @@ TITLES = {"fuse": "Блок предохранителей", "relay": "Блок 
 
 RETURN_K = .5          # новую деталь магазин забирает обратно за полцены
 
-# Краска и материалы под дорогую машину: доля от того, что ремонт добавит к цене.
-PAINT_SHARE = {"polish": .30, "haze": .30, "rust_panel": .42, "newpart": .20}
-PAINT_SHARE_OTHER = .35
+# Краска по коду для дорогой машины. Расходники (круги, грунт, пасты) стоят одинаково для любой машины — по цене магазина.
+PAINT_PRICE, PAINT_CAR = 150_000, 570_000_000      # на машину за 570 млн краска — 150 тысяч
+PAINT_FLOWS = {"rust", "chip", "scratch", "rust_panel", "dent", "newpart"}      # полировке краска не нужна
 
 
 def class_of(price):
@@ -103,12 +103,12 @@ def split(item):
     return part, int(tail)
 
 
-def paint_fee(flow, gain, car_price, supplies):
-    """Доплата за краску и материалы под дорогую машину: сверх обычных расходников. Дешевле миллиона — нет."""
-    if car_price < STEPS[1]:
+def paint_fee(flow, car_price):
+    """Доплата за краску по коду под дорогую машину. Дешевле миллиона хватает обычной банки из магазина."""
+    if flow not in PAINT_FLOWS or car_price < STEPS[1]:
         return 0
-    fee = gain * PAINT_SHARE.get(flow, PAINT_SHARE_OTHER) - supplies
-    return nice(fee) if fee >= 500 else 0
+    fee = PAINT_PRICE * (car_price / PAINT_CAR) ** .8
+    return nice(fee) if fee >= 1000 else 0
 
 
 # ---------------------------------------------------------

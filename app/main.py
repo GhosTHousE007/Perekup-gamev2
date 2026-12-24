@@ -5587,7 +5587,7 @@ def body_view(conn, pid, car, stock, owned, k):
     return bodywork.view({**car, "price": base}, {i: war.sale_price(part_price(i, cls), k) for i in PARTS},
                          class_stock(stock, cls), owned, PART_TOOLS, replaced_panels(car), accident_panels(car),
                          lambda price: war.sale_price(price, k),
-                         lambda flow, gain, sup: war.sale_price(pricing.paint_fee(flow, gain, base, sup), k))
+                         lambda flow: war.sale_price(pricing.paint_fee(flow, base), k))
 
 
 def replaced_panels(car):
@@ -5642,11 +5642,11 @@ def api_workshop_body(data: BodyWorkInput, x_telegram_init_data: str | None = He
             raise HTTPException(400, f"Нет детали на складе: {part_name(opt['part'], cls)}")
         fee = int(opt.get("fee") or 0)
         if fee:
-            # краска по коду и материалы под дорогую машину — сверх обычных расходников
+            # краска по коду под дорогую машину — сверх обычных расходников
             if not conn.execute("UPDATE players SET balance=balance-%s WHERE id=%s AND balance>=%s RETURNING balance",
                                 (fee, pid, fee)).fetchone():
-                raise HTTPException(400, f"Не хватает денег на краску и материалы: нужно {money_text(fee)} ₽")
-            log_transaction(conn, pid, "shop", f"Краска и материалы: {car['name']}", -fee, car_id=car["id"])
+                raise HTTPException(400, f"Не хватает денег на краску: нужно {money_text(fee)} ₽")
+            log_transaction(conn, pid, "shop", f"Краска под машину: {car['name']}", -fee, car_id=car["id"])
 
         before = car_value(car)
         base_thick = next((p["value"] for p in paint_report(car) if p["key"] == data.panel), 120)

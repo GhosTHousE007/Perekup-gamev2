@@ -4542,7 +4542,6 @@ function bodyCardHTML(key, lines = []) {
             <div class="bw-op off"><div class="bw-op-t"><i>${ICON[k]}</i><b>${safe(label)}</b></div><p class="bw-no">${safe(o.disabled)}</p></div>`;
         const lackTools = o.missing_tools || [];
         const lackSup = Object.keys(o.missing_supplies || {});
-        const cost = (o.cost || 0) + (o.part ? (o.part_price || 0) : 0);
         let btn;
         if (lackTools.length) btn = `<button class="bw-go dark" onclick="openPaintTool('${safe(lackTools[0])}', '${safe(key)}')">🧰 Нужно: ${safe(lackTools.map(paintToolShort).join(", "))}</button>`;
         else if (o.part && !o.part_qty) btn = `<button class="bw-go dark" onclick="goBodyPartShop('${safe(key)}')">🔩 Купить деталь · ${money(o.part_price)}</button>`;
@@ -4552,7 +4551,7 @@ function bodyCardHTML(key, lines = []) {
             <div class="bw-op ${p.best === k ? "best" : ""}">${p.best === k ? `<em class="bw-badge">выгоднее</em>` : ""}
                 <div class="bw-op-t"><i>${ICON[k]}</i><b>${safe(label)}</b><em>до +${money(o.gain)}</em></div>
                 <p>${safe(o.desc)}</p>
-                <div class="bw-op-s"><em>износ ${Number(p.wear)}% → ${Number(o.to)}%</em><em>${o.part ? (o.fee ? "деталь + материалы" : "деталь + расходники") : o.fee ? "краска и материалы" : "расходники"} ~${money(cost)}</em></div>
+                <div class="bw-op-s"><em>износ ${Number(p.wear)}% → ${Number(o.to)}%</em>${o.part ? `<em>деталь ${money(o.part_price || 0)}</em>` : ""}${o.fee ? `<em>краска ${money(o.fee)}</em>` : ""}<em>расходники ~${money((o.cost || 0) - (o.fee || 0))}</em></div>
                 <div class="bw-op-th">Толщиномер после: <u>${safe(o.thick)}</u></div>
                 ${btn}
             </div>`;
@@ -4624,8 +4623,8 @@ async function startBodyWork(key, action) {
     if ((o.missing_tools || []).length) return openPaintTool(o.missing_tools[0], key);
     if (o.part && !o.part_qty) return goBodyPartShop(key);
     if (Object.keys(o.missing_supplies || {}).length) return buyBodySupplies(key, action);
-    // краску и материалы под дорогую машину оплачиваем в конце работы — проверяем деньги заранее
-    if (o.fee && Number(gameState?.balance ?? Infinity) < o.fee) return toast(`Не хватает денег на краску и материалы: нужно ${money(o.fee)}`, "error");
+    // краску под дорогую машину оплачиваем в конце работы — проверяем деньги заранее
+    if (o.fee && Number(gameState?.balance ?? Infinity) < o.fee) return toast(`Не хватает денег на краску: нужно ${money(o.fee)}`, "error");
 
     repairBusy = true;
     let paused = false;
@@ -4647,7 +4646,7 @@ async function startBodyWork(key, action) {
                 const wearAfter = Math.round(o.to + (p.wear - o.to) * (1 - q / 100) * .55);
                 const gain = Math.round(o.gain * (.45 + .55 * q / 100) / 500) * 500;
                 return {
-                    stats: [[`${p.wear}% → ${wearAfter}%`, "износ"], ["+" + money(gain), "к цене"], [Number(o.cost || 0).toLocaleString("ru-RU"), o.fee ? "материалы, ₽" : "расходники, ₽"]],
+                    stats: [[`${p.wear}% → ${wearAfter}%`, "износ"], ["+" + money(gain), "к цене"], [Number(o.cost || 0).toLocaleString("ru-RU"), o.fee ? "краска и расходники, ₽" : "расходники, ₽"]],
                     used: Object.entries(o.supplies || {}).map(([id, n]) => `${(car.supplies_info?.[id]?.title || id).toLowerCase()}${n > 1 ? ` ×${n}` : ""}`).join(", ")
                 };
             }

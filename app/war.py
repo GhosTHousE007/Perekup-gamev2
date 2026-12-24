@@ -298,8 +298,8 @@ def buyer_k(perk_key, price, wrecked):
 
 
 def sale_price(price, k):
-    """Цена запчасти со скидкой района, до десятков рублей."""
-    return int(price) if k >= 1 else max(10, int(round(price * k / 10)) * 10)
+    """Цена запчасти со скидкой района, до десятков рублей. Бесплатное остаётся бесплатным."""
+    return int(price) if k >= 1 or price <= 0 else max(10, int(round(price * k / 10)) * 10)
 
 
 # =====================================================================

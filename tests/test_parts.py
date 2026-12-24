@@ -66,12 +66,18 @@ def test_keys(M):
         assert P.split(bad)[1] is None, bad
 
 
-def test_paint_materials_cost_follows_gain():
-    assert P.paint_fee("rust", 20_000, 900_000, 3_000) == 0            # дешёвые — только обычные расходники
-    fee = P.paint_fee("dent", 12_000_000, 505_000_000, 3_300)
-    assert 3_500_000 < fee < 4_800_000
-    # без денег на материалы полировка тоже не бесплатная
-    assert P.paint_fee("polish", 4_000_000, 505_000_000, 175) > 1_000_000
+def test_only_paint_costs_more_on_expensive_cars(M):
+    """Краска под дорогую машину дороже, но не миллионы. Полировке краска не нужна — там только паста."""
+    for price in (900_000, 45_000_000, 567_000_000, 5_000_000_000):
+        assert P.paint_fee("polish", price) == P.paint_fee("haze", price) == 0
+    assert all(P.paint_fee(f, 900_000) == 0 for f in P.PAINT_FLOWS)            # дешевле миллиона хватает банки из магазина
+    assert 140_000 <= P.paint_fee("rust", 567_000_000) <= 160_000              # пример игрока: Aston Martin DB4 GT Zagato
+    fees = [P.paint_fee("rust", x) for x in (2_000_000, 10_000_000, 50_000_000, 200_000_000, 1_000_000_000, 5_000_000_000)]
+    assert fees == sorted(fees) and fees[0] < 2_000 and fees[1] < 7_000 and fees[-1] < 1_000_000
+    assert P.PAINT_FLOWS == {f for f, (need, _) in B.FLOW_NEEDS.items() if "paint" in need}
+    # скидка района не превращает бесплатное в «10 ₽»
+    sale = M.war.sale_price
+    assert sale(P.paint_fee("polish", 567_000_000), .85) == 0 and sale(40, .85) == 30 and sale(3, .85) == 10
 
 
 # ---------------- с базой ----------------
@@ -175,34 +181,56 @@ def test_shop_shows_prices_for_garage_cars_and_takes_parts_back(client, M, playe
     assert client.post("/api/shop/buy", json={"item": "hood@77"}, headers=h).status_code == 404
 
 
+def body_options(client, h, car):
+    panels = client.get(f"/api/workshop/{car}", headers=h).json()["body"]["panels"]
+    return [(p["key"], a, o) for p in panels for a, o in (p.get("options") or {}).items() if not o.get("disabled") and not o.get("part")]
+
+
+def paint_paid(M, pid):
+    with M.db() as conn:
+        return [t["amount"] for t in conn.execute(
+            "SELECT amount FROM transactions WHERE player_id=%s AND title LIKE 'Краска под машину%%' ORDER BY id", (pid,)).fetchall()]
+
+
 @needs_db
-def test_paint_on_expensive_car_charges_materials(client, M, player):
+def test_polish_is_free_and_paint_is_reasonable(client, M, player):
     pid, h = player
     ready(M, pid)
     with M.db() as conn:
         for s in B.SUPPLIES:
-            conn.execute("INSERT INTO player_parts VALUES (%s, %s, 20)", (pid, B.SUP_KEY + s))
-    for _ in range(12):
-        car = own_car(M, pid, 505_000_000, cond="Уставшее")
-        body = client.get(f"/api/workshop/{car}", headers=h).json()["body"]
-        found = [(p, a, o) for p in body["panels"] for a, o in (p.get("options") or {}).items() if not o.get("disabled") and not o.get("part")]
-        if found:
+            conn.execute("INSERT INTO player_parts VALUES (%s, %s, 99)", (pid, B.SUP_KEY + s))
+    polish = paint = None
+    for _ in range(40):
+        car = own_car(M, pid, 567_000_000, cond="Уставшее")
+        for key, action, o in body_options(client, h, car):
+            if o["flow"] in ("polish", "haze"):
+                polish = polish or (car, key, action, o)
+            else:
+                paint = paint or (car, key, action, o)
+        if polish and paint and polish[0] != paint[0]:
             break
-    panel, action, opt = found[0]
-    assert opt["fee"] > 300_000 and opt["cost"] >= opt["fee"] and opt["fee"] < opt["gain"] * .5
-    r = client.post("/api/workshop/body", json={"car_id": car, "panel": panel["key"], "action": action, "quality": 100}, headers=h)
-    assert r.status_code == 200, r.text
-    with M.db() as conn:                      # за работу дают ещё и опыт, а с новым уровнем — деньги: смотрим в банк
-        paid = conn.execute("SELECT amount FROM transactions WHERE player_id=%s AND title LIKE 'Краска и материалы%%'", (pid,)).fetchall()
-    assert [t["amount"] for t in paid] == [-opt["fee"]] and r.json()["gain"] > opt["fee"]
+        with M.db() as conn:
+            conn.execute("UPDATE cars SET spot='garage' WHERE id=%s", (car,))
 
+    def work(job):
+        return client.post("/api/workshop/body", json={"car_id": job[0], "panel": job[1], "action": job[2], "quality": 100}, headers=h)
+
+    # полировка: только паста, денег не берут
+    assert polish[3]["fee"] == 0 and polish[3]["cost"] == B.supply_cost({"paste": 1}) < 200
+    r = work(polish)
+    assert r.status_code == 200, r.text
+    assert paint_paid(M, pid) == []
+
+    # покраска: краска под машину + обычные расходники по цене магазина
+    opt = paint[3]
+    assert opt["fee"] == 150_000 and opt["cost"] == opt["fee"] + B.supply_cost(opt["supplies"]) and opt["cost"] - opt["fee"] < 6_000
     set_player(M, pid, balance=1000)
-    rest = [(p, a, o) for p in client.get(f"/api/workshop/{car}", headers=h).json()["body"]["panels"]
-            for a, o in (p.get("options") or {}).items() if not o.get("disabled") and not o.get("part")]
-    if rest:
-        p, a, _ = rest[0]
-        r = client.post("/api/workshop/body", json={"car_id": car, "panel": p["key"], "action": a, "quality": 100}, headers=h)
-        assert r.status_code == 400 and "краску и материалы" in r.json()["detail"] and balance(M, pid) == 1000
+    r = work(paint)
+    assert r.status_code == 400 and "на краску: нужно 150 000" in r.json()["detail"] and balance(M, pid) == 1000
+    set_player(M, pid, balance=1_000_000)
+    r = work(paint)
+    assert r.status_code == 200, r.text
+    assert paint_paid(M, pid) == [-150_000]
 
 
 @needs_db
