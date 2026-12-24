@@ -353,7 +353,7 @@
         // река
         const top = [], bot = [];
         for (let x = E[0]; x <= E[1] + 0.01; x += 0.35) { top.push(P(x, riverY(x, -1))); bot.push(P(x, riverY(x, 1))); }
-        s += `<polygon class="bank" points="${pts([...top.map(p => [p[0], p[1] - 2]), ...bot.slice().reverse().map(p => [p[0], p[1] + 3])])}"/>`;
+        s += `<polygon class="bank"${WIN ? ` fill="${C("bank")}"` : ""} points="${pts([...top.map(p => [p[0], p[1] - 2]), ...bot.slice().reverse().map(p => [p[0], p[1] + 3])])}"/>`;
         s += `<polygon class="water" points="${pts([...top, ...bot.slice().reverse()])}" fill="url(#icWater)"/>`;
         for (let i = 0; i < 9; i++) { const x = 0.5 + i * 1.5 + R(); const a = P(x, riverY(x, 0) - 0.2), b = P(x + 0.7, riverY(x + 0.7, 0) - 0.2); s += line(a, b, "shimmer").replace("/>", ` style="animation-delay:${(R() * 3).toFixed(1)}s"/>`); }
         // железная дорога
