@@ -270,6 +270,22 @@ def owned_districts(conn, season, pid=None):
     return [k for k, v in out.items() if v[0] == pid]
 
 
+def my_districts(conn, season, pid):
+    """Районы игрока: в войне районов — всё, что держит его команда, раньше — его личные."""
+    return M.war.team_districts(conn, pid) if season >= M.war.WAR_SEASON else owned_districts(conn, season, pid)
+
+
+def city_full(conn, season, pid, owned, life=None):
+    """Для достижения «Хозяева города». В войне районов засчитывается по итогам сезона."""
+    if season >= M.war.WAR_SEASON:
+        life = progress.counters(conn, pid)[0] if life is None else life
+        return int(int(life.get("city_king", 0)) > 0)
+    by_city = {}
+    for city, _ in owned:
+        by_city[city] = by_city.get(city, 0) + 1
+    return int(any(n >= len(E.districts(c)) for c, n in by_city.items()))
+
+
 def car_brief(conn, car_id, pid):
     if not car_id:
         return None
@@ -344,10 +360,7 @@ def brief_and_extra(conn, pid):
     s = status_view(conn, pid, er, mus)
     cur = st["current"]
     season = E.season_now()
-    owned = owned_districts(conn, season["n"], pid)
-    by_city = {}
-    for city, _ in owned:
-        by_city[city] = by_city.get(city, 0) + 1
+    owned = my_districts(conn, season["n"], pid)
     bal = int(conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"])
     info = {"chapter": st["chapter"], "chapter_title": cur["title"] if cur else "Империя построена",
             "chapter_icon": cur["icon"] if cur else "👑", "pct": st["pct"], "ready": bool(cur and cur["ready"]),
@@ -355,9 +368,10 @@ def brief_and_extra(conn, pid):
             "debt": st["debt"], "debt_total": st["debt_total"], **s,
             "biz_ready": biz_view(er)["ready"], "online": online_count(conn),
             "season": season["n"], "season_days": days_left(season["end"]),
-            "districts": len(owned), "mp_ticket": mp_brief(conn, pid), "new_legends": new_legends(conn, pid)}
+            "districts": len(owned), "war": M.war.brief(conn, pid),
+            "mp_ticket": mp_brief(conn, pid), "new_legends": new_legends(conn, pid)}
     extra = {"@balance": bal, "@districts": len(owned),
-             "@city_full": int(any(n >= len(E.districts(c)) for c, n in by_city.items())),
+             "@city_full": city_full(conn, season["n"], pid, owned),
              "@house": E.HOUSE_IDX.get(er["house"], 0), "@plate": E.plate_tier(er["plate"]), "@museum": mus}
     return info, extra
 
@@ -369,39 +383,50 @@ def need_free(er):
 
 # ---------------- хук продажи ----------------
 def on_sale(conn, pid, car_id, price, profit):
-    """После каждой продажи: очки сезона в район и рекорд прибыли со сделки."""
+    """После каждой продажи: сила району (или очки сезона) и рекорд прибыли. Возвращает, что показать про войну районов."""
+    war = None
     try:
         with conn.transaction():
-            car = conn.execute("SELECT city FROM cars WHERE id=%s", (car_id,)).fetchone()
-            city = (car and car["city"]) or conn.execute("SELECT home_city FROM players WHERE id=%s", (pid,)).fetchone()["home_city"] or "Москва"
-            s = E.season_now()["n"]
-            f = conn.execute("SELECT district FROM season_focus WHERE season=%s AND city=%s AND player_id=%s",
-                             (s, city, pid)).fetchone()
-            district = f["district"] if f and f["district"] in E.districts(city) else E.default_district(city, car_id)
-            pts = E.sale_points(price, profit)
-            before = district_owner(conn, s, city, district)
-            conn.execute("""
-                INSERT INTO season_points (season, city, district, player_id, points, sales, profit)
-                VALUES (%s, %s, %s, %s, %s, 1, %s)
-                ON CONFLICT (season, city, district, player_id) DO UPDATE
-                SET points=season_points.points+EXCLUDED.points, sales=season_points.sales+1,
-                    profit=season_points.profit+EXCLUDED.profit
-            """, (s, city, district, pid, pts, max(0, int(profit or 0))))
-            after = district_owner(conn, s, city, district)
-            if after == pid and before != pid:
-                me = player_rows(conn, [pid]).get(pid, {}).get("nick", "Игрок")
-                M.add_notification(conn, pid, f"🏳️ Район {district} (г. {city}) теперь твой! Держи оборону до конца сезона")
-                if before:
-                    M.add_notification(conn, before, f"⚔️ {me} отбил у тебя район {district} (г. {city}). "
-                                                      f"Продавай там — и забери его обратно")
+            if M.war.is_on():
+                war = M.war.on_sale(conn, pid, price, profit)
+            else:
+                old_season_sale(conn, pid, car_id, price, profit)
             if profit and profit > 0:
                 progress.track(conn, pid, "best_profit", int(profit), mode="max")
             er = er_row(conn, pid)
             if int(er["debt"]) > 0:
                 M.add_notification(conn, pid, f"📞 Ашот: «Слышал, ты машину продал. Молодец! Только про долг не забывай — "
                                                f"осталось {rub(er['debt'])}». Вернуть можно в «Сюжете» на главном экране.")
+    except M.psycopg.errors.DeadlockDetected:
+        raise                     # сделку повторит retry_deadlock — очки не потеряются
     except Exception as error:
         print(f"[EMPIRE SALE HOOK] {type(error).__name__}: {error}")
+        return None
+    return war
+
+
+def old_season_sale(conn, pid, car_id, price, profit):
+    """Сезоны до войны районов: каждый сам за себя, очки — в город, где стояла машина."""
+    car = conn.execute("SELECT city FROM cars WHERE id=%s", (car_id,)).fetchone()
+    city = (car and car["city"]) or conn.execute("SELECT home_city FROM players WHERE id=%s", (pid,)).fetchone()["home_city"] or "Москва"
+    s = E.season_now()["n"]
+    f = conn.execute("SELECT district FROM season_focus WHERE season=%s AND city=%s AND player_id=%s", (s, city, pid)).fetchone()
+    district = f["district"] if f and f["district"] in E.districts(city) else E.default_district(city, car_id)
+    before = district_owner(conn, s, city, district)
+    conn.execute("""
+        INSERT INTO season_points (season, city, district, player_id, points, sales, profit)
+        VALUES (%s, %s, %s, %s, %s, 1, %s)
+        ON CONFLICT (season, city, district, player_id) DO UPDATE
+        SET points=season_points.points+EXCLUDED.points, sales=season_points.sales+1,
+            profit=season_points.profit+EXCLUDED.profit
+    """, (s, city, district, pid, E.sale_points(price, profit), max(0, int(profit or 0))))
+    after = district_owner(conn, s, city, district)
+    if after == pid and before != pid:
+        me = player_rows(conn, [pid]).get(pid, {}).get("nick", "Игрок")
+        M.add_notification(conn, pid, f"🏳️ Район {district} (г. {city}) теперь твой! Держи оборону до конца сезона")
+        if before:
+            M.add_notification(conn, before, f"⚔️ {me} отбил у тебя район {district} (г. {city}). "
+                                              f"Продавай там — и забери его обратно")
 
 
 # ---------------- сложные достижения ----------------
@@ -409,12 +434,9 @@ def ach_extra(conn, pid):
     try:
         er = er_row(conn, pid)
         bal = int(conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"])
-        owned = owned_districts(conn, E.season_now()["n"], pid)
-        by_city = {}
-        for city, _ in owned:
-            by_city[city] = by_city.get(city, 0) + 1
-        full = any(n >= len(E.districts(c)) for c, n in by_city.items())
-        return {"@balance": bal, "@districts": len(owned), "@city_full": int(full),
+        season = E.season_now()["n"]
+        owned = my_districts(conn, season, pid)
+        return {"@balance": bal, "@districts": len(owned), "@city_full": city_full(conn, season, pid, owned),
                 "@house": E.HOUSE_IDX.get(er["house"], 0), "@plate": E.plate_tier(er["plate"]),
                 "@museum": museum_count(conn, pid)}
     except Exception as error:
@@ -795,11 +817,13 @@ def api_leaders(board: str = Query(default="profit"), scope: str = Query(default
             SELECT * FROM r WHERE rank <= 50 OR id=%(me)s ORDER BY rank, id
         """, {"city": city, "season": season, "me": me}).fetchall()
         info = player_rows(conn, [r["id"] for r in rows])
-        owned = owned_districts(conn, season)
-        dist_n = {}
-        for (c, _), (p, _) in owned.items():
-            if scope != "city" or c == city:
-                dist_n[p] = dist_n.get(p, 0) + 1
+        if season >= M.war.WAR_SEASON:
+            dist_n = M.war.held_counts(conn, [r["id"] for r in rows])
+        else:
+            dist_n = {}
+            for (c, _), (p, _) in owned_districts(conn, season).items():
+                if scope != "city" or c == city:
+                    dist_n[p] = dist_n.get(p, 0) + 1
         out, mine = [], None
         for r in rows:
             pid = int(r["id"])
@@ -831,7 +855,8 @@ def api_player_card(other: int, x_telegram_init_data: str | None = Header(defaul
                                                       (other,)).fetchall()}
         ach = [a for a in progress.ALL_ACHIEVEMENTS if a["id"] in claimed]
         season = E.season_now()["n"]
-        owned = owned_districts(conn, season, other)
+        owned = my_districts(conn, season, other)
+        team = M.war.member(conn, other)
         sp = conn.execute("SELECT COALESCE(SUM(points),0) AS p FROM season_points WHERE season=%s AND player_id=%s",
                           (season, other)).fetchone()["p"]
         likes = int(conn.execute("SELECT COUNT(*) AS n FROM museum_likes WHERE owner_id=%s", (other,)).fetchone()["n"])
@@ -843,7 +868,8 @@ def api_player_card(other: int, x_telegram_init_data: str | None = Header(defaul
                 "profit": int(prof["total"]), "deals": int(prof["deals"]), "best_deal": int(life.get("best_profit", 0)),
                 "ach": len(ach), "ach_hard": sum(1 for a in ach if a.get("tier", 1) > 1), "ach_total": len(progress.ALL_ACHIEVEMENTS),
                 "ach_icons": [a["icon"] for a in ach if a.get("tier", 1) > 1][:8],
-                "districts": [{"city": c, "name": d} for c, d in owned], "season_points": int(sp), "likes": likes}
+                "districts": [{"city": c, "name": d} for c, d in owned], "season_points": int(sp), "likes": likes,
+                "team": {"city": team["city"], "name": team["district"], "color": M.war.color_of(team["city"], team["district"])} if team else None}
 
 
 # =====================================================================
@@ -894,6 +920,9 @@ def season_settle(conn):
                     conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (bonus, pid))
                     M.log_transaction(conn, pid, "season", f"Сезон {s}: все легенды уже собраны — бонус", bonus)
                     M.add_notification(conn, pid, f"🏛️ Все легенды у тебя уже есть — вместо экспоната +{rub(bonus)}")
+        if s >= M.war.WAR_SEASON:
+            M.war.settle_season(conn, s)
+            continue
         for (city, district), (pid, _) in owned_districts(conn, s).items():
             conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (E.DISTRICT_PRIZE, pid))
             M.log_transaction(conn, pid, "season", f"Сезон {s}: район {district} ({city})", E.DISTRICT_PRIZE)
@@ -901,7 +930,7 @@ def season_settle(conn):
 
 def season_brief(conn, pid):
     s = E.season_now()
-    owned = owned_districts(conn, s["n"], pid)
+    owned = my_districts(conn, s["n"], pid)
     pts = conn.execute("SELECT COALESCE(SUM(points),0) AS p FROM season_points WHERE season=%s AND player_id=%s",
                        (s["n"], pid)).fetchone()["p"]
     return {"n": s["n"], "ends_at": s["end"].isoformat(), "days_left": days_left(s["end"]),

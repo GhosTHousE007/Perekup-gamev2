@@ -1449,6 +1449,7 @@ def market_tick(conn):
     # Каждый шаг — отдельной вложенной транзакцией: ошибка в одном не откатывает остальные.
     for name, step in (("mp_tick", empire_routes.mp_tick),            # онлайн-торги: закрываем лоты, даже если в зале никого
                        ("season_settle", empire_routes.season_settle),  # награды прошедших сезонов
+                       ("war", war.tick),                               # война районов: доход за день, новые районы, напоминания
                        ("buckets", ensure_buckets),                     # дешёвые машины для старта с 50 000 ₽
                        ("legends", ensure_market_legends),              # «Копейка за миллиард» всегда ждёт на рынке
                        ("retire_legends", empire_routes.retire_legends),  # убранные из музея легенды → замена
@@ -2049,6 +2050,7 @@ def init_db():
 
         ensure_market(conn)
         empire_routes.init_tables(conn)
+        war.init_tables(conn)
 
 
 # ---------------------------------------------------------
@@ -2230,6 +2232,8 @@ def process_live_activity(conn, player_id):
 
     rep_chance, rep_offer = reviews.market_effect(reviews.player_rating(conn, player_id)["effective"]) \
         if listings else (1.0, 1.0)
+    district_perk = war.perk(conn, player_id) if listings else None
+    buyer_wait = war.PERKS["buyers"]["k"] if district_perk == "buyers" else 1.0
 
     for row in listings:
         listing = dict(row)
@@ -2244,11 +2248,14 @@ def process_live_activity(conn, player_id):
             "body_work": listing["body_work"],
             "wreck": listing["wreck"],
         }))
+        # бонус района: битые и дорогие машины там берут охотнее
+        perk_k = war.buyer_k(district_perk, value, bool(active_wreck(listing)))
+        value = int(value * perk_k)
         ratio = int(listing["price"]) / value
 
         # Скрытые дефекты покупатель до осмотра не видит: в первом предложении
         # он ориентируется на то, как машина выглядит в объявлении.
-        offer_value = max(value, 0.92 * car_value({
+        offer_value = max(value, 0.92 * perk_k * car_value({
             "id": listing["car_id"],
             "price": listing["car_price"],
             "hidden_defects": listing["hidden_defects"],
@@ -2302,7 +2309,7 @@ def process_live_activity(conn, player_id):
         if next_buyer is None or next_buyer < current_time - timedelta(minutes=5):
             conn.execute(
                 "UPDATE sale_listings SET next_buyer_at=%s WHERE id=%s",
-                (current_time + timedelta(seconds=random.randint(30, 60)), listing_id)
+                (current_time + timedelta(seconds=random.randint(30, 60) * buyer_wait), listing_id)
             )
             continue
 
@@ -2332,7 +2339,7 @@ def process_live_activity(conn, player_id):
 
         conn.execute(
             "UPDATE sale_listings SET next_buyer_at=%s WHERE id=%s",
-            (current_time + timedelta(seconds=random.randint(30, 60)), listing_id)
+            (current_time + timedelta(seconds=random.randint(30, 60) * buyer_wait), listing_id)
         )
 
     conn.execute(
@@ -2365,6 +2372,11 @@ def market_worker_loop():
                             f"+{money_text(REF_REWARD)} ₽ уже на твоём счету. Зови ещё — за каждого друга ещё миллион.")
                 except Exception as error:
                     print(f"[REFERRAL WORKER ERROR] {type(error).__name__}: {error}")
+
+            try:
+                war.send_outbox()
+            except Exception as error:
+                print(f"[WAR OUTBOX ERROR] {type(error).__name__}: {error}")
 
             with db() as conn:
                 online_players = conn.execute("""
@@ -5321,6 +5333,7 @@ def workshop_view(conn, pid, car):
     level = feature_level(conn, pid)
     groups = []
     wreck = active_wreck(car)
+    k = war.perk_k(conn, pid, "parts")
 
     def job_level(j):
         key = j["id"].split(":")[1] if j["id"].startswith(("panel:", WRECK_PREFIX)) else j["part"]
@@ -5343,7 +5356,7 @@ def workshop_view(conn, pid, car):
                      if elec and car["elec_known"] else None,
             "jobs": [{
                 "id": j["id"], "part": j["part"], "title": PARTS[j["part"]]["title"],
-                "icon": PARTS[j["part"]]["icon"], "done": j["done"], "price": PARTS[j["part"]]["price"],
+                "icon": PARTS[j["part"]]["icon"], "done": j["done"], "price": war.sale_price(PARTS[j["part"]]["price"], k),
                 "removed": not j["done"] and j["id"] in removed,
                 "qty": stock.get(j["part"], 0),
                 "tools": PART_TOOLS.get(j["part"], []),
@@ -5380,9 +5393,10 @@ def workshop_view(conn, pid, car):
             "level": progress.TOOL_LEVEL.get(electric.TOOL, 1), "diagnosed": car["elec_known"],
             "issues": [d for d in defects if d in electric.ALL],
         },
-        "body": bodywork.view({**car, "price": car_base(car)}, {k: p["price"] for k, p in PARTS.items()}, stock, owned, PART_TOOLS, replaced_panels(car), accident_panels(car)),
+        "body": bodywork.view({**car, "price": car_base(car)}, {i: war.sale_price(p["price"], k) for i, p in PARTS.items()}, stock, owned,
+                              PART_TOOLS, replaced_panels(car), accident_panels(car), lambda price: war.sale_price(price, k)),
         "paint_code": PAINT_CODES.get(color_name, "303"),
-        "supplies_info": {k: {"title": v[0], "icon": v[1], "price": v[2], "pack": v[3]} for k, v in bodywork.SUPPLIES.items()},
+        "supplies_info": {i: {"title": v[0], "icon": v[1], "price": war.sale_price(v[2], k), "pack": v[3]} for i, v in bodywork.SUPPLIES.items()},
     }
 
 
@@ -5612,9 +5626,11 @@ def api_shop(x_telegram_init_data: str | None = Header(default=None)):
         balance = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
 
         stock = player_parts(conn, pid)
+        k = war.perk_k(conn, pid, "parts")
 
         return {
             "balance": balance,
+            "discount": round((1 - k) * 100),
             "equipment_city": shop_city,
             "items": [
                 {"id": key, **item, "owned": key in owned, "portable": item.get("group") in world.PORTABLE_GROUPS}
@@ -5622,12 +5638,12 @@ def api_shop(x_telegram_init_data: str | None = Header(default=None)):
             ],
             "categories": PART_CATEGORIES,
             "parts": [
-                {"id": key, "title": p["title"], "icon": p["icon"], "price": p["price"],
+                {"id": key, "title": p["title"], "icon": p["icon"], "price": war.sale_price(p["price"], k),
                  "category": p["category"], "qty": stock.get(key, 0)}
                 for key, p in PARTS.items()
             ],
             "supplies": [
-                {"id": bodywork.SUP_KEY + key, "title": v[0], "icon": v[1], "price": v[2], "pack": v[3],
+                {"id": bodywork.SUP_KEY + key, "title": v[0], "icon": v[1], "price": war.sale_price(v[2], k), "pack": v[3],
                  "description": v[4], "qty": stock.get(bodywork.SUP_KEY + key, 0)}
                 for key, v in bodywork.SUPPLIES.items()
             ],
@@ -5722,6 +5738,7 @@ def player_parts(conn, pid):
 def buy_supply(pid, key):
     title, _, price, pack, _ = bodywork.SUPPLIES[key]
     with db() as conn:
+        price = war.sale_price(price, war.perk_k(conn, pid, "parts"))
         paid = conn.execute("""
             UPDATE players SET balance=balance-%s
             WHERE id=%s AND balance>=%s
@@ -5741,11 +5758,12 @@ def buy_part(pid, key):
     part = PARTS[key]
 
     with db() as conn:
+        price = war.sale_price(part["price"], war.perk_k(conn, pid, "parts"))
         paid = conn.execute("""
             UPDATE players SET balance=balance-%s
             WHERE id=%s AND balance>=%s
             RETURNING balance
-        """, (part["price"], pid, part["price"])).fetchone()
+        """, (price, pid, price)).fetchone()
 
         if not paid:
             raise HTTPException(400, "Недостаточно денег")
@@ -5755,7 +5773,7 @@ def buy_part(pid, key):
             ON CONFLICT (player_id, part) DO UPDATE SET qty=player_parts.qty+1
         """, (pid, key))
 
-        log_transaction(conn, pid, "shop", f"Запчасть: {part['title']}", -part["price"])
+        log_transaction(conn, pid, "shop", f"Запчасть: {part['title']}", -price)
 
         return {"ok": True, "balance": paid["balance"], "message": f"{part['title']} — на складе!"}
 
@@ -6056,9 +6074,10 @@ def api_electric_done(car_id: int, data: ElecDoneInput, x_telegram_init_data: st
                 car["known_defects"] = json.dumps(known, ensure_ascii=False)
                 conn.execute("UPDATE cars SET known_defects=%s WHERE id=%s", (car["known_defects"], car_id))
         stock = player_parts(conn, pid)
+        k = war.perk_k(conn, pid, "parts")
         return {
             "found": [{**f, "title": PARTS[f["part"]]["title"], "icon": PARTS[f["part"]]["icon"],
-                       "price": PARTS[f["part"]]["price"], "qty": stock.get(f["part"], 0)} for f in found],
+                       "price": war.sale_price(PARTS[f["part"]]["price"], k), "qty": stock.get(f["part"], 0)} for f in found],
             "xp": xp, "first": first, "car": workshop_view(conn, pid, car),
         }
 
@@ -6416,14 +6435,15 @@ def do_deal(conn, pid, chat_id):
         progress.track(conn, pid, "profit", profit)
         if profit >= 50_000:
             progress.track(conn, pid, "profit_sale_50k")
-    empire_routes.on_sale(conn, pid, chat["car_id"], final_price, profit)
-    xp_reward(conn, pid, 60 + min(300, max(0, (profit or 0) // 5_000)))
+    fight = empire_routes.on_sale(conn, pid, chat["car_id"], final_price, profit)
+    xp_reward(conn, pid, (60 + min(300, max(0, (profit or 0) // 5_000))) * war.perk_k(conn, pid, "xp"))
 
     return {
         "ok": True,
         "price": final_price,
         "profit": profit,
-        "message": f"Сделка завершена! Получено {money_text(final_price)} ₽.{profit_text}"
+        "message": f"Сделка завершена! Получено {money_text(final_price)} ₽.{profit_text}",
+        "war": fight,
     }
 
 
@@ -6902,7 +6922,7 @@ def do_buy(conn, pid, car_id):
 
     progress.track(conn, pid, "buy")
     progress.track(conn, pid, "buy_price", final_price, mode="max")
-    xp_reward(conn, pid, 40)
+    xp_reward(conn, pid, 40 * war.perk_k(conn, pid, "xp"))
     log_transaction(conn, pid, "buy", f"Покупка: {car['name']}", -final_price, car_id=car_id)
     add_notification(conn, pid, f"Ты купил {car['name']} за {money_text(final_price)} ₽")
 
@@ -7346,6 +7366,7 @@ def do_exchange(conn, pid, car_id):
     # Отдаём свои машины: снимаем с продажи, закрываем переписки с покупателями.
     values = [max(1, car_value(dict(r))) for r in rows]
     total_v = sum(values)
+    fights = []
     for r, v in zip(rows, values):
         share = round_price(appraisal * v / total_v)
         conn.execute("UPDATE cars SET owner_id=NULL, status='sold', spot=NULL WHERE id=%s", (r["id"],))
@@ -7360,7 +7381,7 @@ def do_exchange(conn, pid, car_id):
         progress.track(conn, pid, "sell")
         if profit and profit > 0:
             progress.track(conn, pid, "profit", profit)
-        empire_routes.on_sale(conn, pid, r["id"], share, profit)
+        fights.append(empire_routes.on_sale(conn, pid, r["id"], share, profit))
 
     fork_listing(conn, pid, car_id)        # у других игроков это объявление остаётся
     conn.execute("UPDATE cars SET owner_id=%s, status='owned', spot=NULL, purchase_price=%s, known_defects=%s, hidden_from='{}' WHERE id=%s",
@@ -7373,7 +7394,7 @@ def do_exchange(conn, pid, car_id):
     log_transaction(conn, pid, "buy", f"Обмен: получил {car['name']}", -price, car_id=car_id)
     progress.track(conn, pid, "buy")
     progress.track(conn, pid, "buy_price", price, mode="max")
-    xp_reward(conn, pid, 60)
+    xp_reward(conn, pid, 60 * war.perk_k(conn, pid, "xp"))
     given = ", ".join(r["name"] for r in rows)
     cash = ("без доплаты" if abs(d) < 1000 else
             f"с твоей доплатой {money_text(d)} ₽" if d > 0 else f"с доплатой тебе {money_text(-d)} ₽")
@@ -7391,7 +7412,7 @@ def do_exchange(conn, pid, car_id):
         if car.get("seller_id") else None
     ensure_market(conn)
     return {
-        "ok": True, "price": price, "surcharge": d,
+        "ok": True, "price": price, "surcharge": d, "war": war.merge_sales(fights),
         "message": f"Обмен состоялся: {given} → {car['name']} {cash}",
         "review_seller": {"car_id": car_id, "car_name": car["name"], "seller_id": seller_row["id"],
                           "name": seller_row["name"], "rating": round(float(seller_row["rating"]), 1)} if seller_row else None,
@@ -7787,7 +7808,7 @@ def skip_rate(conn, pid):
 
 
 def skip_price(conn, pid, seconds):
-    return max(100, -(-int(max(0, seconds) / 3600 * skip_rate(conn, pid)) // 100) * 100)
+    return max(100, -(-int(max(0, seconds) / 3600 * skip_rate(conn, pid) * war.perk_k(conn, pid, "skip")) // 100) * 100)
 
 
 def pay_skip(conn, pid, seconds, what):
@@ -9078,6 +9099,7 @@ def health():
 # ---------------------------------------------------------
 # «С НУЛЯ ДО ИМПЕРИИ»: сюжет, статус, музей, лидеры, сезон, онлайн-аукцион
 # ---------------------------------------------------------
-from . import empire_routes  # noqa: E402
+from . import empire_routes, war  # noqa: E402
 
 app.include_router(empire_routes.router)
+app.include_router(war.router)
