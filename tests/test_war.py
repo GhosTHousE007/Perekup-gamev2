@@ -30,6 +30,7 @@ def W(client, M, monkeypatch):
         conn.execute("DELETE FROM season_points WHERE season=%s", (E.season_now()["n"],))
     war._cache.clear()
     war._last_tick = 0.0
+    M.guard.ips.state.clear()          # все тесты идут с одного «IP» — лимит запросов тут не при чём
     yield war
     with M.db() as conn:
         for t in TABLES:
