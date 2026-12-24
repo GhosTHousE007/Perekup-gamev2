@@ -1588,6 +1588,8 @@ function ownAvgHTML(car, asked = 0) {
 let listingCar = null;
 const niceStep = v => v < 1e6 ? 1e3 : v < 1e7 ? 1e4 : v < 1e9 ? 1e5 : 1e6;
 const niceSum = v => Math.round(v / niceStep(v)) * niceStep(v);
+const shortSum = v => v >= 1e9 ? `${(v / 1e9).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} млрд ₽`
+    : v >= 1e7 ? `${(v / 1e6).toLocaleString("ru-RU", { maximumFractionDigits: 1 })} млн ₽` : money(v);
 
 // Подсказка цены при продаже: рынок, быстрые кнопки и сколько заработаешь.
 function renderListingAvg() {
@@ -1597,7 +1599,7 @@ function renderListingAvg() {
     const base = car.worth || car.avg;
     box.innerHTML = `${ownAvgHTML(car)}
         <div class="la-chips">${[["По рынку", 1], ["+5%", 1.05], ["+10%", 1.1], ["+15%", 1.15]].map(([t, k]) =>
-            `<button type="button" onclick="setListingPrice(${niceSum(base * k)})"><b>${t}</b><small>${money(niceSum(base * k))}</small></button>`).join("")}</div>
+            `<button type="button" onclick="setListingPrice(${niceSum(base * k)})"><b>${t}</b><small>${shortSum(niceSum(base * k))}</small></button>`).join("")}</div>
         <p>Покупатели торгуются: ставь на 5–10% выше рынка, тогда продашь примерно по рынку.</p>`;
 }
 
@@ -1822,6 +1824,7 @@ async function openSellerChat(carId, from) {
         document.getElementById("chat-title").textContent = currentSellerName;
         chatHeader("chat", result.seller, currentSellerName, result.car);
         document.getElementById("chat-carname").textContent = `${result.car.name}, ${result.car.year}`;
+        document.getElementById("chat-avg").textContent = result.car.avg ? `Средний рынок ${money(result.car.avg)}` : "Цена сейчас";
 
         document.getElementById("chat-car-info").innerHTML = `
             <div id="chat-inspection"></div>

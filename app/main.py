@@ -6682,10 +6682,11 @@ def check_market_car(car):
 
 def public_car(car):
     return {
-        key: car.get(key)
-        for key in ("id", "name", "year", "mileage", "condition",
-                    "price", "description", "seller_name", "status",
-                    "brand", "model", "body", "color", "color_hex", "city", "gearbox")
+        **{key: car.get(key)
+           for key in ("id", "name", "year", "mileage", "condition",
+                       "price", "description", "seller_name", "status",
+                       "brand", "model", "body", "color", "color_hex", "city", "gearbox")},
+        "avg": market_avg(car, mine=car.get("owner_id") is not None),
     }
 
 
