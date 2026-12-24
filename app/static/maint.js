@@ -43,6 +43,7 @@
                 <button class="mt-skip hidden" type="button">Войти как админ</button>
             </div>`;
         document.body.appendChild(el);
+        if (window.NewYear && NewYear.on) NewYear.splash(el);
         el.querySelector(".mt-skip").addEventListener("click", () => { skipped = true; hide(); });
     }
 

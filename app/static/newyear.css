@@ -1,0 +1,123 @@
+/* НОВЫЙ ГОД. Всё под .ny-on: класс ставит newyear.js с 20 декабря по 14 января (или пока игрок не выключил). */
+.ny-snow, .ny-fire { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ny-snow { z-index: 28; }
+.ny-fire { z-index: 40; }
+body.locked .ny-snow { z-index: 1000000; }
+
+.ny-on body {
+    background:
+        radial-gradient(ellipse at 15% -8%, rgba(96, 132, 255, .22), transparent 55%),
+        radial-gradient(ellipse at 100% 24%, rgba(190, 92, 214, .13), transparent 52%),
+        linear-gradient(180deg, #0c1022, #10131f 60%, #12151f);
+    background-attachment: fixed;
+}
+.ny-on .screen.app-card { background:
+        radial-gradient(ellipse at 15% -8%, rgba(96, 132, 255, .22), transparent 55%),
+        radial-gradient(ellipse at 100% 24%, rgba(190, 92, 214, .13), transparent 52%), #0f1220; }
+
+/* мигание гирлянд */
+.ny-bl { animation: nyBlink 2.8s step-end infinite; }   /* ступенькой: перерисовка пару раз в секунду, а не 60 */
+.ny-bl1 { animation-delay: -.7s; } .ny-bl2 { animation-delay: -1.4s; } .ny-bl3 { animation-delay: -2.1s; }
+@keyframes nyBlink { 0%, 100% { opacity: 1 } 54% { opacity: .62 } 60% { opacity: .3 } 90% { opacity: .7 } }
+.ny-pulse { animation: nyPulse 2.4s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes nyPulse { 50% { transform: scale(1.22); opacity: .72 } }
+.ny-garland { display: block; width: 100%; height: auto; overflow: visible; }
+.ny-gar { pointer-events: none; }
+
+/* ---------- рабочий стол телефона ---------- */
+.ny-on body.on-home { background: linear-gradient(180deg, #070b1f 0%, #111a48 34%, #33307c 62%, #6a4a94 82%, #8a5c98 100%) fixed; }
+.ny-on #screen-home { min-height: calc(100dvh - 90px); }
+.ny-on #screen-home.app-card { background: linear-gradient(180deg, #070b1f 0%, #111a48 34%, #33307c 62%, #6a4a94 82%, #8a5c98 100%); }
+.ny-on #screen-home > * { position: relative; z-index: 2; }
+.ny-on #screen-home > .ny-wall { position: fixed; z-index: 0; left: 0; right: 0; bottom: 0; height: min(56vh, 520px); max-width: 650px; margin: 0 auto; pointer-events: none; }
+.ny-on #screen-home.app-card > .ny-wall { position: absolute; }
+.ny-stage { position: absolute; left: 50%; bottom: 0; width: 400px; height: 430px; transform-origin: 50% 100%; transform: translateX(-50%); }
+.ny-land, .ny-live { position: absolute; inset: 0; width: 100%; height: 100%; background-size: 100% 100%; }
+.ny-star { position: absolute; left: 288px; top: 162px; width: 60px; height: 60px; background: radial-gradient(circle, rgba(255, 236, 170, .95), rgba(255, 211, 106, .35) 40%, transparent 68%); animation: nyPulse 2.4s ease-in-out infinite; }
+.ny-tree-btn { position: absolute; right: 4%; bottom: 8%; width: 36%; height: 46%; border: 0; background: none; pointer-events: auto; -webkit-tap-highlight-color: transparent; }
+.ny-on #screen-home > .ny-gar { position: absolute; z-index: 1; left: calc(-1 * var(--main-pad, 18px)); right: calc(-1 * var(--main-pad, 18px)); top: calc(-1 * var(--main-pad, 18px) - 2px); }
+.ny-on #screen-home > .ny-moon { position: absolute; z-index: 1; width: 112px; right: -16px; top: 16px; pointer-events: none; }
+.ny-on .home-to-menu { margin-top: 26px; }
+.ny-on .home-clock-widget { padding: 6px 4px 10px; }
+.ny-on .home-clock { text-shadow: 0 2px 22px rgba(150, 185, 255, .5); }
+.ny-on .home-date { color: #dbe4ff; }
+.ny-on .app-icon-label { text-shadow: 0 1px 4px rgba(5, 8, 25, .85); }
+.ny-on .app-grid { margin-top: 20px; }
+.ny-drive { position: absolute; left: 0; top: 290px; width: 256px; height: 74px; animation: nyDrive 17s linear infinite; will-change: transform; }
+.ny-car { display: block; width: 100%; height: 100%; overflow: visible; }
+@keyframes nyDrive { 0% { transform: translate(-270px, 4px) } 24% { transform: translate(-90px, 0) } 50% { transform: translate(120px, 6px) } 80%, 100% { transform: translate(420px, -2px) } }
+.ny-wh { animation: nySpin .9s linear infinite; }
+@keyframes nySpin { to { transform: rotate(360deg) } }
+.ny-smoke { position: absolute; left: 143px; top: 206px; width: 18px; height: 18px; border-radius: 50%; background: radial-gradient(circle, rgba(223, 231, 255, .8), transparent 68%); opacity: 0; animation: nySmoke 4.8s ease-out infinite; }
+@keyframes nySmoke { 0% { transform: translate(0, 0) scale(.5); opacity: 0 } 18% { opacity: .5 } 100% { transform: translate(15px, -48px) scale(2.1); opacity: 0 } }
+
+.ny-count { position: relative; width: max-content; max-width: 100%; margin: 2px auto 0; padding: 8px 12px 9px; border: 1px solid rgba(255, 255, 255, .16); border-radius: 18px; background: rgba(16, 22, 58, .52); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); text-align: center; box-shadow: 0 10px 26px rgba(4, 7, 26, .35); }
+.ny-count::before { content: ""; position: absolute; left: 4px; right: 4px; top: -6px; height: 13px; background: var(--ny-cap-m) 0 0 / 100% 100% no-repeat; }
+.ny-count small { display: block; margin: 3px 0 5px; color: #cfdaff; font-size: 11px; font-weight: 700; letter-spacing: .4px; }
+.ny-units { display: flex; gap: 6px; justify-content: center; }
+.ny-units span { min-width: 46px; padding: 5px 4px 4px; border-radius: 11px; background: rgba(255, 255, 255, .10); }
+.ny-units b { display: block; color: #fff; font-size: 20px; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.ny-units i { display: block; margin-top: 1px; color: #b9c7f5; font-size: 9.5px; font-style: normal; font-weight: 700; }
+.ny-happy { display: block; padding: 6px 8px 3px; color: #ffe2a0; font-size: 17px; }
+
+/* ---------- снежные шапки ---------- */
+.ny-on .app-icon-tile::after, .ny-on .menu-phone::before, .ny-on .menu-tile::before, .ny-on .menu-story::before, .ny-on .menu-online::before,
+.ny-on .bank-card::before, .ny-on #ny-set::before { content: ""; position: absolute; left: 3px; right: 3px; top: -6px; height: 14px; background: var(--ny-cap-m) 0 0 / 100% 100% no-repeat; pointer-events: none; filter: drop-shadow(0 1.5px 1px rgba(20, 35, 90, .28)); }
+.ny-on .app-icon-tile::after { left: 0; right: 0; top: -5px; height: 17px; background-image: var(--ny-cap-i); }
+.ny-on .app-icon:nth-child(even) .app-icon-tile::after { background-image: var(--ny-cap-i2); }
+.ny-on .app-icon-tile .badge { z-index: 2; }
+.ny-on .menu-phone { position: relative; }
+.ny-on .menu-phone::before { top: -7px; height: 17px; background-image: var(--ny-cap-xl); }
+.ny-on .menu-story::before { top: -6px; height: 13px; background-image: var(--ny-cap-xl); }
+.ny-on .menu-online { position: relative; }
+.ny-on .menu-online::before { top: -5px; height: 12px; background-image: var(--ny-cap-xl); }
+.ny-on .menu-row2 .menu-tile:nth-child(2)::before { background-image: var(--ny-cap-m2); }
+.ny-on .menu-row3 .menu-tile::before { background-image: var(--ny-cap-s); height: 12px; top: -5px; }
+.ny-on .menu-row3 .menu-tile:nth-child(even)::before { background-image: var(--ny-cap-m2); }
+.ny-on #ny-set, .ny-on .bank-card { position: relative; }
+.ny-on #ny-set::before, .ny-on .bank-card::before { background-image: var(--ny-cap-xl); height: 15px; }
+.ny-on .menu-tag, .ny-on .menu-badge, .ny-on .ul-new { z-index: 2; }
+
+/* ---------- главное меню ---------- */
+.ny-on body.on-menu { background: radial-gradient(ellipse at 50% 34%, rgba(86, 112, 220, .34), transparent 62%), linear-gradient(180deg, #0a0f26, #131a3c 46%, #0e1224 78%, #0b0e1b) fixed; }
+.ny-on #screen-menu.app-card { background: linear-gradient(180deg, #0a0f26, #131a3c 46%, #0e1224 78%, #0b0e1b); }
+.ny-on .menu-title { position: relative; margin-top: 0; }
+.ny-on .menu-title h1 {
+    background: var(--ny-letters) 0 0 / 96px 62% repeat-x, linear-gradient(180deg, #ffe3bd 20%, #ffb04a 60%, #f07a12);
+    -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 3px 9px rgba(255, 150, 50, .28));
+}
+.ny-on .ny-gar-menu { position: relative; z-index: 1; margin: -4px calc(-1 * var(--main-pad, 18px)) -54px; }
+.ny-on .ny-gar-menu + .menu-title { padding-top: 28px; }
+.ny-on .menu-title p { margin-top: 4px; color: #c9d6ff; }
+.ny-on .menu-profile { position: relative; z-index: 2; }
+.ny-on .menu-avatar { position: relative; overflow: visible; }
+.ny-hat { position: absolute; pointer-events: none; }
+.menu-profile .ny-hat { width: 34px; left: 20px; top: -7px; transform: rotate(12deg); z-index: 2; }
+.ny-on #screen-menu { margin-left: calc(-1 * var(--main-pad, 18px)); margin-right: calc(-1 * var(--main-pad, 18px)); padding-left: var(--main-pad, 18px); padding-right: var(--main-pad, 18px); }
+.ny-mback { position: absolute; inset: -14px 0 auto; width: 100%; height: calc(100% + 26px); background: 50% 50% / cover no-repeat; -webkit-mask-image: linear-gradient(180deg, transparent, #000 22%, #000 80%, transparent); mask-image: linear-gradient(180deg, transparent, #000 22%, #000 80%, transparent); }
+.ny-on .menu-car-stage { z-index: 1; }
+.ny-on .menu-life { z-index: 2; }
+.ny-on .menu-tile { background: linear-gradient(180deg, #1d2440, #171b2c); border-color: #313b62; }
+
+/* ---------- заставка ---------- */
+.ny-on .splash { background: linear-gradient(180deg, #060a1c 0%, #101a47 48%, #2c3a80 78%, #4a5aa0 100%); }
+.ny-splash { position: absolute; inset: 0; pointer-events: none; }
+.ny-splash .ny-gar { position: absolute; left: 0; right: 0; top: calc(var(--top-safe) + 2px); max-width: 650px; margin: 0 auto; }
+.ny-drift { position: absolute; left: 0; bottom: 0; width: 100%; height: 34vh; background: 50% 100% / cover no-repeat; }
+.ny-on .splash-road { display: none; }
+.ny-on .splash-logo { position: relative; }
+.splash-logo .ny-hat { width: 82px; right: -30px; top: -36px; transform: rotate(14deg); filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .3)); }
+.ny-on .splash-title span { background: var(--ny-letters) 0 0 / 96px 58% repeat-x, linear-gradient(180deg, #ffe9cf 30%, #ffb04a 80%); -webkit-background-clip: text; background-clip: text; }
+.ny-on #subscription-gate .splash-tagline { color: #dfe8ff; font-size: 15px; font-weight: 700; letter-spacing: .6px; line-height: 1.45; text-transform: none; }
+
+/* ---------- обычные экраны: ветка в углу ---------- */
+.ny-corner { position: fixed; z-index: 3; right: 0; top: calc(var(--top-safe) + 26px); width: 108px; pointer-events: none; transition: opacity .3s; }
+.ny-branch { display: block; width: 100%; overflow: visible; }
+.ny-swing { animation: nySwing 3.6s ease-in-out infinite alternate; }
+.ny-swing + .ny-swing { animation-duration: 4.4s; animation-delay: -1.7s; }
+@keyframes nySwing { from { transform: rotate(-5deg) } to { transform: rotate(5deg) } }
+body.on-home .ny-corner, body.on-menu .ny-corner, body.locked .ny-corner, body.with-tabbar .ny-corner, body.ny-nocorner .ny-corner { opacity: 0; }
+@media (min-width: 651px) { .ny-corner { right: calc(50vw - 325px); } }
+@media (prefers-reduced-motion: reduce) { .ny-bl, .ny-pulse, .ny-drive, .ny-wh, .ny-smoke, .ny-swing { animation: none; } .ny-drive { transform: translate(190px, 2px); } }
+.ny-on .app-header { position: relative; z-index: 4; }
+.ny-on .app-header p { text-shadow: 0 0 6px #0f1220, 0 0 3px #0f1220; }

@@ -23,6 +23,14 @@
     const SPAL = { shimmer: "#e4f5ff", sleeper: "#6e5640", rail: "#d0d5dd", lane: "#f3efdf", railing: "#e1e5ea",
         zebra: "#f3efdf", "au-post": "#d9b24a", fence: "#fbf6ea", "gdoor-ln": "#7b8595", "t-trunk": "#7c5b3b", "t-frond": "#3f9a4a", "lamp-pole": "#4c525e",
         "canopy-pole": "#3d4552", antenna: "#d9dde3", "tv-mast": "#eef1f4", "tv-leg": "#cdd2d9", edge: "#c9ecab", path: "#eadfc2" };
+    // зима: белая земля и крыши, лёд на реке, снег на ёлках (новогоднее оформление)
+    const WIN = !!(window.NewYear && NewYear.on);
+    if (WIN) {
+        Object.assign(PAL, { ground: "#eef4fd", park: "#dfe9f9", yard: "#f6f9ff", lot: "#e3eaf5", plaza: "#ecf0f8", bank: "#ffffff", ballast: "#c9d0dc", road: "#737c90", bridge: "#a9b2c2",
+            "plate-l": "#8f8fa6", "plate-r": "#6f7090", water1: "#b9e4fb", water2: "#7fbde8", "t-crown": "#d9e5f6", "t-hi": "#ffffff", "t-pine": "#2c7a57",
+            "roof-b": "#e3ebf8", "roof-f": "#f8fbff", "st-roof": "#eef4ff", "st-cap": "#f4f8ff", "au-roof": "#f4f8ff", "au-roof2": "#dbe6f7", canopy: "#dfeaf8", platform: "#e6ecf6" });
+        Object.assign(SPAL, { edge: "#ffffff", path: "#c9d6ea", shimmer: "#ffffff", lane: "#dfe5f0", zebra: "#eef2f9", "t-frond": "#5fae74" });
+    }
     const SH = [1, 0.86, 0.71];
     function tint(hex, shade = 0) {
         if (!hex || hex[0] !== "#") return hex;
@@ -111,7 +119,9 @@
     function prism(x0, y0, x1, y1, h, cls = "", z = 0) {
         return poly([P(x0, y1, z), P(x1, y1, z), P(x1, y1, h), P(x0, y1, h)], `${cls} f-l`, "", 1) +
                poly([P(x1, y0, z), P(x1, y1, z), P(x1, y1, h), P(x1, y0, h)], `${cls} f-r`, "", 2) +
-               poly(quad(x0, y0, x1, y1, h), `${cls} f-t`);
+               (WIN && !z && x1 - x0 > .25 && !/loco|wagon|glass|skylight/.test(cls) || WIN && /home|garage-box|ws-wall|tone|roofbox|au-ent/.test(cls) && x1 - x0 > .25
+                   ? `<polygon class="ny-roof" points="${pts(quad(x0, y0, x1, y1, h + 0.05))}" fill="${tint("#f8fbff")}" stroke="${tint("#dfe9f8")}" stroke-width="3.4" stroke-linejoin="round"/>`
+                   : poly(quad(x0, y0, x1, y1, h), `${cls} f-t`));
     }
     function windows(x0, y0, x1, y1, h, R, litK, z = 0) {
         let s = "";
@@ -148,6 +158,7 @@
             const t = P(x, y, 1.5);
             s += `<polygon class="t-pine" points="${f(t[0])},${f(t[1])} ${f(top[0] - 9)},${f(top[1] + 2)} ${f(top[0] + 9)},${f(top[1] + 2)}" fill="${C("t-pine")}"/>`;
             s += `<polygon points="${f(t[0])},${f(t[1])} ${f(top[0] + 9)},${f(top[1] + 2)} ${f(top[0] + 1)},${f(top[1] + 2)}" fill="${C("t-pine", 2)}"/>`;
+            if (WIN) s += `<path d="M${f(t[0])},${f(t[1])} l-5.2,13 q2.4,-2.6 4.2,0 q2,-3 4.4,0.4 q1.4,-1.8 1.8,-.2z" fill="${tint("#ffffff")}"/><path d="M${f(top[0] - 9)},${f(top[1] + 2)} l3,-7 q2.6,3 5,1.2 q3,2.4 6,-1.2 l4,7 q-9,3 -18,0z" fill="${tint("#e9f1ff")}" opacity=".9"/>`;
         } else {
             const c = P(x, y, 0.95);
             s += `<circle class="t-crown" cx="${f(c[0])}" cy="${f(c[1])}" r="${(8 + R() * 3).toFixed(1)}" fill="${C("t-crown")}"/>`;
@@ -386,8 +397,9 @@
         objs.push([PLACES.station.box[2] + PLACES.station.box[3], station(R, lit, o.hhmm)]);
         if (hasAuc) objs.push([PLACES.auction.box[2] + PLACES.auction.box[3], auctionHall(R, lit)]);
         objs.push([13.2 + 5.85, landmark(o.city, R)]);
-        const trees = [[0.8, 11.2], [1.6, 11.5], [2.3, 11.1], [1.0, 12.0], [2.1, 11.9], [0.45, 3.2], [3.4, 0.7], [6.0, 7.9], [6.0, 6.0], [13.6, 7.9], [12.2, 12.55], [3.6, 6.2], [10.6, 6.25], [3.0, 7.85], [13.9, 3.35], [4.8, 12.5], [6.0, 12.5]];
-        trees.forEach(([x, y]) => objs.push([x + y, tree(x, y, R, south ? (R() < 0.7 ? "palm" : "round") : (R() < 0.4 ? "pine" : "round"))]));
+        const trees = [...(WIN ? [[0.6, 11.0], [2.55, 11.05]] : [[0.8, 11.2], [1.6, 11.5], [2.3, 11.1], [1.0, 12.0], [2.1, 11.9]]), [0.45, 3.2], [3.4, 0.7], [6.0, 7.9], [6.0, 6.0], [13.6, 7.9], [12.2, 12.55], [3.6, 6.2], [10.6, 6.25], [3.0, 7.85], [13.9, 3.35], [4.8, 12.5], [6.0, 12.5]];
+        trees.forEach(([x, y]) => objs.push([x + y, tree(x, y, R, south ? (R() < 0.7 ? "palm" : "round") : (R() < (WIN ? 0.75 : 0.4) ? "pine" : "round"))]));
+        if (WIN) { const c = P(1.55, 11.6); objs.push([1.55 + 11.75, NewYear.cityTree(f(c[0]), f(c[1]), .62)]); }   // главная ёлка города — в парке
         objs.sort((a, b) => a[0] - b[0]);
         s += `<g class="lamps">${lampsSvg}</g>`;
         s += `<g class="traffic"></g>`;
@@ -441,7 +453,7 @@
         o.mode = o.mode || (hh >= 21 || hh < 5 ? "night" : (hh >= 18 || hh < 7) ? "dusk" : "day");
         o.hhmm = [hh, mm];
         MODE = o.mode;
-        const SKY = { day: ["#7cc4ff", "#d4ecff"], dusk: ["#4b3d7a", "#ff9a6b"], night: ["#060b1a", "#1b2747"] }[MODE];
+        const SKY = { day: WIN ? ["#8fbcee", "#eef5ff"] : ["#7cc4ff", "#d4ecff"], dusk: ["#4b3d7a", "#ff9a6b"], night: ["#060b1a", "#1b2747"] }[MODE];
         const minX = P(-0.6, 14.6)[0] - 30, maxX = P(14.6, -0.6)[0] + 30, minY = P(-0.6, -0.6, 6)[1] - 20, maxY = P(14.6, 14.6, -0.9)[1] + 30;
         const W = maxX - minX, H = maxY - minY;
         if (o.cinematic) { o.places = []; o.intro = false; o.place = null; }
@@ -458,7 +470,7 @@
                 <radialGradient id="icShadow"><stop offset="0" stop-color="#000" stop-opacity="${MODE === "day" ? ".22" : ".4"}"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
                 <linearGradient id="auBeam" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#fff2c2" stop-opacity=".7"/><stop offset="1" stop-color="#fff2c2" stop-opacity="0"/></linearGradient>
                 <linearGradient id="icWater" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${C("water1")}"/><stop offset="1" stop-color="${C("water2")}"/></linearGradient>
-            </defs><rect class="ic-sky" width="100%" height="100%" fill="url(#icSky)"/><g class="ic-clouds">${clouds}</g>
+            ${WIN ? NewYear.cityDefs : ""}</defs><rect class="ic-sky" width="100%" height="100%" fill="url(#icSky)"/><g class="ic-clouds">${clouds}</g>
             <g class="ic-vp"><g transform="translate(${f(-minX)},${f(-minY)})"><g class="ic-world">${scene(o)}</g></g></g></svg>
             <div class="ic-over"></div><div class="rm-ctrl"><button data-z="in">+</button><button data-z="out">−</button><button data-z="me">⌖</button></div>
             <div class="ic-time">${o.mode === "night" ? "🌙" : o.mode === "dusk" ? "🌆" : "☀️"} ${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}</div>`;
