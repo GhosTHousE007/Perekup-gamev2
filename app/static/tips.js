@@ -12,14 +12,14 @@ const STEPS = {
         ["#screen-menu [onclick*=\"'garage'\"]", "🚗 Гараж — твои машины. Отсюда их выставляют на продажу.", "🚗 Garage — your cars. List them for sale from here."],
         ["#screen-menu [onclick*=\"'workshop'\"]", "🔧 Мастерская: чинишь и красишь машины своими руками — так они дорожают.", "🔧 Workshop: repair and paint cars yourself — that's how they gain value."],
         ["#screen-menu [onclick*=\"'map'\"]", "🗺️ Карта: места в городе и поездки по России за выгодными машинами.", "🗺️ Map: places in your city and trips across Russia for good deals."],
-        ["#menu-online", "🟢 Онлайн: лидеры, недельный сезон за районы, музеи игроков и онлайн-торги — всё с живыми игроками.", "🟢 Online: leaderboards, a weekly season for districts, players' museums and live auctions — all with real players."],
+        ["#menu-online", "🟢 Онлайн: лидеры, война районов, музеи игроков и онлайн-торги — всё с живыми игроками.", "🟢 Online: leaderboards, district war, players' museums and live auctions — all with real players."],
         [null, "💡 Суть игры: купи дешевле → почини → продай дороже. Начни с телефона → Авторынок.", "💡 The idea: buy cheaper → fix → sell higher. Start with Phone → Car market."],
     ],
     // для тех, кто видел меню до обновления
     menu2: [
         ["#menu-story", "📖 Новое: сюжет «С нуля до империи» — главы, награды и свой бизнес. Нажми, чтобы открыть.", "📖 New: story «From zero to empire» — chapters, rewards and your own business. Tap to open."],
         ["#menu-life .ml-house", "🏠 Жильё, номер и личная тачка — твой статус. Их видно в меню и в профиле.", "🏠 Home, plate and personal car show your status — in the menu and in your profile."],
-        ["#menu-online", "🟢 Онлайн: лидеры, сезон за районы города, музеи игроков и онлайн-торги каждый час.", "🟢 Online: leaderboards, a season for city districts, players' museums and hourly live auctions."],
+        ["#menu-online", "🟢 Онлайн: лидеры, война районов, музеи игроков и онлайн-торги каждый час.", "🟢 Online: leaderboards, district war, players' museums and hourly live auctions."],
     ],
     story: [
         [".em-chapter", "📖 Текущая глава: выполни цели — заберёшь награду и откроешь следующую.", "📖 Current chapter: complete the goals to get the reward and unlock the next one."],
@@ -44,6 +44,12 @@ const STEPS = {
         [".em-mapbox", "🗺️ Карта районов: оранжевые — твои, цветные — чужие, со штриховкой — ничьи. Нажми на район.", "🗺️ District map: orange ones are yours, colored ones belong to others, hatched ones are free. Tap a district."],
         ["#em-dpanel", "📍 Сделай район точкой продаж — все твои продажи в городе пойдут в него. Так районы и отбивают.", "📍 Make a district your sales point — all your sales in the city count there. That's how districts are taken."],
         [null, "🏁 Сезон длится неделю. В понедельник в 00:00 по Москве — награды лучшим перекупам.", "🏁 A season lasts a week. On Monday at 00:00 Moscow time the best dealers get rewards."],
+    ],
+    war: [
+        [".wr-hero", "🏳️ Твой район и команда. Сверху видно, сколько районов вы держите и работает ли бонус.", "🏳️ Your district and team. Here you see how many districts you hold and whether the perk is on."],
+        [".wr-inc", "💰 Продай за день хоть одну машину — в полночь по Москве получишь деньги за каждый район команды.", "💰 Sell at least one car a day and at midnight Moscow time you get paid for every district your team holds."],
+        ["#wr-map", "🗺️ Флаг — кто держит район, полоска под названием — чья сила больше. Стрелки показывают, кто на кого напал.", "🗺️ The flag shows who holds a district, the bar under the name shows whose power is bigger. Arrows show who attacks whom."],
+        ["#wr-panel", "⚔️ Нажми на соседний район и напади: твои продажи начнут бить по нему, а не защищать свой.", "⚔️ Tap a neighbouring district and attack: your sales will hit it instead of defending your own."],
     ],
     mp: [
         [".mp-hero2", "🌐 Онлайн-торги каждый час в :00. Ставят только живые игроки, билет — 250 000 ₽.", "🌐 Live auctions every hour at :00. Only real players bid, a ticket costs 250,000 ₽."],
@@ -162,6 +168,7 @@ function current() {
     if (ws && !ws.classList.contains("hidden") && visible(ws)) return "ws";
     const k = typeof currentScreen !== "undefined" ? currentScreen : null;
     if (k === "menu" && seen.has("menu") && !seen.has("menu2")) return "menu2";
+    if (k === "season" && window.War && War.on()) return document.querySelector("#season-body .wr") ? "war" : null;
     if (k === "auction" && document.getElementById("mp-body") && !document.getElementById("mp-body").classList.contains("hidden")) return "mp";
     return k;
 }
@@ -169,7 +176,7 @@ function current() {
 const isOpen = id => { const e = document.getElementById(id); return !!e && !e.classList.contains("hidden") && getComputedStyle(e).display !== "none"; };
 setInterval(() => {
     const B = document.body.classList;
-    if (off || active || B.contains("locked") || B.contains("plg-on") || B.contains("entering") || isOpen("nick-modal") || isOpen("world-pick")) return;
+    if (off || active || B.contains("locked") || B.contains("plg-on") || B.contains("entering") || isOpen("nick-modal") || isOpen("world-pick") || isOpen("war-pick") || document.querySelector(".wr-card")) return;
     const k = current();
     if (k !== lastKey) { lastKey = k; since = Date.now(); return; }
     // ждём, пока экран дорисуется

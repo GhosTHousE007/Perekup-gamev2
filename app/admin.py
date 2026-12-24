@@ -332,3 +332,30 @@ def referrals_top(args=""):
                      f"{r['done']} / {r['invited']}")
     lines.append("\nНаградить: /legend <code>ID</code> или /give <code>ID 5м за конкурс</code>")
     return "\n".join(lines), None
+
+
+def war_report(args=""):
+    """/war — сколько людей выбрали район, кто что держит, что было сегодня."""
+    import html
+    W = M.war
+    with M.db() as conn:
+        total = conn.execute("SELECT COUNT(*) AS n FROM players WHERE home_city IS NOT NULL").fetchone()["n"]
+        chosen = conn.execute("SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE NOT notify) AS quiet FROM district_members").fetchone()
+        day = W.now_msk().date()
+        sold = conn.execute("SELECT COUNT(*) AS n, COALESCE(SUM(sales), 0) AS s FROM war_player_days WHERE day=%s", (day,)).fetchone()
+        taken = conn.execute("SELECT COUNT(*) AS n FROM war_events WHERE at > NOW() - INTERVAL '24 hours'").fetchone()["n"]
+        cities = W.states(conn)
+    lines = ["⚔️ <b>Война районов</b>" + ("" if W.is_on() else f" — начнётся {W.war_start():%d.%m в %H:%M} МСК"), "",
+             f"Выбрали район: <b>{chosen['n']}</b> из {total}",
+             f"Сегодня продавали: <b>{sold['n']}</b> (машин: {sold['s']})", f"Районов перешло за сутки: <b>{taken}</b>",
+             f"Выключили напоминания: {chosen['quiet']}"]
+    for city, st in sorted(cities.items(), key=lambda x: -sum(m["n"] for m in x[1]["members"].values())):
+        people = sum(m["n"] for m in st["members"].values())
+        if not people:
+            continue
+        lines += ["", f"<b>{html.escape(city)}</b> — {people} чел., открыто районов: {len(st['opened'])}"]
+        for d in st["opened"]:
+            m, held = st["members"].get(d, {"n": 0, "active": 0}), st["held"].get(d, [])
+            lines.append(f"{W.perk_of(city, d)['icon']} {html.escape(d)} — {m['n']} чел. (активных {m['active']})"
+                         + (f" · держит: {html.escape(', '.join(held))}" if held else " · района лишились" if m["n"] else ""))
+    return "\n".join(lines)[:4000], None

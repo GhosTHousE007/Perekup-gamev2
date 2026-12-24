@@ -1304,6 +1304,7 @@ async function loadState() {
         applyProgressState(gameState);
         applyWorldState(gameState);
         if (window.Empire) Empire.applyState(gameState);
+        if (window.War) War.applyState(gameState);
         if (window.LegendFX) LegendFX.offer(gameState.empire?.new_legends);   // выбил легенду — праздник
         renderHomeAppointments();
         const aucBadge = document.getElementById("badge-auction");
@@ -2346,6 +2347,7 @@ async function completeBuyerDeal() {
 
         toast(result.message || "Автомобиль продан!", "success", 6000);
         haptic("success");
+        if (window.War) War.onDeal(result.war);
 
         currentBuyerChatId = null;
         currentBuyerState = { inspected: false, accepted: false, status: "active" };
@@ -3217,6 +3219,7 @@ async function inspectionAccept() {
         document.getElementById("insp-closed-block").classList.remove("hidden");
         if (result.museum != null && window.Empire && !window.LegendFX) setTimeout(() => Empire.preloadMuseum().then(() => Empire.legend(result.museum)), 1400);
         if (result.review_seller && window.Rating) Rating.askReview(result.review_seller);
+        if (window.War) War.onDeal(result.war);
 
         await loadState().catch(() => {});
         refreshUnreadCounts();

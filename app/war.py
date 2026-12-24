@@ -50,12 +50,17 @@ COLORS = ["#4a8cff", "#ff5a67", "#2fc98a", "#a66cf0", "#f0c33c", "#23b9cf", "#ec
 
 # Польза района. Работает, пока район в руках своей команды.
 PERKS = {
-    "buyers": {"icon": "⚡", "title": "Проходное место", "text": "Покупатели пишут на 30% быстрее", "k": 0.7},
-    "parts": {"icon": "🔧", "title": "Свои на разборке", "text": "Запчасти и краска дешевле на 15%", "k": 0.85},
-    "wreck": {"icon": "💥", "title": "Берут битых", "text": "За битые машины дают на 6% больше", "k": 1.06},
-    "rich": {"icon": "💼", "title": "Богатые клиенты", "text": "За машины от 1 млн ₽ дают на 2% больше", "k": 1.02},
-    "xp": {"icon": "⭐", "title": "Школа перекупов", "text": "Опыт за сделки +25%", "k": 1.25},
-    "skip": {"icon": "⏩", "title": "Без ожидания", "text": "Перемотка времени дешевле на 40%", "k": 0.6},
+    "buyers": {"icon": "⚡", "title": "Проходное место", "text": "Покупатели пишут на 30% быстрее",
+               "short": "Покупатели на 30% быстрее", "k": 0.7},
+    "parts": {"icon": "🔧", "title": "Свои на разборке", "text": "Запчасти и краска дешевле на 15%",
+              "short": "Запчасти и краска −15%", "k": 0.85},
+    "wreck": {"icon": "💥", "title": "Берут битых", "text": "За битые машины дают на 6% больше",
+              "short": "За битые машины +6%", "k": 1.06},
+    "rich": {"icon": "💼", "title": "Богатые клиенты", "text": "За машины от 1 млн ₽ дают на 2% больше",
+             "short": "Дорогие машины +2%", "k": 1.02},
+    "xp": {"icon": "⭐", "title": "Школа перекупов", "text": "Опыт за сделки +25%", "short": "Опыт за сделки +25%", "k": 1.25},
+    "skip": {"icon": "⏩", "title": "Без ожидания", "text": "Перемотка времени дешевле на 40%",
+             "short": "Перемотка времени −40%", "k": 0.6},
 }
 PERK_ORDER = ["buyers", "parts", "wreck", "rich", "xp", "skip", "parts", "buyers"]
 RICH_FROM = 1_000_000
@@ -137,7 +142,7 @@ def war_hour(now=None):
     if now >= a + timedelta(hours=HOUR_LEN):
         a += timedelta(days=1)
     b = a + timedelta(hours=HOUR_LEN)
-    return {"live": a <= now < b, "starts_at": a.isoformat(), "ends_at": b.isoformat(), "mult": HOUR_MULT,
+    return {"now": now.isoformat(), "live": a <= now < b, "starts_at": a.isoformat(), "ends_at": b.isoformat(), "mult": HOUR_MULT,
             "label": f"{a:%H:%M}", "label_to": f"{b:%H:%M}"}
 
 
@@ -391,8 +396,14 @@ def sync_holders(conn, st, by=None):
 
 def _captured(conn, st, d, old, g, by):
     city = st["city"]
+    # в горячей битве район может переходить из рук в руки каждую минуту — рассказываем не чаще раза в 20 минут,
+    # а в ленту и на карту попадает всё
+    hot = conn.execute("SELECT 1 FROM war_events WHERE city=%s AND district=%s AND at > NOW() - INTERVAL '20 minutes' LIMIT 1",
+                       (city, d)).fetchone()
     conn.execute("INSERT INTO war_events (season, city, district, gang, was, player_id) VALUES (%s,%s,%s,%s,%s,%s)",
                  (E.season_now(now_msk())["n"], city, d, g, old, by))
+    if hot:
+        return
     held = len(st["held"].get(g, [])) if g else 0
     daily = M.money_text(INCOME * min(INCOME_MAX, held))
     if g:
@@ -466,11 +477,17 @@ def send_outbox(limit=20):
 # ФОНОВЫЕ ДЕЛА: доход, новые районы, напоминания
 # =====================================================================
 _last_tick = 0.0
+_done = set()                  # про эти дела точно знаем, что они сделаны, — базу не спрашиваем
 
 
 def _once(conn, key):
     """True — если это дело ещё не делали."""
-    return bool(conn.execute("INSERT INTO war_log (key) VALUES (%s) ON CONFLICT DO NOTHING RETURNING key", (key,)).fetchone())
+    if key in _done:
+        return False
+    if conn.execute("INSERT INTO war_log (key) VALUES (%s) ON CONFLICT DO NOTHING RETURNING key", (key,)).fetchone():
+        return True            # запоминать рано: транзакция ещё может откатиться
+    _done.add(key)
+    return False
 
 
 def tick(conn, every=30):
@@ -661,7 +678,7 @@ def brief(conn, pid):
                     "held": held, "total": len(st["opened"]), "lost": on and holder != gang, "holder": holder,
                     "threat": foe if foe and left is not None and left <= 60 and holder == gang else None,
                     "people": st["members"].get(gang, {}).get("n", 1), "ready": int(inc["ready"]),
-                    "sold_today": int(inc["today"]) > 0}
+                    "sold_today": int(inc["today"]) > 0, "tonight": INCOME * min(INCOME_MAX, held)}
     except M.psycopg.errors.DeadlockDetected:
         raise
     except Exception as error:  # меню должно открыться в любом случае

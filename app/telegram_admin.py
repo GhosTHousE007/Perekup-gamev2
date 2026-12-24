@@ -309,6 +309,7 @@ def build_dispatcher(bot):
             "/all <code>текст</code> — уведомление всем игрокам\n"
             "/src — рекламные ссылки: кто сколько привёл · /src <code>имя [цена]</code> — новая ссылка\n"
             "/refs <code>[с даты 24.12]</code> — топ пригласивших друзей\n"
+            "/war — война районов: кто что выбрал и держит\n"
             "/promo <code>[код сумма активации]</code> — промокоды на деньги\n"
             "/del <code>номер или ссылка</code> — удалить служебную надпись из канала\n"
             "/team <code>[ID]</code> — кому ещё приходят уведомления о рефералах и подписках\n"
@@ -503,6 +504,10 @@ def build_dispatcher(bot):
     @dp.message(Command("refs"))
     async def admin_refs(message: Message):
         await report_cmd(message, "referrals_top")
+
+    @dp.message(Command("war"))
+    async def admin_war(message: Message):
+        await report_cmd(message, "war_report")
 
     @dp.message(Command("promo"))
     async def admin_promo(message: Message):
@@ -869,6 +874,7 @@ async def start_bot():
                 BotCommand(command="all", description="Уведомление всем"),
                 BotCommand(command="src", description="Реклама: кто сколько привёл"),
                 BotCommand(command="refs", description="Топ пригласивших"),
+                BotCommand(command="war", description="Война районов: кто где"),
                 BotCommand(command="promo", description="Промокоды: создать и список"),
                 BotCommand(command="team", description="Кому ещё приходят уведомления"),
                 BotCommand(command="post", description="Пост в канал"),

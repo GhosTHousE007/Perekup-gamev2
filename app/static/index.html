@@ -6,10 +6,11 @@
     <meta name="theme-color" content="#0d0f14">
     <title>ПЕРЕКУП</title>
     <link rel="stylesheet" href="/static/style.css?v=96">
+    <link rel="stylesheet" href="/static/war.css?v=1">
     <link rel="stylesheet" href="/static/newyear.css?v=1">
     <script src="/static/theme.js?v=4"></script>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script src="/static/i18n.js?v=18"></script>
+    <script src="/static/i18n.js?v=19"></script>
     <meta name="build" content="__BUILD__">
     <script src="/static/newyear.js?v=1"></script>
     <script src="/static/maint.js?v=5" defer></script>
@@ -107,10 +108,11 @@
                     <button class="menu-tile menu-map" onclick="showScreen('map')"><i>🗺️</i><b>Карта</b><small id="menu-city">Город</small></button>
                     <button class="menu-tile" onclick="showScreen('settings')"><i>⚙️</i><b>Настройки</b></button>
                 </div>
+                <button class="menu-war hidden" id="menu-war" onclick="showScreen('season')"></button>
                 <div class="menu-online" id="menu-online">
                     <div class="mo-live"><span><i></i>ОНЛАЙН</span><small id="mo-count">—</small></div>
                     <button onclick="showScreen('leaders')"><i>🥇</i><b>Лидеры</b></button>
-                    <button onclick="showScreen('season')"><i>⚔️</i><b>Сезон</b><em id="mo-season" class="hidden"></em></button>
+                    <button onclick="showScreen('season')"><i>⚔️</i><b>Районы</b><em id="mo-season" class="hidden"></em></button>
                     <button onclick="Empire.openMuseum(0)"><i>🏛️</i><b>Музей</b></button>
                     <button onclick="Empire.openMp()"><i>🌐</i><b>Торги</b><em class="mo-hot">LIVE</em></button>
                 </div>
@@ -501,8 +503,8 @@
             <div class="app-header">
                 <button class="back-button" onclick="goMenu()">‹</button>
                 <div class="app-header-title">
-                    <div class="app-brand">⚔️ Сезон <em class="em-beta on">ОНЛАЙН</em></div>
-                    <p>Неделя · карта районов · Топ перекуп города</p>
+                    <div class="app-brand">⚔️ Районы <em class="em-beta on">ОНЛАЙН</em></div>
+                    <p>Команды, карта города и доход</p>
                 </div>
             </div>
             <div id="season-body"></div>
@@ -789,6 +791,7 @@
 
 <!-- ВЫБОР ВРЕМЕНИ ОСМОТРА -->
 <div id="world-pick" class="world-pick hidden"></div>
+<div id="war-pick" class="world-pick hidden"></div>
 <div id="travel-pill" class="travel-pill hidden" onclick="if (event.target.tagName !== 'BUTTON') showScreen('map')"></div>
 <div id="sheet" class="sheet hidden" onclick="if (event.target === this) closeSheet()">
     <div class="sheet-panel">
@@ -983,15 +986,16 @@
 <script src="/static/rumap.js?v=8"></script>
 <script src="/static/isocity.js?v=12"></script>
 <script src="/static/world.js?v=15"></script>
-<script src="/static/exchange.js?v=5"></script>
+<script src="/static/exchange.js?v=6"></script>
 <script src="/static/ride.js?v=7"></script>
 <script src="/static/carart.js?v=2"></script>
 <script src="/static/market.js?v=18"></script>
 <script src="/static/auction.js?v=9"></script>
 <script src="/static/rating.js?v=3"></script>
-<script src="/static/empire.js?v=19"></script>
-<script src="/static/app.js?v=74"></script>
-<script src="/static/unlock.js?v=4"></script>
-<script src="/static/tips.js?v=4"></script>
+<script src="/static/empire.js?v=20"></script>
+<script src="/static/war.js?v=1"></script>
+<script src="/static/app.js?v=75"></script>
+<script src="/static/unlock.js?v=5"></script>
+<script src="/static/tips.js?v=5"></script>
 </body>
 </html>

@@ -29,6 +29,7 @@ def W(client, M, monkeypatch):
             conn.execute(f"DELETE FROM {t}")
         conn.execute("DELETE FROM season_points WHERE season=%s", (E.season_now()["n"],))
     war._cache.clear()
+    war._done.clear()
     war._last_tick = 0.0
     M.guard.ips.state.clear()          # все тесты идут с одного «IP» — лимит запросов тут не при чём
     yield war
@@ -36,6 +37,7 @@ def W(client, M, monkeypatch):
         for t in TABLES:
             conn.execute(f"DELETE FROM {t}")
     war._cache.clear()
+    war._done.clear()
 
 
 def mk(client, M, district=None, city=CITY, money=1_000_000):
@@ -196,10 +198,16 @@ def test_capture_and_recapture(client, M, W):
     mine = next(x for x in d["districts"] if x["name"] == B)
     assert mine["need"] == 10 and mine["holder"] == A
     # ответный удар: у команды без района +25% к силе, и сравняться достаточно
+    with M.db() as conn:
+        conn.execute("UPDATE war_events SET at=NOW() - INTERVAL '1 hour'")
     r = sell(M, b)
     assert r["power"] == 13 and r["taken"] and r["held"] == 1
     assert client.get("/api/state", headers=hb).json()["empire"]["war"]["perk_on"]
     assert any("снова ваш" in x for x in notes(M, b)) and any("отбили" in x for x in notes(M, a))
+    # снова переходит из рук в руки сразу же: в ленте это есть, а уведомлениями не засыпаем
+    before = len(notes(M, b))
+    assert sell(M, a)["taken"]
+    assert len(notes(M, b)) == before and len(client.get("/api/war", headers=hb).json()["events"]) == 3
 
 
 def test_need_is_exact(client, M, W):
@@ -487,3 +495,12 @@ def test_market_tick_with_war_has_no_errors(client, M, W, capsys):
         M.market_tick(conn)
     out = capsys.readouterr().out
     assert "[EMPIRE TICK]" not in out and "[WAR" not in out, out
+
+
+def test_owner_report(client, M, W):
+    from app import admin
+    pid, _ = mk(client, M, A)
+    mk(client, M, B)
+    sell(M, pid)
+    text, err = admin.war_report()
+    assert not err and "Выбрали район: <b>2</b>" in text and f"{A} — 1 чел." in text and "Сегодня продавали: <b>1</b>" in text
