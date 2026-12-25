@@ -84,3 +84,22 @@ def test_many_deals_at_once_do_not_freeze_server(client, M, monkeypatch):
     with ThreadPoolExecutor(n) as ex:
         codes = list(ex.map(lambda j: client.post("/api/buyer/deal", json={"chat_id": j[0]}, headers=j[1]).status_code, jobs))
     assert codes == [200] * n
+
+
+def test_db_down_is_one_clear_alert(M, monkeypatch):
+    """База не отвечает: одно сообщение с причиной, без пароля."""
+    import logging
+    from psycopg_pool import PoolTimeout
+    sent = []
+    monkeypatch.setattr(M.guard, "alert", lambda text, key=None, every=600: sent.append((key, text)))
+    monkeypatch.setattr(M.guard, "db_reason", M.db_reason)
+    logging.getLogger("psycopg.pool").warning("error connecting: %s", "quota exceeded postgresql://u:secret@host/db")
+    req = type("R", (), {"method": "GET", "url": type("U", (), {"path": "/api/x"})()})()
+    M.guard._report(req, PoolTimeout("couldn't get a connection"))
+    assert sent[0][0] == "db-pool" and "quota exceeded" in sent[0][1] and "secret" not in sent[0][1]
+
+
+def test_stuck_lock_does_not_hang(M):
+    with M.db() as conn:
+        assert conn.execute("SHOW lock_timeout").fetchone()["lock_timeout"] == "12s"
+        assert conn.execute("SHOW idle_in_transaction_session_timeout").fetchone()["idle_in_transaction_session_timeout"] == "1min"

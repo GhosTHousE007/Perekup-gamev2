@@ -4,6 +4,7 @@ import html
 import re
 import math
 import json
+import logging
 import hmac
 import time
 import uuid
@@ -84,6 +85,27 @@ _gigachat_token_lock = threading.Lock()
 _pool = None
 
 
+DB_WAIT = 10                    # сколько запрос ждёт соединение: дольше — игрок всё равно уже закрыл
+_db_error = {"at": 0.0, "text": ""}
+
+
+class _PoolLog(logging.Handler):
+    """Пул пишет настоящую причину («нет сети», «лимит базы») только в журнал — запоминаем её для уведомления."""
+    def emit(self, record):
+        try:
+            _db_error.update(at=time.time(), text=re.sub(r"(postgres(?:ql)?://|password=)\S+", r"\1***", record.getMessage())[:400])
+        except Exception:  # noqa: BLE001
+            pass
+
+
+logging.getLogger("psycopg.pool").addHandler(_PoolLog(level=logging.WARNING))
+
+
+def db_reason():
+    """Последняя настоящая ошибка подключения к базе (за 5 минут)."""
+    return _db_error["text"] if time.time() - _db_error["at"] < 300 else ""
+
+
 def open_pool():
     global _pool
 
@@ -98,7 +120,12 @@ def open_pool():
         min_size=1,
         max_size=DB_POOL_SIZE,
         max_idle=240,
+        timeout=DB_WAIT,
         kwargs={
+            # Соединение умерло молча (база перезапустилась, пропала сеть) — узнаём за полминуты,
+            # а не через четверть часа: иначе такие соединения занимают весь пул и игра встаёт.
+            "keepalives": 1, "keepalives_idle": 20, "keepalives_interval": 5, "keepalives_count": 3,
+            "tcp_user_timeout": 20_000,
             "row_factory": dict_row,
             "connect_timeout": 15,
             # Neon pooler: без серверных prepared statements
@@ -132,6 +159,8 @@ def db():
         before = getattr(_current, "conn", None)
         _current.conn = conn
         try:
+            # застрявшее действие не держит остальных: ни в очереди за строкой, ни с забытой транзакцией
+            conn.execute("SET LOCAL lock_timeout = '12s'; SET LOCAL idle_in_transaction_session_timeout = '60s'")
             yield conn
         finally:
             _current.conn = before
@@ -3527,6 +3556,7 @@ async def lifespan(_app):
         print(f"[MAINTENANCE ERROR] {type(error).__name__}: {error}")
 
     guard.setup(asyncio.get_running_loop(), telegram_admin.notify_admin_threadsafe)
+    guard.db_reason = db_reason
     keepalive = asyncio.create_task(keepalive_loop())
 
     yield

@@ -25,6 +25,7 @@ MONEY_ALERT_MIN = 50_000_000              # рост баланса за 10 ми
 MONEY_ALERT_FACTOR = 3                    # …и во столько раз больше прежнего баланса
 
 LOOP = None                               # цикл событий сервера (для отправки сообщений из потоков)
+db_reason = lambda: ""                    # main.db_reason: почему база не отвечает
 _notify = None                            # telegram_admin.notify_admin_threadsafe
 
 
@@ -168,6 +169,10 @@ def _report(request, error, status=500):
         what = f"ответ {status}"
     _recent_errors.append((time.time(), where))
     import html
+    if type(error).__name__ == "PoolTimeout":          # база не отвечает — одно сообщение, а не по одному на каждый адрес
+        reason = db_reason() or "все соединения заняты, ошибок подключения не было"
+        alert(f"🗄 База данных не отвечает\n<code>{html.escape(where)}</code>\nПричина: {html.escape(reason)}", key="db-pool", every=600)
+        return
     alert(f"🔥 Ошибка на сервере\n<code>{html.escape(where)}</code>\n{html.escape(what)}",
           key=f"err:{where}:{type(error).__name__ if error else status}", every=600)
 
