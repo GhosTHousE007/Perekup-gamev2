@@ -162,9 +162,14 @@ def counters(conn, pid):
         SELECT key, day, value FROM player_counters
         WHERE player_id=%s AND day IN ('', %s)
     """, (pid, today_key())).fetchall()
+    return split_counters((r["key"], r["day"], r["value"]) for r in rows)
+
+
+def split_counters(rows):
+    """[(ключ, день, значение)] → (за всё время, за сегодня)."""
     life, today = {}, {}
-    for r in rows:
-        (today if r["day"] else life)[r["key"]] = int(r["value"])
+    for key, day, value in rows:
+        (today if day else life)[key] = int(value)
     return life, today
 
 

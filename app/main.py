@@ -4298,6 +4298,46 @@ def api_heartbeat(x_telegram_init_data: str | None = Header(default=None)):
 # PLAYER STATE
 # ---------------------------------------------------------
 
+@per_tx("transactions")
+def profit_totals(conn, pid):
+    """(чистая прибыль за всё время, сколько машин продал)."""
+    r = conn.execute("""
+        SELECT COALESCE(SUM(profit), 0) AS total, COUNT(*) FILTER (WHERE kind='sell') AS deals
+        FROM transactions WHERE player_id=%s
+    """, (pid,)).fetchone()
+    return int(r["total"]), int(r["deals"])
+
+
+def gather(conn, pid):
+    """Всё для главного экрана одним вопросом вместо восьми: до базы далеко, и каждый поход игрок ждёт.
+    Ответы кладём в память транзакции — дальше каждый берёт своё как обычно, а чего не нашёл, спросит сам."""
+    day = auc_local().date().isoformat()
+    r = conn.execute(f"""
+        SELECT (SELECT json_agg(json_build_object('city', city, 'kind', kind, 'slots', slots) ORDER BY bought_at)
+                FROM player_property WHERE player_id=%(p)s) AS property,
+               (SELECT json_agg(json_build_array(key, day, value)) FROM player_counters
+                WHERE player_id=%(p)s AND day IN ('', %(today)s)) AS counters,
+               (SELECT json_agg(json_build_array(task_id, period)) FROM player_task_claims
+                WHERE player_id=%(p)s AND period IN ('', %(today)s)) AS claims,
+               (SELECT json_agg(json_build_array(legend, seen) ORDER BY placed_at) FROM museum WHERE player_id=%(p)s) AS museum,
+               (SELECT json_build_array(COALESCE(SUM(profit), 0), COUNT(*) FILTER (WHERE kind='sell'))
+                FROM transactions WHERE player_id=%(p)s) AS profit,
+               (SELECT json_agg(json_build_object('city', city, 'day', day, 'paddle', paddle, 'reminded', reminded, 'state', state)
+                                ORDER BY day, city)
+                FROM auction_regs WHERE player_id=%(p)s AND day>=%(day)s) AS auction,
+               (SELECT row_to_json(x) FROM ({reviews.RATING_SQL}) x) AS rating
+    """, {"p": pid, "today": progress.today_key(), "day": day}).fetchone()
+    museum = r["museum"] or []
+    property_rows.put(conn, r["property"] or [], pid)
+    progress.counters.put(conn, progress.split_counters(r["counters"] or []), pid)
+    progress.claimed.put(conn, {(task, period) for task, period in r["claims"] or []}, pid)
+    empire_routes.museum_count.put(conn, len(museum), pid)
+    empire_routes.unseen_legends.put(conn, [legend for legend, seen in museum if seen is False], pid)
+    profit_totals.put(conn, (int(r["profit"][0]), int(r["profit"][1])), pid)
+    auc_regs.put(conn, r["auction"] or [], pid, day)
+    reviews.player_rating.put(conn, reviews.rating_view(r["rating"]), pid)
+
+
 @app.get("/api/state")
 @retry_deadlock
 def api_state(x_telegram_init_data: str | None = Header(default=None)):
@@ -4305,6 +4345,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
     rev = live.rev(pid)            # до чтения: изменится, пока читаем, — телефон заметит и перечитает
 
     with db(quiet=True) as conn:
+        gather(conn, pid)
         # до чтения баланса: новичку тут выдаётся старт 50 000 ₽
         empire_info, empire_extra = empire_routes.brief_and_extra(conn, pid)
         player = player_row(conn, pid)
@@ -4339,11 +4380,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             item["arrive_at"] = item["arrive_at"].isoformat() if item["arrive_at"] else None
             cars.append(item)
 
-        profit = conn.execute("""
-            SELECT COALESCE(SUM(profit), 0) AS total, COUNT(*) FILTER (WHERE kind='sell') AS deals
-            FROM transactions WHERE player_id=%s
-        """, (pid,)).fetchone()
-
+        profit, deals = profit_totals(conn, pid)
         rep = reviews.player_rating(conn, pid)
         tasks_now = progress.tasks_state(conn, pid, int(player["level"] or 1), empire_extra)
 
@@ -4358,7 +4395,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             "levelups": json.loads(player.get("levelup_queue") or "[]"),
             **{k: v for k, v in tasks_now.items() if k in ("ready", "ach_ready")},
             "tasks_ready": tasks_now["ready"],
-            "newbie_sales": max(0, NEWBIE_SALES - int(profit["deals"])),      # сколько ещё продаж помогаем новичку
+            "newbie_sales": max(0, NEWBIE_SALES - deals),      # сколько ещё продаж помогаем новичку
             "limits": {
                 "price_cap": progress.price_cap(int(player["level"] or 1)),
                 "garage_slots": slots_for(conn, pid),
@@ -4367,8 +4404,8 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
                 "tools": progress.TOOL_LEVEL, "parts": progress.PART_LEVEL,
             },
             "nickname": player.get("nickname"),
-            "total_profit": int(profit["total"]),
-            "deals": int(profit["deals"]),
+            "total_profit": profit,
+            "deals": deals,
             "rev": rev,
             **game_clock_info(),
             "world": world_brief(conn, pid),
@@ -9320,13 +9357,17 @@ def auc_phase(reg_state, t):
     return "live"
 
 
+@per_tx("auction_regs")
+def auc_regs(conn, pid, day):
+    return conn.execute("SELECT city, day, paddle, reminded, state FROM auction_regs WHERE player_id=%s AND day>=%s ORDER BY day, city",
+                        (pid, day)).fetchall()
+
+
 def auction_brief(conn, pid):
     """Ближайшая запись — для рабочего стола и напоминаний."""
     today = auc_local().date().isoformat()
-    rows = conn.execute("SELECT city, day, paddle, reminded, state FROM auction_regs WHERE player_id=%s AND day>=%s ORDER BY day, city",
-                        (pid, today)).fetchall()
     items = []
-    for r in rows:
+    for r in auc_regs(conn, pid, today):
         t = auc_t(r["day"])
         phase = auc_phase(r["state"], t)
         if r["day"] == today and phase == "done":

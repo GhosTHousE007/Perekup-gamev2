@@ -813,7 +813,7 @@ async function enterGame() {
     await wait(700);
 
     // Новичок сначала смотрит пролог, потом выбирает ник (а потом — город).
-    const state = await loadState().catch(() => null);
+    const state = await loadStateIfOld().catch(() => null);
     if (state && !state.nickname) {
         // пролог не держит игру: пульс и обновления идут, пока он показывается
         const pro = window.Prologue && !Prologue.seen() ? Prologue.play().catch(e => console.warn(e)) : null;
@@ -1281,7 +1281,8 @@ function goBackFromBuyerChat() {
 
 // Перешёл с экрана на экран, ничего не сделав, — то, что загружено только что, ещё годится.
 function loadStateIfOld() {
-    const fresh = gameState && !stateDirty && beat.rev === stateRev && Date.now() - stateAt < 30000;
+    // отметки ещё не было (только вошёл) — менять нечему
+    const fresh = gameState && !stateDirty && (beat.rev == null || beat.rev === stateRev) && Date.now() - stateAt < 30000;
     return fresh ? Promise.resolve(gameState) : loadState();
 }
 

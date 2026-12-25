@@ -182,12 +182,17 @@ def put_in_museum(conn, pid, legend, car_id):
     return True
 
 
+@per_tx("museum")
+def unseen_legends(conn, pid):
+    return [r["legend"] for r in conn.execute(
+        "SELECT legend FROM museum WHERE player_id=%s AND NOT seen ORDER BY placed_at", (pid,)).fetchall()]
+
+
 def new_legends(conn, pid):
     """Легенды, которые игрок выбил, но праздник «Новая легенда!» ещё не видел (по порядку, как выбивал)."""
-    rows = conn.execute("SELECT legend FROM museum WHERE player_id=%s AND NOT seen ORDER BY placed_at", (pid,)).fetchall()
     out = []
-    for r in rows:
-        lg = E.LEGEND_BY_KEY.get(r["legend"])
+    for key in unseen_legends(conn, pid):
+        lg = E.LEGEND_BY_KEY.get(key)
         if lg:
             out.append({"key": lg["key"], "slot": legend_slot(lg["key"]), "name": lg["name"], "year": lg["year"],
                         "brand": lg["brand"], "model": lg["model"], "legend": lg["key"], "color_hex": lg["color_hex"],

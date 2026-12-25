@@ -426,16 +426,21 @@ def add_player_review(conn, player_id, author, role, stars, tags, text, deal, ca
     """, (player_id, author, role, stars, json.dumps(tags, ensure_ascii=False), text, deal, car_id, vis))
 
 
+RATING_SQL = """
+    SELECT COUNT(*) AS n, COALESCE(AVG(stars), 0) AS avg,
+           COALESCE(AVG(stars) FILTER (WHERE role='buyer'), 0) AS as_seller,
+           COUNT(*) FILTER (WHERE role='buyer') AS n_seller,
+           COALESCE(AVG(stars) FILTER (WHERE role='seller'), 0) AS as_buyer,
+           COUNT(*) FILTER (WHERE role='seller') AS n_buyer
+    FROM reviews WHERE target_kind='player' AND target_id=%(p)s AND visible_at <= NOW()"""
+
+
 @per_tx("reviews")
 def player_rating(conn, player_id):
-    r = conn.execute("""
-        SELECT COUNT(*) AS n, COALESCE(AVG(stars), 0) AS avg,
-               COALESCE(AVG(stars) FILTER (WHERE role='buyer'), 0) AS as_seller,
-               COUNT(*) FILTER (WHERE role='buyer') AS n_seller,
-               COALESCE(AVG(stars) FILTER (WHERE role='seller'), 0) AS as_buyer,
-               COUNT(*) FILTER (WHERE role='seller') AS n_buyer
-        FROM reviews WHERE target_kind='player' AND target_id=%s AND visible_at <= NOW()
-    """, (player_id,)).fetchone()
+    return rating_view(conn.execute(RATING_SQL, {"p": player_id}).fetchone())
+
+
+def rating_view(r):
     n = int(r["n"])
     # Для влияния на рынок новичок стартует с нейтральных 4,5.
     effective = (float(r["avg"]) * n + 4.5 * 3) / (n + 3)

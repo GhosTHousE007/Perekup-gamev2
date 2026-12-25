@@ -481,6 +481,40 @@ def test_write_forgets_only_its_own_table(M, player, sql):
         "car_negotiations", "favorites"}
 
 
+def test_one_question_gives_the_same_as_eight(client, M, player, quiet):
+    """Главный экран спрашивает всё разом — и получает ровно то же, что по отдельности."""
+    from app import empire_routes as R
+    from app import progress, reviews
+    pid, h = player
+    day = M.auc_local().date()
+    with M.db() as conn:
+        for legend, at, seen in (("w140", "2026-12-02", False), ("supra", "2026-12-01", False), ("e38", "2026-12-03", True)):
+            conn.execute("INSERT INTO museum (player_id, legend, placed_at, seen) VALUES (%s,%s,%s,%s)", (pid, legend, at, seen))
+        for role, stars in (("buyer", 5), ("buyer", 4), ("seller", 2), ("buyer", 4)):
+            conn.execute("""INSERT INTO reviews (target_kind, target_id, author_name, role, stars, tags, text, deal, visible_at, notified)
+                            VALUES ('player',%s,'Иван',%s,%s,'[]','норм','Продал',now() - interval '1 hour',1)""", (pid, role, stars))
+        progress.track(conn, pid, "sell", 7)
+        conn.execute("INSERT INTO player_task_claims (player_id, task_id, period) VALUES (%s,'s_buy',''), (%s,'d_x',%s)", (pid, pid, progress.today_key()))
+        for n, profit in enumerate((15_000, -4_000, None)):
+            M.log_transaction(conn, pid, "sell" if n < 2 else "buy", "Сделка", 100, profit=profit)
+        for city, d in (("Сочи", day + timedelta(days=1)), ("Москва", day + timedelta(days=1)), ("Москва", day - timedelta(days=3))):
+            conn.execute("INSERT INTO auction_regs (player_id, city, day, paddle) VALUES (%s,%s,%s,7)", (pid, city, d.isoformat()))
+        conn.execute("INSERT INTO player_property (player_id, city, kind, slots, bought_at) VALUES (%s,'Казань','garage',3,'2026-12-01'), (%s,'Казань','workshop',1,'2026-12-02') ON CONFLICT DO NOTHING", (pid, pid))
+    ask = lambda conn: [M.property_rows(conn, pid), progress.counters(conn, pid), progress.claimed(conn, pid), R.museum_count(conn, pid),
+                        R.unseen_legends(conn, pid), M.profit_totals(conn, pid), M.auc_regs(conn, pid, day.isoformat()), reviews.player_rating(conn, pid)]
+    with M.db(quiet=True) as conn:
+        apart = ask(conn)
+    with M.db(quiet=True) as conn:
+        M.gather(conn, pid)
+        before = M.live.db.sql
+        assert ask(conn) == apart and M.live.db.sql == before
+    assert apart[3:6] == [3, ["supra", "w140"], (11_000, 2)] and len(apart[6]) == 2 and apart[7]["count"] == 4
+    client.get("/api/state", headers=h)
+    before = M.live.db.sql
+    assert client.get("/api/state", headers=h).json()["total_profit"] == 11_000
+    assert M.live.db.sql - before <= 5
+
+
 def test_many_meetings_cost_a_few_queries(client, M, player, quiet):
     """Пять записей к продавцам — те же несколько запросов, что и одна."""
     pid, h = player
