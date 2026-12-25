@@ -2172,6 +2172,47 @@ def init_db():
         ensure_market(conn)
         empire_routes.init_tables(conn)
         war.init_tables(conn)
+        ensure_indexes(conn)
+
+
+# Без этих индексов база ради каждого чата и уведомления перечитывала таблицу целиком: чем больше игроков
+# и переписок, тем дороже каждый запрос (список сообщений активного игрока занимал 0,4 с вместо 2 мс).
+INDEXES = {
+    "chat_messages_chat": "chat_messages (car_id, player_id, id)",
+    "notifications_player": "notifications (player_id, id DESC)",
+    "notifications_unread": "notifications (player_id) WHERE is_read=0",
+    "buyer_chat_messages_chat": "buyer_chat_messages (chat_id, id)",
+    "buyer_chats_player": "buyer_chats (player_id)",
+    "buyer_chats_listing": "buyer_chats (listing_id)",
+    "sale_listings_player": "sale_listings (player_id, active)",
+    "sale_listings_car": "sale_listings (car_id)",
+    "appointments_player": "appointments (player_id, status)",
+    "appointments_car": "appointments (car_id)",
+    "car_negotiations_car": "car_negotiations (car_id)",
+    "favorites_car": "favorites (car_id)",
+}
+
+
+def ensure_indexes(conn):
+    """Каждый индекс — отдельной короткой транзакцией: при деплое старый сервер ещё пишет в эти таблицы.
+    Занято — не страшно, добавим при следующем запуске."""
+    conn.commit()
+    have = {r["indexname"] for r in conn.execute("SELECT indexname FROM pg_indexes WHERE schemaname='public'").fetchall()}
+    conn.commit()
+    for name, on in INDEXES.items():
+        if name in have:
+            continue
+        for attempt in range(3):
+            try:
+                conn.execute("SET LOCAL lock_timeout = '3s'")
+                conn.execute(f"CREATE INDEX IF NOT EXISTS {name} ON {on}")
+                conn.commit()
+                print(f"[DB] индекс {name} готов")
+                break
+            except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected) as error:
+                conn.rollback()
+                print(f"[DB] индекс {name}: таблица занята, повтор {attempt + 1} ({type(error).__name__})")
+                time.sleep(1 + attempt)
 
 
 # ---------------------------------------------------------
