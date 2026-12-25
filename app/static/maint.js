@@ -176,6 +176,14 @@
     }
 
     document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
-    window.Maint = { check };
+    // Игра и так отмечается на сервере раз в 12 секунд — заодно узнаём про техработы и новую версию.
+    // Отдельно спрашиваем, только если отметок нет: игра закрыта, свёрнута или сервер молчит.
+    function beat(m) {
+        if (!m || reloading) return;
+        if (m.on || el || (KNOWN && m.build !== BUILD)) check();
+        else schedule(30000);
+    }
+
+    window.Maint = { check, beat };
     check();
 })();

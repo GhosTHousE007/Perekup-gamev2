@@ -56,7 +56,7 @@ const SFX = (() => {
   function load() {
     const c = ac();
     if (!c || loading) return loading;
-    loading = Promise.all(NAMES.map(n => fetch(`/static/sfx/${n}.mp3?v=1`).then(r => r.arrayBuffer())
+    loading = Promise.all(NAMES.map(n => fetch(Assets.url(`sfx/${n}.mp3`)).then(r => r.arrayBuffer())
       .then(b => new Promise((res, rej) => c.decodeAudioData(b, res, rej))).then(buf => { bufs[n] = buf; }).catch(() => {})));
     return loading;
   }

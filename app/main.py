@@ -27,7 +27,6 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
 
@@ -3900,7 +3899,7 @@ async def lifespan(_app):
     guard.setup(asyncio.get_running_loop(), telegram_admin.notify_admin_threadsafe)
     guard.db_reason = db_reason
     keepalive = asyncio.create_task(keepalive_loop())
-    threading.Thread(target=assets.warm, args=(os.path.join(BASE_DIR, "static"),), name="assets-warm", daemon=True).start()
+    threading.Thread(target=assets.warm, args=(maintenance.build_id(),), name="assets-warm", daemon=True).start()
     db_move.finish()
 
     yield
@@ -3921,6 +3920,16 @@ async def lifespan(_app):
 
 app = FastAPI(title="ПЕРЕКУП", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=800, compresslevel=5)  # ответы уходят сжатыми; скрипты — см. assets
+
+
+class _Quiet(logging.Filter):
+    """Журнал запросов: отметки «я в игре» и проверки техработ — это половина строк, а смотреть в них не на что."""
+    def filter(self, record):
+        a = record.args
+        return not (isinstance(a, tuple) and len(a) == 5 and a[4] == 200 and str(a[2]).startswith(("/api/heartbeat", "/api/maintenance")))
+
+
+logging.getLogger("uvicorn.access").addFilter(_Quiet())
 
 
 class MessageInput(BaseModel):
@@ -4025,40 +4034,18 @@ async def tg_webhook(secret: str, request: Request):
 # STATIC PAGES
 # ---------------------------------------------------------
 
-NO_CACHE = {"Cache-Control": "no-cache, must-revalidate"}
-
-
 @app.middleware("http")
 async def guard_requests(request: Request, call_next):
     # Лимиты запросов, одно действие игрока за раз, уведомления об ошибках — см. guard.py
+    _lang.set("en" if (request.headers.get("x-lang") or "").lower().startswith("en") else "ru")
     return await guard.middleware(request, call_next)
 
 
-@app.middleware("http")
-async def no_cache_static(request: Request, call_next):
-    _lang.set("en" if (request.headers.get("x-lang") or "").lower().startswith("en") else "ru")
-    response = await call_next(request)
-
-    # Telegram сильно кеширует мини-апп. no-cache заставляет
-    # проверять обновления при каждом открытии.
-    if request.url.path == "/" or request.url.path.startswith("/static/"):
-        response.headers["Cache-Control"] = NO_CACHE["Cache-Control"]
-
-    return response
-
-
-_INDEX = {"mtime": None, "html": ""}
-
-
 @app.get("/")
-def index():
-    # В страницу вшиваем номер сборки: по нему игра понимает, что вышла обнова, и перезагружается.
-    path = os.path.join(BASE_DIR, "static", "index.html")
-    mtime = os.path.getmtime(path)
-    if _INDEX["mtime"] != mtime:
-        with open(path, encoding="utf-8") as f:
-            _INDEX.update(mtime=mtime, html=f.read())
-    return HTMLResponse(_INDEX["html"].replace("__BUILD__", maintenance.build_id()), headers=NO_CACHE)
+def index(request: Request):
+    # В страницу вшиты номер сборки (по нему игра понимает, что вышла обнова) и отпечатки всех файлов — см. assets.
+    # Telegram сильно кеширует мини-апп, поэтому саму страницу телефон перепроверяет при каждом открытии.
+    return assets.page_response(request, maintenance.build_id())
 
 
 # ---------------------------------------------------------
@@ -4310,6 +4297,7 @@ def api_heartbeat(x_telegram_init_data: str | None = Header(default=None)):
         "sales": live.sales_rev(pid),         # просмотры и избранное в его объявлениях
         "next_in": round(min(left), 1) if left and min(left) > 0 else None,
         "players": live.online_count(),
+        "maint": maintenance.brief(),         # техработы и новая версия: отдельно телефон об этом не спрашивает
         **game_clock_info(),
     }
 
@@ -9747,6 +9735,7 @@ def health(deep: bool = False, top: bool = False):
         "build": maintenance.build_id(),
         "online": live.online_count(),
         "db": {**live.db.view(), **({"top": live.db.top()} if top else {})},       # ?top=1 — на что уходит база
+        **({"traffic": assets.Traffic.view()} if top else {}),                     # … и трафик
         "game": "ПЕРЕКУП",
         "ai": "GigaChat",
         "model": GIGACHAT_MODEL,
@@ -9763,3 +9752,4 @@ from . import empire_routes, war  # noqa: E402
 
 app.include_router(empire_routes.router)
 app.include_router(war.router)
+app.add_middleware(assets.Traffic)           # последним — значит, снаружи всех: считает то, что правда уходит

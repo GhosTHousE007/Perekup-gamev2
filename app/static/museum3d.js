@@ -35,7 +35,7 @@ window.Museum3D = (() => {
     if (window.THREE) return Promise.resolve();
     if (!threeP) threeP = new Promise((res, rej) => {
       const s = document.createElement("script");
-      s.src = "/static/vendor/three.min.js"; s.onload = res; s.onerror = () => { threeP = null; rej(new Error("3D не загрузился")); };
+      s.src = Assets.url("vendor/three.min.js"); s.onload = res; s.onerror = () => { threeP = null; rej(new Error("3D не загрузился")); };
       document.head.appendChild(s);
     });
     return threeP;
@@ -870,7 +870,7 @@ window.Museum3D = (() => {
     const lin = v => Math.pow(v, 1.25);
     let tex = null;
     if (d.meta && d.meta.tex && d.uv) {
-      tex = new T.TextureLoader().load(MODEL_BASE + "legends/" + d.meta.tex);
+      tex = new T.TextureLoader().load(Assets.url("models/legends/" + d.meta.tex));
       tex.flipY = false; tex.anisotropy = S.renderer.capabilities.getMaxAnisotropy ? S.renderer.capabilities.getMaxAnisotropy() : 1;
     }
     const uni = {uCam: S.shared.uCam, uKey: {value: ex.keyDir}, uKeyC: {value: new T.Vector3(1.05, .98, .88)}, uMirror: S.shared.uMirror,

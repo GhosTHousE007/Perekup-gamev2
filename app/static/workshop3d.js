@@ -17,7 +17,7 @@ function loadThree() {
   if (window.THREE) return Promise.resolve();
   if (!loading) loading = new Promise((resolve, reject) => {
     const s = document.createElement("script");
-    s.src = "/static/vendor/three.min.js"; s.onload = resolve; s.onerror = () => { loading = null; reject(new Error("3D не загрузился")); };
+    s.src = Assets.url("vendor/three.min.js"); s.onload = resolve; s.onerror = () => { loading = null; reject(new Error("3D не загрузился")); };
     document.head.appendChild(s);
   });
   return loading;

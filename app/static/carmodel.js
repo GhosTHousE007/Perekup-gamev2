@@ -40,14 +40,23 @@ function decode(buf) {
   const hl = new Uint32Array(buf, 0, 1)[0];
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
   let o = 4 + hl;
-  const nv = head.nv, q = new Int16Array(buf.slice(o, o + nv * 6)); o += nv * 6;
-  const n8 = new Int8Array(buf, o, nv * 4); o += nv * 4;
-  const ci = new Uint8Array(buf, o, nv * 4); o += nv * 4;
-  let uv = null;
-  if (head.uv) { const u = new Uint16Array(buf.slice(o, o + nv * 4)); o += nv * 4; uv = new Float32Array(nv * 2); for (let i = 0; i < nv * 2; i++) uv[i] = u[i] / 65535; }
-  let grp = null;
-  if (head.grp) { grp = new Uint8Array(buf.slice(o, o + nv)); o += nv; }
-  const idx = head.i16 ? new Uint32Array(new Uint16Array(buf.slice(o, o + head.ni * 2))) : new Uint32Array(buf.slice(o, o + head.ni * 4));   // смещение может быть не кратно 4
+  const nv = head.nv;
+  let q, n8, ci, u = null, uv = null, grp = null, idx;
+  if (head.pk) {                          // по сети модель едет уложенной плотнее (tools/models/pack.py)
+    const R = Assets.reader(buf, o);
+    q = new Int16Array(R.u16(nv, 3).buffer); n8 = new Int8Array(R.u8(nv, 4).buffer); ci = R.u8(nv, 4);
+    if (head.uv) u = R.u16(nv, 2);
+    if (head.grp) grp = R.raw(nv);
+    idx = R.tri(head.ni / 3);
+  } else {
+    q = new Int16Array(buf.slice(o, o + nv * 6)); o += nv * 6;
+    n8 = new Int8Array(buf, o, nv * 4); o += nv * 4;
+    ci = new Uint8Array(buf, o, nv * 4); o += nv * 4;
+    if (head.uv) { u = new Uint16Array(buf.slice(o, o + nv * 4)); o += nv * 4; }
+    if (head.grp) { grp = new Uint8Array(buf.slice(o, o + nv)); o += nv; }
+    idx = head.i16 ? new Uint32Array(new Uint16Array(buf.slice(o, o + head.ni * 2))) : new Uint32Array(buf.slice(o, o + head.ni * 4));   // смещение может быть не кратно 4
+  }
+  if (u) { uv = new Float32Array(nv * 2); for (let i = 0; i < nv * 2; i++) uv[i] = u[i] / 65535; }
   const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3);
   const lo = head.lo, sc = head.hi.map((h, k) => (h - lo[k]) / 65535);
   for (let i = 0; i < nv; i++) for (let k = 0; k < 3; k++) {
@@ -63,10 +72,7 @@ function decode(buf) {
 // Любая модель по адресу (музей и игра): кэш по адресу, повторно не качаем.
 const files = {};
 function fetchModel(url) {
-  if (!files[url]) files[url] = fetch(url).then(r => {
-    if (!r.ok) throw new Error("модель не загрузилась");
-    return r.arrayBuffer();
-  }).then(decode).catch(e => { delete files[url]; throw e; });
+  if (!files[url]) files[url] = Assets.bin(url).then(decode).catch(e => { delete files[url]; throw e; });
   return files[url];
 }
 // Модель больше не нужна (дальний экспонат): забыть из кэша, чтобы не держать память.

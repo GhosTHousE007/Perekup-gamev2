@@ -381,7 +381,7 @@ window.Empire = (() => {
         if (window.Museum3D) return Promise.resolve();
         if (!mu3dP) mu3dP = new Promise((res, rej) => {
             const s = document.createElement("script");
-            s.src = "/static/museum3d.js?v=4"; s.onload = res; s.onerror = () => { mu3dP = null; rej(new Error("3D-музей не загрузился")); };
+            s.src = Assets.url("museum3d.js"); s.onload = res; s.onerror = () => { mu3dP = null; rej(new Error("3D-музей не загрузился")); };
             document.head.appendChild(s);
         });
         return mu3dP;

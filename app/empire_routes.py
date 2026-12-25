@@ -9,16 +9,14 @@ import os
 import random
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Header, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from . import auction, car_catalog, live, progress
+from . import assets, auction, car_catalog, live, progress
 from . import empire as E
 from . import main as M
 from .live import per_tx
 
-STATIC_MODELS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "models")
 
 router = APIRouter()
 
@@ -1309,7 +1307,7 @@ def api_mp_hall(hour: str = Query(default=""), x_telegram_init_data: str | None 
 
 
 @router.get("/api/mp/cover")
-def api_mp_cover(hour: str = Query(...), i: int = Query(...)):
+def api_mp_cover(request: Request, hour: str = Query(...), i: int = Query(...)):
     """3D-модель «тёмной лошадки» для покрывала в зале: только пока лот скрыт, без названия машины."""
     with M.db() as conn:
         if hour in mp_hours():
@@ -1320,8 +1318,8 @@ def api_mp_cover(hour: str = Query(...), i: int = Query(...)):
     if not (0 <= i < len(lots)) or not lots[i].get("hidden"):
         raise HTTPException(404, "Нет такого лота")
     lot = lots[i]
-    path = os.path.join(STATIC_MODELS, E.game_model_file(lot.get("brand"), lot.get("model"), lot.get("legend")))
-    return FileResponse(path, media_type="application/octet-stream", headers={"Cache-Control": "private, max-age=7200"})
+    path = "models/" + E.game_model_file(lot.get("brand"), lot.get("model"), lot.get("legend")).removesuffix(".bin") + ".pk"
+    return assets.model(path, request.headers.get("accept-encoding"), {"cache-control": "private, max-age=7200"})
 
 
 @router.post("/api/mp/bid")

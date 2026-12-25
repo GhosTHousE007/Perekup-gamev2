@@ -183,7 +183,7 @@ function carImageHTML(car, size = "") {
 
     const model = carModel(car);
     const photo = model.slug
-        ? `<img class="car-photo" src="/static/cars/${model.slug}.jpg" alt="${safe(car?.name || "")}" loading="lazy" onerror="this.remove()">`
+        ? `<img class="car-photo" src="${Assets.url(`cars/${model.slug}.jpg`)}" alt="${safe(car?.name || "")}" loading="lazy" onerror="this.remove()">`
         : "";
 
     return `
@@ -596,6 +596,7 @@ async function sendHeartbeat() {
 
     try {
         beat = await api("/api/heartbeat", { method: "POST" });
+        if (window.Maint) Maint.beat(beat.maint);
         syncClock(beat);
         handleAppointments(beat.appointments, beat.arrived);
         showUnread(beat.unread_messages, beat.unread_notifications);
@@ -1243,7 +1244,7 @@ async function loadPhotoCredits() {
     if (!container || container.dataset.loaded) return;
 
     try {
-        const response = await fetch("/static/cars/credits.json");
+        const response = await fetch(Assets.url("cars/credits.json"));
         const items = await response.json();
 
         container.innerHTML = items.map(item => `
@@ -4082,7 +4083,7 @@ function loadElectric3D() {
     if (window.Electric3D) return Promise.resolve();
     if (!elecLoad) elecLoad = new Promise((res, rej) => {
         const s = document.createElement("script");
-        s.src = "/static/electric3d.js?v=3"; s.onload = res; s.onerror = () => { elecLoad = null; rej(new Error("Не загрузилось — проверь интернет")); };
+        s.src = Assets.url("electric3d.js"); s.onload = res; s.onerror = () => { elecLoad = null; rej(new Error("Не загрузилось — проверь интернет")); };
         document.head.appendChild(s);
     });
     return elecLoad;

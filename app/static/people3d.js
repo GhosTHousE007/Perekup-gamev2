@@ -9,8 +9,7 @@ window.People = (() => {
   const GEO = new Map();
 
   function load() {
-    if (!loadP) loadP = fetch("/static/models/people.bin?v=2")
-      .then(r => { if (!r.ok) throw new Error("people " + r.status); return r.arrayBuffer(); })
+    if (!loadP) loadP = Assets.bin("/static/models/people.bin")
       .then(parse)
       .catch(e => { loadP = null; throw e; });
     return loadP;
@@ -19,6 +18,20 @@ window.People = (() => {
     const hl = new DataView(buf).getUint32(0, true);
     const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
     const base = 4 + hl;
+    if (head.pk) {                        // уложено плотнее для сети (tools/models/pack.py)
+      const R = Assets.reader(buf, base);
+      head.models.forEach(m => {
+        const q = R.u16(m.nv, 3), k = m.hi.map((h, i) => (h - m.lo[i]) / 65535);
+        m.pos = new Float32Array(m.nv * 3);
+        for (let i = 0; i < q.length; i++) m.pos[i] = m.lo[i % 3] + q[i] * k[i % 3];
+        if (m.N) m.nrm = new Int8Array(R.u8(m.nv, 3).buffer);
+        const t = R.tri(m.nt);
+        m.idx = m.i32 ? t : new Uint16Array(t);
+        m.si = R.u8(m.nv, 4); m.sw = R.u8(m.nv, 4); m.reg = R.raw(m.nv);
+      });
+      DATA = head;
+      return head;
+    }
     head.models.forEach(m => {
       m.pos = new Float32Array(buf, base + m.P, m.nv * 3);
       if (m.N !== undefined) m.nrm = new Int8Array(buf, base + m.N, m.nv * 3);

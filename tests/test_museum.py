@@ -113,9 +113,10 @@ def test_dark_horse_cover_serves_its_own_model_without_name(client, M):
     try:
         r = client.get(f"/api/mp/cover?hour={hour}&i={len(lots) - 1}")
         assert r.status_code == 200
-        import os
-        want = os.path.join(R.STATIC_MODELS, "legends", "detochkin_md.bin")
-        assert r.content == open(want, "rb").read()
+        import gzip, os
+        from app import assets
+        want = os.path.join(assets.ROOT, "models", "legends", "detochkin_md.pk.gz")
+        assert r.content == gzip.decompress(open(want, "rb").read())
         assert client.get(f"/api/mp/cover?hour={hour}&i=0").status_code == 404        # открытый лот — модель и так видна
         pub = E.mp_public(lots[-1])
         assert pub["hidden"] and pub["name"] == "Тёмная лошадка" and not pub["brand"] and not pub["model"]

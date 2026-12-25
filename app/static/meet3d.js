@@ -25,7 +25,7 @@ window.Meet3D = (() => {
     if (window.THREE) return Promise.resolve();
     if (!threeP) threeP = new Promise((res, rej) => {
       const s = document.createElement("script");
-      s.src = "/static/vendor/three.min.js"; s.onload = res; s.onerror = () => { threeP = null; rej(new Error("3D не загрузился")); };
+      s.src = Assets.url("vendor/three.min.js"); s.onload = res; s.onerror = () => { threeP = null; rej(new Error("3D не загрузился")); };
       document.head.appendChild(s);
     });
     return threeP;
@@ -56,7 +56,7 @@ window.Meet3D = (() => {
       const c = ac(); if (!c) return;
       NAMES.forEach(n => {
         if (bufs[n] !== undefined) return; bufs[n] = null;
-        fetch(`/static/sfx/${n}.mp3?v=1`).then(r => r.arrayBuffer()).then(b => new Promise((res, rej) => c.decodeAudioData(b, res, rej))).then(b => { bufs[n] = b; }).catch(() => {});
+        fetch(Assets.url(`sfx/${n}.mp3`)).then(r => r.arrayBuffer()).then(b => new Promise((res, rej) => c.decodeAudioData(b, res, rej))).then(b => { bufs[n] = b; }).catch(() => {});
       });
     }
     function play(n, vol = .8, rate = 1) {
