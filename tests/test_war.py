@@ -21,9 +21,14 @@ def W(client, M, monkeypatch):
     war = M.war
     start = E.season_now()["start"]
     clock = {"t": start + timedelta(days=2, hours=12)}
+
+    def at(d, h=12, m=0):
+        clock["t"] = start + timedelta(days=d, hours=h, minutes=m)
+        M.live.forget_all()             # настоящее время так не прыгает — запомненное за полминуты не устаревает на сутки
+
     monkeypatch.setattr(war, "WAR_SEASON", 1)
     monkeypatch.setattr(war, "now_msk", lambda: clock["t"])
-    monkeypatch.setattr(war, "at", lambda d, h=12, m=0: clock.update(t=start + timedelta(days=d, hours=h, minutes=m)), raising=False)
+    monkeypatch.setattr(war, "at", at, raising=False)
     with M.db() as conn:
         for t in TABLES:
             conn.execute(f"DELETE FROM {t}")
@@ -46,6 +51,7 @@ def mk(client, M, district=None, city=CITY, money=1_000_000):
     assert client.get("/api/state", headers=h).status_code == 200
     set_player(M, pid, home_city=city, city=city, balance=money, nickname=f"Игрок{pid % 1000}")
     client.post("/api/heartbeat", headers=h)
+    M.save_presence()                   # обычно это делает фоновый поток раз в пару минут
     if district:
         r = client.post("/api/war/join", json={"district": district}, headers=h)
         assert r.status_code == 200, r.text
@@ -313,10 +319,11 @@ def test_bot_reminds_once_and_respects_switch(client, M, W, monkeypatch):
     online, _ = mk(client, M, A)
     old, _ = mk(client, M, A)
     assert client.post("/api/war/notify", json={"on": False}, headers=hoff).json()["notify"] is False
+    M.live._seen.clear()                # все ушли из игры…
+    M.live.seen(online)                 # …кроме одного
     with M.db() as conn:
         conn.execute("UPDATE player_activity SET online_until=NOW() - INTERVAL '1 hour' WHERE player_id = ANY(%s)", ([on, off],))
         conn.execute("UPDATE player_activity SET online_until=NOW() - INTERVAL '10 days' WHERE player_id=%s", (old,))
-        conn.execute("UPDATE player_activity SET online_until=NOW() + INTERVAL '1 hour' WHERE player_id=%s", (online,))
     W.at(2, 19, 40); tick(M, W)
     W.at(2, 19, 50); tick(M, W); tick(M, W)
     with M.db() as conn:
@@ -330,6 +337,7 @@ def test_bot_reminds_once_and_respects_switch(client, M, W, monkeypatch):
 def test_lost_district_push_only_in_daytime(client, M, W):
     a, ha = mk(client, M, A)
     b, _ = mk(client, M, B)
+    M.live._seen.clear()
     with M.db() as conn:
         conn.execute("UPDATE player_activity SET online_until=NOW() - INTERVAL '1 hour' WHERE player_id=%s", (b,))
     client.post("/api/war/target", json={"district": B}, headers=ha)

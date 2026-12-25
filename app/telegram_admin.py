@@ -250,18 +250,20 @@ def build_dispatcher(bot):
             return
         from . import maintenance
         st = maintenance.state()
+        lost = "\n\n⚠️ База данных сейчас не отвечает: если сервер перезапустится, переключить придётся ещё раз."
         if st["on"]:
-            maintenance.set_manual(None)
-            maintenance.skip_deploy()
-            await message.answer("✅ Техработы выключены — игра снова открыта для всех.")
+            saved = await asyncio.to_thread(maintenance.set_manual, None)
+            await asyncio.to_thread(maintenance.skip_deploy)
+            await message.answer("✅ Техработы выключены — игра снова открыта для всех." + ("" if saved else lost))
             return
         text = (message.text or "").split(maxsplit=1)
         note = text[1].strip()[:200] if len(text) > 1 else ""
-        maintenance.set_manual(note)
+        saved = await asyncio.to_thread(maintenance.set_manual, note)
         await message.answer(
             "🛠 Техработы включены у всех игроков."
             + (f"\n📝 Текст: {html.escape(note)}" if note else "")
-            + "\n\nВыключить — снова /tex.\nЕсли выйдет обновление, игра у всех сама перезагрузится.",
+            + "\n\nВыключить — снова /tex.\nЕсли выйдет обновление, игра у всех сама перезагрузится."
+            + ("" if saved else lost),
             parse_mode="HTML",
         )
 

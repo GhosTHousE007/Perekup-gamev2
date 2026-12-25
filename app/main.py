@@ -24,7 +24,7 @@ from urllib.parse import parse_qsl
 
 import psycopg
 from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse
@@ -46,6 +46,9 @@ from . import world
 from . import auction
 from . import electric
 from . import promo
+from . import live
+from . import market
+from .live import per_tx
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -89,11 +92,17 @@ DB_WAIT = 10                    # сколько запрос ждёт соед�
 _db_error = {"at": 0.0, "text": ""}
 
 
+def _note_db_error(text):
+    _db_error.update(at=time.time(), text=re.sub(r"(postgres(?:ql)?://|password=)\S+", r"\1***", str(text))[:400])
+
+
 class _PoolLog(logging.Handler):
     """Пул пишет настоящую причину («нет сети», «лимит базы») только в журнал — запоминаем её для уведомления."""
     def emit(self, record):
         try:
-            _db_error.update(at=time.time(), text=re.sub(r"(postgres(?:ql)?://|password=)\S+", r"\1***", record.getMessage())[:400])
+            text = record.getMessage()
+            if "discarding" not in text:         # старое соединение уснувшей базы — не причина
+                _note_db_error(text)
         except Exception:  # noqa: BLE001
             pass
 
@@ -131,7 +140,6 @@ def open_pool():
             # Neon pooler: без серверных prepared statements
             "prepare_threshold": None,
         },
-        check=ConnectionPool.check_connection,
         open=True,
     )
 
@@ -146,24 +154,185 @@ def close_pool():
         _pool = None
 
 
-_current = threading.local()          # соединение, с которым сейчас работает этот поток
+_current = threading.local()          # транзакция, с которой сейчас работает этот поток
+_me = contextvars.ContextVar("me", default=None)      # чей запрос сейчас выполняется
+
+# Одной командой: начать транзакцию и не дать застрявшему действию держать остальных —
+# ни в очереди за строкой, ни с забытой транзакцией.
+TX_START = b"BEGIN; SET LOCAL lock_timeout = '12s'; SET LOCAL idle_in_transaction_session_timeout = '60s'"
+
+
+def _take():
+    """Соединение, в котором уже начата транзакция. BEGIN заодно показывает, живо ли оно: когда никто не играет,
+    база засыпает и рвёт старые соединения. Мёртвое выбрасываем и берём следующее — игрок этого не заметит."""
+    give_up = time.monotonic() + DB_WAIT
+    while True:
+        try:
+            conn = _pool.getconn(timeout=max(.05, give_up - time.monotonic()))
+        except PoolTimeout:
+            live.db.failed()
+            raise
+        began = time.monotonic()
+        try:
+            ok = conn.pgconn.exec_(TX_START).status == psycopg.pq.ExecStatus.COMMAND_OK
+            error = "" if ok else conn.pgconn.error_message.decode("utf-8", "replace").strip()
+        except psycopg.Error as e:
+            ok, error = False, str(e)
+        except BaseException:
+            conn.close()
+            _pool.putconn(conn)
+            raise
+        if ok:
+            live.db.begin(time.monotonic() - began)
+            return conn
+        conn.close()
+        _pool.putconn(conn)
+        if time.monotonic() >= give_up:
+            live.db.failed()
+            _note_db_error(error)
+            raise PoolTimeout(f"база не отвечает: {error[:200]}")
+
+
+_SQL_WRITE = re.compile(r"\s*(?:INSERT|UPDATE|DELETE|WITH\b.*?\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM))\b", re.I | re.S)
+_SQL_CARS = re.compile(r"\s*(?:(INSERT\s+INTO|DELETE\s+FROM)\s+cars\b|UPDATE\s+cars\b(?:\s+\w+)?\s+SET\b(.*?)(?:\bWHERE\b|$))", re.I | re.S)
+_SQL_LISTED = re.compile(r"\b(?:status|owner_id|price|min_price|hidden_from|exchange|wreck)\s*=", re.I)
+
+
+@lru_cache(maxsize=4096)
+def sql_kind(query):
+    """Что делает запрос: "" — читает, "lock" — блокирует строки, "write" — пишет, "market" — меняет объявления рынка."""
+    if not _SQL_WRITE.match(query):
+        return "lock" if "FOR UPDATE" in query else ""
+    m = _SQL_CARS.match(query)
+    return "market" if m and (m.group(1) or _SQL_LISTED.search(m.group(2) or "")) else "write"
+
+
+class Tx:
+    """Транзакция, которая начинается с первого запроса: ответили из памяти — базу не тронули вовсе.
+
+    Заодно помнит, изменилось ли что-нибудь (тогда сбрасываются кеши игрока и рынка), и ответы на вопросы,
+    которые в одной транзакции задаются по многу раз (см. per_tx)."""
+    __slots__ = ("raw", "closed", "wrote", "market", "touched", "noted", "after", "memo", "points")
+
+    def __init__(self):
+        self.raw, self.closed, self.wrote, self.market = None, False, False, False
+        self.touched, self.noted, self.after, self.memo = set(), set(), [], {}
+        self.points = []            # вложенные транзакции: None — точка возврата ещё не поставлена
+
+    def _ready(self):
+        """Настоящее соединение: транзакция начата, точки возврата стоят."""
+        if self.raw is None:
+            if self.closed:
+                raise RuntimeError("Транзакция уже закончилась")
+            self.raw = _take()
+        for i, p in enumerate(self.points):
+            if p is None:
+                self.points[i] = p = self.raw.transaction()
+                p.__enter__()
+        return self.raw
+
+    def execute(self, query, params=None, **kw):
+        cur = self._ready().execute(query, params, **kw)
+        live.db.sql += 1
+        kind = sql_kind(query)
+        if kind:
+            self.memo.clear()
+            if kind != "lock" and cur.rowcount:
+                self.wrote = True
+                self.market = self.market or kind == "market"
+        return cur
+
+    @contextmanager
+    def transaction(self):
+        """Вложенная транзакция: ошибка внутри откатывает только её. Точку возврата ставим перед первым запросом —
+        если внутри хватило того, что есть в памяти, базу не трогаем."""
+        self.points.append(None)
+        try:
+            yield
+        except BaseException as error:
+            self.memo.clear()
+            point = self.points.pop()
+            if point is not None:
+                point.__exit__(type(error), error, error.__traceback__)
+            raise
+        point = self.points.pop()
+        if point is not None:
+            point.__exit__(None, None, None)
+
+    def commit(self):
+        self.memo.clear()
+        if self.raw is not None:
+            self.raw.commit()
+
+    def rollback(self):
+        self.memo.clear()
+        if self.raw is not None:
+            self.raw.rollback()
+
+    def __getattr__(self, name):
+        return getattr(self._ready(), name)
+
+    def finish(self, quiet=False):
+        """После успешного commit: кому показать свежие данные и что перечитать."""
+        if self.market:
+            market.stale()
+        who = _me.get()
+        if self.wrote and who:
+            if quiet:
+                live.forget(who)          # запомненное устарело, но ответ с новыми данными у игрока уже есть
+            else:
+                self.touched.add(who)
+        elif self.wrote and not quiet:
+            live.forget_all()             # команда в боте: кого она коснулась, отсюда не видно
+        for pid in self.touched:
+            live.changed(pid)
+        for pid in self.noted - self.touched:
+            _beats.drop(pid)
+        for fn in self.after:
+            try:
+                fn()
+            except Exception as error:  # noqa: BLE001 — данные уже сохранены, ответ игроку не портим
+                print(f"[AFTER COMMIT] {type(error).__name__}: {error}")
 
 
 @contextmanager
-def db():
+def db(quiet=False):
+    """Транзакция: commit при успехе, rollback при ошибке. quiet — служебная запись, у игрока ничего не поменялось."""
     if _pool is None:
         raise RuntimeError("База данных ещё не подключена")
 
-    # Пул сам делает commit при успехе и rollback при ошибке.
-    with _pool.connection() as conn:
-        before = getattr(_current, "conn", None)
-        _current.conn = conn
-        try:
-            # застрявшее действие не держит остальных: ни в очереди за строкой, ни с забытой транзакцией
-            conn.execute("SET LOCAL lock_timeout = '12s'; SET LOCAL idle_in_transaction_session_timeout = '60s'")
-            yield conn
-        finally:
-            _current.conn = before
+    tx, before = Tx(), getattr(_current, "conn", None)
+    _current.conn = tx
+    try:
+        yield tx
+        if tx.raw is not None:
+            tx.raw.commit()
+    except BaseException:
+        if tx.raw is not None:
+            try:
+                tx.raw.rollback()
+            except Exception:  # noqa: BLE001 — соединение умерло, пул его выбросит
+                pass
+        raise
+    finally:
+        _current.conn = before
+        tx.closed = True
+        raw, tx.raw = tx.raw, None
+        if raw is not None:
+            _pool.putconn(raw)
+    tx.finish(quiet)
+
+
+def touch(conn, pid):
+    """У игрока pid поменялись деньги или машины (не обязательно по его запросу) — после commit его игра
+    это увидит и перечитает себя."""
+    if pid:
+        conn.touched.add(int(pid))
+
+
+def remember(conn, keep, key, load, **kw):
+    """Из кеша, а если там нет — из базы. Своё ещё не сохранённое в общий кеш не кладём: его могут откатить."""
+    return load() if conn.wrote else keep.get(key, load, **kw)
 
 
 @contextmanager
@@ -193,6 +362,7 @@ def retry_deadlock(fn):
     return run
 
 
+@per_tx
 def columns(conn, table):
     rows = conn.execute("""
         SELECT column_name
@@ -310,15 +480,20 @@ def game_now(real=None):
     return GAME_EPOCH + (real - REAL_EPOCH) * GAME_SPEED + timedelta(seconds=offset)
 
 
-def load_time_offset(pid):
-    with db() as conn:
-        row = conn.execute(
-            "SELECT time_offset, time_history FROM players WHERE id=%s", (pid,)
-        ).fetchone()
+_offsets = live.Keep(1800)      # смещение времени меняется только при перемотке — тогда и сбрасываем
 
-    offset = int(row["time_offset"] or 0) if row else 0
-    history = json.loads(row["time_history"]) if row and row["time_history"] else []
-    _time_offset.set((offset, history))
+
+def load_time_offset(pid):
+    def load():
+        with db() as conn:
+            row = conn.execute(
+                "SELECT time_offset, time_history FROM players WHERE id=%s", (pid,)
+            ).fetchone()
+        offset = int(row["time_offset"] or 0) if row else 0
+        history = json.loads(row["time_history"]) if row and row["time_history"] else []
+        return offset, history
+
+    _time_offset.set(_offsets.get(pid, load))
 
 
 def game_label(moment):
@@ -382,6 +557,7 @@ def add_notification(conn, player_id, message, chat_id=None):
         (player_id, message, created_at, is_read, chat_id)
         VALUES (%s, %s, %s, 0, %s)
     """, (player_id, message, now(), chat_id))
+    conn.noted.add(int(player_id))        # его телефон обновит счётчик уведомлений
 
 
 # ---------------------------------------------------------
@@ -635,18 +811,20 @@ def source_line(r):
 
 def log_transaction(conn, player_id, kind, title, amount, car_id=None, profit=None):
     """Запись для приложения «Банк»: доход, расход и прибыль со сделки."""
-    row = conn.execute("SELECT balance FROM players WHERE id=%s", (player_id,)).fetchone()
     conn.execute("""
         INSERT INTO transactions (player_id, kind, title, amount, car_id, profit, balance_after, created_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-    """, (player_id, kind, title, amount, car_id, profit, row["balance"] if row else None, now()))
+        VALUES (%s, %s, %s, %s, %s, %s, (SELECT balance FROM players WHERE id=%s), %s)
+    """, (player_id, kind, title, amount, car_id, profit, player_id, now()))
+    touch(conn, player_id)
+    if kind == "buy":
+        conn.after.append(lambda: _refs.update(due=True))
 
 
 def nickname_hint(player_id):
     """Подсказка для ИИ: как зовут игрока, чтобы иногда обращаться по имени."""
     try:
         with db() as conn:
-            row = conn.execute("SELECT nickname FROM players WHERE id=%s", (player_id,)).fetchone()
+            row = player_seen(conn, player_id)
     except Exception:
         return ""
     nick = (row or {}).get("nickname")
@@ -687,11 +865,31 @@ def xp_reward(conn, player_id, amount):
     conn.execute("""
         UPDATE players SET level=%s, xp=%s, levelup_queue=%s WHERE id=%s
     """, (level, total - progress.total_for_level(level), json.dumps(queue[-10:]), player_id))
+    touch(conn, player_id)
     return level - old_level
 
 
+@per_tx
+def player_row(conn, pid):
+    """Строка игрока целиком: уровень, баланс, город, поездка — одним запросом на транзакцию, а не по одному на поле."""
+    return conn.execute("SELECT * FROM players WHERE id=%s", (pid,)).fetchone()
+
+
+_rows = live.personal(120)
+
+
+def player_seen(conn, pid):
+    """Строка игрока для экранов, которые только показывают (зал торгов опрашивают каждые полсекунды).
+    Из памяти, пока у игрока ничего не менялось. Где тратятся деньги — player_row и проверка в самом запросе."""
+    return remember(conn, _rows, pid, lambda: player_row(conn, pid))
+
+
+def balance_of(conn, pid):
+    return player_row(conn, pid)["balance"]
+
+
 def player_level(conn, pid):
-    row = conn.execute("SELECT level FROM players WHERE id=%s", (pid,)).fetchone()
+    row = player_row(conn, pid)
     return int(row["level"] or 1) if row else 1
 
 
@@ -701,7 +899,7 @@ def tasks_state(conn, pid, level):
 
 
 def is_legacy(conn, pid):
-    row = conn.execute("SELECT legacy FROM players WHERE id=%s", (pid,)).fetchone()
+    row = player_row(conn, pid)
     return bool(row and row["legacy"])
 
 
@@ -711,7 +909,7 @@ def feature_level(conn, pid):
 
 
 def slots_for(conn, pid):
-    if conn.execute("SELECT home_city FROM players WHERE id=%s", (pid,)).fetchone()["home_city"]:
+    if player_row(conn, pid)["home_city"]:
         return world_slots(conn, pid)
     slots = progress.garage_slots(player_level(conn, pid))
     return max(slots, 5) if is_legacy(conn, pid) else slots
@@ -740,7 +938,7 @@ def _travel(row):
 
 def resolve_travel(conn, pid):
     """Читает, где игрок. Если поездка закончилась — переносит его (и машину) в пункт назначения."""
-    row = conn.execute("SELECT home_city, city, place, travel FROM players WHERE id=%s", (pid,)).fetchone()
+    row = player_row(conn, pid)
     tr = _travel(row)
     if tr and game_now() >= parse_datetime(tr["arrive_at"]):
         conn.execute("UPDATE players SET city=%s, place=%s, travel=NULL WHERE id=%s",
@@ -764,6 +962,7 @@ def on_the_way(tr):
     return bool(tr) and game_now() >= parse_datetime(tr["depart_at"])
 
 
+@per_tx
 def property_rows(conn, pid):
     return conn.execute("SELECT city, kind, slots FROM player_property WHERE player_id=%s ORDER BY bought_at",
                         (pid,)).fetchall()
@@ -774,8 +973,7 @@ def world_slots(conn, pid):
 
 
 def has_workshop(conn, pid, city):
-    return bool(conn.execute("SELECT 1 FROM player_property WHERE player_id=%s AND city=%s AND kind='workshop'",
-                             (pid, city)).fetchone())
+    return any(r["city"] == city and r["kind"] == "workshop" for r in property_rows(conn, pid))
 
 
 def car_arrived(car):
@@ -831,6 +1029,7 @@ def require_workshop(conn, pid, car):
                                       f"съезди за ней и пригони в мастерскую", city=city, place=car_spot(car), car_id=car.get("id"))
 
 
+@per_tx
 def garage_count(conn, pid):
     return conn.execute("""
         SELECT COUNT(*) AS n FROM cars WHERE owner_id=%s AND status IN ('owned', 'listed') AND legend IS NULL
@@ -1323,7 +1522,33 @@ MARKET_CONDITION_WEIGHTS = [15, 45, 28, 12]
 LISTING_LIFETIME_HOURS = (1, 12)
 
 
+NEW_CAR_SQL = """
+    INSERT INTO cars
+    (owner_id, name, year, mileage, condition, price, min_price,
+     status, seller_name, seller_id, description, hidden_defects,
+     brand, model, body, gearbox, color, color_hex, city, owners, photos,
+     tag, market_price, views, listed_at, expires_at, wreck, repairs_removed, price_city, exchange)
+    VALUES """
+NEW_CAR_ROW = "(NULL, %s, %s, %s, %s, %s, %s, 'market'" + ", %s" * 22 + ")"
+
+
+def generate_market_cars(conn, specs):
+    """Новые объявления пачкой: продавцы — одним запросом, машины — по сотне за раз.
+    specs — [{listed_at, city, cheap}], всё необязательное."""
+    specs = list(specs)
+    rows = [new_market_car(seller, **spec) for seller, spec in zip(reviews.pick_sellers(conn, len(specs)), specs)]
+    for i in range(0, len(rows), 100):
+        part = rows[i:i + 100]
+        conn.execute(NEW_CAR_SQL + ", ".join([NEW_CAR_ROW] * len(part)), [v for r in part for v in r])
+    return len(rows)
+
+
 def generate_market_car(conn, listed_at=None, city=None, cheap=False):
+    generate_market_cars(conn, [{"listed_at": listed_at, "city": city, "cheap": cheap}])
+
+
+def new_market_car(seller, listed_at=None, city=None, cheap=False):
+    """Случайная машина этого продавца — значения для NEW_CAR_SQL."""
     # Город продавца: в каждом свой уровень цен (Москва = 1.0) и свои любимые марки.
     city = city or world.pick_city()
     car = car_catalog.make_listing(
@@ -1356,7 +1581,6 @@ def generate_market_car(conn, listed_at=None, city=None, cheap=False):
     if listed_at < now_dt and expires_at < now_dt + timedelta(minutes=20):
         expires_at = now_dt + timedelta(minutes=random.uniform(20, 240))
     condition = car["condition"]
-    seller = reviews.pick_seller(conn)
     defects, description = reviews.adjust_listing(
         seller, generate_defects(condition), DEFECTS, random.choice(DESCRIPTIONS[condition]))
     removed = []
@@ -1376,15 +1600,7 @@ def generate_market_car(conn, listed_at=None, city=None, cheap=False):
         description = random.choice(electric.NOSTART_TEXTS)
         defects = [d for d in defects if d not in electric.ALL] + [electric.NO_START]
 
-    conn.execute("""
-        INSERT INTO cars
-        (owner_id, name, year, mileage, condition, price, min_price,
-         status, seller_name, seller_id, description, hidden_defects,
-         brand, model, body, gearbox, color, color_hex, city, owners, photos,
-         tag, market_price, views, listed_at, expires_at, wreck, repairs_removed, price_city, exchange)
-        VALUES (NULL, %s, %s, %s, %s, %s, %s, 'market', %s, %s, %s, %s,
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-    """, (
+    return (
         car["name"], car["year"], car["mileage"], condition,
         car["price"], car["min_price"],
         seller["name"], seller["id"],
@@ -1397,7 +1613,7 @@ def generate_market_car(conn, listed_at=None, city=None, cheap=False):
         listed_at, expires_at,
         json.dumps(wreck, ensure_ascii=False) if wreck else None, json.dumps(removed), car["city"],
         pick_exchange_flag(),
-    ))
+    )
 
 
 def nostart_price(market, rng=random):
@@ -1407,33 +1623,30 @@ def nostart_price(market, rng=random):
     return price, max(5000, int(round(price * rng.uniform(.86, .93) / 5000) * 5000))
 
 
-def market_count(conn):
-    return conn.execute("""
-        SELECT COUNT(*) AS n FROM cars
-        WHERE status='market' AND owner_id IS NULL
-    """).fetchone()["n"]
+def market_share():
+    """Сколько объявлений положено каждому городу — по населению."""
+    total_pop = sum(c["pop"] for c in world.CITIES.values())
+    return {name: int(MARKET_SIZE * c["pop"] / total_pop) for name, c in world.CITIES.items()}
+
+
+def market_per_city(conn):
+    return {r["city"]: int(r["n"]) for r in conn.execute(
+        "SELECT city, COUNT(*) AS n FROM cars WHERE status='market' AND owner_id IS NULL GROUP BY city").fetchall()}
 
 
 def ensure_market(conn):
-    """Первичное заполнение: если рынок почти пуст, выкладываем машины
-    «задним числом» (до 6 реальных часов = до 15 игровых дней)."""
-    count = market_count(conn)
+    """Наполнить опустевший рынок (первый запуск, ночь без игроков): машины выкладываются «задним числом» —
+    до 6 реальных часов, то есть до 15 игровых дней."""
     now_dt = datetime.now(timezone.utc)
+    ago = lambda: now_dt - timedelta(minutes=6 * 60 * random.random() ** 1.6)
+    per = market_per_city(conn)
     # Новый город (или опустевший) сразу получает свою долю объявлений.
-    per = {r["city"]: r["n"] for r in conn.execute(
-        "SELECT city, COUNT(*) AS n FROM cars WHERE status='market' AND owner_id IS NULL GROUP BY city").fetchall()}
-    total_pop = sum(c["pop"] for c in world.CITIES.values())
-    for name, c in world.CITIES.items():
-        want = int(MARKET_SIZE * c["pop"] / total_pop)
-        for _ in range(max(0, want - per.get(name, 0))):
-            generate_market_car(conn, listed_at=now_dt - timedelta(minutes=6 * 60 * random.random() ** 1.6), city=name)
-    count = market_count(conn)
-    if count >= MARKET_FLOOR:
-        return
-
-    for _ in range(MARKET_SIZE - count):
-        ago = timedelta(minutes=6 * 60 * random.random() ** 1.6)
-        generate_market_car(conn, listed_at=now_dt - ago)
+    specs = [{"listed_at": ago(), "city": name} for name, want in market_share().items()
+             for _ in range(max(0, want - per.get(name, 0)))]
+    count = sum(per.values()) + len(specs)
+    if count < MARKET_FLOOR:
+        specs += [{"listed_at": ago()} for _ in range(MARKET_SIZE - count)]
+    generate_market_cars(conn, specs)
 
 
 BUCKET_PRICE = 60_000
@@ -1445,9 +1658,8 @@ def ensure_buckets(conn):
     have = {r["city"]: r["n"] for r in conn.execute("""
         SELECT city, COUNT(*) AS n FROM cars WHERE status='market' AND owner_id IS NULL AND price <= %s GROUP BY city
     """, (BUCKET_PRICE,)).fetchall()}
-    for name in world.CITIES:
-        for _ in range(max(0, BUCKETS.get(name, 2) - have.get(name, 0))):
-            generate_market_car(conn, city=name, cheap=True)
+    generate_market_cars(conn, [{"city": name, "cheap": True} for name in world.CITIES
+                                for _ in range(max(0, BUCKETS.get(name, 2) - have.get(name, 0)))])
 
 
 def reprice_special(conn):
@@ -1562,42 +1774,56 @@ def daily_cleanup(conn):
     print(f"[CLEANUP] удалено старых объявлений: {r['cars']}, уведомлений: {r['notifications']}")
 
 
-def market_tick(conn):
-    """Живой рынок: старые объявления уходят (их купил кто-то другой),
-    новые выкладываются в случайные моменты."""
-    # Каждый шаг — отдельной вложенной транзакцией: ошибка в одном не откатывает остальные.
-    for name, step in (("reprice", reprice_special),                  # один раз: битые и «не заводится» — по новым ценам деталей
-                       ("mp_tick", empire_routes.mp_tick),            # онлайн-торги: закрываем лоты, даже если в зале никого
-                       ("season_settle", empire_routes.season_settle),  # награды прошедших сезонов
-                       ("war", war.tick),                               # война районов: доход за день, новые районы, напоминания
-                       ("buckets", ensure_buckets),                     # дешёвые машины для старта с 50 000 ₽
-                       ("legends", ensure_market_legends),              # «Копейка за миллиард» всегда ждёт на рынке
-                       ("retire_legends", empire_routes.retire_legends),  # убранные из музея легенды → замена
-                       ("heal_legends", heal_legends),                  # купленная легенда всегда на постаменте и в гараже
-                       ("cleanup", daily_cleanup),                      # раз в сутки — чистка старого
-                       ("money_watch", guard.money_watch)):             # подозрительный рост денег → сообщение владельцу
-        try:
-            with conn.transaction():
-                step(conn)
-        except Exception as error:
-            print(f"[EMPIRE TICK] {name}: {type(error).__name__}: {error}")
-    # Старые машины без новых полей — проставляем время, чтобы они тоже уходили.
+def fix_old_listings(conn):
+    """Один раз после запуска: объявления без срока или со слишком долгим сроком — к обычному."""
     conn.execute("""
         UPDATE cars SET listed_at=NOW() - (random() * INTERVAL '12 hours'),
                         expires_at=NOW() + (random() * INTERVAL '24 hours')
         WHERE status='market' AND owner_id IS NULL AND expires_at IS NULL
     """)
-
-    # Объявления со старым (слишком долгим) сроком приводим к новому.
     conn.execute("""
         UPDATE cars SET expires_at = listed_at + (INTERVAL '1 hour' + random() * INTERVAL '11 hours')
         WHERE status='market' AND owner_id IS NULL AND legend IS NULL
           AND expires_at > listed_at + INTERVAL '12 hours'
     """)
 
+
+# Фоновые дела рынка: раз в сколько секунд. 0 — шаг сам знает, когда ему пора, и зря базу не трогает.
+MARKET_STEPS = (
+    ("reprice", lambda conn: reprice_special(conn), 86400),                     # один раз: битые и «не заводится» — по новым ценам деталей
+    ("fix_old", fix_old_listings, 86400),
+    ("mp_tick", lambda conn: empire_routes.mp_tick(conn), 0),                   # онлайн-торги: закрываем лоты, даже если в зале никого
+    ("season_settle", lambda conn: empire_routes.season_settle(conn), 0),       # награды прошедших сезонов
+    ("war", lambda conn: war.tick(conn), 0),                                    # война районов: доход за день, новые районы, напоминания
+    ("buckets", ensure_buckets, 300),                                           # дешёвые машины для старта с 50 000 ₽
+    ("legends", ensure_market_legends, 900),                                    # «Копейка за миллиард» всегда ждёт на рынке
+    ("retire_legends", lambda conn: empire_routes.retire_legends(conn), 3600),  # убранные из музея легенды → замена
+    ("heal_legends", heal_legends, 1800),                                       # купленная легенда всегда на постаменте и в гараже
+    ("cleanup", daily_cleanup, 0),                                              # раз в сутки — чистка старого
+    ("money_watch", guard.money_watch, 0),                                      # подозрительный рост денег → сообщение владельцу
+)
+_step_at = {}               # шаг → когда делали в последний раз (monotonic)
+
+
+def market_tick(conn):
+    """Живой рынок: старые объявления уходят (их купил кто-то другой),
+    новые выкладываются в случайные моменты."""
+    # Каждый шаг — отдельной вложенной транзакцией: ошибка в одном не откатывает остальные.
+    for name, step, every in MARKET_STEPS:
+        now_ = time.monotonic()
+        if every and now_ - _step_at.get(name, -1e9) < every:
+            continue
+        _step_at[name] = now_
+        try:
+            with conn.transaction():
+                step(conn)
+        except Exception as error:
+            _step_at.pop(name, None)
+            print(f"[EMPIRE TICK] {name}: {type(error).__name__}: {error}")
+
     # Машину, по которой игрок недавно торговался или записан на осмотр, не трогаем.
     recent = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
-    gone = conn.execute("""
+    gone = {r["id"]: r for r in conn.execute("""
         UPDATE cars c SET status='gone',
             gone_reason=CASE WHEN c.tag='deal' OR random() < 0.65 THEN 'sold' ELSE 'removed' END
         WHERE c.status='market' AND c.owner_id IS NULL AND c.legend IS NULL
@@ -1611,21 +1837,17 @@ def market_tick(conn):
               WHERE a.car_id=c.id AND a.status IN ('scheduled', 'arrived', 'inspecting')
           )
         RETURNING c.id, c.name, c.gone_reason
-    """, (recent,)).fetchall()
+    """, (recent,)).fetchall()}
 
     # Кто добавил ушедшую машину в избранное — узнает об этом.
-    for car in gone:
-        for fav in conn.execute("SELECT player_id FROM favorites WHERE car_id=%s", (car["id"],)).fetchall():
+    if gone:
+        for fav in conn.execute("SELECT player_id, car_id FROM favorites WHERE car_id = ANY(%s)", (list(gone),)).fetchall():
+            car = gone[fav["car_id"]]
             add_notification(conn, fav["player_id"],
                              f"Из избранного: {car['name']} — " + ("продана" if car["gone_reason"] == "sold" else "снята с публикации"))
 
-    # Просмотры у чужих объявлений тоже растут.
-    conn.execute("""
-        UPDATE cars SET views = views + 1
-        WHERE status='market' AND owner_id IS NULL AND random() < 0.15
-    """)
-
-    count = market_count(conn)
+    per = market_per_city(conn)
+    count = sum(per.values())
     if count < MARKET_FLOOR:
         ensure_market(conn)
         return
@@ -1635,13 +1857,15 @@ def market_tick(conn):
     deficit = max(0, MARKET_SIZE - count)
     lam = MARKET_SIZE / MARKET_LIFE_MIN * (MARKET_REFILL_INTERVAL / 60) * (1 + deficit / (MARKET_SIZE * 0.05))
     new, p, edge = 0, 1.0, math.exp(-lam)
-    while new < 25:
+    while new < 40:
         p *= random.random()
         if p <= edge:
             break
         new += 1
-    for _ in range(new):
-        generate_market_car(conn)
+    # чаще — туда, где объявлений не хватает
+    share = market_share()
+    weights = [max(0, want - per.get(name, 0)) + want * .15 for name, want in share.items()]
+    generate_market_cars(conn, [{"city": c} for c in random.choices(list(share), weights, k=new)])
 
 
 # ---------------------------------------------------------
@@ -2229,9 +2453,11 @@ BUYER_PROFILES = [
     {"name": "Тимур", "factor": 0.95},
 ]
 
-MARKET_WORKER_INTERVAL = 5
-MARKET_REFILL_INTERVAL = 20
-ONLINE_TTL_SECONDS = 20
+MARKET_WORKER_INTERVAL = 5      # как часто фоновый поток смотрит, не пора ли что-то сделать (сами проверки — в памяти)
+MARKET_REFILL_INTERVAL = 60     # шаг рынка: уходят старые объявления, приходят новые
+SALE_LOOK = 40                  # в объявления игрока заглядываем раз в столько секунд или к приходу покупателя
+PRESENCE_SAVE = 120             # кто был в игре — в базу одной командой раз в столько секунд
+IDLE_AFTER = 90                 # столько секунд в игре никого — базу больше не трогаем, и она засыпает
 
 _market_worker_stop = threading.Event()
 _market_worker_thread = None
@@ -2249,11 +2475,17 @@ def buyer_chance(ratio):
     return 0.03
 
 
-def matching_requests(conn, car_name):
-    rows = conn.execute(
-        "SELECT * FROM purchase_requests ORDER BY id"
-    ).fetchall()
+_requests = live.Keep(3600)
 
+
+def purchase_requests(conn):
+    """Кто что ищет — несколько строк, они не меняются."""
+    return _requests.get("all", lambda: [{**dict(r), "name": r["car_name"]} for r in conn.execute(
+        "SELECT * FROM purchase_requests ORDER BY id DESC").fetchall()])
+
+
+def matching_requests(conn, car_name):
+    rows = purchase_requests(conn)
     name = car_name.lower()
 
     return [
@@ -2264,14 +2496,7 @@ def matching_requests(conn, car_name):
 
 
 def create_live_buyer(conn, listing, profile, event_time, value):
-    existing = conn.execute("""
-        SELECT id FROM buyer_chats
-        WHERE listing_id=%s AND player_id=%s AND buyer_name=%s
-    """, (listing["id"], listing["player_id"], profile["name"])).fetchone()
-
-    if existing:
-        return False
-
+    """Новый покупатель пишет игроку. Имя в profile — не из тех, кто уже писал (см. pick_buyer_profile)."""
     price = int(listing["price"])
 
     budget = round_price(
@@ -2389,217 +2614,248 @@ def newbie_k(help_, value):
     return 1 + .18 * help_ if help_ and value < NEWBIE_PRICE else 1.0
 
 
+_sale_ctx = live.personal(300)       # игрок → (шанс покупателя, множитель предложения, помощь новичку)
+_sale_at = {}                         # игрок → когда снова заглянуть в его объявления (monotonic)
+
+
+def sales_soon(pid):
+    """Игрок выставил машину или поменял цену — заглянуть в его объявления при первой возможности."""
+    _sale_at.pop(int(pid), None)
+
+
 def process_live_activity(conn, player_id):
-    """
-    Просмотры: каждые 15–20 секунд, 1–4 просмотра.
-    Покупатели: каждые 30–60 секунд, но реже, если цена завышена.
-    Работает только пока игрок онлайн.
-    """
+    return live_activity(conn, [player_id])
+
+
+def live_activity(conn, pids):
+    """Просмотры и покупатели в объявлениях игроков, которые сейчас в игре.
+
+    Просмотры: каждые 15–20 секунд, 1–4 просмотра. Покупатели: каждые 30–60 секунд, но реже, если цена завышена.
+    Все игроки — одним запросом; просмотры, набежавшие с прошлого раза, добавляем разом.
+    Возвращает {игрок: через сколько секунд заглянуть снова}."""
 
     current_time = datetime.now(timezone.utc)
+    soon = lambda a, b, k=1.0: current_time + timedelta(seconds=random.randint(a, b) * k)
 
-    listings = conn.execute("""
+    listings, again, updates, seen_change = {}, {}, [], []
+    for row in conn.execute("""
         SELECT sl.*, c.name, c.year, c.mileage, c.condition,
-               c.price AS car_price, c.hidden_defects, c.repairs_done, c.body_work, c.wreck
+               c.price AS car_price, c.hidden_defects, c.repairs_done, c.body_work, c.wreck, c.city, c.price_city
         FROM sale_listings sl
         JOIN cars c ON c.id=sl.car_id
-        WHERE sl.player_id=%s AND sl.active=1
+        WHERE sl.player_id = ANY(%s) AND sl.active=1
         ORDER BY sl.id
-        FOR UPDATE OF sl
-    """, (player_id,)).fetchall()
+        FOR UPDATE OF sl SKIP LOCKED
+    """, ([int(p) for p in pids],)).fetchall():
+        listings.setdefault(int(row["player_id"]), []).append(dict(row))
 
-    rep_chance, rep_offer = reviews.market_effect(reviews.player_rating(conn, player_id)["effective"]) \
-        if listings else (1.0, 1.0)
-    district_perk = war.perk(conn, player_id) if listings else None
-    buyer_wait = war.PERKS["buyers"]["k"] if district_perk == "buyers" else 1.0
-    help_ = newbie_help(conn, player_id) if listings else 0.0
-    if help_:
-        rep_chance, rep_offer = max(1.0, rep_chance), max(1.0, rep_offer)     # первый плохой отзыв не ставит на игре крест
-        buyer_wait *= 1 - .4 * help_
+    for player_id, mine in listings.items():
+        rep_chance, rep_offer, help_ = remember(conn, _sale_ctx, player_id, lambda: (
+            *reviews.market_effect(reviews.player_rating(conn, player_id)["effective"]), newbie_help(conn, player_id)))
+        district_perk = war.perk(conn, player_id)
+        buyer_wait = war.PERKS["buyers"]["k"] if district_perk == "buyers" else 1.0
+        if help_:
+            rep_chance, rep_offer = max(1.0, rep_chance), max(1.0, rep_offer)     # первый плохой отзыв не ставит на игре крест
+            buyer_wait *= 1 - .4 * help_
+        wake = SALE_LOOK
 
-    for row in listings:
-        listing = dict(row)
-        listing_id = listing["id"]
+        for listing in mine:
+            listing_id = listing["id"]
 
-        # Реальная стоимость машины против цены в объявлении.
-        value = max(1, car_value({
-            "id": listing["car_id"],
-            "price": listing["car_price"],
-            "hidden_defects": listing["hidden_defects"],
-            "repairs_done": listing["repairs_done"],
-            "body_work": listing["body_work"],
-            "wreck": listing["wreck"],
-        }))
-        # бонус района: битые и дорогие машины там берут охотнее
-        perk_k = war.buyer_k(district_perk, value, bool(active_wreck(listing))) * newbie_k(help_, value)
-        value = int(value * perk_k)
-        ratio = int(listing["price"]) / value
+            # Реальная стоимость машины против цены в объявлении.
+            car = {"id": listing["car_id"], "price": listing["car_price"],
+                   **{k: listing[k] for k in ("hidden_defects", "repairs_done", "body_work", "wreck", "city", "price_city")}}
+            value = max(1, car_value(car))
+            # бонус района: битые и дорогие машины там берут охотнее
+            perk_k = war.buyer_k(district_perk, value, bool(active_wreck(listing))) * newbie_k(help_, value)
+            value = int(value * perk_k)
+            ratio = int(listing["price"]) / value
 
-        # Скрытые дефекты покупатель до осмотра не видит: в первом предложении
-        # он ориентируется на то, как машина выглядит в объявлении.
-        offer_value = max(value, 0.92 * perk_k * car_value({
-            "id": listing["car_id"],
-            "price": listing["car_price"],
-            "hidden_defects": listing["hidden_defects"],
-            "repairs_done": listing["repairs_done"],
-            "body_work": listing["body_work"],
-            "wreck": listing["wreck"],
-        }, assume_repaired=True))
-        marks = set(parse_defects(listing.get("disclosed"))) & set(parse_defects(listing["hidden_defects"]))
-        if marks:
-            told = car_value({
-                "id": listing["car_id"], "price": listing["car_price"],
-                "hidden_defects": json.dumps(sorted(marks), ensure_ascii=False),
-                "repairs_done": listing["repairs_done"], "body_work": listing["body_work"], "wreck": listing["wreck"],
-            })
-            offer_value = max(value, min(offer_value, told * perk_k))
+            # ---------- ПРОСМОТРЫ ----------
+            views = favorites = 0
+            next_views = parse_datetime(listing["next_views_at"])
 
-        # ---------- ПРОСМОТРЫ ----------
-        next_views = parse_datetime(listing["next_views_at"])
+            if next_views is None or next_views < current_time - timedelta(minutes=5):
+                next_views = soon(15, 20)            # игрока не было — просмотры считаем с этого момента
 
-        if next_views is None or next_views < current_time - timedelta(minutes=5):
-            conn.execute(
-                "UPDATE sale_listings SET next_views_at=%s WHERE id=%s",
-                (current_time + timedelta(seconds=random.randint(15, 20)), listing_id)
-            )
+            elif next_views <= current_time:
+                for _ in range(1 + int((current_time - next_views).total_seconds() // 17.5)):
+                    views += random.randint(0, 2) if ratio > 1.3 else random.randint(1, 4)
+                    favorites += random.random() < 0.25 * min(1.0, 1 / ratio)
+                next_views = soon(15, 20)
+                if favorites:
+                    add_notification(conn, player_id, f"Кому-то понравилось ваше объявление: {listing['name']}")
 
-        elif next_views <= current_time:
-            views_added = random.randint(0, 2) if ratio > 1.3 else random.randint(1, 4)
-            favorite_added = random.random() < 0.25 * min(1.0, 1 / ratio)
+            # ---------- ПОКУПАТЕЛИ ----------
+            next_buyer = parse_datetime(listing["next_buyer_at"])
 
+            if next_buyer is None or next_buyer < current_time - timedelta(minutes=5):
+                next_buyer = soon(30, 60, buyer_wait)
+
+            elif next_buyer <= current_time:
+                existing_names = {
+                    item["buyer_name"]
+                    for item in conn.execute("""
+                        SELECT buyer_name FROM buyer_chats
+                        WHERE listing_id=%s AND player_id=%s
+                    """, (listing_id, player_id)).fetchall()
+                }
+                profile = pick_buyer_profile(conn, listing, existing_names)
+
+                if profile is None:
+                    # Все покупатели уже написали — новых не будет.
+                    next_buyer = current_time + timedelta(days=3650)
+                else:
+                    if random.random() < min(1.0, buyer_chance(ratio) * rep_chance):
+                        create_live_buyer(conn, listing, profile, current_time, offer_value(car, listing, value, perk_k) * rep_offer)
+                    next_buyer = soon(30, 60, buyer_wait)
+
+            wake = min(wake, (next_buyer - current_time).total_seconds())
+            if views or favorites or next_views != listing["next_views_at"] or next_buyer != listing["next_buyer_at"]:
+                updates.append((listing_id, views, favorites, next_views, next_buyer))
+            if views or favorites:
+                seen_change.append(player_id)
+
+        again[player_id] = max(MARKET_WORKER_INTERVAL, wake)
+
+    if updates:
+        conn.execute("""
+            UPDATE sale_listings sl SET views=sl.views+u.v, favorites=sl.favorites+u.f, next_views_at=u.va, next_buyer_at=u.ba
+            FROM unnest(%s::bigint[], %s::int[], %s::int[], %s::timestamptz[], %s::timestamptz[]) AS u(id, v, f, va, ba)
+            WHERE sl.id=u.id
+        """, [list(col) for col in zip(*updates)])
+        conn.after.append(lambda: [live.sales_changed(p) for p in set(seen_change)])
+    return again
+
+
+def offer_value(car, listing, value, perk_k):
+    """От чего отталкивается покупатель, пока не видел машину: скрытых дефектов он до осмотра не знает,
+    в первом предложении ориентируется на то, как машина выглядит в объявлении."""
+    out = max(value, 0.92 * perk_k * car_value(car, assume_repaired=True))
+    marks = set(parse_defects(listing.get("disclosed"))) & set(parse_defects(listing["hidden_defects"]))
+    if marks:
+        told = car_value({**car, "hidden_defects": json.dumps(sorted(marks), ensure_ascii=False)})
+        out = max(value, min(out, told * perk_k))
+    return out
+
+
+def sales_tick():
+    """Объявления игроков онлайн, которым подошло время. Никому не подошло — базу не трогаем."""
+    now_ = time.monotonic()
+    due = [p for p in live.online_ids() if _sale_at.get(p, 0) <= now_]
+    for i in range(0, len(due), 50):
+        part = due[i:i + 50]
+        for p in part:
+            _sale_at[p] = now_ + 60           # нет объявлений (или заняты прямо сейчас) — проверим через минуту
+        try:
+            with db(quiet=True) as conn:
+                again = live_activity(conn, part)
+            for p, wait in again.items():
+                _sale_at[p] = now_ + wait
+        except Exception as error:
+            print(f"[SALES WORKER ERROR] {type(error).__name__}: {error}")
+    if len(_sale_at) > 5000:
+        for p in [p for p, t in _sale_at.items() if t < now_ - 600]:
+            _sale_at.pop(p, None)
+
+
+def save_presence():
+    """Кто был в игре — в базу одной командой. По этим отметкам считаются «заходил за последние дни» и статистика,
+    а «кто онлайн сейчас» сервер помнит сам (live.py)."""
+    items = live.take_unsaved()
+    if not items:
+        return 0
+    try:
+        with db(quiet=True) as conn:
             conn.execute("""
-                UPDATE sale_listings
-                SET views=views+%s, favorites=favorites+%s, next_views_at=%s
-                WHERE id=%s
-            """, (
-                views_added,
-                1 if favorite_added else 0,
-                current_time + timedelta(seconds=random.randint(15, 20)),
-                listing_id
-            ))
+                INSERT INTO player_activity (player_id, processed_at, online_until)
+                SELECT p, to_timestamp(t), to_timestamp(t) FROM unnest(%s::bigint[], %s::float8[]) AS u(p, t) ORDER BY p
+                ON CONFLICT (player_id) DO UPDATE SET processed_at=EXCLUDED.processed_at,
+                    online_until=GREATEST(player_activity.online_until, EXCLUDED.online_until)
+            """, ([p for p, _ in items], [t for _, t in items]))
+    except Exception:
+        live.put_back(items)
+        raise
+    return len(items)
 
-            if favorite_added:
-                add_notification(
-                    conn,
-                    player_id,
-                    f"Кому-то понравилось ваше объявление: {listing['name']}"
-                )
 
-        # ---------- ПОКУПАТЕЛИ ----------
-        next_buyer = parse_datetime(listing["next_buyer_at"])
+_refs = {"due": True}          # пора ли проверить выплаты за друзей: после запуска и после каждой покупки машины
 
-        if next_buyer is None or next_buyer < current_time - timedelta(minutes=5):
-            conn.execute(
-                "UPDATE sale_listings SET next_buyer_at=%s WHERE id=%s",
-                (current_time + timedelta(seconds=random.randint(30, 60) * buyer_wait), listing_id)
-            )
-            continue
 
-        if next_buyer > current_time:
-            continue
+def pay_referrals():
+    with db() as conn:
+        paid = process_referrals(conn)
+    for inviter, nick in paid:
+        telegram_admin.notify_user_threadsafe(guard.LOOP, inviter,
+            f"🎁 Твой друг <b>{html.escape(str(nick))}</b> начал играть в «Перекуп»!\n\n"
+            f"+{money_text(REF_REWARD)} ₽ уже на твоём счету. Зови ещё — за каждого друга ещё миллион.")
 
-        existing_names = {
-            item["buyer_name"]
-            for item in conn.execute("""
-                SELECT buyer_name FROM buyer_chats
-                WHERE listing_id=%s AND player_id=%s
-            """, (listing_id, player_id)).fetchall()
-        }
 
-        profile = pick_buyer_profile(conn, listing, existing_names)
+OVERLAP = 240                   # столько секунд после запуска рядом может дорабатывать прошлая версия сервера
+_born = time.monotonic()
 
-        if profile is None:
-            # Все покупатели уже написали — новых не будет.
-            conn.execute(
-                "UPDATE sale_listings SET next_buyer_at=%s WHERE id=%s",
-                (current_time + timedelta(days=3650), listing_id)
-            )
-            continue
 
-        if random.random() < min(1.0, buyer_chance(ratio) * rep_chance):
-            create_live_buyer(conn, listing, profile, current_time, offer_value * rep_offer)
+def recheck():
+    """При выкладке старый и новый сервер какое-то время работают с одной базой, и друг о друге не знают.
+    Пока старый не ушёл, запомненное живёт недолго: всё, что он успел записать, увидим сразу."""
+    live.forget_all()
+    market.stale()
+    war._recheck()
+    war._outbox_soon(time.time())
+    empire_routes._open["hours"] = None
 
-        conn.execute(
-            "UPDATE sale_listings SET next_buyer_at=%s WHERE id=%s",
-            (current_time + timedelta(seconds=random.randint(30, 60) * buyer_wait), listing_id)
-        )
 
-    conn.execute(
-        "UPDATE player_activity SET processed_at=%s WHERE player_id=%s",
-        (current_time, player_id)
-    )
+def worker_step(last):
+    """Одно пробуждение фонового потока. last — когда что делали в последний раз."""
+    def job(name, every, fn, due=False):
+        now_ = time.monotonic()
+        if not due and now_ - last.get(name, -1e9) < every:
+            return
+        last[name] = now_
+        try:
+            fn()
+        except Exception as error:
+            print(f"[MARKET WORKER ERROR] {name}: {type(error).__name__}: {error}")
+
+    def tick():
+        with db(quiet=True) as conn:
+            market_tick(conn)
+
+    def refs():
+        _refs["due"] = False
+        pay_referrals()
+
+    if time.monotonic() - _born < OVERLAP:
+        job("recheck", 20, recheck)
+    job("tick", MARKET_REFILL_INTERVAL, tick)
+    job("refs", 600, refs, due=_refs["due"])
+    if war.outbox_due():
+        job("outbox", 0, war.send_outbox)
+    job("sales", 0, sales_tick)
+    job("presence", PRESENCE_SAVE, save_presence)
+
+
+def worker_turn(last):
+    """Никто не играет — базу не трогаем: через 5 минут тишины она засыпает, и часы не идут.
+    Будят её только дела с точным временем: сообщения бота, напоминание о вечерней войне, доход за вчера."""
+    awake = live.quiet_for() < IDLE_AFTER
+    if awake or war.alarm():
+        worker_step(last)
+    else:
+        save_presence()              # последние ушедшие; дальше писать нечего
+    return awake
 
 
 def market_worker_loop():
     print("[LIVE MARKET WORKER] Фоновая обработка запущена")
-
-    last_refill = 0
-    last_ref = 0
-
+    last = {}
     while not _market_worker_stop.is_set():
+        awake = True
         try:
-            if time.time() - last_refill > MARKET_REFILL_INTERVAL:
-                with db() as conn:
-                    market_tick(conn)
-                last_refill = time.time()
-
-            if time.time() - last_ref > 60:
-                last_ref = time.time()
-                try:
-                    with db() as conn:
-                        paid = process_referrals(conn)
-                    for inviter, nick in paid:
-                        telegram_admin.notify_user_threadsafe(guard.LOOP, inviter,
-                            f"🎁 Твой друг <b>{html.escape(str(nick))}</b> начал играть в «Перекуп»!\n\n"
-                            f"+{money_text(REF_REWARD)} ₽ уже на твоём счету. Зови ещё — за каждого друга ещё миллион.")
-                except Exception as error:
-                    print(f"[REFERRAL WORKER ERROR] {type(error).__name__}: {error}")
-
-            try:
-                war.send_outbox()
-            except Exception as error:
-                print(f"[WAR OUTBOX ERROR] {type(error).__name__}: {error}")
-
-            with db() as conn:
-                online_players = conn.execute("""
-                    SELECT player_id FROM player_activity
-                    WHERE online_until > NOW()
-                    ORDER BY player_id
-                """).fetchall()
-
-            for item in online_players:
-                if _market_worker_stop.is_set():
-                    break
-
-                player_id = item["player_id"]
-
-                try:
-                    with db() as conn:
-                        activity = conn.execute("""
-                            SELECT online_until FROM player_activity
-                            WHERE player_id=%s
-                            FOR UPDATE SKIP LOCKED
-                        """, (player_id,)).fetchone()
-
-                        if (
-                            not activity
-                            or not activity["online_until"]
-                            or activity["online_until"] <= datetime.now(timezone.utc)
-                        ):
-                            continue
-
-                        process_live_activity(conn, player_id)
-
-                except Exception as error:
-                    print(
-                        f"[MARKET WORKER PLAYER ERROR] player={player_id}; "
-                        f"{type(error).__name__}: {error}"
-                    )
-
+            awake = worker_turn(last)
         except Exception as error:
             print(f"[MARKET WORKER ERROR] {type(error).__name__}: {error}")
-
-        _market_worker_stop.wait(MARKET_WORKER_INTERVAL)
+        live.wait(MARKET_WORKER_INTERVAL if awake else 30)
 
 
 def start_market_worker():
@@ -2620,6 +2876,13 @@ def start_market_worker():
 
 def stop_market_worker():
     _market_worker_stop.set()
+    live.wake()
+    if _market_worker_thread and _market_worker_thread.is_alive():
+        _market_worker_thread.join(timeout=5)        # пусть закончит начатое, пока база ещё подключена
+    try:
+        save_presence()
+    except Exception as error:
+        print(f"[PRESENCE ERROR] {type(error).__name__}: {error}")
 
 
 # ---------------------------------------------------------
@@ -2802,7 +3065,7 @@ def ensure_player(player_id):
         if player_id in _known_players:
             return
 
-    with db() as conn:
+    with db(quiet=True) as conn:
         conn.execute(
             "INSERT INTO players (id) VALUES (%s) ON CONFLICT (id) DO NOTHING",
             (player_id,)
@@ -2831,6 +3094,7 @@ def player_id_from_header(init_data):
             )
 
     ensure_player(player_id)
+    _me.set(player_id)
     load_time_offset(player_id)
     return player_id
 
@@ -3796,6 +4060,7 @@ app.mount(
 @app.get("/api/subscription")
 def api_subscription(x_telegram_init_data: str | None = Header(default=None)):
     player_id = get_player_id(x_telegram_init_data)
+    _me.set(player_id)
     code = start_param_of(x_telegram_init_data)
     if code:
         try:
@@ -3940,33 +4205,71 @@ def api_referrals(x_telegram_init_data: str | None = Header(default=None)):
             "invited": len(friends), "rewarded": done, "earned": done * REF_REWARD}
 
 
+BEAT_KEEP = 600                # у игрока ничего не менялось — к базе не ходим до 10 минут
+_beats = live.personal(BEAT_KEEP)
+
+
+def beat_view(pid):
+    """Всё, что телефон узнаёт из отметки: осмотры, непрочитанное, пришедшие отзывы. Живёт в памяти, пока у игрока
+    ничего не поменялось или не подошло время (осмотр, приезд, отзыв)."""
+    with db(quiet=True) as conn:
+        row = conn.execute("""
+            SELECT (SELECT COUNT(*) FROM notifications WHERE player_id=%(p)s AND is_read=0) AS notes,
+                   (SELECT COUNT(*) FROM buyer_chats bc JOIN buyer_chat_messages m
+                        ON m.chat_id=bc.id AND m.sender='buyer' AND m.id>bc.last_read_message_id
+                    WHERE bc.player_id=%(p)s AND bc.hidden=0) +
+                   (SELECT COUNT(*) FROM car_negotiations n JOIN chat_messages m
+                        ON m.player_id=n.player_id AND m.car_id=n.car_id AND m.sender<>'player' AND m.id>n.last_read_message_id
+                    WHERE n.player_id=%(p)s AND n.hidden=0) AS messages,
+                   EXISTS (SELECT 1 FROM appointments WHERE player_id=%(p)s
+                           AND status IN ('scheduled', 'arrived', 'inspecting')) AS meets,
+                   (SELECT MIN(visible_at) FROM reviews
+                    WHERE target_kind='player' AND target_id=%(p)s AND notified=0) AS review_at
+        """, {"p": pid}).fetchone()
+        now_, keep = datetime.now(timezone.utc), BEAT_KEEP
+        if row["review_at"] and row["review_at"] <= now_:
+            reviews.deliver(conn, pid, add_notification)
+        elif row["review_at"]:
+            keep = min(keep, (row["review_at"] - now_).total_seconds() + 1)
+        meets = refresh_appointments(conn, pid) if row["meets"] else []
+        if meets:
+            # подписи «сегодня / завтра» и «ты в городе» зависят от времени: раз в 40 секунд и точно в срок осмотра
+            left = [(parse_datetime(m["at" if m["status"] == "scheduled" else "deadline_at"]) - game_now()).total_seconds() / GAME_SPEED
+                    for m in meets]
+            keep = min([keep, 40] + [max(1, x + .5) for x in left if x > 0])
+    # записали что-то (пришёл отзыв, подошёл осмотр) — кеш сброшен, и следующая отметка посчитает заново
+    return {"appointments": meets, "notes": int(row["notes"]), "messages": int(row["messages"]), "keep": keep}
+
+
+def beat_of(pid):
+    return _beats.get(pid, lambda: beat_view(pid), ttl=lambda v: v["keep"])
+
+
 @app.post("/api/heartbeat")
 def api_heartbeat(x_telegram_init_data: str | None = Header(default=None)):
+    """Отметка «я в игре» раз в 12 секунд. Обычно обходится без базы: онлайн и счётчики сервер держит в памяти."""
     pid = get_player_id(x_telegram_init_data)
     ensure_player(pid)
+    _me.set(pid)
     load_time_offset(pid)
-
-    current_time = datetime.now(timezone.utc)
-    online_until = current_time + timedelta(seconds=ONLINE_TTL_SECONDS)
-
-    with db() as conn:
-        conn.execute("""
-            INSERT INTO player_activity (player_id, processed_at, online_until)
-            VALUES (%s, %s, %s)
-            ON CONFLICT (player_id)
-            DO UPDATE SET online_until=EXCLUDED.online_until
-        """, (pid, current_time, online_until))
-
-        appointments = refresh_appointments(conn, pid)
-        reviews.deliver(conn, pid, add_notification)
+    live.seen(pid)
+    view = beat_of(pid)
+    appointments = view["appointments"]
+    # когда телефону стоит отметиться раньше обычного: подходит время осмотра
+    left = [(parse_datetime(m["at"]) - game_now()).total_seconds() / GAME_SPEED for m in appointments if m["status"] == "scheduled"]
 
     return {
         "ok": True,
         "online": True,
-        "online_until": online_until.isoformat(),
         # всплывашка «Пора на осмотр» — только когда осмотр ещё не начинали
         "arrived": [item for item in appointments if item["status"] == "arrived" and not item.get("inspected")],
         "appointments": appointments,
+        "unread_notifications": view["notes"],
+        "unread_messages": view["messages"],
+        "rev": live.rev(pid),                 # изменилось — телефон перечитает игру; нет — незачем
+        "sales": live.sales_rev(pid),         # просмотры и избранное в его объявлениях
+        "next_in": round(min(left), 1) if left and min(left) > 0 else None,
+        "players": live.online_count(),
         **game_clock_info(),
     }
 
@@ -3979,13 +4282,12 @@ def api_heartbeat(x_telegram_init_data: str | None = Header(default=None)):
 @retry_deadlock
 def api_state(x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
+    rev = live.rev(pid)            # до чтения: изменится, пока читаем, — телефон заметит и перечитает
 
-    with db() as conn:
+    with db(quiet=True) as conn:
         # до чтения баланса: новичку тут выдаётся старт 50 000 ₽
         empire_info, empire_extra = empire_routes.brief_and_extra(conn, pid)
-        player = conn.execute(
-            "SELECT * FROM players WHERE id=%s", (pid,)
-        ).fetchone()
+        player = player_row(conn, pid)
 
         garage = conn.execute("""
             SELECT c.id, c.name, c.year, c.mileage, c.condition,
@@ -4047,6 +4349,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             "nickname": player.get("nickname"),
             "total_profit": int(profit["total"]),
             "deals": int(profit["deals"]),
+            "rev": rev,
             **game_clock_info(),
             "world": world_brief(conn, pid),
             "auction": auction_brief(conn, pid),
@@ -4066,15 +4369,6 @@ PUBLIC_CAR_FIELDS = """
     tag, views, listed_at, wreck, exchange, market_price
 """
 
-MARKET_SORTS = {
-    "date": "listed_at DESC NULLS LAST, id DESC",
-    "cheap": "price ASC, id DESC",
-    "expensive": "price DESC, id DESC",
-    "mileage": "mileage ASC, id DESC",
-    "year": "year DESC, id DESC",
-}
-
-
 def market_car_json(row):
     item = dict(row)
     if not item.get("brand"):
@@ -4091,17 +4385,11 @@ def market_car_json(row):
     return item
 
 
-def _csv(value):
-    return [v for v in (value or "").split(",") if v.strip()]
-
-
 # ---------------------------------------------------------
 # СВОЙ РЫНОК У КАЖДОГО
 # Объявление общее, но если игрок его купил — у остальных оно остаётся:
 # под них ставим копию, а купившему эту копию не показываем (hidden_from).
 # ---------------------------------------------------------
-NOT_HIDDEN = "NOT (%s = ANY(COALESCE(hidden_from, ARRAY[]::bigint[])))"
-
 _CAR_COLS = None
 
 
@@ -4118,74 +4406,10 @@ def fork_listing(conn, pid, car_id):
     # Торг, осмотры, переписка, избранное и отчёты других игроков переезжают на их копию.
     for table, extra in (("car_negotiations", ""), ("chat_messages", ""), ("favorites", ""), ("car_reports", ""),
                          ("appointments", " AND kind='buy'")):
-        conn.execute(f"UPDATE {table} SET car_id=%s WHERE car_id=%s AND player_id<>%s{extra}", (new, car_id, pid))
+        for r in conn.execute(f"UPDATE {table} SET car_id=%s WHERE car_id=%s AND player_id<>%s{extra} RETURNING player_id",
+                              (new, car_id, pid)).fetchall():
+            conn.noted.add(int(r["player_id"]))          # у него запомнен осмотр старого объявления
     return new
-
-
-def market_where(params, skip_price=False, pid=None):
-    where = ["status='market'", "owner_id IS NULL"]
-    args = []
-    if pid is not None:
-        where.append(NOT_HIDDEN)
-        args.append(pid)
-
-    brands = _csv(params.get("brand"))
-    if brands:
-        where.append("COALESCE(brand, split_part(name, ' ', 1)) = ANY(%s)")
-        args.append(brands)
-
-    models = [m for m in (params.get("model") or "").split(";;") if "|" in m]
-    if models:
-        where.append("(COALESCE(brand,'') || '|' || COALESCE(model,'')) = ANY(%s)")
-        args.append(models)
-
-    if not skip_price:
-        seg = car_catalog.SEGMENTS.get(params.get("seg") or "")
-        if seg:
-            where.append("price >= %s AND price < %s")
-            args += list(seg)
-        for key, op in (("pmin", ">="), ("pmax", "<=")):
-            v = params.get(key)
-            if v and str(v).isdigit():
-                where.append(f"price {op} %s")
-                args.append(int(v))
-
-    for key, col, op in (("ymin", "year", ">="), ("ymax", "year", "<="), ("kmax", "mileage", "<=")):
-        v = params.get(key)
-        if v and str(v).isdigit():
-            where.append(f"{col} {op} %s")
-            args.append(int(v))
-
-    conds = _csv(params.get("cond"))
-    if conds:
-        # «Битая» — не состояние, а метка объявления; битые не попадают в обычные состояния.
-        normal = [c for c in conds if c != "Битая"]
-        parts = []
-        if normal:
-            parts.append("(condition = ANY(%s) AND COALESCE(tag, '') <> 'wreck')")
-            args.append(normal)
-        if "Битая" in conds:
-            parts.append("tag = 'wreck'")
-        where.append("(" + " OR ".join(parts) + ")")
-
-    cities = [c for c in _csv(params.get("city")) if world.is_city(c)]
-    if cities:
-        where.append("city = ANY(%s)")
-        args.append(cities)
-
-    if params.get("box") in ("Автомат", "Механика"):
-        where.append("gearbox = %s")
-        args.append(params["box"])
-
-    if params.get("deal") in ("1", "true"):
-        where.append("tag = 'deal'")
-
-    words = [w for w in re.split(r"\s+", (params.get("q") or "").strip().lower()) if w][:6]
-    for w in words:
-        where.append("LOWER(name || ' ' || year::text) LIKE %s")
-        args.append(f"%{w}%")
-
-    return " AND ".join(where), args
 
 
 @app.get("/api/listings")
@@ -4200,55 +4424,15 @@ def api_listings(
 
     with db() as conn:
         if type == "buying":
-            requests = conn.execute("""
-                SELECT id, buyer_name, car_name AS name, budget, description
-                FROM purchase_requests ORDER BY id DESC
-            """).fetchall()
-            return [dict(item) for item in requests]
-
+            return purchase_requests(conn)
         if v < 2:
-            cars = conn.execute(f"""
-                SELECT {PUBLIC_CAR_FIELDS}
-                FROM cars
-                WHERE status='market' AND owner_id IS NULL AND NOT (%s = ANY(COALESCE(hidden_from, ARRAY[]::bigint[])))
-                ORDER BY listed_at DESC NULLS LAST, id DESC
-                LIMIT 100
-            """, (pid,)).fetchall()
-            return [market_car_json(car) for car in cars]
-
-        where, args = market_where(params, pid=pid)
-        order = MARKET_SORTS.get(params.get("sort") or "date", MARKET_SORTS["date"])
+            return market.search(conn, {}, pid, limit=100)["items"]
         try:
             offset = max(0, int(params.get("offset") or 0))
             limit = min(60, max(1, int(params.get("limit") or 20)))
         except ValueError:
             offset, limit = 0, 20
-
-        total = conn.execute(f"SELECT COUNT(*) AS n FROM cars WHERE {where}", args).fetchone()["n"]
-        cars = conn.execute(f"""
-            SELECT {PUBLIC_CAR_FIELDS} FROM cars WHERE {where}
-            ORDER BY {order} LIMIT %s OFFSET %s
-        """, args + [limit, offset]).fetchall()
-
-        result = {"total": total, "items": [market_car_json(car) for car in cars]}
-
-        if params.get("counts") == "1":
-            w2, a2 = market_where(params, skip_price=True, pid=pid)
-            rows = conn.execute(f"""
-                SELECT
-                  COUNT(*) FILTER (WHERE price < 300000) AS s1,
-                  COUNT(*) FILTER (WHERE price >= 300000 AND price < 1000000) AS s2,
-                  COUNT(*) FILTER (WHERE price >= 1000000 AND price < 3000000) AS s3,
-                  COUNT(*) FILTER (WHERE price >= 3000000 AND price < 10000000) AS s4,
-                  COUNT(*) FILTER (WHERE price >= 10000000 AND price < 50000000) AS s5,
-                  COUNT(*) FILTER (WHERE price >= 50000000 AND price < 100000000) AS s6,
-                  COUNT(*) FILTER (WHERE price >= 100000000 AND price < 300000000) AS s7,
-                  COUNT(*) FILTER (WHERE price >= 300000000) AS s8
-                FROM cars WHERE {w2}
-            """, a2).fetchone()
-            result["seg_counts"] = dict(rows)
-
-        return result
+        return market.search(conn, params, pid, params.get("sort") or "date", offset, limit, counts=params.get("counts") == "1")
 
 
 @app.get("/api/market/meta")
@@ -4256,16 +4440,7 @@ def api_market_meta(x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
-        rows = conn.execute("""
-            SELECT COALESCE(brand, split_part(name, ' ', 1)) AS brand,
-                   COALESCE(model, '') AS model, COUNT(*) AS n
-            FROM cars WHERE status='market' AND owner_id IS NULL AND NOT (%s = ANY(COALESCE(hidden_from, ARRAY[]::bigint[])))
-            GROUP BY 1, 2
-        """, (pid,)).fetchall()
-
-    counts = {}
-    for r in rows:
-        counts[(r["brand"], r["model"])] = r["n"]
+        counts = market.by_model(conn, pid)
 
     brands = []
     for brand in car_catalog.brands():
@@ -4284,14 +4459,11 @@ def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(defaul
     pid = player_id_from_header(x_telegram_init_data)
 
     with db() as conn:
-        car = conn.execute(f"""
-            UPDATE cars SET views = views + 1
-            WHERE id=%s AND owner_id IS NULL AND status='market' AND NOT (%s = ANY(COALESCE(hidden_from, ARRAY[]::bigint[])))
-            RETURNING {PUBLIC_CAR_FIELDS}
-        """, (car_id, pid)).fetchone()
-        mine = None
-
-        if not car:
+        ad = market.get(conn, car_id, pid)
+        car = mine = None
+        if ad:
+            market.opened(car_id)
+        else:
             # Своя машина (купленная или выставленная) — показываем объявление только для просмотра.
             car = conn.execute(f"SELECT {PUBLIC_CAR_FIELDS} FROM cars WHERE id=%s AND owner_id=%s", (car_id, pid)).fetchone()
             if not car:
@@ -4299,7 +4471,7 @@ def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(defaul
                                     (car_id,)).fetchone()
                 if not gone:
                     raise HTTPException(404, "Объявление снято с публикации — машину уже купили")
-                item = market_car_json(gone)
+                item = {**market_car_json(gone), "views": market.ad_views(gone)}
                 item["specs"] = car_specs.for_car(car_catalog.CATALOG, item.get("brand"), item.get("model"), item.get("gearbox"))
                 item["gone_reason"] = gone.get("gone_reason") or "sold"
                 item["similar"] = []
@@ -4309,7 +4481,7 @@ def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(defaul
                 SELECT price, views, created_at, ad_text FROM sale_listings WHERE car_id=%s AND player_id=%s AND active=1
             """, (car_id, pid)).fetchone() or {}
 
-        item = market_car_json(car)
+        item = ad.view() if ad else market_car_json(car)
         if mine is not None:
             item["mine"] = True
             item["listed"] = bool(mine)
@@ -4325,20 +4497,16 @@ def api_market_car(car_id: int, x_telegram_init_data: str | None = Header(defaul
             item["me"] = reviews.player_rating(conn, pid)
         seg = next((k for k, (lo, hi) in car_catalog.SEGMENTS.items() if lo <= item["price"] < hi), None)
         lo, hi = car_catalog.SEGMENTS.get(seg, (0, 10**12))
-        similar = conn.execute(f"""
-            SELECT {PUBLIC_CAR_FIELDS} FROM cars
-            WHERE status='market' AND owner_id IS NULL AND id<>%s AND NOT (%s = ANY(COALESCE(hidden_from, ARRAY[]::bigint[])))
-              AND price >= %s AND price < %s
-              AND (brand=%s OR body=%s)
-            ORDER BY random() LIMIT 4
-        """, (car_id, pid, lo, hi, item.get("brand"), item.get("body"))).fetchall()
-        item["similar"] = [market_car_json(c) for c in similar]
+        item["similar"] = market.similar(conn, item, pid, lo, hi)
         item["seller"] = seller_summary(conn, item.get("seller_id"))
         item["specs"] = car_specs.for_car(car_catalog.CATALOG, item.get("brand"), item.get("model"), item.get("gearbox"))
         item["report_price"] = REPORT_PRICE
-        item["report_bought"] = bool(conn.execute("SELECT 1 FROM car_reports WHERE player_id=%s AND car_id=%s",
-                                                  (pid, car_id)).fetchone())
+        item["report_bought"] = car_id in remember(conn, _reports, pid, lambda: {r["car_id"] for r in conn.execute(
+            "SELECT car_id FROM car_reports WHERE player_id=%s", (pid,)).fetchall()})
         return item
+
+
+_reports = live.personal(900)          # игрок → машины, на которые он купил отчёт
 
 
 # ---------------- Автоистория: платный отчёт по VIN ----------------
@@ -4487,24 +4655,29 @@ def api_report_buy(car_id: int, x_telegram_init_data: str | None = Header(defaul
         if not conn.execute("SELECT 1 FROM car_reports WHERE player_id=%s AND car_id=%s", (pid, car_id)).fetchone():
             charge(conn, pid, REPORT_PRICE, f"Отчёт об истории: {car['name']}")
             conn.execute("INSERT INTO car_reports (player_id, car_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (pid, car_id))
-        balance = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
+        balance = balance_of(conn, pid)
         return {**build_report(car), "balance": balance}
+
+
+_sellers = live.Keep(300, 2000)       # продавец → он сам и последние отзывы: меняются только от отзывов
 
 
 def seller_summary(conn, seller_id):
     if not seller_id:
         return None
-    s = conn.execute("SELECT * FROM sellers WHERE id=%s", (seller_id,)).fetchone()
+
+    def load():
+        return (conn.execute("SELECT * FROM sellers WHERE id=%s", (seller_id,)).fetchone(),
+                conn.execute("""
+                    SELECT author_name, stars, text, deal, tags FROM reviews
+                    WHERE target_kind='seller' AND target_id=%s ORDER BY id DESC LIMIT 2
+                """, (seller_id,)).fetchall())
+
+    s, real = remember(conn, _sellers, seller_id, load)
     if not s:
         return None
-    listings = conn.execute("""
-        SELECT COUNT(*) AS n FROM cars WHERE seller_id=%s AND status='market' AND owner_id IS NULL
-    """, (seller_id,)).fetchone()["n"]
+    listings = market.by_seller(conn).get(seller_id, 0)
     last = [r for r in reviews.generated_reviews(s, 2)]
-    real = conn.execute("""
-        SELECT author_name, stars, text, deal, tags FROM reviews
-        WHERE target_kind='seller' AND target_id=%s ORDER BY id DESC LIMIT 2
-    """, (seller_id,)).fetchall()
     preview = [{"author": r["author_name"], "stars": r["stars"], "text": r["text"], "deal": r["deal"],
                 "tags": json.loads(r["tags"] or "[]"), "days_ago": 0} for r in real] + last
     return {
@@ -4523,11 +4696,7 @@ def api_seller(seller_id: int, x_telegram_init_data: str | None = Header(default
         if not s:
             raise HTTPException(404, "Продавец не найден")
         summary = seller_summary(conn, seller_id)
-        cars = conn.execute(f"""
-            SELECT {PUBLIC_CAR_FIELDS} FROM cars
-            WHERE seller_id=%s AND status='market' AND owner_id IS NULL AND NOT (%s = ANY(COALESCE(hidden_from, ARRAY[]::bigint[])))
-            ORDER BY listed_at DESC NULLS LAST LIMIT 12
-        """, (seller_id, pid)).fetchall()
+        cars = [a.view() for a in market.ordered(conn) if a.seller == seller_id and pid not in a.hidden][:12]
         real = conn.execute("""
             SELECT author_name, author_player, stars, text, deal, tags, created_at FROM reviews
             WHERE target_kind='seller' AND target_id=%s ORDER BY id DESC LIMIT 20
@@ -4541,7 +4710,7 @@ def api_seller(seller_id: int, x_telegram_init_data: str | None = Header(default
             **summary,
             "distribution": reviews.distribution(float(s["rating"]), int(s["reviews"]), s["id"]),
             "tags": sorted(tags.items(), key=lambda kv: -kv[1])[:6],
-            "cars": [market_car_json(c) for c in cars],
+            "cars": cars,
             "items": items,
         }
 
@@ -4579,6 +4748,7 @@ def api_seller_review(data: SellerReviewInput, x_telegram_init_data: str | None 
         """, (car["seller_id"], (player and player["nickname"]) or "Перекуп", pid, stars,
               json.dumps(tags, ensure_ascii=False), text, f"Купил {car['name']}", data.car_id))
         reviews.apply_review(conn, car["seller_id"], stars, tags)
+        conn.after.append(lambda: _sellers.drop(car["seller_id"]))
         return {"ok": True, "message": "Спасибо! Отзыв опубликован"}
 
 
@@ -4628,7 +4798,7 @@ def api_favorites(x_telegram_init_data: str | None = Header(default=None)):
         result = []
 
         for car in cars:
-            item = market_car_json(car)
+            item = {**market_car_json(car), "views": market.ad_views(car)}
             item["available"] = item["status"] == "market" and item.pop("owner_id") is None
             result.append(item)
 
@@ -4642,7 +4812,7 @@ def api_favorite_toggle(
 ):
     pid = player_id_from_header(x_telegram_init_data)
 
-    with db() as conn:
+    with db(quiet=True) as conn:
         if not get_car(conn, data.car_id):
             raise HTTPException(404, "Машина не найдена")
 
@@ -4751,6 +4921,7 @@ def api_listing_create(
             spread_disclosed(conn, listing_id, marks, car["hidden_defects"])
 
         conn.execute("UPDATE cars SET status='listed' WHERE id=%s", (data.car_id,))
+        conn.after.append(lambda: sales_soon(pid))
 
         return {"ok": True, "listing_id": listing_id}
 
@@ -4966,7 +5137,7 @@ def api_messages_delete(
     pid = player_id_from_header(x_telegram_init_data)
     deleted = 0
 
-    with db() as conn:
+    with db(quiet=True) as conn:
         for item in data.items[:200]:
             kind = item.get("kind")
             try:
@@ -5015,7 +5186,7 @@ def api_buyer_chat_history(
 ):
     pid = player_id_from_header(x_telegram_init_data)
 
-    with db() as conn:
+    with db(quiet=True) as conn:
         chat = conn.execute("""
             SELECT bc.id, bc.listing_id, bc.buyer_name, bc.budget, bc.offer,
                    bc.inspected, bc.status, bc.buyer_accepted, bc.person_id,
@@ -5131,7 +5302,7 @@ def api_buyer_chat_send(
 
     with busy(("buyer", chat_id)):
         # ---------- ШАГ 0: оцениваем сообщение (тон, доводы) ----------
-        with db() as conn:
+        with db(quiet=True) as conn:
             pre = conn.execute("""
                 SELECT bc.id, bc.character, bc.buyer_name, c.name AS car_name, c.year, c.mileage,
                        c.condition, c.hidden_defects, c.repairs_done, c.body_work, c.wreck
@@ -5150,7 +5321,7 @@ def api_buyer_chat_send(
                                   facts, valid, "заплатить больше / поднять цену")
 
         # ---------- ШАГ 1: решение сервера (быстрая транзакция) ----------
-        with db() as conn:
+        with db(quiet=True) as conn:
             chat = conn.execute("""
                 SELECT bc.*, sl.price, c.name AS car_name,
                        c.year, c.mileage, c.condition, COALESCE(sl.ad_text, c.description) AS description,
@@ -5234,7 +5405,7 @@ def api_buyer_chat_send(
             reply = fallback          # игрок просит больше, решения согласиться не было
 
         # ---------- ШАГ 3: сохраняем ответ ----------
-        with db() as conn:
+        with db(quiet=True) as conn:
             reply_id = conn.execute("""
                 INSERT INTO buyer_chat_messages (chat_id, sender, message, created_at)
                 VALUES (%s, 'buyer', %s, %s)
@@ -5378,7 +5549,7 @@ def player_tools(conn, pid, city=None):
         "SELECT tool FROM player_tools WHERE player_id=%s", (pid,)).fetchall()}
     if not city:
         return base
-    home = conn.execute("SELECT home_city FROM players WHERE id=%s", (pid,)).fetchone()["home_city"]
+    home = player_row(conn, pid)["home_city"]
     if not home or city == home:
         return base
     portable = {t for t in base if SHOP_ITEMS.get(t, {}).get("group") in world.PORTABLE_GROUPS}
@@ -5531,7 +5702,7 @@ def api_workshop_car(car_id: int, x_telegram_init_data: str | None = Header(defa
         car = dict(car)
         loc = conn.execute("SELECT city, arrive_at FROM cars WHERE id=%s", (car_id,)).fetchone()
         car.update(loc)
-        world_on = bool(conn.execute("SELECT home_city FROM players WHERE id=%s", (pid,)).fetchone()["home_city"])
+        world_on = bool(player_row(conn, pid)["home_city"])
         if world_on:
             require_workshop(conn, pid, car)
         else:
@@ -5540,7 +5711,7 @@ def api_workshop_car(car_id: int, x_telegram_init_data: str | None = Header(defa
 
 
 def workshop_gate(conn, pid, car):
-    if conn.execute("SELECT home_city FROM players WHERE id=%s", (pid,)).fetchone()["home_city"]:
+    if player_row(conn, pid)["home_city"]:
         require_workshop(conn, pid, car)
     else:
         need_level(conn, pid, progress.WORKSHOP_LEVEL, "Мастерская")
@@ -5909,7 +6080,7 @@ def api_shop(cls: int | None = None, x_telegram_init_data: str | None = Header(d
     with db() as conn:
         shop_city = equipment_city(conn, pid)
         owned = player_tools(conn, pid, shop_city)
-        balance = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
+        balance = balance_of(conn, pid)
 
         stock = player_parts(conn, pid)
         k = war.perk_k(conn, pid, "parts")
@@ -6000,7 +6171,7 @@ def api_shop_buy(
         if not paid:
             raise HTTPException(400, "Недостаточно денег")
 
-        home = conn.execute("SELECT home_city FROM players WHERE id=%s", (pid,)).fetchone()["home_city"]
+        home = player_row(conn, pid)["home_city"]
         if shop_city and home and shop_city != home and item.get("group") not in world.PORTABLE_GROUPS:
             # Оборудование едет в мастерскую того города, где ты сейчас.
             conn.execute("INSERT INTO player_equipment (player_id, city, tool) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
@@ -6407,7 +6578,7 @@ def api_storage(x_telegram_init_data: str | None = Header(default=None)):
             SELECT id, part, wear, car_name, cls FROM player_old_parts
             WHERE player_id=%s ORDER BY id DESC
         """, (pid,)).fetchall()
-        balance = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
+        balance = balance_of(conn, pid)
         bath = SHOP_ITEMS["us_bath"]
 
         return {
@@ -6827,7 +6998,7 @@ def api_chat_open(
 ):
     pid = player_id_from_header(x_telegram_init_data)
 
-    with db() as conn:
+    with db(quiet=True) as conn:
         car = get_car(conn, data.car_id)
         if not car:
             raise HTTPException(404, "Машина не найдена")
@@ -6918,7 +7089,7 @@ def api_chat_send(
 
     with busy(("seller", pid, car_id)):
         # ---------- ШАГ 0: читаем и оцениваем сообщение (тон, доводы) ----------
-        with db() as conn:
+        with db(quiet=True) as conn:
             car = get_car(conn, car_id)
             check_market_car(car)
             negotiation = ensure_negotiation(conn, pid, car)
@@ -6946,7 +7117,7 @@ def api_chat_send(
                                   "снизить цену")
 
         # ---------- ШАГ 1: решение сервера ----------
-        with db() as conn:
+        with db(quiet=True) as conn:
             car = get_car(conn, car_id)
             check_market_car(car)
 
@@ -6987,6 +7158,10 @@ def api_chat_send(
                 SELECT sender, message FROM chat_messages
                 WHERE player_id=%s AND car_id=%s ORDER BY id
             """, (pid, car_id)).fetchall()
+            at_meeting = conn.execute("""
+                SELECT 1 FROM appointments WHERE player_id=%s AND kind='buy' AND car_id=%s
+                  AND status IN ('arrived', 'inspecting') LIMIT 1
+            """, (pid, car_id)).fetchone() is not None
 
         defects = parse_defects(car["hidden_defects"])
         found = (
@@ -7013,11 +7188,6 @@ def api_chat_send(
             defects_text = "Машина без скрытых проблем. "
 
         mood_now = upd.get("mood", 0)
-        with db() as conn:
-            at_meeting = conn.execute("""
-                SELECT 1 FROM appointments WHERE player_id=%s AND kind='buy' AND car_id=%s
-                  AND status IN ('arrived', 'inspecting') LIMIT 1
-            """, (pid, car_id)).fetchone() is not None
         prompt = (
             f"Ты — {car['seller_name']}, частный продавец автомобиля "
             f"{car['name']} {car['year']} года. Пробег: {car['mileage']} км. "
@@ -7073,7 +7243,7 @@ def api_chat_send(
             reply = fallback          # игрок назвал меньше, решения уступить не было, а ИИ «согласился»
 
         # ---------- ШАГ 3: сохраняем ----------
-        with db() as conn:
+        with db(quiet=True) as conn:
             conn.execute("""
                 INSERT INTO chat_messages (player_id, car_id, sender, message, created_at)
                 VALUES (%s, %s, 'seller', %s, %s)
@@ -7272,9 +7442,6 @@ def do_buy(conn, pid, car_id):
                               f"Купил у него {car['name']}", car_id, random.uniform(1, 3))
     seller_row = conn.execute("SELECT id, name, rating FROM sellers WHERE id=%s", (car.get("seller_id"),)).fetchone() \
         if car.get("seller_id") else None
-
-    # На место купленной машины приходит новая.
-    ensure_market(conn)
 
     return {
         "ok": True,
@@ -7755,7 +7922,6 @@ def do_exchange(conn, pid, car_id):
                               f"Обменялся с ним на {car['name']}", car_id, random.uniform(1, 3))
     seller_row = conn.execute("SELECT id, name, rating FROM sellers WHERE id=%s", (car.get("seller_id"),)).fetchone() \
         if car.get("seller_id") else None
-    ensure_market(conn)
     return {
         "ok": True, "price": price, "surcharge": d, "war": war.merge_sales(fights),
         "message": f"Обмен состоялся: {given} → {car['name']} {cash}",
@@ -8207,7 +8373,7 @@ def api_skip_quote(kind: str = Query(...), car_id: int | None = Query(default=No
         else:
             raise HTTPException(400, "Неизвестная перемотка")
         left = max(0, left)
-        balance = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
+        balance = balance_of(conn, pid)
         return {"price": skip_price(conn, pid, left) if left > 0 else 0, "hours": round(left / 3600, 1),
                 "rate": skip_rate(conn, pid), "balance": int(balance)}
 
@@ -8227,6 +8393,7 @@ def api_sleep(x_telegram_init_data: str | None = Header(default=None)):
         conn.execute("""
             UPDATE players SET time_offset=%s, time_history=%s WHERE id=%s
         """, (offset, json.dumps(history[-50:]), pid))
+        conn.after.append(lambda: _offsets.drop(pid))
 
     _time_offset.set((offset, history[-50:]))
 
@@ -8244,9 +8411,7 @@ def api_sleep(x_telegram_init_data: str | None = Header(default=None)):
 @retry_deadlock
 def api_appointments(x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
-
-    with db() as conn:
-        return {"appointments": refresh_appointments(conn, pid), **game_clock_info()}
+    return {"appointments": beat_of(pid)["appointments"], **game_clock_info()}
 
 
 @app.post("/api/appointments")
@@ -8585,7 +8750,7 @@ def api_notifications_unread_count(x_telegram_init_data: str | None = Header(def
 def api_notifications(x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
 
-    with db() as conn:
+    with db(quiet=True) as conn:
         items = conn.execute("""
             SELECT * FROM notifications
             WHERE player_id=%s ORDER BY id DESC LIMIT 50
@@ -8614,6 +8779,7 @@ def advance_time(conn, pid, seconds):
     history = history + [[datetime.now(timezone.utc).isoformat(), offset]]
     conn.execute("UPDATE players SET time_offset=%s, time_history=%s WHERE id=%s",
                  (offset, json.dumps(history[-50:]), pid))
+    conn.after.append(lambda: _offsets.drop(pid))
     _time_offset.set((offset, history[-50:]))
 
 
@@ -8664,9 +8830,7 @@ def api_world(x_telegram_init_data: str | None = Header(default=None)):
         mine = {}
         for r in props:
             mine.setdefault(r["city"], {})[r["kind"]] = int(r["slots"])
-        counts = {r["city"]: r["n"] for r in conn.execute("""
-            SELECT city, COUNT(*) AS n FROM cars WHERE status='market' AND owner_id IS NULL GROUP BY city
-        """).fetchall()}
+        counts = market.by_city(conn)
         my_cars = conn.execute("""
             SELECT c.id, c.name, c.city, c.brand, c.model, c.gearbox, c.arrive_at, c.tow_from, c.tow_depart, c.tow_group, c.tow_kind, c.color_hex, c.body, COALESCE(c.spot, 'garage') AS spot, c.hidden_defects,
                    EXISTS(SELECT 1 FROM sale_listings sl WHERE sl.car_id=c.id AND sl.active=1) AS listed
@@ -8713,7 +8877,7 @@ def api_world(x_telegram_init_data: str | None = Header(default=None)):
         return {
             **me, "cities": cities, "places": places, "moves": moves, "cars": cars,
             "slots": slots_for(conn, pid) if me["home_city"] else 0, "used": garage_count(conn, pid),
-            "balance": conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"],
+            "balance": balance_of(conn, pid),
             **game_clock_info(),
         }
 
@@ -8783,7 +8947,7 @@ class TravelInput(BaseModel):
 
 def charge(conn, pid, amount, title, kind="world"):
     if amount <= 0:
-        return conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
+        return balance_of(conn, pid)
     paid = conn.execute("UPDATE players SET balance=balance-%s WHERE id=%s AND balance>=%s RETURNING balance",
                         (amount, pid, amount)).fetchone()
     if not paid:
@@ -8880,7 +9044,7 @@ def api_travel(data: TravelInput, x_telegram_init_data: str | None = Header(defa
                  if not (data.mode == "car" and cid == data.car_id)]
         if tcars:
             towed = dispatch_tow(conn, pid, tcars, here, data.to, parse_datetime(tr["depart_at"]), data.tow_kind)
-            balance = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
+            balance = balance_of(conn, pid)
             tr["tow"] = towed
         conn.execute("UPDATE players SET travel=%s WHERE id=%s", (json.dumps(tr, ensure_ascii=False), pid))
         return {"ok": True, "balance": balance, "travel": travel_view(tr), "tow": towed}
@@ -9155,7 +9319,7 @@ def api_auction(x_telegram_init_data: str | None = Header(default=None)):
                            "days": items})
         return {"fee": auction.FEE, "hour": auction.HOUR, "doors": auction.DOORS, "paddle": auc_paddle(pid),
                 "city": me["city"], "place": me["place"], "cities": cities,
-                "balance": conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"],
+                "balance": balance_of(conn, pid),
                 **game_clock_info()}
 
 
@@ -9183,6 +9347,7 @@ def api_auction_register(data: AuctionRegInput, x_telegram_init_data: str | None
         paddle = auc_paddle(pid)
         conn.execute("INSERT INTO auction_regs (player_id, city, day, paddle, paid) VALUES (%s,%s,%s,%s,%s)",
                      (pid, data.city, data.day, paddle, auction.FEE))
+        conn.after.append(lambda: _halls.drop((pid, data.city, data.day)))
         add_notification(conn, pid, f"🔨 Ты записан на аукцион: г. {data.city}, {day['date']} в 12:00. Табличка №{paddle}. "
                                     f"Зал открывается в 11:00 — приезжай заранее.")
         return {"ok": True, "balance": balance, "paddle": paddle}
@@ -9192,8 +9357,10 @@ class AuctionBidInput(BaseModel):
     jump: int = 1
 
 
-def auc_presence(conn, pid):
-    me = world_brief(conn, pid)
+def auc_presence(conn, pid, look=False):
+    """look — игрок просто смотрит: где он стоит, помним сами, пока он не в дороге."""
+    row = player_seen(conn, pid) if look else None
+    me = world_brief(conn, pid) if not row or row["travel"] else {"city": row["city"], "place": row["place"] or "home", "travel": None}
     city = me["city"]
     if not auction.is_city(city):
         raise HTTPException(400, "В этом городе аукциона нет — торги идут в Москве, Петербурге и Сочи")
@@ -9256,20 +9423,54 @@ def auc_hall_view(conn, pid, city, day, reg, st, t):
                     "winner": who(ls, res["winner"]) if res else None, "failed": bool(res and res.get("failed")),
                     "car_id": ls.get("car_id")})
     cur = auction.current(st)
-    live = None
+    now_live = None
     if cur:
         lot = lots[cur["i"]]
-        live = {"i": cur["i"], "status": cur["status"], "open": cur["open"], "deadline": cur["deadline"], "price": cur["price"],
+        now_live = {"i": cur["i"], "status": cur["status"], "open": cur["open"], "deadline": cur["deadline"], "price": cur["price"],
                 "leader": who(cur, cur["leader"]), "n": len(cur["bids"]),
                 "bids": [{"t": b[0], "who": who(cur, b[1]), "price": b[2]} for b in cur["bids"][-12:]],
                 "bidders": [who(cur, b["id"]) for b in cur["bidders"]],
                 "next_price": auction.next_price(cur, lot["start"], lot["step"]), "step": lot["step"]}
-    level = player_level(conn, pid)
+    row = player_seen(conn, pid)
     return {"status": "waiting" if t < 0 else ("done" if cur is None else "live"), "t": round(t, 2),
-            "city": city, "day": day, "paddle": paddle, "lots": out, "live": live,
-            "balance": conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"],
-            "cap": progress.price_cap(level), "counts": {"intro": auction.INTRO, "count": auction.COUNT, "after": auction.AFTER},
+            "city": city, "day": day, "paddle": paddle, "lots": out, "live": now_live,
+            "balance": row["balance"],
+            "cap": progress.price_cap(int(row["level"] or 1)), "counts": {"intro": auction.INTRO, "count": auction.COUNT, "after": auction.AFTER},
             **game_clock_info()}
+
+
+_halls = live.Keep(3600, 1000)     # (игрок, город, день) → запись на торги и сохранённый ход
+
+
+class _NeedSave(Exception):
+    pass
+
+
+def auc_reg(conn, pid, city, day):
+    return remember(conn, _halls, (pid, city, day), lambda: conn.execute(
+        "SELECT * FROM auction_regs WHERE player_id=%s AND city=%s AND day=%s", (pid, city, day)).fetchone())
+
+
+def auc_look(conn, pid, city, day, t):
+    """Зал на эту секунду, для просмотра. Соперники играют по seed, поэтому между ставками игрока ход торгов
+    всегда один и тот же: считаем его в памяти, а в базу пишем только ставку, выигрыш игрока и конец торгов."""
+    reg = auc_reg(conn, pid, city, day)
+    if reg:
+        lots = auc_lots(city, day)
+        st = json.loads(reg["state"]) if reg["state"] else auction.new_state(city, day, pid, lots, reg["paddle"])
+
+        def mine(ls, lot):
+            raise _NeedSave          # игрок выиграл лот: деньги и машину — через базу
+
+        try:
+            auction.advance(st, lots, t, mine)
+            if auction.current(st) is not None or st.get("done"):
+                return reg, st, lots
+        except _NeedSave:
+            pass
+    reg, st, lots = auc_load(conn, pid, city, day, t)
+    auc_save(conn, pid, city, day, st)
+    return reg, st, lots
 
 
 def auc_load(conn, pid, city, day, t):
@@ -9289,23 +9490,23 @@ def auc_load(conn, pid, city, day, t):
 def auc_save(conn, pid, city, day, st):
     conn.execute("UPDATE auction_regs SET state=%s WHERE player_id=%s AND city=%s AND day=%s",
                  (json.dumps(st, ensure_ascii=False), pid, city, day))
+    conn.after.append(lambda: _halls.drop((pid, city, day)))
 
 
 @app.get("/api/auction/hall")
 def api_auction_hall(x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
     with db() as conn:
-        me, city = auc_presence(conn, pid)
+        me, city = auc_presence(conn, pid, look=True)
         day = auc_local().date().isoformat()
         t = auc_t(day)
         if t < (auction.DOORS - auction.HOUR) * 60:
             # до 11:00 зал закрыт — но без записи всё равно не пустят
-            if not conn.execute("SELECT 1 FROM auction_regs WHERE player_id=%s AND city=%s AND day=%s", (pid, city, day)).fetchone():
+            if not auc_reg(conn, pid, city, day):
                 raise WorldError("no_reg", "Вас нет в списке участников. На торги пускают только по записи — "
                                            "записаться нужно заранее в приложении «Аукцион» на телефоне.", city=city)
             return {"status": "early", "city": city, "day": day, "opens": f"{auction.DOORS}:00", "t": round(t, 2), **game_clock_info()}
-        reg, st, lots = auc_load(conn, pid, city, day, t)
-        auc_save(conn, pid, city, day, st)
+        reg, st, lots = auc_look(conn, pid, city, day, t)
         return auc_hall_view(conn, pid, city, day, reg, st, t)
 
 
@@ -9328,7 +9529,7 @@ def api_auction_bid(data: AuctionBidInput, x_telegram_init_data: str | None = He
         if cap is not None and price >= cap:
             auc_save(conn, pid, city, day, st)
             raise HTTPException(403, f"🔒 Ставки от {money_text(cap)} ₽ откроются на {progress.level_for_price(price)} уровне")
-        bal = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
+        bal = balance_of(conn, pid)
         if bal < price:
             auc_save(conn, pid, city, day, st)
             raise HTTPException(400, f"Не хватит денег: на счету {money_text(bal)} ₽")
@@ -9418,20 +9619,28 @@ def api_tow(data: TowInput, x_telegram_init_data: str | None = Header(default=No
         return {"ok": True, "balance": balance, "arrive_label": game_label(arrive), "price": q["price"]}
 
 
+_deep_at = 0.0
+
+
 @app.get("/api/health")
-def health():
-    database_ok = False
-
-    try:
-        with db() as conn:
-            conn.execute("SELECT 1")
-        database_ok = True
-
-    except Exception as error:
-        print(f"[DATABASE HEALTH ERROR] {type(error).__name__}: {error}")
+def health(deep: bool = False):
+    """Живы ли сервер и база. Отвечаем по последнему настоящему обращению к базе: сюда каждые 10 минут стучится
+    наш же пинг, и он не должен её будить. ?deep=1 — проверить базу прямо сейчас (не чаще раза в полминуты)."""
+    global _deep_at
+    if deep and time.monotonic() - _deep_at > 30:
+        _deep_at = time.monotonic()
+        try:
+            with db(quiet=True) as conn:
+                conn.execute("SELECT 1")
+        except Exception as error:
+            print(f"[DATABASE HEALTH ERROR] {type(error).__name__}: {error}")
+    database_ok = live.db.ok
 
     return {
         "ok": database_ok,
+        "build": maintenance.build_id(),
+        "online": live.online_count(),
+        "db": live.db.view(),
         "game": "ПЕРЕКУП",
         "ai": "GigaChat",
         "model": GIGACHAT_MODEL,

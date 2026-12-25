@@ -3,6 +3,8 @@ import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 
+from .live import per_tx
+
 MSK = timezone(timedelta(hours=3))
 
 # ---------------------------------------------------------
@@ -145,20 +147,16 @@ def ensure_tables(conn):
 
 
 def track(conn, pid, key, amount=1, mode="add"):
-    """Счётчик: за всё время и за сегодня. mode=max — запоминаем максимум."""
-    for day in ("", today_key()):
-        if mode == "max":
-            conn.execute("""
-                INSERT INTO player_counters (player_id, key, day, value) VALUES (%s, %s, %s, %s)
-                ON CONFLICT (player_id, key, day) DO UPDATE SET value=GREATEST(player_counters.value, EXCLUDED.value)
-            """, (pid, key, day, int(amount)))
-        else:
-            conn.execute("""
-                INSERT INTO player_counters (player_id, key, day, value) VALUES (%s, %s, %s, %s)
-                ON CONFLICT (player_id, key, day) DO UPDATE SET value=player_counters.value + EXCLUDED.value
-            """, (pid, key, day, int(amount)))
+    """Счётчик: за всё время и за сегодня — одним запросом. mode=max — запоминаем максимум."""
+    value = "GREATEST(player_counters.value, EXCLUDED.value)" if mode == "max" else "player_counters.value + EXCLUDED.value"
+    conn.execute(f"""
+        INSERT INTO player_counters (player_id, key, day, value) VALUES (%s, %s, '', %s), (%s, %s, %s, %s)
+        ON CONFLICT (player_id, key, day) DO UPDATE SET value={value}
+    """, (pid, key, int(amount), pid, key, today_key(), int(amount)))
+    conn.touched.add(int(pid))          # могло выполниться задание — игра перечитает себя
 
 
+@per_tx
 def counters(conn, pid):
     rows = conn.execute("""
         SELECT key, day, value FROM player_counters
@@ -236,6 +234,7 @@ def daily_for(pid):
     return picked
 
 
+@per_tx
 def claimed(conn, pid):
     rows = conn.execute("""
         SELECT task_id, period FROM player_task_claims

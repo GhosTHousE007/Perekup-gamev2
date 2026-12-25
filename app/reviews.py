@@ -10,6 +10,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from . import car_catalog, haggle
+from .live import per_tx
 
 # ---------------------------------------------------------
 # ТАБЛИЦЫ
@@ -95,15 +96,29 @@ def _buyer_stats(h, rng):
     return round(rating, 1), count, {k: v for k, v in tags.items() if v > 0}
 
 
-def new_seller(conn, rng=random, kind="seller", name=None):
+NEW_SELLER = """
+    INSERT INTO sellers (name, honesty, rating, reviews, tags, since_days, kind)
+    VALUES """
+
+
+def _seller_values(rng=random, kind="seller", name=None):
     honest = rng.random() < (0.7 if kind == "seller" else 0.8)
     h = rng.uniform(0.72, 1.0) if honest else rng.uniform(0.1, 0.5)
     rating, count, tags = (_seller_stats if kind == "seller" else _buyer_stats)(h, rng)
-    return conn.execute("""
-        INSERT INTO sellers (name, honesty, rating, reviews, tags, since_days, kind)
-        VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING *
-    """, (name or haggle.random_name(), h, rating, count, json.dumps(tags, ensure_ascii=False),
-          rng.randint(20, 1500), kind)).fetchone()
+    return (name or haggle.random_name(), h, rating, count, json.dumps(tags, ensure_ascii=False), rng.randint(20, 1500), kind)
+
+
+def new_sellers(conn, rows):
+    out = []
+    for i in range(0, len(rows), 200):
+        part = rows[i:i + 200]
+        out += conn.execute(NEW_SELLER + ", ".join(["(%s, %s, %s, %s, %s, %s, %s)"] * len(part)) + " RETURNING *",
+                            [v for r in part for v in r]).fetchall()
+    return out
+
+
+def new_seller(conn, rng=random, kind="seller", name=None):
+    return new_sellers(conn, [_seller_values(rng, kind, name)])[0]
 
 
 def buyer_person(conn, chat):
@@ -117,18 +132,19 @@ def buyer_person(conn, chat):
     return row
 
 
-def pick_seller(conn, rng=random):
-    """Иногда новое объявление выставляет продавец, у которого уже есть машины на рынке."""
-    if rng.random() < 0.35:
-        row = conn.execute("""
-            SELECT s.* FROM sellers s
-            JOIN cars c ON c.seller_id=s.id AND c.status='market' AND c.owner_id IS NULL
-            GROUP BY s.id HAVING COUNT(*) < 5
-            ORDER BY random() LIMIT 1
-        """).fetchone()
-        if row:
-            return row
-    return new_seller(conn, rng)
+def pick_sellers(conn, n, rng=random):
+    """n продавцов для новых объявлений: иногда — тот, у кого уже есть машины на рынке, чаще — новый."""
+    if n <= 0:
+        return []
+    again = sum(rng.random() < 0.35 for _ in range(n))
+    out = conn.execute("""
+        SELECT s.* FROM sellers s JOIN (
+            SELECT seller_id FROM cars WHERE status='market' AND owner_id IS NULL AND seller_id IS NOT NULL
+            GROUP BY seller_id HAVING COUNT(*) < 5 ORDER BY random() LIMIT %s) c ON c.seller_id=s.id
+    """, (again,)).fetchall() if again else []
+    out += new_sellers(conn, [_seller_values(rng) for _ in range(n - len(out))])
+    rng.shuffle(out)
+    return out
 
 
 LIE_TEXTS = [
@@ -410,6 +426,7 @@ def add_player_review(conn, player_id, author, role, stars, tags, text, deal, ca
     """, (player_id, author, role, stars, json.dumps(tags, ensure_ascii=False), text, deal, car_id, vis))
 
 
+@per_tx
 def player_rating(conn, player_id):
     r = conn.execute("""
         SELECT COUNT(*) AS n, COALESCE(AVG(stars), 0) AS avg,

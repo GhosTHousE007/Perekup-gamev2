@@ -142,6 +142,7 @@ def test_season_prize_and_random_legend(client, M, player):
     with M.db() as conn:
         conn.execute("INSERT INTO season_points (season, city, district, player_id, points, sales) VALUES (%s,'Москва','Центр',%s,120,12)",
                      (season, pid))
+        R._settled = None                        # сервер помнит, что прошлые сезоны закрыты
         R.season_settle(conn)
         legends = conn.execute("SELECT COUNT(*) AS n FROM museum WHERE player_id=%s", (pid,)).fetchone()["n"]
     assert balance(M, pid) - before == E.SEASON_PRIZE[1] + E.DISTRICT_PRIZE

@@ -261,7 +261,7 @@
     async function poll() {
         if (typeof currentScreen !== "undefined" && currentScreen !== "market") return;
         document.querySelectorAll("#screen-market [data-ago]").forEach(el => { el.textContent = ago(el.dataset.ago); });
-        if (sort !== "date" || loading || document.hidden) return;
+        if (sort !== "date" || loading || gameAsleep()) return;
         try {
             const r = await api(query(F, Q, { offset: 0, limit: 20 }));
             const fresh = r.items.filter(c => Number(c.id) > newestId).length;

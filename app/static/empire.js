@@ -137,11 +137,18 @@ window.Empire = (() => {
         if (window.MenuCar && MenuCar.setPlate) MenuCar.setPlate(e.car ? (e.car.plate || e.plate) : null);   // у легенды — её номер
         const badge = $("badge-story");
         if (badge) badge.classList.toggle("hidden", !(e.ready || e.biz_ready >= 1000));
-        // блок «Онлайн»
-        const cnt = $("mo-count");
-        if (cnt) cnt.textContent = `${num(e.online || 0)} в игре`;
         const sd = $("mo-season");
         if (sd && !(e.war && e.war.on)) { sd.textContent = e.districts ? `🏳️${e.districts}` : `${e.season_days} дн.`; sd.classList.remove("hidden"); }
+        renderOnline();
+    }
+
+    // Блок «Онлайн» в меню: сколько людей в игре и что с торгами. Обновляется с каждой отметкой телефона.
+    function renderOnline(online) {
+        const e = S;
+        if (!e) return;
+        if (online != null) e.online = online;
+        const cnt = $("mo-count");
+        if (cnt) cnt.textContent = `${num(e.online || 0)} в игре`;
         // «Торги»: свой билет, «LIVE» в первые минуты часа или время следующих торгов
         const mt = document.querySelector(".menu-online .mo-hot");
         if (mt) {
@@ -755,10 +762,10 @@ window.Empire = (() => {
     function startLive(name) {
         clearInterval(live);
         live = setInterval(() => {
-            if (document.hidden || currentScreen !== name || (document.getElementById("em-card") || {}).classList?.contains("on")) return;
+            if (gameAsleep() || currentScreen !== name || (document.getElementById("em-card") || {}).classList?.contains("on")) return;
             if (name === "leaders") loadLeaders(false);
             if (name === "season") loadSeason(false);
-        }, 15000);
+        }, 45000);          // таблицу сервер пересчитывает раз в минуту — чаще спрашивать незачем
     }
 
     // =================================================================
@@ -794,7 +801,7 @@ window.Empire = (() => {
         mpFirst = true;
         mpLoad();
         clearInterval(mpTimer); clearInterval(mpTick);
-        mpTimer = setInterval(() => { if (currentScreen === "auction" && aucTab === "mp" && !document.hidden && !document.getElementById("auc")) mpLoad(); }, 5000);
+        mpTimer = setInterval(() => { if (currentScreen === "auction" && aucTab === "mp" && !gameAsleep() && !document.getElementById("auc")) mpLoad(); }, 5000);
         mpTick = setInterval(mpClock, 1000);
     }
     function mpStop() { clearInterval(mpTimer); clearInterval(mpTick); mpTimer = mpTick = null; }
@@ -931,6 +938,6 @@ window.Empire = (() => {
         applyState, profileHTML, onScreen, plateHTML, burst,
         claim, repay, buyBiz, collect, house, plate, pickCar,
         openMuseum, legend, preloadMuseum, like, museumMode, closePanel, lb, card, closeCard, pickDistrict, seasonCity, focus, oldSeason, oldStop,
-        aucTab: setAucTab, openMp, backToMenu, mpPick, mpBuy, mpEnter, mpRefresh,
+        aucTab: setAucTab, openMp, backToMenu, online: renderOnline, mpPick, mpBuy, mpEnter, mpRefresh,
     };
 })();

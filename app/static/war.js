@@ -243,9 +243,9 @@ window.War = (() => {
     function startLive() {
         clearInterval(live);
         live = setInterval(() => {
-            if (document.hidden || currentScreen !== "season" || document.querySelector(".em-modal.on, .wr-card") || !$("war-pick").classList.contains("hidden")) return;
+            if (gameAsleep() || currentScreen !== "season" || document.querySelector(".em-modal.on, .wr-card") || !$("war-pick").classList.contains("hidden")) return;
             load(false);
-        }, 15000);
+        }, 30000);
     }
     function stop() { clearInterval(live); }
 

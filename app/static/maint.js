@@ -153,6 +153,7 @@
 
     async function check() {
         if (reloading) return;
+        if (document.hidden && !el) return schedule(15000);      // свёрнутая игра не спрашивает; вернутся — проверим сразу
         let r = null;
         try {
             const headers = {};

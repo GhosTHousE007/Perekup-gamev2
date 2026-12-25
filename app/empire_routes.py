@@ -13,9 +13,10 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import auction, car_catalog, progress
+from . import auction, car_catalog, live, progress
 from . import empire as E
 from . import main as M
+from .live import per_tx
 
 STATIC_MODELS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "models")
 
@@ -105,9 +106,14 @@ def rub(v):
 # =====================================================================
 # ИГРОК: запись империи
 # =====================================================================
+@per_tx
+def _er(conn, pid):
+    return conn.execute("SELECT * FROM player_empire WHERE player_id=%s", (pid,)).fetchone()
+
+
 def er_row(conn, pid, lock=False):
     q = "SELECT * FROM player_empire WHERE player_id=%s" + (" FOR UPDATE" if lock else "")
-    r = conn.execute(q, (pid,)).fetchone()
+    r = conn.execute(q, (pid,)).fetchone() if lock else _er(conn, pid)
     if r:
         return r
     p = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()
@@ -125,6 +131,15 @@ def er_row(conn, pid, lock=False):
     return conn.execute(q, (pid,)).fetchone()
 
 
+_has_er = set()                 # у кого запись империи точно есть — на каждом экране заново не проверяем
+
+
+def ensure_er(conn, pid):
+    if pid not in _has_er:
+        er_row(conn, pid)
+        conn.after.append(lambda: _has_er.add(pid))
+
+
 def grant_legend(conn, pid, key=None, source="Подарок"):
     """Выдать легенду: машина в гараж (родной город) + постамент в музее. key=None — случайная из тех, что ещё нет."""
     have = {r["legend"] for r in conn.execute("SELECT legend FROM museum WHERE player_id=%s", (pid,)).fetchall()}
@@ -135,7 +150,7 @@ def grant_legend(conn, pid, key=None, source="Подарок"):
     if not pool:
         return None
     lg = random.choice(pool)
-    p = conn.execute("SELECT home_city, city FROM players WHERE id=%s", (pid,)).fetchone()
+    p = M.player_row(conn, pid)
     city = (p and (p["home_city"] or p["city"])) or "Москва"
     v = int(lg["value"])
     car = conn.execute("""
@@ -180,6 +195,7 @@ def new_legends(conn, pid):
     return out
 
 
+@per_tx
 def museum_count(conn, pid):
     return int(conn.execute("SELECT COUNT(*) AS n FROM museum WHERE player_id=%s", (pid,)).fetchone()["n"])
 
@@ -204,6 +220,7 @@ def retire_legends(conn):
                 changed = True
         if changed:
             conn.execute("UPDATE mp_sessions SET lots=%s WHERE hour=%s", (json.dumps(lots, ensure_ascii=False), hour))
+            conn.after.append(_sessions.drop)
     # 2) машины-легенды и постаменты
     cars = conn.execute("SELECT id, owner_id, legend, purchase_price FROM cars WHERE legend = ANY(%s) AND owner_id IS NOT NULL",
                         (old,)).fetchall()
@@ -257,14 +274,17 @@ def district_owner(conn, season, city, district):
     return int(r["player_id"]) if r else None
 
 
+_owned = live.Keep(60)          # сезон → хозяева районов (до войны районов)
+
+
 def owned_districts(conn, season, pid=None):
     """Кто сейчас владеет районами: {(город, район): (игрок, очки)}."""
-    rows = conn.execute("""
-        SELECT DISTINCT ON (city, district) city, district, player_id, points
-        FROM season_points WHERE season=%s AND points >= %s
-        ORDER BY city, district, points DESC, player_id
-    """, (season, E.DISTRICT_MIN)).fetchall()
-    out = {(r["city"], r["district"]): (int(r["player_id"]), int(r["points"])) for r in rows}
+    out = M.remember(conn, _owned, season, lambda: {
+        (r["city"], r["district"]): (int(r["player_id"]), int(r["points"])) for r in conn.execute("""
+            SELECT DISTINCT ON (city, district) city, district, player_id, points
+            FROM season_points WHERE season=%s AND points >= %s
+            ORDER BY city, district, points DESC, player_id
+        """, (season, E.DISTRICT_MIN)).fetchall()})
     if pid is None:
         return out
     return [k for k, v in out.items() if v[0] == pid]
@@ -321,7 +341,7 @@ def status_view(conn, pid, er, mus=None):
 
 def story_values(conn, pid, er, mus=None):
     life, _ = progress.counters(conn, pid)
-    ws = conn.execute("SELECT COUNT(*) AS n FROM player_property WHERE player_id=%s AND kind='workshop'", (pid,)).fetchone()["n"]
+    ws = sum(1 for r in M.property_rows(conn, pid) if r["kind"] == "workshop")
     return {"debt": int(er["debt"]), "debt_total": int(er["debt_total"]), "slots": M.slots_for(conn, pid),
             "sold": int(life.get("sell", 0)), "repairs": int(life.get("repair", 0)), "workshops": int(ws),
             "sto": bool(er["sto"]), "salon": bool(er["salon"]), "museum": museum_count(conn, pid) if mus is None else mus}
@@ -361,7 +381,7 @@ def brief_and_extra(conn, pid):
     cur = st["current"]
     season = E.season_now()
     owned = my_districts(conn, season["n"], pid)
-    bal = int(conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"])
+    bal = int(M.player_row(conn, pid)["balance"])
     info = {"chapter": st["chapter"], "chapter_title": cur["title"] if cur else "Империя построена",
             "chapter_icon": cur["icon"] if cur else "👑", "pct": st["pct"], "ready": bool(cur and cur["ready"]),
             "goal": (cur["goals"][0]["title"] if cur and cur["goals"] else ""),
@@ -408,7 +428,7 @@ def on_sale(conn, pid, car_id, price, profit):
 def old_season_sale(conn, pid, car_id, price, profit):
     """Сезоны до войны районов: каждый сам за себя, очки — в город, где стояла машина."""
     car = conn.execute("SELECT city FROM cars WHERE id=%s", (car_id,)).fetchone()
-    city = (car and car["city"]) or conn.execute("SELECT home_city FROM players WHERE id=%s", (pid,)).fetchone()["home_city"] or "Москва"
+    city = (car and car["city"]) or M.player_row(conn, pid)["home_city"] or "Москва"
     s = E.season_now()["n"]
     f = conn.execute("SELECT district FROM season_focus WHERE season=%s AND city=%s AND player_id=%s", (s, city, pid)).fetchone()
     district = f["district"] if f and f["district"] in E.districts(city) else E.default_district(city, car_id)
@@ -420,6 +440,7 @@ def old_season_sale(conn, pid, car_id, price, profit):
         SET points=season_points.points+EXCLUDED.points, sales=season_points.sales+1,
             profit=season_points.profit+EXCLUDED.profit
     """, (s, city, district, pid, E.sale_points(price, profit), max(0, int(profit or 0))))
+    conn.after.append(lambda: _owned.drop(s))
     after = district_owner(conn, s, city, district)
     if after == pid and before != pid:
         me = player_rows(conn, [pid]).get(pid, {}).get("nick", "Игрок")
@@ -433,7 +454,7 @@ def old_season_sale(conn, pid, car_id, price, profit):
 def ach_extra(conn, pid):
     try:
         er = er_row(conn, pid)
-        bal = int(conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"])
+        bal = int(M.player_row(conn, pid)["balance"])
         season = E.season_now()["n"]
         owned = my_districts(conn, season, pid)
         return {"@balance": bal, "@districts": len(owned), "@city_full": city_full(conn, season, pid, owned),
@@ -468,7 +489,7 @@ def api_empire(x_telegram_init_data: str | None = Header(default=None)):
     pid = M.player_id_from_header(x_telegram_init_data)
     with M.db() as conn:
         er = er_row(conn, pid)
-        bal = conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"]
+        bal = M.player_row(conn, pid)["balance"]
         return {"story": story_view(conn, pid, er), "status": status_view(conn, pid, er), "biz": biz_view(er),
                 "balance": int(bal), "season": season_brief(conn, pid)}
 
@@ -481,7 +502,7 @@ def api_story_repay(data: RepayInput, x_telegram_init_data: str | None = Header(
         debt = int(er["debt"])
         if debt <= 0:
             raise HTTPException(400, "Долга нет")
-        bal = int(conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"])
+        bal = int(M.player_row(conn, pid)["balance"])
         amount = min(int(data.amount), debt, bal)
         if amount < min(1000, debt):
             raise HTTPException(400, "Минимум 1 000 ₽" if bal >= 1000 else "На счету нет денег")
@@ -578,7 +599,7 @@ def api_status_shop(x_telegram_init_data: str | None = Header(default=None)):
     pid = M.player_id_from_header(x_telegram_init_data)
     with M.db() as conn:
         er = er_row(conn, pid)
-        p = conn.execute("SELECT balance, home_city, city FROM players WHERE id=%s", (pid,)).fetchone()
+        p = M.player_row(conn, pid)
         cur = E.HOUSE_IDX.get(er["house"], 0)
         old_back = E.HOUSES[cur]["price"] // 2
         houses = []
@@ -618,7 +639,7 @@ def api_status_plate(data: PlateInput, x_telegram_init_data: str | None = Header
     with M.db() as conn:
         er = er_row(conn, pid, lock=True)
         need_free(er)
-        p = conn.execute("SELECT home_city, city FROM players WHERE id=%s", (pid,)).fetchone()
+        p = M.player_row(conn, pid)
         offer = next((o for o in E.plate_offers(pid, progress.today_key(), p["home_city"] or p["city"]) if o["plate"] == data.plate), None)
         if not offer:
             raise HTTPException(400, "Этот номер уже ушёл — загляни в новые предложения")
@@ -647,21 +668,26 @@ def nick_of(r):
     return (r.get("nickname") or "").strip() or f"Игрок #{str(r['id'])[-4:]}"
 
 
-def online_count(conn):
-    return int(conn.execute("SELECT COUNT(*) AS n FROM player_activity WHERE online_until > NOW()").fetchone()["n"])
+def online_count(conn=None):
+    return live.online_count()
+
+
+_people = live.personal(300, 20_000)      # игрок → как он выглядит в таблицах: их смотрят все и постоянно
 
 
 def player_rows(conn, ids):
     """Ник, уровень, жильё, номер, онлайн ли сейчас и корона «Топ перекуп города» за прошлый сезон."""
     ids = list({int(i) for i in ids if i is not None})
-    if not ids:
-        return {}
+    load = lambda want: _player_rows(conn, want)
+    got = (load(ids) if conn.wrote else _people.many(ids, load)) if ids else {}
+    return {i: {**r, "online": live.is_online(i)} for i, r in got.items()}
+
+
+def _player_rows(conn, ids):
     rows = conn.execute("""
-        SELECT p.id, p.nickname, p.level, p.home_city, e.house, e.plate, e.title,
-               (a.online_until > NOW()) AS online, w.city AS crown
+        SELECT p.id, p.nickname, p.level, p.home_city, e.house, e.plate, e.title, w.city AS crown
         FROM players p
         LEFT JOIN player_empire e ON e.player_id=p.id
-        LEFT JOIN player_activity a ON a.player_id=p.id
         LEFT JOIN LATERAL (SELECT city FROM season_winners
                            WHERE player_id=p.id AND season=%s AND rank=1 LIMIT 1) w ON true
         WHERE p.id = ANY(%s)
@@ -671,7 +697,7 @@ def player_rows(conn, ids):
         h = E.HOUSES[E.HOUSE_IDX.get(r["house"] or "dorm", 0)]
         out[int(r["id"])] = {"pid": int(r["id"]), "nick": nick_of(r), "level": int(r["level"] or 1), "city": r["home_city"],
                              "house_icon": h["icon"], "plate": r["plate"], "title": r["title"],
-                             "online": bool(r["online"]), "crown": r["crown"]}
+                             "crown": r["crown"]}
     return out
 
 
@@ -682,7 +708,7 @@ def api_museum(pid: int = Query(default=0), x_telegram_init_data: str | None = H
     with M.db() as conn:
         if not conn.execute("SELECT 1 FROM players WHERE id=%s", (owner,)).fetchone():
             raise HTTPException(404, "Игрок не найден")
-        er_row(conn, owner)
+        ensure_er(conn, owner)
         have = {r["legend"]: r for r in conn.execute("SELECT legend, placed_at FROM museum WHERE player_id=%s", (owner,)).fetchall()}
         slots = []
         for i in range(E.MUSEUM_SLOTS):
@@ -779,6 +805,9 @@ def ach_points_sql():
     return f"(VALUES {vals}) AS a(id, pts, hard)"
 
 
+_boards = live.Keep(60, 300)     # таблица → места всех игроков: считаем раз в минуту на всех, а не каждому заново
+
+
 @router.get("/api/leaders")
 def api_leaders(board: str = Query(default="profit"), scope: str = Query(default="all"), city: str = Query(default=""),
                 x_telegram_init_data: str | None = Header(default=None)):
@@ -786,8 +815,8 @@ def api_leaders(board: str = Query(default="profit"), scope: str = Query(default
     if board not in BOARDS:
         board = "profit"
     with M.db() as conn:
-        er_row(conn, me)
-        my_city = conn.execute("SELECT home_city, city FROM players WHERE id=%s", (me,)).fetchone()
+        ensure_er(conn, me)
+        my_city = M.player_seen(conn, me)
         if scope == "city" and not city:
             city = my_city["home_city"] or my_city["city"] or "Москва"
         season = E.season_now()["n"]
@@ -812,23 +841,23 @@ def api_leaders(board: str = Query(default="profit"), scope: str = Query(default
             sc = "AND s.city=%(city)s" if scope == "city" else ""
             base = f"""SELECT s.player_id AS id, SUM(s.points) AS v, SUM(s.sales) AS v2 FROM season_points s
                        WHERE s.season=%(season)s {sc} GROUP BY s.player_id"""
-        rows = conn.execute(f"""
-            WITH b AS ({base}), r AS (SELECT id, v, v2, RANK() OVER (ORDER BY v DESC, v2 DESC) AS rank FROM b)
-            SELECT * FROM r WHERE rank <= 50 OR id=%(me)s ORDER BY rank, id
-        """, {"city": city, "season": season, "me": me}).fetchall()
-        info = player_rows(conn, [r["id"] for r in rows])
+        places = M.remember(conn, _boards, (board, season, city if scope == "city" else None), lambda: [
+            (int(r["id"]), int(r["v"] or 0), int(r["v2"] or 0), int(r["rank"])) for r in conn.execute(f"""
+                WITH b AS ({base}) SELECT id, v, v2, RANK() OVER (ORDER BY v DESC, v2 DESC) AS rank FROM b ORDER BY rank, id
+            """, {"city": city, "season": season}).fetchall()])
+        rows = [r for r in places if r[3] <= 50 or r[0] == me]
+        info = player_rows(conn, [r[0] for r in rows])
         if season >= M.war.WAR_SEASON:
-            dist_n = M.war.held_counts(conn, [r["id"] for r in rows])
+            dist_n = M.war.held_counts(conn, [r[0] for r in rows])
         else:
             dist_n = {}
             for (c, _), (p, _) in owned_districts(conn, season).items():
                 if scope != "city" or c == city:
                     dist_n[p] = dist_n.get(p, 0) + 1
         out, mine = [], None
-        for r in rows:
-            pid = int(r["id"])
-            row = {**info.get(pid, {"pid": pid, "nick": "Игрок", "level": 1}), "rank": int(r["rank"]),
-                   "value": int(r["v"] or 0), "v2": int(r["v2"] or 0), "me": pid == me, "districts": dist_n.get(pid, 0)}
+        for pid, value, v2, rank in rows:
+            row = {**info.get(pid, {"pid": pid, "nick": "Игрок", "level": 1}), "rank": rank,
+                   "value": value, "v2": v2, "me": pid == me, "districts": dist_n.get(pid, 0)}
             if pid == me:
                 mine = row
             if row["rank"] <= 50:
@@ -880,9 +909,23 @@ class FocusInput(BaseModel):
     district: str
 
 
+_settled = None                 # для какого сезона уже точно знаем, что все прошлые закрыты
+
+
 def season_settle(conn):
     """Раздаём награды прошедших сезонов (один раз, лениво)."""
     cur = E.season_now()["n"]
+    if _settled == cur:
+        return
+    _settle_past(conn, cur)
+
+    def done():
+        global _settled
+        _settled = cur
+    conn.after.append(done)
+
+
+def _settle_past(conn, cur):
     past = conn.execute("""SELECT DISTINCT season FROM season_points WHERE season < %s
                            AND season NOT IN (SELECT season FROM season_done)""", (cur,)).fetchall()
     for r in past:
@@ -942,8 +985,8 @@ def api_season(city: str = Query(default=""), x_telegram_init_data: str | None =
     me = M.player_id_from_header(x_telegram_init_data)
     with M.db() as conn:
         season_settle(conn)
-        er_row(conn, me)
-        p = conn.execute("SELECT home_city, city FROM players WHERE id=%s", (me,)).fetchone()
+        ensure_er(conn, me)
+        p = M.player_seen(conn, me)
         city = city if city in M.world.CITIES else (p["city"] or p["home_city"] or "Москва")
         s = E.season_now()
         rows = conn.execute("""SELECT district, player_id, points, sales FROM season_points WHERE season=%s AND city=%s
@@ -1049,12 +1092,33 @@ def mp_session(conn, hour, lock=False):
     return conn.execute(q, (hour,)).fetchone()
 
 
+# Зал опрашивают каждые полсекунды, а меняется он только от ставок и ударов молотка: между ними хватает памяти.
+_sessions = live.Keep(7200, 100)      # час торгов → (лоты, ход торгов текстом)
+_tickets = live.Keep(600, 100)        # час торгов → {игрок: табличка} в порядке покупки билетов
+_open = {"hours": None}               # часы с билетами, где торги ещё не закрыты (None — после запуска не смотрели)
+
+
+def mp_read(conn, hour):
+    def load():
+        row = mp_session(conn, hour)
+        return json.loads(row["lots"]), row["state"]
+
+    lots, state = M.remember(conn, _sessions, hour, load)
+    return lots, json.loads(state)
+
+
+def mp_tickets(conn, hour):
+    return M.remember(conn, _tickets, hour, lambda: {int(r["player_id"]): int(r["paddle"]) for r in conn.execute(
+        "SELECT player_id, paddle FROM mp_regs WHERE hour=%s ORDER BY created_at", (hour,)).fetchall()})
+
+
 def mp_sync(conn, hour, skip_locked=False):
     """Торги на эту секунду. Если лот пора закрыть — закрываем под блокировкой и сохраняем."""
-    row = mp_session(conn, hour)
-    lots, st, t = json.loads(row["lots"]), json.loads(row["state"]), mp_t(hour)
+    lots, st = mp_read(conn, hour)
+    t = mp_t(hour)
     if E.mp_advance(st, t) != "due":
         return lots, st, t
+    conn.after.append(lambda: _sessions.drop(hour))
     row = conn.execute("SELECT * FROM mp_sessions WHERE hour=%s FOR UPDATE" + (" SKIP LOCKED" if skip_locked else ""),
                        (hour,)).fetchone()
     if not row:
@@ -1071,7 +1135,7 @@ def mp_close(conn, hour, lot, ls):
         ls["status"], ls["result"] = "unsold", {"winner": None, "price": None}
         return
     pid, price = int(ls["leader"]), int(ls["price"])
-    p = conn.execute("SELECT home_city, city FROM players WHERE id=%s", (pid,)).fetchone()
+    p = M.player_row(conn, pid)
     city = p["home_city"] or p["city"] or "Москва"
     # Легенда, которой ещё нет в музее победителя, едет прямо на постамент (не в гараж).
     to_museum = bool(lot.get("legend")) and not conn.execute(
@@ -1118,8 +1182,7 @@ def mp_who(pid, me, regs, info, paddle):
 
 def mp_hall_view(conn, me, hour, lots, st, t, paddle):
     """Тот же формат, что у зала обычного аукциона — зал рисует один и тот же код."""
-    regs = {int(r["player_id"]): int(r["paddle"]) for r in
-            conn.execute("SELECT player_id, paddle FROM mp_regs WHERE hour=%s ORDER BY created_at", (hour,)).fetchall()}
+    regs = mp_tickets(conn, hour)
     ids = set(regs) | {b[1] for ls in st["lots"] for b in ls["bids"]} \
         | {ls["result"]["winner"] for ls in st["lots"] if ls.get("result") and ls["result"]["winner"]}
     info = player_rows(conn, ids)
@@ -1135,19 +1198,19 @@ def mp_hall_view(conn, me, hour, lots, st, t, paddle):
             item["cover"] = f"/api/mp/cover?hour={hour}&i={ls['i']}"
         out.append(item)
     cur = E.mp_current(st)
-    live = None
+    live_lot = None
     if cur:
         lot = lots[cur["i"]]
-        live = {"i": cur["i"], "status": cur["status"], "open": cur["open"], "deadline": cur["deadline"], "price": cur["price"],
+        live_lot = {"i": cur["i"], "status": cur["status"], "open": cur["open"], "deadline": cur["deadline"], "price": cur["price"],
                 "leader": who(cur["leader"]), "n": len(cur["bids"]),
                 "bids": [{"t": b[0], "who": who(b[1]), "price": b[2]} for b in cur["bids"][-12:]],
                 "bidders": [who(p) for p in regs if p != me][:14],
                 "next_price": E.mp_next_price(cur, lot, 1), "step": lot["step"]}
-    bal = conn.execute("SELECT balance FROM players WHERE id=%s", (me,)).fetchone()["balance"]
+    row = M.player_seen(conn, me)
     return {"online": True, "status": "waiting" if t < 0 else ("done" if cur is None else "live"), "t": round(t, 2),
             "hour": hour, "city": "Онлайн-торги", "day": hour, "start_label": mp_label(hour), "paddle": paddle,
-            "lots": out, "live": live, "players": len(regs), "balance": int(bal),
-            "cap": progress.price_cap(M.player_level(conn, me)),
+            "lots": out, "live": live_lot, "players": len(regs), "balance": int(row["balance"]),
+            "cap": progress.price_cap(int(row["level"] or 1)),
             "counts": {"intro": E.MP_INTRO, "count": E.MP_COUNT, "after": E.MP_AFTER, "open": E.MP_OPEN},
             **M.game_clock_info()}
 
@@ -1155,8 +1218,7 @@ def mp_hall_view(conn, me, hour, lots, st, t, paddle):
 def mp_card(conn, me, hour):
     """Торги для приложения «Аукцион» → «Онлайн»: каталог, запись, что сейчас на подиуме."""
     lots, st, t = mp_sync(conn, hour)
-    reg = conn.execute("SELECT paddle FROM mp_regs WHERE hour=%s AND player_id=%s", (hour, me)).fetchone()
-    n = int(conn.execute("SELECT COUNT(*) AS n FROM mp_regs WHERE hour=%s", (hour,)).fetchone()["n"])
+    tickets = mp_tickets(conn, hour)
     cur = E.mp_current(st)
     phase = "waiting" if t < 0 else ("done" if cur is None else "live")
     won = {int(ls["result"]["winner"]) for ls in st["lots"] if ls.get("result") and ls["result"]["winner"]}
@@ -1170,28 +1232,28 @@ def mp_card(conn, me, hour):
             item.update(price=ls["price"], winner=names.get(w, {}).get("nick", "Игрок"), mine=w == me)
         out.append(item)
     return {"hour": hour, "label": mp_label(hour), "starts": E.mp_start(hour).isoformat(), "t": round(t, 1), "phase": phase,
-            "lot_now": (cur["i"] + 1) if cur and phase == "live" else None, "registered": bool(reg),
-            "paddle": reg["paddle"] if reg else None, "players": n, "lots": out}
+            "lot_now": (cur["i"] + 1) if cur and phase == "live" else None, "registered": me in tickets,
+            "paddle": tickets.get(me), "players": len(tickets), "lots": out}
 
 
 def mp_tick(conn):
-    """Фоновый воркер: закрыть лоты, даже если в зале никого нет (машина должна приехать к победителю)."""
-    cur, _ = mp_hours()
-    prev = (E.mp_start(cur) - timedelta(hours=1)).strftime("%Y%m%d%H")
-    for hour in (prev, cur):
-        if conn.execute("SELECT 1 FROM mp_sessions s WHERE hour=%s AND EXISTS (SELECT 1 FROM mp_regs r WHERE r.hour=s.hour)",
-                        (hour,)).fetchone():
-            mp_sync(conn, hour, skip_locked=True)
+    """Фоновый воркер: закрыть лоты, даже если в зале никого нет (машина должна приехать к победителю) —
+    и даже если сервер несколько часов спал, потому что никто не играл."""
+    if _open["hours"] is None:
+        since = (E.mp_hour()[1] - timedelta(days=2)).strftime("%Y%m%d%H")
+        _open["hours"] = {r["hour"] for r in conn.execute("""
+            SELECT hour, state FROM mp_sessions s WHERE hour >= %s AND EXISTS (SELECT 1 FROM mp_regs r WHERE r.hour=s.hour)
+        """, (since,)).fetchall() if E.mp_current(json.loads(r["state"])) is not None}
+    for hour in sorted(_open["hours"]):
+        if mp_t(hour) >= 0 and E.mp_current(mp_sync(conn, hour, skip_locked=True)[1]) is None:
+            conn.after.append(lambda h=hour: _open["hours"].discard(h))
 
 
 def mp_brief(conn, pid):
     """Для главного меню: билет на ближайшие торги, которые ещё не закончились."""
-    cur, nxt = mp_hours()
-    for r in conn.execute("SELECT r.hour, s.state FROM mp_regs r LEFT JOIN mp_sessions s ON s.hour=r.hour "
-                          "WHERE r.player_id=%s AND r.hour IN (%s, %s) ORDER BY r.hour", (pid, cur, nxt)).fetchall():
-        st = json.loads(r["state"]) if r["state"] else None
-        if st is None or E.mp_current(st) is not None:
-            return mp_label(r["hour"])
+    for hour in mp_hours():
+        if pid in mp_tickets(conn, hour) and E.mp_current(mp_read(conn, hour)[1]) is not None:
+            return mp_label(hour)
     return None
 
 
@@ -1199,9 +1261,9 @@ def mp_brief(conn, pid):
 def api_mp(x_telegram_init_data: str | None = Header(default=None)):
     me = M.player_id_from_header(x_telegram_init_data)
     with M.db() as conn:
-        er_row(conn, me)
+        ensure_er(conn, me)
         cur, nxt = mp_hours()
-        bal = conn.execute("SELECT balance FROM players WHERE id=%s", (me,)).fetchone()["balance"]
+        bal = M.player_seen(conn, me)["balance"]
         return {"now": utcnow().isoformat(), "ticket": E.MP_TICKET, "sessions": [mp_card(conn, me, cur), mp_card(conn, me, nxt)],
                 "balance": int(bal), "online": online_count(conn), "legend_chance": int(E.LEGEND_CHANCE * 100),
                 "timing": {"intro": E.MP_INTRO, "open": E.MP_OPEN, "count": E.MP_COUNT, "after": E.MP_AFTER}}
@@ -1223,6 +1285,7 @@ def api_mp_register(data: MpHourInput, x_telegram_init_data: str | None = Header
         if not conn.execute("INSERT INTO mp_regs (hour, player_id, paddle, created_at) VALUES (%s,%s,%s,%s) "
                             "ON CONFLICT DO NOTHING RETURNING paddle", (data.hour, me, paddle, M.now())).fetchone():
             raise HTTPException(400, "Билет на эти торги у тебя уже есть")
+        conn.after.append(lambda: (_tickets.drop(data.hour), _open["hours"] is not None and _open["hours"].add(data.hour)))
         return {"ok": True, "paddle": paddle, "label": mp_label(data.hour),
                 "message": f"🎟️ Билет на онлайн-торги {mp_label(data.hour)} куплен · табличка №{paddle}"}
 
@@ -1232,20 +1295,23 @@ def api_mp_hall(hour: str = Query(default=""), x_telegram_init_data: str | None 
     me = M.player_id_from_header(x_telegram_init_data)
     with M.db() as conn:
         hour = hour or mp_hours()[0]
-        reg = conn.execute("SELECT paddle FROM mp_regs WHERE hour=%s AND player_id=%s", (hour, me)).fetchone()
-        if not reg:
+        paddle = mp_tickets(conn, hour).get(me)
+        if not paddle:
             raise M.WorldError("no_ticket", f"Без билета в зал не пускают. Билет на онлайн-торги стоит {rub(E.MP_TICKET)} — "
                                             f"купить можно в приложении «Аукцион» → «Онлайн».")
         lots, st, t = mp_sync(conn, hour)
-        return mp_hall_view(conn, me, hour, lots, st, t, int(reg["paddle"]))
+        return mp_hall_view(conn, me, hour, lots, st, t, paddle)
 
 
 @router.get("/api/mp/cover")
 def api_mp_cover(hour: str = Query(...), i: int = Query(...)):
     """3D-модель «тёмной лошадки» для покрывала в зале: только пока лот скрыт, без названия машины."""
     with M.db() as conn:
-        row = conn.execute("SELECT lots FROM mp_sessions WHERE hour=%s", (hour,)).fetchone()
-    lots = json.loads(row["lots"]) if row else []
+        if hour in mp_hours():
+            lots = mp_read(conn, hour)[0]
+        else:
+            row = conn.execute("SELECT lots FROM mp_sessions WHERE hour=%s", (hour,)).fetchone()
+            lots = json.loads(row["lots"]) if row else []
     if not (0 <= i < len(lots)) or not lots[i].get("hidden"):
         raise HTTPException(404, "Нет такого лота")
     lot = lots[i]
@@ -1282,8 +1348,10 @@ def api_mp_bid(data: MpBidInput, x_telegram_init_data: str | None = Header(defau
             raise HTTPException(400, f"Не хватит денег: ставка {rub(price)} блокируется на счету, пока тебя не перебьют")
         if ls["leader"]:
             conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (int(ls["price"]), int(ls["leader"])))
+            M.touch(conn, ls["leader"])
         E.mp_bid(st, t, me, price)
         conn.execute("UPDATE mp_sessions SET state=%s WHERE hour=%s", (json.dumps(st, ensure_ascii=False), data.hour))
+        conn.after.append(lambda: _sessions.drop(data.hour))
         return mp_hall_view(conn, me, data.hour, lots, st, t, int(reg["paddle"]))
 
 
@@ -1303,4 +1371,5 @@ def api_mp_dev_restart(delay: float = Query(default=5), skip: int = Query(defaul
         st["lots"][0]["open"] = None
         st["lots"][skip]["open"] = mp_t(hour) + delay + E.MP_INTRO
         conn.execute("UPDATE mp_sessions SET state=%s WHERE hour=%s", (json.dumps(st), hour))
+        conn.after.append(lambda: _sessions.drop(hour))
         return {"ok": True, "hour": hour, "opens_in": delay + E.MP_INTRO}

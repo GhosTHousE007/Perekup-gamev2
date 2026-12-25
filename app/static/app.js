@@ -62,8 +62,6 @@ let unreadNotificationsCount = 0;
 let previousMessagesCount = null;
 let previousNotificationsCount = null;
 
-let liveUpdateTimer = null;
-let liveUpdateRunning = false;
 let heartbeatTimer = null;
 let heartbeatRunning = false;
 
@@ -211,6 +209,7 @@ function headers() {
 }
 
 async function api(path, options = {}) {
+    if (options.method && options.method !== "GET" && path !== "/api/heartbeat") stateDirty = true;
     const response = await fetch(API + path, {
         ...options,
         headers: {
@@ -535,60 +534,80 @@ function countUnread(chats) {
     return chats.reduce((total, chat) => total + Number(chat.unread_count || 0), 0);
 }
 
-async function refreshUnreadCounts(showToasts = false) {
-    try {
-        const [chats, notifications] = await Promise.all([
-            api("/api/messages"),
-            api("/api/notifications/unread-count")
-        ]);
+// Счётчики приходят вместе с отметкой «я в игре». Стало больше — всплывашка.
+function showUnread(messages, notifications) {
+    const newMessagesCount = Number(messages || 0);
+    const newNotificationsCount = Number(notifications || 0);
 
-        const newMessagesCount = countUnread(chats);
-        const newNotificationsCount = Number(notifications.count || 0);
-
-        if (
-            showToasts &&
-            previousMessagesCount !== null &&
-            newMessagesCount > previousMessagesCount
-        ) {
-            toast("Новое сообщение от покупателя!", "info");
-            haptic("success");
-        } else if (
-            showToasts &&
-            previousNotificationsCount !== null &&
-            newNotificationsCount > previousNotificationsCount
-        ) {
-            toast("Новое игровое уведомление!", "info");
-        }
-
-        previousMessagesCount = newMessagesCount;
-        previousNotificationsCount = newNotificationsCount;
-        unreadMessagesCount = newMessagesCount;
-        unreadNotificationsCount = newNotificationsCount;
-
-        updateUnreadBadges();
-    } catch (error) {
-        console.warn("Не удалось обновить счётчики:", error);
+    if (previousMessagesCount !== null && newMessagesCount > previousMessagesCount) {
+        toast("Новое сообщение от покупателя!", "info");
+        haptic("success");
+    } else if (previousNotificationsCount !== null && newNotificationsCount > previousNotificationsCount) {
+        toast("Новое игровое уведомление!", "info");
     }
+
+    previousMessagesCount = newMessagesCount;
+    previousNotificationsCount = newNotificationsCount;
+    unreadMessagesCount = newMessagesCount;
+    unreadNotificationsCount = newNotificationsCount;
+
+    updateUnreadBadges();
+}
+
+// Игрок что-то прочитал — сразу обновить счётчики.
+function refreshUnreadCounts() {
+    return sendHeartbeat();
 }
 
 // --------------------------------------------------
-// HEARTBEAT И АВТООБНОВЛЕНИЕ
+// ОТМЕТКА «Я В ИГРЕ» И АВТООБНОВЛЕНИЕ
 // --------------------------------------------------
+// Раз в 12 секунд телефон отмечается и в ответ узнаёт, сколько непрочитанного, что с осмотрами и менялось ли
+// у игрока хоть что-нибудь (rev). Игру перечитываем, только если менялось, — раньше это делалось вслепую
+// каждые 15 секунд, и сервер без конца спрашивал базу об одном и том же.
+
+const BEAT_MS = 12000;
+const STATE_GAP = 20000;            // состояние игры — не чаще раза в 20 секунд
+const STATE_OLD = 180000;           // …и не реже раза в 3 минуты: часть его меняется просто со временем
+const AWAY_MS = 30 * 60000;         // игру полчаса не трогали — она засыпает до первого касания
+
+let beat = {};                      // последний ответ на отметку
+let beatSoon = null, beatAgain = false;
+let stateRev = null, stateAt = 0, stateDirty = true;
+const shownMark = {};               // экран → что на нём сейчас показано
+let lastTouch = Date.now(), asleep = false;
+
+// Игра спит: свёрнута или её давно не трогали. Экраны, которые обновляются сами, в это время молчат.
+window.gameAsleep = () => asleep || document.visibilityState === "hidden";
+
+["pointerdown", "touchstart", "keydown", "wheel"].forEach(type => document.addEventListener(type, () => {
+    lastTouch = Date.now();
+    if (asleep) { asleep = false; sendHeartbeat(); }
+}, { passive: true, capture: true }));
 
 async function sendHeartbeat() {
-    if (!gameUnlocked || heartbeatRunning) return;
+    if (!gameUnlocked) return;
     if (document.visibilityState === "hidden") return;
+    if (Date.now() - lastTouch > AWAY_MS) { asleep = true; return; }
+    if (heartbeatRunning) { beatAgain = true; return; }
 
     heartbeatRunning = true;
+    clearTimeout(beatSoon);
 
     try {
-        const result = await api("/api/heartbeat", { method: "POST" });
-        syncClock(result);
-        handleAppointments(result.appointments, result.arrived);
+        beat = await api("/api/heartbeat", { method: "POST" });
+        syncClock(beat);
+        handleAppointments(beat.appointments, beat.arrived);
+        showUnread(beat.unread_messages, beat.unread_notifications);
+        if (window.Empire && Empire.online) Empire.online(beat.players);
+        refreshChanged();
+        // подходит время осмотра — отметиться ровно к нему, не дожидаясь своей очереди
+        if (beat.next_in != null && beat.next_in * 1000 < BEAT_MS) beatSoon = setTimeout(sendHeartbeat, beat.next_in * 1000 + 400);
     } catch (error) {
         console.warn("Не удалось отправить heartbeat:", error);
     } finally {
         heartbeatRunning = false;
+        if (beatAgain) { beatAgain = false; sendHeartbeat(); }
     }
 }
 
@@ -596,47 +615,30 @@ function startHeartbeat() {
     if (heartbeatTimer) clearInterval(heartbeatTimer);
 
     sendHeartbeat();
-    heartbeatTimer = setInterval(sendHeartbeat, 5000);
+    heartbeatTimer = setInterval(sendHeartbeat, BEAT_MS);
 }
 
-async function updateGameLive() {
-    if (!gameUnlocked || liveUpdateRunning) return;
-    if (document.visibilityState === "hidden") return;
-
-    liveUpdateRunning = true;
-
-    try {
-        await refreshUnreadCounts(true);
-        if (Date.now() - (window.__stateAt || 0) > 20000) { window.__stateAt = Date.now(); loadState().catch(() => {}); }
-
-        if (currentScreen === "myListings") {
-            await loadMyListings(true);
-        }
-
-        if (currentScreen === "messages") {
-            await loadMessages(true);
-        }
-
-        if (currentScreen === "notifications") {
-            await loadNotifications(true);
-        }
-    } catch (error) {
-        console.warn("Ошибка автоматического обновления:", error);
-    } finally {
-        liveUpdateRunning = false;
-    }
+// Что должно поменяться, чтобы экран стоило перечитать
+function screenMark(name) {
+    if (name === "myListings") return `${beat.rev}|${beat.sales}|${beat.unread_messages}`;
+    if (name === "messages") return `${beat.rev}|${beat.unread_messages}`;
+    if (name === "notifications") return beat.unread_notifications ? `${beat.rev}|${beat.unread_notifications}` : shownMark.notifications;
+    return undefined;
 }
 
-function startLiveUpdates() {
-    if (liveUpdateTimer) clearInterval(liveUpdateTimer);
+function refreshChanged() {
+    const age = Date.now() - stateAt;
+    if (beat.rev !== stateRev ? age > STATE_GAP : age > STATE_OLD) loadState().catch(() => {});
 
-    liveUpdateTimer = setInterval(updateGameLive, 15000);
+    const load = { myListings: loadMyListings, messages: loadMessages, notifications: loadNotifications }[currentScreen];
+    if (load && screenMark(currentScreen) !== shownMark[currentScreen]) load(true);
 }
 
 document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && gameUnlocked) {
+        lastTouch = Date.now();
+        asleep = false;
         sendHeartbeat();
-        updateGameLive();
     }
 });
 
@@ -774,7 +776,7 @@ async function startGameLoading() {
         gameUnlocked = true;
 
         // Загрузка идёт не меньше 1,6 секунды, чтобы анимация успела отыграть.
-        await Promise.all([loadState(), refreshUnreadCounts(), wait(1600)]);
+        await Promise.all([loadState(), wait(1600)]);
 
         clearInterval(progressTimer);
         setProgress(100);
@@ -819,7 +821,6 @@ async function enterGame() {
     }
 
     startHeartbeat();
-    startLiveUpdates();
 
     setTimeout(() => document.body.classList.remove("entering"), 1400);
 }
@@ -1060,7 +1061,7 @@ function showScreen(name) {
     activateScreen(name);
 
     if (name === "home") {
-        loadState().catch(() => {});
+        loadStateIfOld().catch(() => {});
         loadAppointments();
     }
 
@@ -1089,7 +1090,7 @@ function showScreen(name) {
     if (window.Empire) Empire.onScreen(name);
     if (name === "menu") {
         loadAppointments();
-        loadState().catch(() => {});
+        loadStateIfOld().catch(() => {});
     }
     if (name === "calendar") {
         renderCalendar();
@@ -1278,9 +1279,18 @@ function goBackFromBuyerChat() {
 // ГЛАВНЫЙ ЭКРАН
 // --------------------------------------------------
 
+// Перешёл с экрана на экран, ничего не сделав, — то, что загружено только что, ещё годится.
+function loadStateIfOld() {
+    const fresh = gameState && !stateDirty && beat.rev === stateRev && Date.now() - stateAt < 30000;
+    return fresh ? Promise.resolve(gameState) : loadState();
+}
+
 async function loadState() {
     try {
+        stateAt = Date.now();
+        stateDirty = false;
         gameState = await api("/api/state");
+        stateRev = gameState.rev ?? null;
         syncClock(gameState);
 
         const xp = Number(gameState.xp || 0);
@@ -1313,6 +1323,7 @@ async function loadState() {
 
         return gameState;
     } catch (error) {
+        stateDirty = true;
         console.error(error);
 
         if (gameUnlocked) toast(error.message, "error");
@@ -1341,6 +1352,7 @@ async function loadMyListings(silent = false) {
     if (!silent) {
         container.innerHTML = "<p class='muted'>Загружаем твои объявления...</p>";
     }
+    shownMark.myListings = screenMark("myListings");
 
     try {
         const listings = await api("/api/my-listings");
@@ -2192,6 +2204,7 @@ async function loadMessages(silent = false) {
     if (!silent) {
         container.innerHTML = "<p class='muted'>Загружаем диалоги...</p>";
     }
+    shownMark.messages = screenMark("messages");
 
     try {
         msgChats = await api("/api/messages");
@@ -2427,6 +2440,7 @@ async function loadNotifications(silent = false) {
     if (!silent) {
         container.innerHTML = "<p class='muted'>Загружаем уведомления...</p>";
     }
+    shownMark.notifications = screenMark("notifications");
 
     try {
         const items = await api("/api/notifications");
@@ -2453,6 +2467,7 @@ async function loadNotifications(silent = false) {
             }).join("");
         }
 
+        shownMark.notifications = undefined;        // прочитано: следующее новое снова обновит экран
         unreadNotificationsCount = 0;
         previousNotificationsCount = 0;
         updateUnreadBadges();

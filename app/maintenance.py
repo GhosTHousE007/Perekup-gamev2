@@ -23,7 +23,7 @@ DEPLOY_TIMEOUT = 20 * 60    # если обнова так и не приеха�
 _db = None
 _notify = None
 _build = "dev"
-_cache = {"at": 0.0, "manual": None}
+_flags = {"manual": None, "skip": None}     # что включено прямо сейчас; в базе — копия на случай перезапуска сервера
 _auto = {"sha": None, "since": 0.0}
 _thread = None
 _stop = threading.Event()
@@ -54,12 +54,6 @@ def _ensure_table(conn):
     conn.execute("CREATE TABLE IF NOT EXISTS app_flags (key TEXT PRIMARY KEY, value TEXT, updated_at TIMESTAMPTZ DEFAULT now())")
 
 
-def _get(key):
-    with _db() as conn:
-        row = conn.execute("SELECT value FROM app_flags WHERE key=%s", (key,)).fetchone()
-        return row["value"] if row else None
-
-
 def _set(key, value):
     with _db() as conn:
         if value is None:
@@ -72,36 +66,34 @@ def _set(key, value):
             )
 
 
-def _manual():
-    # Опрашивают все игроки каждые ~15 секунд — держим короткий кэш.
-    now = time.time()
-    if now - _cache["at"] > 4:
-        try:
-            _cache["manual"] = _get("maintenance")
-            _cache["skip"] = _get("deploy_skip")
-        except Exception as error:
-            print(f"[MAINTENANCE] {type(error).__name__}: {error}")
-        _cache["at"] = now
-    return _cache.get("manual")
+def _save(key, value):
+    """Плашка уже переключилась; база нужна, только чтобы пережить перезапуск сервера. False — не записалось."""
+    try:
+        _set(key, value)
+        return True
+    except Exception as error:
+        print(f"[MAINTENANCE] {type(error).__name__}: {error}")
+        return False
 
 
 def set_manual(text):
-    """text=None — выключить; строка (можно пустую) — включить."""
-    _set("maintenance", None if text is None else (text or "-"))
-    _cache["at"] = 0
+    """text=None — выключить; строка (можно пустую) — включить. Работает, даже если база не отвечает:
+    тогда вернёт False — после перезапуска сервера переключать придётся заново."""
+    _flags["manual"] = None if text is None else (text or "-")
+    return _save("maintenance", _flags["manual"])
 
 
 def skip_deploy():
     """Админ выключил плашку во время ожидания обновы — текущий коммит больше не ждём."""
     if _auto["sha"]:
-        _set("deploy_skip", _auto["sha"])
-    _cache["at"] = 0
+        _flags["skip"] = _auto["sha"]
+        _save("deploy_skip", _auto["sha"])
 
 
 def state():
-    manual = _manual()
+    manual = _flags["manual"]
     deploy = bool(
-        _auto["sha"] and _auto["sha"] != _cache.get("skip")
+        _auto["sha"] and _auto["sha"] != _flags["skip"]
         and time.time() - _auto["since"] < DEPLOY_TIMEOUT
     )
     text = manual if manual and manual != "-" else ""
@@ -160,9 +152,11 @@ def setup(db, static_dir, notify=None):
     _build = _calc_build(static_dir)
     with _db() as conn:
         _ensure_table(conn)
+        saved = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM app_flags").fetchall()}
+    _flags.update(manual=saved.get("maintenance"), skip=saved.get("deploy_skip"))
     # Новый сервер поднялся на том коммите, которого ждали, — сообщаем админу.
     try:
-        pending = _get("deploy_pending")
+        pending = saved.get("deploy_pending")
         if pending and OWN_COMMIT and pending.startswith(OWN_COMMIT[:12]):
             _set("deploy_pending", None)
             _say(f"✅ Обновление <code>{OWN_COMMIT[:7]}</code> выложено. Техработы сняты, игра у игроков перезагружается.")

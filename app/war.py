@@ -10,6 +10,7 @@
 а итоги любого прошедшего дня можно получить и с опозданием — если сервер в полночь спал.
 """
 import os
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -18,8 +19,9 @@ from pydantic import BaseModel
 
 from . import empire as E
 from . import empire_routes as R
-from . import guard, progress, telegram_admin, world
+from . import guard, live, progress, telegram_admin, world
 from . import main as M
+from .live import per_tx
 
 router = APIRouter()
 
@@ -149,8 +151,21 @@ def war_hour(now=None):
 # =====================================================================
 # СОСТОЯНИЕ ГОРОДА
 # =====================================================================
-CACHE_SEC = 5
-_cache = {}        # город → (когда посчитали, состояние): бонусы районов спрашивают очень часто
+_cache = live.Keep(30)          # город → состояние: бонусы районов спрашивают очень часто
+_country = live.Keep(20)        # вся страна и общие для всех таблицы экрана «Районы»
+_grown = live.Keep(600)         # сколько районов открыто сверх первых трёх
+_mine = live.personal(900)      # игрок → его район, доход, продавал ли сегодня: меняется только от его дел
+
+
+def _changed(conn, city):
+    """В городе что-то поменялось: после commit все увидят новое."""
+    conn.after.append(lambda: (_cache.drop(city), _country.drop()))
+
+
+def _recheck():
+    """Состав команд поменялся: на ближайшем шаге проверить, не пора ли открыть новый район."""
+    global _last_sync
+    _last_sync = 0.0
 
 
 def perk_of(city, district):
@@ -165,9 +180,33 @@ def color_of(city, district):
     return COLORS[(names.index(district) if district in names else 0) % len(COLORS)]
 
 
+@per_tx
+def _member(conn, pid):
+    return conn.execute("SELECT * FROM district_members WHERE player_id=%s", (pid,)).fetchone()
+
+
 def member(conn, pid, lock=False):
-    return conn.execute("SELECT * FROM district_members WHERE player_id=%s" + (" FOR UPDATE" if lock else ""),
-                        (pid,)).fetchone()
+    if lock:
+        return conn.execute("SELECT * FROM district_members WHERE player_id=%s FOR UPDATE", (pid,)).fetchone()
+    return _member(conn, pid)
+
+
+def own(conn, pid):
+    """Район игрока и его дела — из памяти. {"me": строка district_members, "ready": доход, "today": продаж сегодня}."""
+    day = now_msk().date()
+
+    def load():
+        me = member(conn, pid)
+        if not me:
+            return {"day": day, "me": None, "ready": 0, "today": 0}
+        r = conn.execute("""
+            SELECT (SELECT COALESCE(SUM(amount), 0) FROM war_income WHERE player_id=%s AND claimed_at IS NULL) AS ready,
+                   COALESCE((SELECT sales FROM war_player_days WHERE player_id=%s AND day=%s), 0) AS today
+        """, (pid, pid, day)).fetchone()
+        return {"day": day, "me": me, "ready": int(r["ready"]), "today": int(r["today"])}
+
+    got = M.remember(conn, _mine, pid, load)
+    return got if got["day"] == day else load()
 
 
 def _holders(opened, manned, power):
@@ -186,7 +225,8 @@ def states(conn, cities=None, day=None):
     """Полная картина по городам: открытые районы, люди, сила, хозяева. day — на конец этого дня."""
     cities = list(cities or world.CITIES)
     day = day or now_msk().date()
-    grown = {r["city"]: int(r["n"]) for r in conn.execute("SELECT city, n FROM war_cities").fetchall()}
+    grown = M.remember(conn, _grown, "all", lambda: {
+        r["city"]: int(r["n"]) for r in conn.execute("SELECT city, n FROM war_cities").fetchall()})
     out = {}
     for c in cities:
         names = E.districts(c)
@@ -195,9 +235,9 @@ def states(conn, cities=None, day=None):
     for r in conn.execute(f"""
             SELECT m.city, m.district, COUNT(*) AS n,
                    COUNT(*) FILTER (WHERE a.online_until > NOW() - INTERVAL '{ACTIVE_DAYS} days') AS active,
-                   COUNT(*) FILTER (WHERE a.online_until > NOW()) AS online
+                   COUNT(*) FILTER (WHERE m.player_id = ANY(%s)) AS online
             FROM district_members m LEFT JOIN player_activity a ON a.player_id=m.player_id
-            WHERE m.city = ANY(%s) GROUP BY m.city, m.district""", (cities,)).fetchall():
+            WHERE m.city = ANY(%s) GROUP BY m.city, m.district""", (live.online_ids(), cities)).fetchall():
         out[r["city"]]["members"][r["district"]] = {"n": int(r["n"]), "active": int(r["active"]), "online": int(r["online"])}
     season = _season_of(day)
     if season["n"] >= WAR_SEASON:
@@ -216,15 +256,15 @@ def states(conn, cities=None, day=None):
     return out
 
 
+def country(conn):
+    """Все города разом, для просмотра: одно на всех, считаем раз в 20 секунд и после любой продажи."""
+    return M.remember(conn, _country, (now_msk().date(), "states"), lambda: states(conn))
+
+
 def city_state(conn, city, cached=False):
     if cached:
-        hit = _cache.get(city)
-        if hit and time.monotonic() - hit[0] < CACHE_SEC:
-            return hit[1]
-    st = states(conn, [city])[city]
-    if cached:
-        _cache[city] = (time.monotonic(), st)
-    return st
+        return M.remember(conn, _cache, city, lambda: states(conn, [city])[city])
+    return states(conn, [city])[city]
 
 
 def boost(st, gang):
@@ -268,7 +308,7 @@ def margin(st, district):
 # =====================================================================
 def perk(conn, pid):
     """Какой бонус сейчас работает у игрока. None — района нет или его захватили."""
-    me = member(conn, pid)
+    me = own(conn, pid)["me"]
     if not me:
         return None
     if is_on() and city_state(conn, me["city"], cached=True)["holders"].get(me["district"]) != me["district"]:
@@ -348,7 +388,7 @@ def on_sale(conn, pid, price, profit):
     st = city_state(conn, city)
     after = st["holders"].get(target)
     sync_holders(conn, st, by=pid)
-    _cache.pop(city, None)
+    _changed(conn, city)
     return {"district": target, "team": gang, "color": color_of(city, gang), "attack": target != gang, "points": mine,
             "power": power, "live": live, "first": int(today) == 1, "need": need_to_take(st, target, gang),
             "taken": after == gang and before != gang, "held": len(st["held"].get(gang, [])),
@@ -375,11 +415,13 @@ def _active(conn, city, district):
         ORDER BY m.player_id""", (city, district)).fetchall()]
 
 
-def sync_holders(conn, st, by=None):
-    """Сверяем хозяев районов с записанными. Сменился — событие в ленту и новости обеим командам."""
+def sync_holders(conn, st, by=None, was=None):
+    """Сверяем хозяев районов с записанными. Сменился — событие в ленту и новости обеим командам.
+    was — записанные хозяева этого города, если их уже прочитали."""
     city = st["city"]
-    was = {r["district"]: r["gang"] for r in
-           conn.execute("SELECT district, gang FROM war_holders WHERE city=%s", (city,)).fetchall()}
+    if was is None:
+        was = {r["district"]: r["gang"] for r in
+               conn.execute("SELECT district, gang FROM war_holders WHERE city=%s", (city,)).fetchall()}
     for d in st["opened"]:
         g = st["holders"][d]
         if d in was and was[d] == g:
@@ -445,8 +487,9 @@ def _push(conn, city, district, kind, text, every_hours, ttl_min, days=7):
         UPDATE district_members m SET pushed_at=NOW() FROM player_activity a
         WHERE m.city=%s AND m.district=%s AND m.notify AND a.player_id=m.player_id
           AND a.online_until < NOW() AND a.online_until > NOW() - make_interval(days => %s)
+          AND NOT (m.player_id = ANY(%s))
           AND (m.pushed_at IS NULL OR m.pushed_at < NOW() - make_interval(hours => %s))
-        RETURNING m.player_id""", (city, district, days, every_hours)).fetchall()
+        RETURNING m.player_id""", (city, district, days, live.online_ids(), every_hours)).fetchall()
     for r in rows:
         _enqueue(conn, r["player_id"], kind, text, ttl_min)
     return len(rows)
@@ -456,15 +499,35 @@ def _enqueue(conn, pid, kind, text, ttl_min, send_at=None):
     at = send_at or datetime.now(timezone.utc)
     conn.execute("INSERT INTO war_outbox (player_id, kind, text, send_at, expires_at) VALUES (%s,%s,%s,%s,%s)",
                  (pid, kind, text + FOOTER, at, at + timedelta(minutes=ttl_min)))
+    conn.after.append(lambda: _outbox_soon(at.timestamp()))
+
+
+# Когда отправлять ближайшее сообщение, помним сами: раньше об этом каждые 5 секунд спрашивали базу.
+_outbox = {"at": 0.0, "n": 0}               # 0 — после запуска ещё не смотрели
+_outbox_lock = threading.Lock()
+
+
+def _outbox_soon(at):
+    with _outbox_lock:
+        _outbox["at"], _outbox["n"] = min(_outbox["at"], at), _outbox["n"] + 1
+
+
+def outbox_due():
+    return time.time() >= _outbox["at"]
 
 
 def send_outbox(limit=20):
-    """Фоновый поток раз в несколько секунд: понемногу, чтобы не упереться в лимиты Telegram."""
-    with M.db() as conn:
+    """Фоновый поток: понемногу, чтобы не упереться в лимиты Telegram."""
+    seen = _outbox["n"]
+    with M.db(quiet=True) as conn:
         rows = conn.execute("""
             DELETE FROM war_outbox WHERE id IN (
                 SELECT id FROM war_outbox WHERE send_at <= NOW() ORDER BY send_at, id LIMIT %s FOR UPDATE SKIP LOCKED)
             RETURNING player_id, text, expires_at""", (limit,)).fetchall()
+        left = conn.execute("SELECT MIN(send_at) AS at FROM war_outbox").fetchone()["at"]
+    with _outbox_lock:
+        at = left.timestamp() if left else float("inf")
+        _outbox["at"] = at if _outbox["n"] == seen else min(at, _outbox["at"], time.time())   # пока читали, пришло новое
     sent = 0
     for r in rows:
         if r["expires_at"] > datetime.now(timezone.utc):      # опоздавшее напоминание хуже, чем никакого
@@ -477,7 +540,24 @@ def send_outbox(limit=20):
 # ФОНОВЫЕ ДЕЛА: доход, новые районы, напоминания
 # =====================================================================
 _last_tick = 0.0
+_last_sync, _synced_day = 0.0, None
 _done = set()                  # про эти дела точно знаем, что они сделаны, — базу не спрашиваем
+
+
+def alarm(now=None):
+    """Есть ли дело, ради которого стоит разбудить базу, даже если в игре никого: отправить сообщение,
+    напомнить о вечерней войне, до утра посчитать вчерашний доход."""
+    if outbox_due():
+        return True
+    now = now or now_msk()
+    if not is_on(now):
+        return False
+    h = war_hour(now)
+    start = datetime.fromisoformat(h["starts_at"])
+    if not h["live"] and start - timedelta(minutes=REMIND_MIN) <= now < start and f"remind:{now:%Y-%m-%d}" not in _done:
+        return True
+    yesterday = now.date() - timedelta(days=1)
+    return (now.hour, now.minute) >= (DAY_FROM - 1, 50) and yesterday >= war_start().date() and f"day:{yesterday}" not in _done
 
 
 def once(conn, key):
@@ -491,12 +571,17 @@ def once(conn, key):
 
 
 def tick(conn, every=30):
-    global _last_tick
+    """Раз в минуту — только то, чему подошло время. Полная сверка всех городов — раз в 5 минут и в начале дня:
+    между ними хозяев меняют только продажи, а они сверяют свой город сами."""
+    global _last_tick, _last_sync, _synced_day
     if time.monotonic() - _last_tick < every:
         return
-    _last_tick = time.monotonic()
-    grow(conn)
     now = now_msk()
+    full = _last_tick == 0.0 or time.monotonic() - _last_sync >= 300 or _synced_day != now.date()
+    _last_tick = time.monotonic()
+    if full:
+        _last_sync, _synced_day = _last_tick, now.date()
+        grow(conn)
     if not is_on(now):
         return
     season = E.season_now(now)
@@ -508,8 +593,12 @@ def tick(conn, every=30):
                                 ON CONFLICT (city, district) DO UPDATE SET gang=EXCLUDED.gang, since=NOW()""",
                              (st["city"], d, st["holders"][d]))
     close_days(conn, now)
-    for st in states(conn).values():
-        sync_holders(conn, st)
+    if full:
+        was = {}
+        for r in conn.execute("SELECT city, district, gang FROM war_holders").fetchall():
+            was.setdefault(r["city"], {})[r["district"]] = r["gang"]
+        for city, st in states(conn).items():
+            sync_holders(conn, st, was=was.get(city, {}))
     remind(conn, now)
     if once(conn, f"clean:{now:%Y-%m-%d}"):
         conn.execute("DELETE FROM war_points WHERE day < %s", (now.date() - timedelta(days=60),))
@@ -531,7 +620,8 @@ def grow(conn):
                           (r["city"], want)).fetchone()
         if not up:
             continue
-        _cache.pop(r["city"], None)
+        _changed(conn, r["city"])
+        conn.after.append(_grown.drop)
         new = names[want - 1]
         pk = perk_of(r["city"], new)
         for p in conn.execute("SELECT player_id FROM district_members WHERE city=%s ORDER BY player_id", (r["city"],)).fetchall():
@@ -640,18 +730,26 @@ def settle_season(conn, s):
 # =====================================================================
 def team_districts(conn, pid):
     """Районы, которые сейчас держит команда игрока: [(город, район)]."""
-    me = member(conn, pid)
+    me = own(conn, pid)["me"]
     if not me:
         return []
     return [(me["city"], d) for d in city_state(conn, me["city"], cached=True)["held"].get(me["district"], [])]
 
 
+_teams = live.personal(900, 20_000)      # игрок → (город, район) или None
+
+
 def held_counts(conn, pids):
     """{игрок: сколько районов держит его команда} — для таблицы лидеров."""
-    rows = conn.execute("SELECT player_id, city, district FROM district_members WHERE player_id = ANY(%s)",
-                        (list(pids),)).fetchall()
-    st = states(conn, {r["city"] for r in rows}) if rows else {}
-    return {int(r["player_id"]): len(st[r["city"]]["held"].get(r["district"], [])) for r in rows}
+    def load(want):
+        got = {int(r["player_id"]): (r["city"], r["district"]) for r in conn.execute(
+            "SELECT player_id, city, district FROM district_members WHERE player_id = ANY(%s)", (list(want),)).fetchall()}
+        return {p: got.get(p) for p in want}
+
+    pids = [int(p) for p in pids]
+    teams = {p: t for p, t in (load(pids) if conn.wrote else _teams.many(pids, load)).items() if t}
+    st = country(conn) if teams else {}
+    return {p: len(st[city]["held"].get(district, [])) for p, (city, district) in teams.items()}
 
 
 def brief(conn, pid):
@@ -660,25 +758,22 @@ def brief(conn, pid):
         with conn.transaction():
             on = is_on()
             out = {"on": on, "need": False, "starts_at": war_start().isoformat(), "hour": war_hour() if on else None}
-            me = member(conn, pid)
+            my = own(conn, pid)
+            me = my["me"]
             if not me:
-                home = conn.execute("SELECT home_city FROM players WHERE id=%s", (pid,)).fetchone()["home_city"]
+                home = M.player_row(conn, pid)["home_city"]
                 return {**out, "need": bool(home), "city": home}
             st = city_state(conn, me["city"], cached=True)
             gang = me["district"]
             held = len(st["held"].get(gang, []))
-            inc = conn.execute("""
-                SELECT (SELECT COALESCE(SUM(amount), 0) FROM war_income WHERE player_id=%s AND claimed_at IS NULL) AS ready,
-                       COALESCE((SELECT sales FROM war_player_days WHERE player_id=%s AND day=%s), 0) AS today
-            """, (pid, pid, now_msk().date())).fetchone()
             left, foe = margin(st, gang) if on else (None, None)
             holder = st["holders"].get(gang)
             return {**out, "city": me["city"], "district": gang, "color": color_of(me["city"], gang),
                     "perk": perk_of(me["city"], gang), "perk_on": not on or holder == gang,
                     "held": held, "total": len(st["opened"]), "lost": on and holder != gang, "holder": holder,
                     "threat": foe if foe and left is not None and left <= 60 and holder == gang else None,
-                    "people": st["members"].get(gang, {}).get("n", 1), "ready": int(inc["ready"]),
-                    "sold_today": int(inc["today"]) > 0, "tonight": INCOME * min(INCOME_MAX, held)}
+                    "people": st["members"].get(gang, {}).get("n", 1), "ready": my["ready"],
+                    "sold_today": my["today"] > 0, "tonight": INCOME * min(INCOME_MAX, held)}
     except M.psycopg.errors.DeadlockDetected:
         raise
     except Exception as error:  # меню должно открыться в любом случае
@@ -743,7 +838,7 @@ def api_war_pick(x_telegram_init_data: str | None = Header(default=None)):
     """Экран выбора района: карта родного города."""
     me = M.player_id_from_header(x_telegram_init_data)
     with M.db() as conn:
-        home = conn.execute("SELECT home_city FROM players WHERE id=%s", (me,)).fetchone()["home_city"]
+        home = M.player_row(conn, me)["home_city"]
         if not home:
             raise HTTPException(400, "Сначала выбери город")
         row = member(conn, me)
@@ -790,12 +885,12 @@ def api_war_join(data: DistrictInput, x_telegram_init_data: str | None = Header(
             M.log_transaction(conn, pid, "war", f"Подъёмные: район «{data.district}»", bonus)
         pk = perk_of(home, data.district)
         M.add_notification(conn, pid, f"🏳️ Твой район — «{data.district}». {pk['icon']} {pk['text']}")
-        _cache.pop(home, None)
+        _changed(conn, home)
+        conn.after.append(_recheck)
         st = city_state(conn, home)
         if is_on():
             sync_holders(conn, st)
         info = brief(conn, pid)
-        _cache.pop(home, None)
         return {"ok": True, "bonus": bonus, "message": f"Ты за район «{data.district}»!", "war": info}
 
 
@@ -848,36 +943,38 @@ def api_war(city: str = Query(default=""), x_telegram_init_data: str | None = He
     pid = M.player_id_from_header(x_telegram_init_data)
     with M.db() as conn:
         R.season_settle(conn)
-        home = conn.execute("SELECT home_city FROM players WHERE id=%s", (pid,)).fetchone()["home_city"]
-        me = member(conn, pid)
-        mine = (me or {}).get("city") or home or "Москва"
-        city = city if city in world.CITIES else mine
+        home = M.player_row(conn, pid)["home_city"]
+        me = own(conn, pid)["me"]
+        my_city = (me or {}).get("city") or home or "Москва"
+        city = city if city in world.CITIES else my_city
         gang = me["district"] if me and me["city"] == city else None
         now = now_msk()
         s, day = E.season_now(now), now.date()
-        everyone = states(conn)
+        # карта, сила и таблицы у всех одинаковые — держим их 20 секунд, а после любой продажи считаем заново
+        shared = lambda key, load: M.remember(conn, _country, (day, *key), load)
+        everyone = country(conn)
         st = everyone[city]
         out = _map(st, gang)
-        aims = conn.execute("""
+        aims = shared(("aims", city), lambda: conn.execute("""
             SELECT m.target, m.district, COUNT(*) AS n FROM district_members m JOIN player_activity a ON a.player_id=m.player_id
-            WHERE m.city=%s AND m.target IS NOT NULL AND a.online_until > NOW() - INTERVAL '1 day' GROUP BY 1, 2""", (city,)).fetchall()
+            WHERE m.city=%s AND m.target IS NOT NULL AND a.online_until > NOW() - INTERVAL '1 day' GROUP BY 1, 2""", (city,)).fetchall())
         for d in out["districts"]:       # нападают — все, кто целится в район, кроме его хозяев
             d["aimed"] = sum(int(r["n"]) for r in aims if r["target"] == d["name"] and r["district"] != d.get("holder"))
         attacks = [{"from": r["gang"], "to": r["district"], "v": int(r["points"]), "color": color_of(city, r["gang"])}
-                   for r in conn.execute("""SELECT district, gang, points FROM war_points
-                                            WHERE city=%s AND day=%s AND gang<>district AND points>0 ORDER BY points DESC""",
-                                         (city, day)).fetchall()]
-        top = conn.execute("""
-            SELECT player_id, v, rk FROM (
-                SELECT player_id, SUM(points) AS v, RANK() OVER (ORDER BY SUM(points) DESC) AS rk
-                FROM season_points WHERE season=%s AND city=%s GROUP BY player_id) x
-            WHERE rk <= 5 OR player_id=%s ORDER BY rk, player_id LIMIT 12""", (s["n"], city, pid)).fetchall()
-        teams = conn.execute("""
+                   for r in shared(("attacks", city), lambda: conn.execute("""
+                       SELECT district, gang, points FROM war_points
+                       WHERE city=%s AND day=%s AND gang<>district AND points>0 ORDER BY points DESC""", (city, day)).fetchall())]
+        top = shared(("top", city), lambda: conn.execute("""
+            SELECT player_id, SUM(points) AS v, RANK() OVER (ORDER BY SUM(points) DESC) AS rk
+            FROM season_points WHERE season=%s AND city=%s GROUP BY player_id ORDER BY rk, player_id""", (s["n"], city)).fetchall())
+        top = [r for r in top if int(r["rk"]) <= 5 or int(r["player_id"]) == pid][:12]
+        teams = shared(("teams",), lambda: conn.execute("""
             SELECT city, district, SUM(points) AS v, COUNT(*) AS n, RANK() OVER (ORDER BY SUM(points) DESC) AS rk
-            FROM season_points WHERE season=%s GROUP BY city, district ORDER BY v DESC, city, district""", (s["n"],)).fetchall()
-        events = conn.execute("""SELECT district, gang, was, player_id, at FROM war_events
-                                 WHERE city=%s AND season=%s ORDER BY id DESC LIMIT 6""", (city, s["n"])).fetchall()
-        crew = conn.execute("""
+            FROM season_points WHERE season=%s GROUP BY city, district ORDER BY v DESC, city, district""", (s["n"],)).fetchall())
+        events = shared(("events", city), lambda: conn.execute("""
+            SELECT district, gang, was, player_id, at FROM war_events
+            WHERE city=%s AND season=%s ORDER BY id DESC LIMIT 6""", (city, s["n"])).fetchall())
+        crew = shared(("crew", me["city"], me["district"]), lambda: conn.execute("""
             SELECT m.player_id, m.target, COALESCE(sp.points, 0) AS points, COALESCE(pd.sales, 0) AS today,
                    ROW_NUMBER() OVER (ORDER BY COALESCE(sp.points, 0) DESC, a.online_until DESC NULLS LAST, m.player_id) AS rk
             FROM district_members m
@@ -885,14 +982,14 @@ def api_war(city: str = Query(default=""), x_telegram_init_data: str | None = He
             LEFT JOIN war_player_days pd ON pd.player_id=m.player_id AND pd.day=%s
             LEFT JOIN player_activity a ON a.player_id=m.player_id
             WHERE m.city=%s AND m.district=%s ORDER BY rk""",
-                            (s["n"], day, me["city"], me["district"])).fetchall() if me else []
+                            (s["n"], day, me["city"], me["district"])).fetchall()) if me else []
         shown = [r for r in crew if int(r["rk"]) <= 6 or int(r["player_id"]) == pid]
         info = R.player_rows(conn, [r["player_id"] for r in [*top, *shown, *events] if r["player_id"]])
         who = lambda p: info.get(int(p or 0), {"pid": int(p or 0), "nick": "Игрок", "level": 1})
         view = {
             **out, "on": is_on(now), "starts_at": war_start().isoformat(), "season": s["n"], "days_left": R.days_left(s["end"]), "ends_at": s["end"].isoformat(), "hour": war_hour(now),
             "opened": len(st["opened"]), "attacks": attacks, "online_now": R.online_count(conn),
-            "cities": [{"name": c, "home": c == mine, "people": sum(m["n"] for m in everyone[c]["members"].values()),
+            "cities": [{"name": c, "home": c == my_city, "people": sum(m["n"] for m in everyone[c]["members"].values()),
                         "taken": sum(1 for d, g in everyone[c]["holders"].items() if g and g != d)} for c in world.CITIES],
             "legend": [{"team": d, "color": color_of(city, d), "held": len(st["held"].get(d, [])),
                         "people": st["members"].get(d, {}).get("n", 0), "me": d == gang} for d in st["opened"]],
@@ -911,7 +1008,7 @@ def api_war(city: str = Query(default=""), x_telegram_init_data: str | None = He
             hst = everyone[me["city"]]
             held = len(hst["held"].get(me["district"], []))
             inc = conn.execute("SELECT COALESCE(SUM(amount), 0) AS v, COUNT(*) AS n FROM war_income WHERE player_id=%s AND claimed_at IS NULL",
-                               (pid,)).fetchone()
+                               (pid,)).fetchone() if own(conn, pid)["ready"] else {"v": 0, "n": 0}
             row = next((r for r in crew if int(r["player_id"]) == pid), None)
             crowd = hst["members"].get(me["district"], {})
             view["me"] = {

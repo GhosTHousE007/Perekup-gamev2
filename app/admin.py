@@ -76,7 +76,7 @@ def player_info(query):
         cars = conn.execute("""SELECT COUNT(*) FILTER (WHERE status IN ('owned','listed')) AS garage,
                                       COUNT(*) FILTER (WHERE status='listed') AS listed
                                FROM cars WHERE owner_id=%s""", (pid,)).fetchone()
-        act = conn.execute("SELECT processed_at, online_until FROM player_activity WHERE player_id=%s", (pid,)).fetchone()
+        act = conn.execute("SELECT processed_at FROM player_activity WHERE player_id=%s", (pid,)).fetchone()
         deals = conn.execute("SELECT COUNT(*) AS n, COALESCE(SUM(profit),0) AS p FROM transactions "
                              "WHERE player_id=%s AND kind='sell'", (pid,)).fetchone()
         er = conn.execute("SELECT * FROM player_empire WHERE player_id=%s", (pid,)).fetchone()
@@ -88,7 +88,7 @@ def player_info(query):
             "museum": R.museum_count(conn, pid),
             "debt": int(er["debt"]) if er and er.get("debt") is not None else None,
             "seen": act["processed_at"] if act else None,
-            "online": bool(act and act.get("online_until") and act["online_until"] > datetime.now(timezone.utc)),
+            "online": M.live.is_online(pid),
             "banned": p.get("banned"), "joined": p.get("joined_at"),
         }, None
 
@@ -146,6 +146,7 @@ def give_elec_car(query, keys=()):
             RETURNING id
         """, (pid, json.dumps(defects, ensure_ascii=False), json.dumps(defects, ensure_ascii=False), city, city)).fetchone()
         M.add_notification(conn, pid, f"🎁 В гараже ({city}) тестовая BMW 525i: {', '.join(d.lower() for d in defects)}")
+        M.touch(conn, pid)
         return {"id": pid, "nick": p.get("nickname"), "car": car["id"], "defects": defects, "city": city}, None
 
 
@@ -178,6 +179,7 @@ def notify_all(text):
         n = conn.execute("""INSERT INTO notifications (player_id, message, created_at, is_read)
                             SELECT id, %s, %s, 0 FROM players WHERE banned IS NULL RETURNING id""",
                          (f"📢 {text}", M.now())).fetchall()
+        conn.after.append(M.live.forget_all)          # у всех обновится счётчик уведомлений
         return len(n)
 
 
