@@ -464,6 +464,41 @@ def test_nested_error_rolls_back_only_itself(M, player):
     assert balance(M, pid) == was + 1
 
 
+def test_write_forgets_only_its_own_table(M, player, sql):
+    """Записали сообщение — строку игрока заново не читаем; поменяли баланс — читаем; дождались блокировки — читаем всё."""
+    pid, _ = player
+    with M.db() as conn:
+        first = M.player_row(conn, pid)
+        conn.execute("INSERT INTO notifications (player_id, message, created_at, is_read) VALUES (%s,'x',%s,0)", (pid, M.now()))
+        n = M.live.db.sql
+        assert M.player_row(conn, pid) is first and M.live.db.sql == n
+        conn.execute("UPDATE players SET balance=balance+5 WHERE id=%s", (pid,))
+        assert M.player_row(conn, pid)["balance"] == first["balance"] + 5
+        M.property_rows(conn, pid)
+        conn.execute("SELECT id FROM players WHERE id=%s FOR UPDATE", (pid,))
+        assert not conn.memo
+    assert M.sql_writes("WITH n AS (UPDATE car_negotiations SET car_id=1 RETURNING 1), a AS (DELETE FROM favorites) SELECT 1") == {
+        "car_negotiations", "favorites"}
+
+
+def test_many_meetings_cost_a_few_queries(client, M, player, quiet):
+    """Пять записей к продавцам — те же несколько запросов, что и одна."""
+    pid, h = player
+    soon = M.game_now() + timedelta(hours=5)
+    cars = [market_car(M, 300_000 + i) for i in range(5)]
+    with M.db() as conn:
+        for c in cars:
+            conn.execute("INSERT INTO appointments (player_id, kind, car_id, scheduled_at, status, created_at) VALUES (%s,'buy',%s,%s,'scheduled',%s)",
+                         (pid, c, soon, M.now()))
+        conn.execute("""INSERT INTO car_negotiations (player_id, car_id, current_price, original_price, inspected, updated_at)
+                        VALUES (%s,%s,250000,300000,0,%s)""", (pid, cars[0], M.now()))
+    before = M.live.db.sql
+    meets = beat(client, h)["appointments"]
+    assert M.live.db.sql - before <= 6
+    assert sorted(m["price"] for m in meets) == [250_000, 300_001, 300_002, 300_003, 300_004]
+    assert all(m["car"]["name"] and m["status"] == "scheduled" for m in meets)
+
+
 def test_rolled_back_data_never_gets_into_memory(client, M, player):
     pid, h = player
     was = balance(M, pid)
@@ -484,6 +519,15 @@ def test_slow_reader_does_not_bring_back_old_data(M):
     assert keep.get("k", slow) == "старое" and keep.get("k", lambda: "новое") == "новое"
     assert keep.get("k", lambda: "третье") == "новое"
     assert keep.many(["k", "x"], lambda want: {k: "из базы" for k in want}) == {"k": "новое", "x": "из базы"}
+
+
+def test_health_shows_what_uses_the_base(client, M, player):
+    pid, h = player
+    client.get("/api/state", headers=h)
+    r = client.get("/api/health?top=1").json()["db"]
+    top = {name: per for name, _, _, per in r["top"]}
+    assert top["GET /api/state"] >= 2 and "фон" in top and str(pid) not in json.dumps(r, ensure_ascii=False)
+    assert "top" not in client.get("/api/health").json()["db"]
 
 
 def test_dead_connections_are_replaced_silently(client, M, player):

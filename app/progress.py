@@ -156,7 +156,7 @@ def track(conn, pid, key, amount=1, mode="add"):
     conn.touched.add(int(pid))          # могло выполниться задание — игра перечитает себя
 
 
-@per_tx
+@per_tx("player_counters")
 def counters(conn, pid):
     rows = conn.execute("""
         SELECT key, day, value FROM player_counters
@@ -234,7 +234,7 @@ def daily_for(pid):
     return picked
 
 
-@per_tx
+@per_tx("player_task_claims")
 def claimed(conn, pid):
     rows = conn.execute("""
         SELECT task_id, period FROM player_task_claims

@@ -426,7 +426,7 @@ def add_player_review(conn, player_id, author, role, stars, tags, text, deal, ca
     """, (player_id, author, role, stars, json.dumps(tags, ensure_ascii=False), text, deal, car_id, vis))
 
 
-@per_tx
+@per_tx("reviews")
 def player_rating(conn, player_id):
     r = conn.execute("""
         SELECT COUNT(*) AS n, COALESCE(AVG(stars), 0) AS avg,

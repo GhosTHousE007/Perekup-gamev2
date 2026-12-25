@@ -195,6 +195,7 @@ def _take():
 
 _SQL_WRITE = re.compile(r"\s*(?:INSERT|UPDATE|DELETE|WITH\b.*?\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM))\b", re.I | re.S)
 _SQL_CARS = re.compile(r"\s*(?:(INSERT\s+INTO|DELETE\s+FROM)\s+cars\b|UPDATE\s+cars\b(?:\s+\w+)?\s+SET\b(.*?)(?:\bWHERE\b|$))", re.I | re.S)
+_SQL_TABLES = re.compile(r"\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:ONLY\s+)?\"?([a-z_]\w*)", re.I)
 _SQL_LISTED = re.compile(r"\b(?:status|owner_id|price|min_price|hidden_from|exchange|wreck)\s*=", re.I)
 
 
@@ -207,16 +208,23 @@ def sql_kind(query):
     return "market" if m and (m.group(1) or _SQL_LISTED.search(m.group(2) or "")) else "write"
 
 
+@lru_cache(maxsize=4096)
+def sql_writes(query):
+    """В какие таблицы пишет запрос."""
+    return frozenset(t.lower() for t in _SQL_TABLES.findall(query))
+
+
 class Tx:
     """Транзакция, которая начинается с первого запроса: ответили из памяти — базу не тронули вовсе.
 
     Заодно помнит, изменилось ли что-нибудь (тогда сбрасываются кеши игрока и рынка), и ответы на вопросы,
     которые в одной транзакции задаются по многу раз (см. per_tx)."""
-    __slots__ = ("raw", "closed", "wrote", "market", "touched", "noted", "after", "memo", "points")
+    __slots__ = ("raw", "closed", "wrote", "market", "touched", "noted", "after", "memo", "marks", "points")
 
     def __init__(self):
         self.raw, self.closed, self.wrote, self.market = None, False, False, False
         self.touched, self.noted, self.after, self.memo = set(), set(), [], {}
+        self.marks = set()          # что уже поменяли в этой транзакции — для тех, кто хотел бы взять это из общей памяти
         self.points = []            # вложенные транзакции: None — точка возврата ещё не поставлена
 
     def _ready(self):
@@ -233,14 +241,23 @@ class Tx:
 
     def execute(self, query, params=None, **kw):
         cur = self._ready().execute(query, params, **kw)
-        live.db.sql += 1
+        live.db.count(sql=1)
         kind = sql_kind(query)
         if kind:
-            self.memo.clear()
+            self._forget(kind, query)
             if kind != "lock" and cur.rowcount:
                 self.wrote = True
                 self.market = self.market or kind == "market"
         return cur
+
+    def _forget(self, kind, query):
+        """Запись сбрасывает то, что прочитано из изменённых таблиц, блокировка — всё."""
+        tables = sql_writes(query) if kind != "lock" and self.memo else None
+        if not tables:
+            self.memo.clear()
+            return
+        for key in [k for k, (deps, _) in self.memo.items() if not deps or deps & tables]:
+            del self.memo[key]
 
     @contextmanager
     def transaction(self):
@@ -362,7 +379,7 @@ def retry_deadlock(fn):
     return run
 
 
-@per_tx
+@per_tx()
 def columns(conn, table):
     rows = conn.execute("""
         SELECT column_name
@@ -524,13 +541,16 @@ def game_clock_info():
     }
 
 
+@per_tx("cars")
+def _car(conn, car_id):
+    return conn.execute("SELECT * FROM cars WHERE id=%s", (car_id,)).fetchone()
+
+
 def get_car(conn, car_id, lock=False):
-    query = "SELECT * FROM cars WHERE id=%s"
-
     if lock:
-        query += " FOR UPDATE"
-
-    return conn.execute(query, (car_id,)).fetchone()
+        return conn.execute("SELECT * FROM cars WHERE id=%s FOR UPDATE", (car_id,)).fetchone()
+    row = _car(conn, car_id)
+    return dict(row) if row else None
 
 
 def get_listing(conn, listing_id, player_id=None):
@@ -869,7 +889,7 @@ def xp_reward(conn, player_id, amount):
     return level - old_level
 
 
-@per_tx
+@per_tx("players")
 def player_row(conn, pid):
     """Строка игрока целиком: уровень, баланс, город, поездка — одним запросом на транзакцию, а не по одному на поле."""
     return conn.execute("SELECT * FROM players WHERE id=%s", (pid,)).fetchone()
@@ -962,7 +982,7 @@ def on_the_way(tr):
     return bool(tr) and game_now() >= parse_datetime(tr["depart_at"])
 
 
-@per_tx
+@per_tx("player_property")
 def property_rows(conn, pid):
     return conn.execute("SELECT city, kind, slots FROM player_property WHERE player_id=%s ORDER BY bought_at",
                         (pid,)).fetchall()
@@ -1029,7 +1049,7 @@ def require_workshop(conn, pid, car):
                                       f"съезди за ней и пригони в мастерскую", city=city, place=car_spot(car), car_id=car.get("id"))
 
 
-@per_tx
+@per_tx("cars")
 def garage_count(conn, pid):
     return conn.execute("""
         SELECT COUNT(*) AS n FROM cars WHERE owner_id=%s AND status IN ('owned', 'listed') AND legend IS NULL
@@ -4404,11 +4424,15 @@ def fork_listing(conn, pid, car_id):
     new = conn.execute(f"INSERT INTO cars ({cols}) SELECT {src} FROM cars WHERE id=%s RETURNING id",
                        (pid, car_id)).fetchone()["id"]
     # Торг, осмотры, переписка, избранное и отчёты других игроков переезжают на их копию.
-    for table, extra in (("car_negotiations", ""), ("chat_messages", ""), ("favorites", ""), ("car_reports", ""),
-                         ("appointments", " AND kind='buy'")):
-        for r in conn.execute(f"UPDATE {table} SET car_id=%s WHERE car_id=%s AND player_id<>%s{extra} RETURNING player_id",
-                              (new, car_id, pid)).fetchall():
-            conn.noted.add(int(r["player_id"]))          # у него запомнен осмотр старого объявления
+    move = "UPDATE {} SET car_id=%(new)s WHERE car_id=%(old)s AND player_id<>%(pid)s{} RETURNING player_id"
+    for r in conn.execute(f"""
+            WITH n AS ({move.format("car_negotiations", "")}), m AS ({move.format("chat_messages", "")}),
+                 f AS ({move.format("favorites", "")}), r AS ({move.format("car_reports", "")}),
+                 a AS ({move.format("appointments", " AND kind='buy'")})
+            SELECT player_id FROM n UNION SELECT player_id FROM m UNION SELECT player_id FROM f
+            UNION SELECT player_id FROM r UNION SELECT player_id FROM a
+        """, {"new": new, "old": car_id, "pid": pid}).fetchall():
+        conn.noted.add(int(r["player_id"]))          # у него запомнен осмотр старого объявления
     return new
 
 
@@ -6962,13 +6986,18 @@ def api_buyer_deal(
 # ---------------------------------------------------------
 
 def ensure_negotiation(conn, pid, car):
+    patience = random.randint(3, 6)
+    row = conn.execute("SELECT * FROM car_negotiations WHERE player_id=%s AND car_id=%s", (pid, car["id"])).fetchone()
+    if row:
+        return row
+
     conn.execute("""
         INSERT INTO car_negotiations
         (player_id, car_id, current_price, original_price,
          inspected, updated_at, rounds, patience)
         VALUES (%s, %s, %s, %s, 0, %s, 0, %s)
         ON CONFLICT (player_id, car_id) DO NOTHING
-    """, (pid, car["id"], car["price"], car["price"], now(), random.randint(3, 6)))
+    """, (pid, car["id"], car["price"], car["price"], now(), patience))
 
     return conn.execute("""
         SELECT * FROM car_negotiations
@@ -7268,11 +7297,7 @@ def api_chat_send(
 
 
 def chat_car_city(conn, chat_id):
-    row = conn.execute("""
-        SELECT c.city FROM buyer_chats bc JOIN sale_listings sl ON sl.id=bc.listing_id
-        JOIN cars c ON c.id=sl.car_id WHERE bc.id=%s
-    """, (chat_id,)).fetchone()
-    return row["city"] if row else None
+    return appointment_city(conn, "sell", chat_id)
 
 
 def do_seller_inspection(conn, pid, car):
@@ -8018,6 +8043,40 @@ SELLER_PHRASES = {
 }
 
 
+@per_tx("buyer_chats", "sale_listings", "cars")
+def _buyer_meet(conn, chat_id):
+    """Покупатель и машина, которую он едет смотреть."""
+    return conn.execute("""
+        SELECT bc.buyer_name, bc.offer, bc.status AS chat_status,
+               bc.buyer_accepted, c.id AS car_id, c.name, c.year, c.mileage,
+               c.city, c.body, c.color, c.color_hex, c.brand, c.model
+        FROM buyer_chats bc
+        JOIN sale_listings sl ON sl.id=bc.listing_id
+        JOIN cars c ON c.id=sl.car_id
+        WHERE bc.id=%s
+    """, (chat_id,)).fetchone()
+
+
+@per_tx("car_negotiations")
+def _deal_price(conn, pid, car_id):
+    """На какой цене остановился торг с продавцом. None — ещё не торговались."""
+    r = conn.execute("SELECT current_price FROM car_negotiations WHERE player_id=%s AND car_id=%s", (pid, car_id)).fetchone()
+    return int(r["current_price"]) if r else None
+
+
+def _load_meets(conn, pid, rows):
+    """Машины и цены по всем встречам с продавцами — двумя запросами на всех, а не по пять на каждую."""
+    ids = sorted({r["car_id"] for r in rows if r["kind"] != "sell" and r["car_id"]})
+    if len(ids) < 2:
+        return
+    cars = {r["id"]: r for r in conn.execute("SELECT * FROM cars WHERE id = ANY(%s)", (ids,)).fetchall()}
+    price = {r["car_id"]: int(r["current_price"]) for r in conn.execute(
+        "SELECT car_id, current_price FROM car_negotiations WHERE player_id=%s AND car_id = ANY(%s)", (pid, ids)).fetchall()}
+    for i in ids:
+        _car.put(conn, cars.get(i), i)
+        _deal_price.put(conn, price.get(i), pid, i)
+
+
 def appointment_view(conn, row, where=None):
     city = appointment_city(conn, row["kind"], row["chat_id"] if row["kind"] == "sell" else row["car_id"])
     if where is None:
@@ -8041,15 +8100,7 @@ def appointment_view(conn, row, where=None):
     }
 
     if row["kind"] == "sell":
-        chat = conn.execute("""
-            SELECT bc.buyer_name, bc.offer, bc.status AS chat_status,
-                   bc.buyer_accepted, c.id AS car_id, c.name, c.year, c.mileage,
-                   c.city, c.body, c.color, c.color_hex, c.brand, c.model
-            FROM buyer_chats bc
-            JOIN sale_listings sl ON sl.id=bc.listing_id
-            JOIN cars c ON c.id=sl.car_id
-            WHERE bc.id=%s
-        """, (row["chat_id"],)).fetchone()
+        chat = _buyer_meet(conn, row["chat_id"])
 
         if chat:
             item.update({
@@ -8061,18 +8112,15 @@ def appointment_view(conn, row, where=None):
                 "chat_status": chat["chat_status"],
             })
     else:
-        car = get_car(conn, row["car_id"])
-        negotiation = conn.execute("""
-            SELECT current_price FROM car_negotiations
-            WHERE player_id=%s AND car_id=%s
-        """, (row["player_id"], row["car_id"])).fetchone()
+        car = _car(conn, row["car_id"])
+        price = _deal_price(conn, row["player_id"], row["car_id"]) if car else None
 
         if car:
             item.update({
                 "person": car["seller_name"],
                 "car": {"id": car["id"], "name": car["name"], "year": car["year"], "mileage": car["mileage"],
                         **{k: car.get(k) for k in ("city", "body", "color", "color_hex", "brand", "model", "legend")}},
-                "price": int(negotiation["current_price"]) if negotiation else int(car["price"]),
+                "price": price if price is not None else int(car["price"]),
             })
 
     return item
@@ -8091,6 +8139,7 @@ def refresh_appointments(conn, pid):
     result = []
     w = player_where(conn, pid)
     where = (w[0], w[1])
+    _load_meets(conn, pid, rows)
 
     for row in rows:
         valid = True
@@ -8098,7 +8147,7 @@ def refresh_appointments(conn, pid):
         if row["kind"] == "sell":
             valid = get_active_buyer_chat(conn, pid, row["chat_id"]) is not None
         else:
-            car = get_car(conn, row["car_id"])
+            car = _car(conn, row["car_id"])
             valid = bool(car and car["status"] == "market" and car["owner_id"] is None)
 
         if not valid:
@@ -8186,11 +8235,7 @@ LATE_GRACE = timedelta(hours=1)   # опоздал больше чем на ча
 
 def appointment_city(conn, kind, target_id):
     """В каком городе встреча: машина продавца или твоя выставленная машина."""
-    if kind == "sell":
-        row = conn.execute("""SELECT c.city FROM buyer_chats bc JOIN sale_listings sl ON sl.id=bc.listing_id
-                              JOIN cars c ON c.id=sl.car_id WHERE bc.id=%s""", (target_id,)).fetchone()
-    else:
-        row = conn.execute("SELECT city FROM cars WHERE id=%s", (target_id,)).fetchone()
+    row = _buyer_meet(conn, target_id) if kind == "sell" else _car(conn, target_id)
     return row["city"] if row else None
 
 
@@ -9623,7 +9668,7 @@ _deep_at = 0.0
 
 
 @app.get("/api/health")
-def health(deep: bool = False):
+def health(deep: bool = False, top: bool = False):
     """Живы ли сервер и база. Отвечаем по последнему настоящему обращению к базе: сюда каждые 10 минут стучится
     наш же пинг, и он не должен её будить. ?deep=1 — проверить базу прямо сейчас (не чаще раза в полминуты)."""
     global _deep_at
@@ -9640,7 +9685,7 @@ def health(deep: bool = False):
         "ok": database_ok,
         "build": maintenance.build_id(),
         "online": live.online_count(),
-        "db": live.db.view(),
+        "db": {**live.db.view(), **({"top": live.db.top()} if top else {})},       # ?top=1 — на что уходит база
         "game": "ПЕРЕКУП",
         "ai": "GigaChat",
         "model": GIGACHAT_MODEL,

@@ -17,6 +17,8 @@ from urllib.parse import parse_qsl
 
 from fastapi.responses import JSONResponse
 
+from . import live
+
 # ---------------- настройки ----------------
 PLAYER_RATE, PLAYER_BURST = 12.0, 40      # запросов в секунду в среднем / сколько можно разом
 IP_RATE, IP_BURST = 40.0, 150             # с одного IP (за одним IP бывает много игроков мобильного оператора)
@@ -130,6 +132,7 @@ MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 # Сообщения в чат ждут ответа ИИ (до десятков секунд) и денег не двигают — их не ставим в очередь,
 # чтобы игрок мог в это время покупать и чинить.
 NO_QUEUE = re.compile(r"^/api/(chat|buyer-chat)/\d+$")
+_NUM = re.compile(r"/-?\d+")
 SKIP_PATHS = ("/static/", "/api/health", "/tg/webhook")
 
 
@@ -138,6 +141,8 @@ async def middleware(request, call_next):
     if path == "/" or path.startswith(SKIP_PATHS) or not path.startswith("/api/"):
         return await call_next(request)
     _count_request()
+    live.source.set(f"{request.method} {_NUM.sub('/N', path)}")
+    live.db.count(came=1)
 
     who = player_key(request)
     if not ips.take(client_ip(request)) or (who and not players.take(who)):

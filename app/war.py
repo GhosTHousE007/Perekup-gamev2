@@ -180,7 +180,7 @@ def color_of(city, district):
     return COLORS[(names.index(district) if district in names else 0) % len(COLORS)]
 
 
-@per_tx
+@per_tx("district_members")
 def _member(conn, pid):
     return conn.execute("SELECT * FROM district_members WHERE player_id=%s", (pid,)).fetchone()
 
@@ -225,13 +225,15 @@ def states(conn, cities=None, day=None):
     """Полная картина по городам: открытые районы, люди, сила, хозяева. day — на конец этого дня."""
     cities = list(cities or world.CITIES)
     day = day or now_msk().date()
-    grown = M.remember(conn, _grown, "all", lambda: {
-        r["city"]: int(r["n"]) for r in conn.execute("SELECT city, n FROM war_cities").fetchall()})
+    grown = _grown.peek("all")           # меняет их только grow(), и он сам сбросит запомненное
+    if grown is None:
+        grown = M.remember(conn, _grown, "all", lambda: {
+            r["city"]: int(r["n"]) for r in conn.execute("SELECT city, n FROM war_cities").fetchall()})
     out = {}
     for c in cities:
         names = E.districts(c)
         n = min(len(names), max(OPEN_MIN, grown.get(c, 0)))
-        out[c] = {"city": c, "opened": names[:n], "members": {}, "power": {}}
+        out[c] = {"city": c, "day": day, "opened": names[:n], "members": {}, "power": {}}
     for r in conn.execute(f"""
             SELECT m.city, m.district, COUNT(*) AS n,
                    COUNT(*) FILTER (WHERE a.online_until > NOW() - INTERVAL '{ACTIVE_DAYS} days') AS active,
@@ -261,10 +263,13 @@ def country(conn):
     return M.remember(conn, _country, (now_msk().date(), "states"), lambda: states(conn))
 
 
-def city_state(conn, city, cached=False):
-    if cached:
-        return M.remember(conn, _cache, city, lambda: states(conn, [city])[city])
+@per_tx("war_points", "district_members", "player_activity", "war_cities")
+def _city_now(conn, city):
     return states(conn, [city])[city]
+
+
+def city_state(conn, city, cached=False):
+    return M.remember(conn, _cache, city, lambda: _city_now(conn, city)) if cached else _city_now(conn, city)
 
 
 def boost(st, gang):
@@ -363,7 +368,11 @@ def on_sale(conn, pid, price, profit):
     now = now_msk()
     day, season = now.date(), E.season_now(now)["n"]
     city, gang = me["city"], me["district"]
-    st = city_state(conn, city)
+    # карта до продажи обычно уже в памяти; вторая продажа в той же транзакции (обмен) — только из базы
+    st = None if ("war", city) in conn.marks else _cache.peek(city)
+    if not st or st["day"] != day:
+        st = city_state(conn, city)
+    conn.marks.add(("war", city))
     target = me["target"] if me["target"] in st["opened"] else gang
     today = conn.execute("""
         INSERT INTO war_player_days (player_id, day, city, district, sales) VALUES (%s,%s,%s,%s,1)
@@ -622,6 +631,7 @@ def grow(conn):
             continue
         _changed(conn, r["city"])
         conn.after.append(_grown.drop)
+        conn.after.append(_recheck)          # новый район запишется в хозяева на ближайшем шаге
         new = names[want - 1]
         pk = perk_of(r["city"], new)
         for p in conn.execute("SELECT player_id FROM district_members WHERE city=%s ORDER BY player_id", (r["city"],)).fetchall():

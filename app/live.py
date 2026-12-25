@@ -9,6 +9,7 @@
 """
 import threading
 import time
+from contextvars import ContextVar
 from functools import wraps
 
 ONLINE_TTL = 45                     # игрок «в игре», пока отмечается; телефон делает это раз в 12 секунд
@@ -170,19 +171,30 @@ class Keep:
             self._data.pop(next(iter(self._data)))
 
 
-def per_tx(fn):
-    """Один и тот же вопрос в одной транзакции задаём базе один раз. Любая запись или блокировка ответы сбрасывает.
-    Ответ — общий: менять его на месте нельзя."""
-    @wraps(fn)
-    def run(conn, *args):
-        memo = getattr(conn, "memo", None)
-        if memo is None:
-            return fn(conn, *args)
-        key = (fn.__name__, *args)
-        if key not in memo:
-            memo[key] = fn(conn, *args)
-        return memo[key]
-    return run
+def per_tx(*tables):
+    """Один и тот же вопрос в одной транзакции задаём базе один раз. tables — из каких таблиц ответ: запись в них его
+    сбрасывает, в другие — нет (таблицы не названы — сбрасывает любая). Блокировка строк сбрасывает всё: пока её ждали,
+    поменяться могло что угодно. Ответ — общий: менять его на месте нельзя."""
+    deps = frozenset(tables)
+
+    def wrap(fn):
+        @wraps(fn)
+        def run(conn, *args):
+            memo = getattr(conn, "memo", None)
+            if memo is None:
+                return fn(conn, *args)
+            key = (fn.__name__, *args)
+            if key not in memo:
+                memo[key] = (deps, fn(conn, *args))
+            return memo[key][1]
+
+        def put(conn, value, *args):
+            """Ответ узнали заодно с другими — одним запросом на всех."""
+            conn.memo[(fn.__name__, *args)] = (deps, value)
+
+        run.put = put
+        return run
+    return wrap
 
 
 # ---------------- что изменилось ----------------
@@ -232,10 +244,15 @@ def sales_changed(pid):
 
 
 # ---------------- как себя чувствует база ----------------
+# Чьи запросы к базе: «GET /api/state», а у фонового потока — «фон». Ставит guard.middleware.
+source = ContextVar("source", default="фон")
+
+
 class Stats:
     """Сколько раз за минуту трогали базу и как быстро она отвечает — видно в /api/health."""
 
     def __init__(self):
+        self.by, self.born = {}, time.monotonic()        # вид запроса → [сколько раз пришёл, сколько запросов к базе сделал]
         self.sql = self.tx = self.last_min = self.last_min_tx = 0
         self._at, self._sql0, self._tx0 = time.monotonic(), 0, 0
         self.ping_ms, self.ok_at, self.bad_at = None, 0.0, 0.0
@@ -250,6 +267,24 @@ class Stats:
             k = 60 / (now - self._at)
             self.last_min, self.last_min_tx = round((self.sql - self._sql0) * k), round((self.tx - self._tx0) * k)
             self._at, self._sql0, self._tx0 = now, self.sql, self.tx
+
+    def count(self, sql=0, came=0):
+        """Запрос к базе (sql) или приход запроса от телефона (came) — на счёт того, кто сейчас работает."""
+        self.sql += sql
+        k = source.get()
+        row = self.by.get(k)
+        if row is None:
+            if len(self.by) > 300:
+                return
+            row = self.by.setdefault(k, [0, 0])
+        row[0] += came
+        row[1] += sql
+
+    def top(self, n=20):
+        """На что уходит база: [вид запроса, приходов в минуту, запросов к базе в минуту, запросов к базе за раз]."""
+        k = 60 / max(60, time.monotonic() - self.born)
+        rows = sorted(self.by.items(), key=lambda x: -x[1][1])[:n]
+        return [[name, round(came * k, 1), round(sql * k, 1), round(sql / came, 1) if came else None] for name, (came, sql) in rows]
 
     def failed(self):
         self.bad_at = time.monotonic()

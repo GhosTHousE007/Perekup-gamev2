@@ -106,7 +106,7 @@ def rub(v):
 # =====================================================================
 # ИГРОК: запись империи
 # =====================================================================
-@per_tx
+@per_tx("player_empire")
 def _er(conn, pid):
     return conn.execute("SELECT * FROM player_empire WHERE player_id=%s", (pid,)).fetchone()
 
@@ -195,7 +195,7 @@ def new_legends(conn, pid):
     return out
 
 
-@per_tx
+@per_tx("museum")
 def museum_count(conn, pid):
     return int(conn.execute("SELECT COUNT(*) AS n FROM museum WHERE player_id=%s", (pid,)).fetchone()["n"])
 
