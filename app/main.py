@@ -28,12 +28,12 @@ from psycopg_pool import ConnectionPool, PoolTimeout
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse
-from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
 
 from . import telegram_admin
 from . import guard
+from . import assets
 from . import db_move
 from . import maintenance
 from . import reviews
@@ -127,11 +127,16 @@ def open_pool():
         return
 
     DATABASE_URL = db_move.resolve(DATABASE_URL, DATABASE_URL_NEW)
+    # База рядом и своя (не через посредника Neon): настройки задаём один раз на соединение, а не в каждой
+    # транзакции, и держим пару соединений наготове — рукопожатие для слабого процессора базы дороже запроса.
+    direct = "-pooler." not in DATABASE_URL
+    _tx["start"] = b"BEGIN" if direct else TX_START
     _pool = ConnectionPool(
         DATABASE_URL,
-        min_size=1,
+        min_size=3 if direct else 1,
         max_size=DB_POOL_SIZE,
-        max_idle=240,
+        max_idle=900 if direct else 240,
+        max_lifetime=6 * 3600 if direct else 3600,
         timeout=DB_WAIT,
         kwargs={
             # Соединение умерло молча (база перезапустилась, пропала сеть) — узнаём за полминуты,
@@ -140,8 +145,9 @@ def open_pool():
             "tcp_user_timeout": 20_000,
             "row_factory": dict_row,
             "connect_timeout": 15,
-            # Neon pooler: без серверных prepared statements
-            "prepare_threshold": None,
+            # через посредника Neon готовить запросы заранее нельзя
+            "prepare_threshold": int(os.getenv("DB_PREPARE", "3")) if direct else None,
+            **({"options": DIRECT_OPTIONS} if direct else {}),
         },
         open=True,
     )
@@ -157,11 +163,13 @@ def close_pool():
         _pool = None
 
 
+_tx = {"start": b"BEGIN"}             # чем начинать транзакцию: зависит от базы, см. open_pool
 _current = threading.local()          # транзакция, с которой сейчас работает этот поток
 _me = contextvars.ContextVar("me", default=None)      # чей запрос сейчас выполняется
 
 # Одной командой: начать транзакцию и не дать застрявшему действию держать остальных —
 # ни в очереди за строкой, ни с забытой транзакцией.
+DIRECT_OPTIONS = "-c lock_timeout=12s -c idle_in_transaction_session_timeout=60s -c jit=off -c random_page_cost=1.1"
 TX_START = b"BEGIN; SET LOCAL lock_timeout = '12s'; SET LOCAL idle_in_transaction_session_timeout = '60s'"
 
 
@@ -177,7 +185,7 @@ def _take():
             raise
         began = time.monotonic()
         try:
-            ok = conn.pgconn.exec_(TX_START).status == psycopg.pq.ExecStatus.COMMAND_OK
+            ok = conn.pgconn.exec_(_tx["start"]).status == psycopg.pq.ExecStatus.COMMAND_OK
             error = "" if ok else conn.pgconn.error_message.decode("utf-8", "replace").strip()
         except psycopg.Error as e:
             ok, error = False, str(e)
@@ -243,7 +251,13 @@ class Tx:
         return self.raw
 
     def execute(self, query, params=None, **kw):
-        cur = self._ready().execute(query, params, **kw)
+        try:
+            cur = self._ready().execute(query, params, **kw)
+        except psycopg.errors.FeatureNotSupported as error:
+            # новая версия сервера добавила колонку, а это соединение помнит запрос по-старому: выбрасываем его
+            if "cached plan" in str(error) and self.raw is not None:
+                self.raw.close()
+            raise
         live.db.count(sql=1)
         kind = sql_kind(query)
         if kind:
@@ -3886,6 +3900,8 @@ async def lifespan(_app):
     guard.setup(asyncio.get_running_loop(), telegram_admin.notify_admin_threadsafe)
     guard.db_reason = db_reason
     keepalive = asyncio.create_task(keepalive_loop())
+    threading.Thread(target=assets.warm, args=(os.path.join(BASE_DIR, "static"),), name="assets-warm", daemon=True).start()
+    db_move.finish()
 
     yield
 
@@ -3904,7 +3920,7 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="ПЕРЕКУП", lifespan=lifespan)
-app.add_middleware(GZipMiddleware, minimum_size=800)  # карта и скрипты уходят сжатыми
+app.add_middleware(GZipMiddleware, minimum_size=800, compresslevel=5)  # ответы уходят сжатыми; скрипты — см. assets
 
 
 class MessageInput(BaseModel):
@@ -4072,7 +4088,7 @@ def api_maintenance_dev(text: str | None = Query(default=None), off: bool = Fals
 
 app.mount(
     "/static",
-    StaticFiles(directory=os.path.join(BASE_DIR, "static")),
+    assets.Assets(directory=os.path.join(BASE_DIR, "static")),
     name="static"
 )
 

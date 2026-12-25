@@ -49,6 +49,7 @@ def test_moves_everything_and_blocks_old(pair):
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
         one(new, 'INSERT INTO "Kid" (p_id) VALUES (999999) RETURNING id')
     one(new, "UPDATE p SET bal=777777 WHERE id=1 RETURNING id")
+    mv.finish()
     mv.stop()
     assert mv.resolve(old, new) == new                            # второй запуск ничего не копирует заново
     assert one(new, "SELECT bal FROM p WHERE id=1") == (777777,)
@@ -82,3 +83,19 @@ def test_old_base_is_marked(pair):
     mv._stop.clear()
     mv._fence(old, None, time.time() + .1)
     assert one(old, "SELECT value FROM app_flags WHERE key='db_moved'") == ("1",)
+
+
+def test_unfinished_move_is_done_again(pair):
+    """Скопировали, но сервер не поднялся: прежний играл дальше на старой базе — его записи не теряем."""
+    mv, old, new = pair
+    mv.resolve(old, new)
+    mv.stop()
+    time.sleep(.3)
+    mv._now["url"] = None
+    one(old, "UPDATE p SET bal=123456 WHERE id=2 RETURNING id")
+    one(old, "INSERT INTO p (bal) VALUES (7) RETURNING id")
+    assert mv.resolve(old, new) == new
+    assert one(new, "SELECT bal FROM p WHERE id=2") == (123456,)
+    assert one(new, "SELECT count(*), max(id) FROM p") == (3000, 3001)
+    mv.finish()
+    assert one(new, "SELECT done FROM db_moved") == (True,)

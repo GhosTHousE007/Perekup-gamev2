@@ -61,3 +61,13 @@ def set_player(M, pid, **fields):
 def balance(M, pid):
     with M.db() as conn:
         return int(conn.execute("SELECT balance FROM players WHERE id=%s", (pid,)).fetchone()["balance"])
+
+
+@pytest.fixture(autouse=True)
+def fresh_limits():
+    """Все тесты идут с одного адреса: лимит запросов у каждого свой, иначе быстрый прогон в него упирается."""
+    guard = sys.modules.get("app.guard")
+    if guard:
+        guard.ips.state.clear()
+        guard.players.state.clear()
+    yield

@@ -211,6 +211,7 @@ def test_polish_is_free_and_paint_is_reasonable(client, M, player):
             break
         with M.db() as conn:
             conn.execute("UPDATE cars SET spot='garage' WHERE id=%s", (car,))
+    M.guard.players.state.clear()         # машин перебрали много и быстро, живой игрок так не умеет
 
     def work(job):
         return client.post("/api/workshop/body", json={"car_id": job[0], "panel": job[1], "action": job[2], "quality": 100}, headers=h)

@@ -3,9 +3,10 @@
 В Render добавляют DATABASE_URL_NEW (пустая база), старую DATABASE_URL не трогают. Сервер при запуске:
 1. запрещает запись в старую базу — прежний сервер ещё работает, и его записи иначе потерялись бы;
 2. переносит таблицы и данные, сверяет каждую таблицу по числу строк и контрольной сумме;
-3. ставит в новой базе отметку «переезд закончен» — всё одной транзакцией.
-Дальше игра всегда работает с новой базой. Любая ошибка — сервер не запускается: Render оставляет прежний,
-он продолжает работать со старой базой, а новая остаётся пустой. Двух живых баз не бывает.
+3. ставит в новой базе отметку «скопировано» — всё одной транзакцией;
+4. когда сервер полностью поднялся и готов принимать игроков — отметку «переезд закончен» (finish).
+Дальше игра всегда работает с новой базой. Любая ошибка до этого — сервер не запускается: Render оставляет прежний,
+он продолжает работать со старой базой, а при следующей попытке копия делается заново. Двух живых баз не бывает.
 """
 import json
 import os
@@ -20,6 +21,7 @@ from psycopg import sql
 FENCE_FOR = 15 * 60          # сколько держим старую базу закрытой: прежний сервер за это время точно остановится
 MARK = "db_moved"
 _stop = threading.Event()
+_now = {"url": None}          # переехали прямо сейчас, этим запуском: осталось подтвердить
 
 
 def clean(text):
@@ -126,6 +128,15 @@ def _verify(old, new, names):
     return rows
 
 
+def _tidy(new_url):
+    """Свежие таблицы сразу прибираем: иначе база делала бы это сама, пока люди играют."""
+    try:
+        with _connect(new_url, autocommit=True) as c:
+            c.execute("VACUUM (FREEZE, ANALYZE)")
+    except psycopg.Error as error:
+        print(f"[DB MOVE] VACUUM: {clean(error)}")
+
+
 def _fence(old_url, conn, until):
     """Держим старую базу закрытой для записи, пока прежний сервер не остановится, и помечаем её устаревшей."""
     try:
@@ -165,10 +176,29 @@ def stop():
 
 
 def _marked(conn):
+    """(сколько секунд назад скопировали, закончен ли переезд) или None."""
     if conn.execute("SELECT to_regclass(%s)", (f"public.{MARK}",)).fetchone()[0] is None:
         return None
-    row = conn.execute(f"SELECT extract(epoch FROM now()-at)::float FROM {MARK}").fetchone()
-    return row and row[0]
+    return conn.execute(f"SELECT extract(epoch FROM now()-at)::float, done FROM {MARK}").fetchone()
+
+
+def _wipe(conn):
+    """Копия, на которой сервер так и не поднялся: игроков в ней не было, а старая база с тех пор ушла вперёд."""
+    for name in _tables(conn) + [MARK]:
+        conn.execute(sql.SQL("DROP TABLE {} CASCADE").format(sql.Identifier("public", name)))
+    for (name,) in conn.execute("SELECT relname::text FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='S'").fetchall():
+        conn.execute(sql.SQL("DROP SEQUENCE {} CASCADE").format(sql.Identifier("public", name)))
+
+
+def finish():
+    """Сервер поднялся на новой базе и готов принимать игроков: переезд закончен, назад дороги нет."""
+    url, _now["url"] = _now["url"], None
+    if not url:
+        return
+    with _connect(url) as conn:
+        conn.execute(f"UPDATE {MARK} SET done=true")
+    print("[DB MOVE] переезд закончен")
+    threading.Thread(target=_tidy, args=(url,), name="db-tidy", daemon=True).start()
 
 
 def _move(old_url, new_url):
@@ -177,11 +207,13 @@ def _move(old_url, new_url):
         with _connect(new_url) as new:
             _tune(new)
             new.execute("SELECT pg_advisory_xact_lock(770077)")          # второй такой же сервер подождёт и увидит отметку
-            age = _marked(new)
-            if age is not None:
-                if age < FENCE_FOR:                                      # перезапустились сразу после переезда
-                    _start_fence(old_url, None, FENCE_FOR - age)
+            mark = _marked(new)
+            if mark and mark[1]:
+                if mark[0] < FENCE_FOR:                                  # перезапустились сразу после переезда
+                    _start_fence(old_url, None, FENCE_FOR - mark[0])
                 return None
+            if mark:
+                _wipe(new)
             if _tables(new):
                 raise RuntimeError("новая база не пустая")
             for attempt in range(4):
@@ -196,9 +228,10 @@ def _move(old_url, new_url):
             began = time.time()
             _copy(old, new, names)
             rows = _verify(old, new, names)
-            new.execute(f"CREATE TABLE {MARK} (at TIMESTAMPTZ NOT NULL DEFAULT now(), tables INTEGER, row_count BIGINT)")
+            new.execute(f"CREATE TABLE {MARK} (at TIMESTAMPTZ NOT NULL DEFAULT now(), tables INTEGER, row_count BIGINT, done BOOLEAN NOT NULL DEFAULT false)")
             new.execute(f"INSERT INTO {MARK} (at, tables, row_count) VALUES (clock_timestamp(), %s, %s)", (len(names), rows))
         _start_fence(old_url, old, FENCE_FOR)
+        _now["url"] = new_url
         old = None
         try:
             with _connect(new_url, autocommit=True) as new:
