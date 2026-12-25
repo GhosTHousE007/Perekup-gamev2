@@ -970,7 +970,7 @@ function polishCell(i, c, pad) {
 // Каждый шаг: async (ctx) — настраивает лоток, зону и ждёт выполнения.
 const STEP = {};
 const DONE_AT = .995;   // шаг засчитывается только на 100%
-const POLISH_AT = .95;  // полировка — на 95%: последние крошки на блестящей детали не разглядеть, они дополируются сами
+const POLISH_AT = .95;  // полировка и шлифовка грунта — на 95%: последние крошки на блестящей детали не разглядеть, они дополируются сами
 const pc = p => p >= DONE_AT ? 100 : Math.min(99, Math.floor(p * 100));
 function waitZone(fmt, th = DONE_AT) {
   return new Promise(res => {
@@ -1675,7 +1675,7 @@ async function flowRepair(kind) {
     let through = 0; keep.fill(0);
     sandStep({want: 500, tip: "P500 — мелкий круг: делает грунт гладким и не протирает его", use: panelScope ? "Пройди по грунту и по всей двери" : "Пройди по всему серому грунту", demo: "sweep", wrong: sandHintWrong(500, "primer"), radius: panelScope ? 40 : 34, outside: i => !keep[i] && primerZ[i] && T1[i * 4 + PRIMER] < 25 && (T0[i * 4 + PUTTY] > 0 || T0[i * 4 + DEPTH] > 240), onOutside: i => { keep[i] = 1; through++; }});
     R.autoDone = () => { for (let i = 0; i < N; i++) if (zone[i] && !(R.onlyMiss && okA[i])) { if (T1[i * 4 + PRIMER]) T1[i * 4 + PSM] = 220; else T0[i * 4 + DEPTH] = Math.max(T0[i * 4 + DEPTH], 12); T3[i * 4 + RISK] = 50; T3[i * 4 + DRIP] = 0; } };
-    await waitZone(p => sub(R.dripsMade ? `Гладко: ${pc(p)}% · подтёки срежь заодно` : `Гладко: ${pc(p)}%`));
+    await waitZone(p => sub(R.dripsMade ? `Гладко: ${pc(p)}% · подтёки срежь заодно` : `Гладко: ${pc(p)}%`), POLISH_AT);
     R.showMiss = false; el.miss.innerHTML = "";
     if (through > 1500) penal("through", 4, "Протёр грунт до шпаклёвки — пятно проступит");
     res();
@@ -1782,7 +1782,7 @@ async function flowNewPart() {
     setZone(all, i => T1[i * 4 + PSM] >= 190); R.showMiss = true;
     sandStep({want: 500, tip: "P500 — заматуй весь транспортный грунт, чтобы краска схватилась", use: "Пройди по всей детали", demo: "sweep", wrong: sandHintWrong(500, "primer"), radius: 46, rate: 1.4});
     R.autoDone = () => { for (let i = 0; i < N; i++) { T1[i * 4 + PSM] = 220; T3[i * 4 + RISK] = 50; } };
-    await waitZone(p => sub(`Заматовано: ${pc(p)}%`));
+    await waitZone(p => sub(`Заматовано: ${pc(p)}%`), POLISH_AT);
     R.showMiss = false; el.miss.innerHTML = ""; res();
   })});
   steps.push({t: "Обезжирь", s: "Антисиликон на салфетку — протри всю деталь", fn: () => new Promise(async res => {
