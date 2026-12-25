@@ -34,6 +34,7 @@ from pydantic import BaseModel
 
 from . import telegram_admin
 from . import guard
+from . import db_move
 from . import maintenance
 from . import reviews
 from . import car_specs
@@ -53,6 +54,7 @@ from .live import per_tx
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+DATABASE_URL_NEW = os.getenv("DATABASE_URL_NEW", "").strip()      # куда переехать (см. db_move)
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 
 GIGACHAT_AUTH_KEY = os.getenv("GIGACHAT_AUTH_KEY", "").strip()
@@ -116,7 +118,7 @@ def db_reason():
 
 
 def open_pool():
-    global _pool
+    global _pool, DATABASE_URL
 
     if not DATABASE_URL:
         raise RuntimeError("DATABASE_URL не задан в Render")
@@ -124,6 +126,7 @@ def open_pool():
     if _pool is not None:
         return
 
+    DATABASE_URL = db_move.resolve(DATABASE_URL, DATABASE_URL_NEW)
     _pool = ConnectionPool(
         DATABASE_URL,
         min_size=1,
@@ -3864,7 +3867,7 @@ async def lifespan(_app):
     init_db()
     start_market_worker()
 
-    print("[DATABASE OK] Neon PostgreSQL подключена")
+    print(f"[DATABASE OK] {db_move.name_of(DATABASE_URL)} подключена")
     print("[GAME OK] ПЕРЕКУП запущен")
 
     try:
@@ -3895,6 +3898,7 @@ async def lifespan(_app):
         print(f"[TELEGRAM BOT STOP ERROR] {type(error).__name__}: {error}")
 
     stop_market_worker()
+    db_move.stop()
     close_pool()
     print("[GAME STOPPED]")
 
@@ -9732,7 +9736,7 @@ def health(deep: bool = False, top: bool = False):
         "model": GIGACHAT_MODEL,
         "configured": bool(GIGACHAT_AUTH_KEY),
         "bot": telegram_admin.bot_status(),
-        "database": "Neon PostgreSQL" if database_ok else "не подключена"
+        "database": db_move.name_of(DATABASE_URL) if database_ok else "не подключена"
     }
 
 
