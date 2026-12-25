@@ -17,7 +17,7 @@ window.Auction = (() => {
     const S = (() => {
         let ctx = null;
         const on = () => { try { return localStorage.getItem("rp-sound") !== "0"; } catch (e) { return true; } };
-        const ac = () => { try { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === "suspended") ctx.resume(); } catch (e) { return null; } return ctx; };
+        const ac = () => { try { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state !== "running") ctx.resume()?.catch(() => {}); } catch (e) { return null; } return ctx; };
         function tone(freq, dur, vol, type = "sine", to, delay = 0) {
             const c = ac(); if (!c || !on()) return;
             const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + delay;

@@ -50,7 +50,7 @@ const SFX = (() => {
     "door_lift", "connector", "hood_open", "hood_close", "jack_roll", "jack_pump", "jack_release", "wheel_off", "wheel_on",
     "tire_roll", "metal_lift", "rubber_pop", "gasket_peel", "wipe", "part_place", "glass_cut", "success", "coins"];
   const ac = () => {
-    try { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === "suspended") ctx.resume(); } catch (e) { return null; }
+    try { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state !== "running") ctx.resume()?.catch(() => {}); } catch (e) { return null; }
     return ctx;
   };
   function load() {

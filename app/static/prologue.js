@@ -51,7 +51,7 @@ window.Prologue = (() => {
                     const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 3.5; comp.attack.value = .004; comp.release.value = .2;
                     out = ctx.createGain(); out.gain.value = on() ? .95 : 0; out.connect(comp); comp.connect(ctx.destination);
                 }
-                if (ctx.state === "suspended") ctx.resume();
+                if (ctx.state !== "running") ctx.resume()?.catch(() => {});
             } catch (e) { return null; }
             return ctx;
         }

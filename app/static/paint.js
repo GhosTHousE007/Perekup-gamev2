@@ -121,7 +121,7 @@ const AU = (() => {
   function get() {
     try {
       if (!ctx) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return null; ctx = new C(); master = ctx.createGain(); master.gain.value = .8; master.connect(ctx.destination); }
-      if (ctx.state === "suspended") ctx.resume();
+      if (ctx.state !== "running") ctx.resume()?.catch(() => {});
     } catch (e) { return null; }
     return ctx;
   }
@@ -132,7 +132,16 @@ const AU = (() => {
     return nb;
   }
   const dummy = {set() {}, stop() {}};
-  function loop(kind) {
+  // Звук инструмента живёт, пока alive() говорит, что им правда работают. Сторож проверяет это сам, поэтому потерянное
+  // «палец убран» (второй палец, свёрнутая игра, закончился шаг) больше не оставляет гул до перезахода.
+  let live = null, guard = 0;
+  function hush() { if (live) live.stop(); }
+  function watch() {
+    clearInterval(guard);
+    guard = setInterval(() => { let ok = false; try { ok = live && live.alive(); } catch (e) {} if (!ok) { hush(); clearInterval(guard); } }, 150);
+  }
+  function loop(kind, alive) {
+    hush();                               // инструмент в руке один — и звук один
     const c = get(); if (!c || !on) return dummy;
     const g = c.createGain(); g.gain.value = 0; g.connect(master);
     const src = c.createBufferSource(); src.buffer = noise(c); src.loop = true;
@@ -144,10 +153,19 @@ const AU = (() => {
     else if (kind === "lamp") { f.type = "lowpass"; f.frequency.value = 400; hum("sine", 100, .06); }
     else { f.type = "lowpass"; f.frequency.value = 900; }
     src.connect(f); f.connect(g); src.start();
-    return {
-      set(v, pitch) { try { g.gain.setTargetAtTime(v, c.currentTime, .05); if (pitch && osc) osc.frequency.setTargetAtTime(pitch, c.currentTime, .08); if (pitch && kind === "sander") f.frequency.setTargetAtTime(pitch * 12, c.currentTime, .08); } catch (e) {} },
-      stop() { try { g.gain.setTargetAtTime(0, c.currentTime, .05); } catch (e) {} setTimeout(() => { try { src.stop(); osc && osc.stop(); g.disconnect(); } catch (e) {} }, 400); }
+    let dead = false;
+    const me = {
+      alive,
+      set(v, pitch) { if (dead) return; try { g.gain.setTargetAtTime(v, c.currentTime, .05); if (pitch && osc) osc.frequency.setTargetAtTime(pitch, c.currentTime, .08); if (pitch && kind === "sander") f.frequency.setTargetAtTime(pitch * 12, c.currentTime, .08); } catch (e) {} },
+      stop() {
+        if (dead) return; dead = true;
+        if (live === me) live = null;
+        try { g.gain.cancelScheduledValues(c.currentTime); g.gain.setTargetAtTime(0, c.currentTime, .05); } catch (e) {}
+        setTimeout(() => { for (const f of [() => g.disconnect(), () => src.stop(), () => osc && osc.stop()]) try { f(); } catch (e) {} }, 400);
+      }
     };
+    live = me; watch();
+    return me;
   }
   function burst(dur, freq, q, vol, type = "bandpass") {
     const c = get(); if (!c || !on) return;
@@ -177,8 +195,8 @@ const AU = (() => {
     peel() { burst(.5, 1500, .5, .2); }
   };
   return {
-    loop, shot: k => { try { shots[k] && shots[k](); } catch (e) {} }, unlock: get,
-    toggle() { on = !on; try { localStorage.setItem("pt-sound", on ? "1" : "0"); } catch (e) {} return on; }, get on() { return on; }
+    loop, hush, shot: k => { try { shots[k] && shots[k](); } catch (e) {} }, unlock: get,
+    toggle() { on = !on; if (!on) hush(); try { localStorage.setItem("pt-sound", on ? "1" : "0"); } catch (e) {} return on; }, get on() { return on; }
   };
 })();
 function hap(kind) {
@@ -660,6 +678,10 @@ function bindPointer() {
   const pos = e => { const r = st.getBoundingClientRect(); return {x: (e.clientX - r.left) / r.width * LW, y: (e.clientY - r.top) / r.height * LH}; };
   st.addEventListener("pointerdown", e => {
     if (!R || e.target.closest(".pt-ui > *") || e.target.closest(".pt-skip")) return;
+    if (ptr.down) {
+      if (!e.isPrimary) { e.preventDefault(); return; }      // второй палец или ладонь: инструмент остаётся под первым
+      letGo();                                               // прошлое касание закончилось, а сообщить об этом телефон забыл
+    }
     AU.unlock();
     try { st.setPointerCapture(e.pointerId); } catch (er) {}
     lastTouch = performance.now();
@@ -673,8 +695,14 @@ function bindPointer() {
     if (ptr.down && e.pointerId === ptr.id) { ptr.moved += Math.hypot(p.x - ptr.x, p.y - ptr.y); ptr.x = p.x; ptr.y = p.y; R.move && R.move(p); }
     else if (!ptr.down && e.pointerType === "mouse") { R.hover && R.hover(p); }
   });
-  const up = e => { if (!ptr.down || e.pointerId !== ptr.id) return; ptr.down = false; R && R.up && R.up({x: ptr.x, y: ptr.y}); };
+  const letGo = () => { if (!ptr.down) return; ptr.down = false; R && R.up && R.up({x: ptr.x, y: ptr.y}); };
+  const up = e => { if (e.pointerId === ptr.id) letGo(); };
   st.addEventListener("pointerup", up); st.addEventListener("pointercancel", up);
+  st.addEventListener("lostpointercapture", e => { if (e.target === st) up(e); });
+  // свернули игру, позвонили, открыли шторку — палец с экрана уже ушёл
+  const away = () => { letGo(); AU.hush(); };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) away(); });
+  window.addEventListener("blur", away); window.addEventListener("pagehide", away);
 }
 
 // ---------- набор слоёв для разных стартов ----------
@@ -984,8 +1012,7 @@ function guideCircle(pad = 6, dash = true) {
 }
 function guideRect(x0, y0, x1, y1) { el.guides.innerHTML = `<rect x="${f1(x0)}" y="${f1(y0)}" width="${f1(x1 - x0)}" height="${f1(y1 - y0)}" rx="6" class="pt-dash"/>`; }
 
-let activeSnd = null;
-function stopToolSound() { if (activeSnd) { activeSnd.stop(); activeSnd = null; } }
+const stopToolSound = () => AU.hush();
 // Общий набор для инструментов «веди пальцем»: шлифмашинка, полировка, краскопульт, салфетка, проявка, лампа
 function holdTool(cfg) {
   // cfg: {sprite(), radius, apply(prev, cur, dt), sound, spin, texs}
@@ -1002,13 +1029,13 @@ function holdTool(cfg) {
   R.down = p => {
     if (cfg.can && !cfg.can()) return;
     active = true; prev = contact(p); place(prev); g.style.opacity = "1";
-    if (cfg.sound) { snd = activeSnd = AU.loop(cfg.sound); snd.set(cfg.vol || .22); }
+    if (cfg.sound) { snd = AU.loop(cfg.sound, () => active && ptr.down && R && R.tick === tick); snd.set(cfg.vol || .22); }
     const fan = g.querySelector(".pt-fan"); if (fan) fan.setAttribute("opacity", ".55");
     cfg.start && cfg.start(prev);
   };
   R.move = () => {};
-  R.up = () => { active = false; jx = jy = 0; g.style.opacity = cfg.keep ? "1" : "0"; const fan = g.querySelector(".pt-fan"); if (fan) fan.setAttribute("opacity", "0"); if (snd) { snd.stop(); snd = null; activeSnd = null; } prev = null; cfg.end && cfg.end(); };
-  R.tick = (dt, now) => {
+  R.up = () => { active = false; jx = jy = 0; g.style.opacity = cfg.keep ? "1" : "0"; const fan = g.querySelector(".pt-fan"); if (fan) fan.setAttribute("opacity", "0"); if (snd) { snd.stop(); snd = null; } prev = null; cfg.end && cfg.end(); };
+  const tick = R.tick = (dt, now) => {
     if (!active || !ptr.down) { if (cfg.idle) cfg.idle(dt); return; }
     const cur = contact(ptr);
     const speed = Math.hypot(cur.x - prev.x, cur.y - prev.y) / Math.max(dt, .001);
@@ -1194,7 +1221,7 @@ function mixBoard() {
       tip.textContent = "Перемешай — води пальцем по кругу на доске";
       box.classList.add("pt-mixing");
     };
-    tube.addEventListener("pointerdown", e => { e.preventDefault(); AU.unlock(); if (phase !== "hard") return; squeezing = true; tube.classList.add("on"); sq = AU.loop("soft"); sq.set(.08); });
+    tube.addEventListener("pointerdown", e => { e.preventDefault(); AU.unlock(); if (phase !== "hard") return; squeezing = true; tube.classList.add("on"); sq = AU.loop("soft", () => squeezing && box.isConnected && R); sq.set(.08); });
     ["pointerup", "pointercancel", "pointerleave"].forEach(ev => tube.addEventListener(ev, stopSq));
     cv.addEventListener("pointerdown", e => { lastA = null; cv.setPointerCapture(e.pointerId); box.classList.add("pt-mixed"); });
     cv.addEventListener("pointermove", e => {

@@ -51,7 +51,7 @@ window.Meet3D = (() => {
     let ctx = null;
     const bufs = {}, NAMES = ["door_open", "door_close", "hood_open", "hood_close", "connector", "success"];
     const on = () => { try { return localStorage.getItem("rp-sound") !== "0"; } catch (e) { return true; } };
-    const ac = () => { try { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === "suspended") ctx.resume(); } catch (e) { return null; } return ctx; };
+    const ac = () => { try { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state !== "running") ctx.resume()?.catch(() => {}); } catch (e) { return null; } return ctx; };
     function load() {
       const c = ac(); if (!c) return;
       NAMES.forEach(n => {
