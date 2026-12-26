@@ -57,8 +57,38 @@ _HATCH = (r"golf|\bmini|ока|1111|2108|2109|2113|2114|matiz|jazz|\bfit|yaris|v
 _WAGON = r"avant|touring|универсал|wagon|estate|2102|v60|v90|levorg|largus"
 
 
+# Что по названию не угадать: в игре от кузова зависит 3D-модель, фото и фильтр рынка.
+_FIX = {
+    "suv": """Toyota C-HR; Volkswagen Teramont; Nissan Pathfinder R51; Ford Kuga; Ford Edge; Honda Vezel / HR-V; Honda Pilot; Hyundai Ioniq 5;
+        Kia EV6; Kia Soul (1-е поколение); Kia Soul 3; Lada 4x4 Урбан; Mitsubishi ASX; Renault Kaptur; Renault Arkana; Dodge Durango; Cadillac XT5;
+        Skoda Yeti; Skoda Karoq; Opel Antara; Subaru XV; Peugeot 3008; Москвич 3; Aurus Komendant; Mercedes-Maybach EQS SUV;
+        Mercedes-Maybach G 650 Landaulet; Brabus G 900 Rocket; Ford Bronco Raptor; Lotus Eletre; Ferrari Purosangue; Aston Martin DBX;
+        Aston Martin DBX707; Lamborghini LM002; Citroen C5 Aircross; Ё-мобиль Прототип; Suzuki SX4; Mini Countryman""",
+    "hatch": """BMW M135i; Mercedes-Benz B-Class; Toyota Auris; Nissan Tiida; Nissan Cube; Ford Fiesta Mk5; Ford Fiesta Mk6; Ford Fusion;
+        Ford Escort RS Cosworth; Ford Sierra RS500 Cosworth; Chevrolet Spark; Hyundai Getz; Hyundai i20; Kia Venga; Mitsubishi Colt; Mazda Demio;
+        Renault Megane 3; Renault Megane RS; Renault 5 Turbo; Opel Kadett E; Opel Corsa D; Seat Leon; Dodge Caliber; Lancia Delta HF Integrale Evoluzione;
+        Peugeot 207; Peugeot 206; Peugeot 307; Peugeot 308; Citroen C4; Москвич 2141; ИЖ 2126 «Ода»; ЗАЗ Таврия; ВАЗ 2112;
+        Ford Sierra; Lada Гранта лифтбек; Volkswagen Scirocco""",
+    "wagon": """Audi RS 6; Audi RS 6 GT; Lada Ларгус; Lada Ларгус (новый); Lada Веста SW Cross; Lada Гранта Кросс; Toyota Corolla Fielder;
+        Nissan Wingroad; Subaru Outback; Volvo XC70; ВАЗ 2104; ВАЗ 2111""",
+    "van": """Ford C-Max; Opel Meriva; Renault Scenic 2; Chevrolet Orlando; Mazda Premacy; Hyundai Matrix; Aurus Arsenal; Москвич 2715; ИЖ 2715 «Каблук»""",
+    "pickup": """Tesla Cybertruck; Tesla Cybertruck Cyberbeast; GMC Hummer EV; Mercedes-Benz Unimog U5023""",
+    "coupe": """BMW M3 E46; BMW M3 E92; BMW M3 E36; BMW M3 E30; BMW M2 F87; BMW M2 G87; BMW 4 серии; BMW i8; Mercedes-Benz SLS AMG;
+        Mercedes-Benz 300 SLR «Uhlenhaut»; Audi A5; Toyota Corolla Levin AE86; Porsche 928; Porsche 944 (классика); Porsche 550 Spyder;
+        Honda Integra Type R DC2; Lexus LC 500; Rolls-Royce Spectre; Rolls-Royce Corniche; Rolls-Royce Boat Tail; Rolls-Royce Sweptail;
+        Rolls-Royce La Rose Noire Droptail; Bentley Continental R (1991); Bentley Azure; Bentley Bacalar; Bentley Batur; Bentley Mulliner Blower;
+        Jaguar F-Type; Jaguar F-Type SVR; Maserati GranCabrio; Alfa Romeo 4C; Tesla Roadster (2008); Maybach Exelero; Yangwang U9; Polestar 1; Subaru Impreza 22B STi""",
+    "sedan": """Aston Martin Rapide; Mercedes-Benz CLS; Mercedes-AMG CLS 53; Mercedes-AMG GT 63 4-door; BMW M8 Competition Gran Coupe;
+        ЗАЗ 968 «Запорожец»; ЗАЗ 965 «Запорожец»; Hongqi H9; Audi RS e-tron GT; Volkswagen Bora; Aston Martin Lagonda Taraf""",
+}
+BODY_FIX = {name.strip(): kind for kind, names in _FIX.items() for name in names.replace("\n", " ").split(";")}
+
+
 def body_of(brand, model):
-    s = f"{brand} {model} ".lower()
+    name = f"{brand} {model}"
+    if name in BODY_FIX:
+        return BODY_FIX[name]
+    s = f"{name} ".lower()
     for kind, rx in (("van", _VAN), ("pickup", _PICKUP), ("coupe", _COUPE), ("suv", _SUV),
                      ("hatch", _HATCH), ("wagon", _WAGON)):
         if re.search(rx, s):

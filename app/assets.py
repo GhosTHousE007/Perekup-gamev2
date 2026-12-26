@@ -4,7 +4,9 @@
   тот же: ни скачивать, ни переспрашивать не надо. После обновы качается только то, что правда изменилось.
 - Скрипты и стили сжаты один раз и лежат в памяти сервера. 3D-модели сжаты заранее (.pk.gz и .pk.br, tools/models/pack.py)
   и отдаются с диска как есть — процессор не тратится вовсе.
+- Фото машин (cars/p1/…): одно имя — одна картинка навсегда, новая съёмка — новая папка (p2). Отдаются мимо всех проверок.
 - traffic — сколько и чего ушло игрокам: видно в /api/health?top=1."""
+import functools
 import gzip
 import hashlib
 import json
@@ -168,6 +170,25 @@ class Assets(StaticFiles):
         return Response(data, media_type=kind, headers=out)
 
 
+PHOTO = re.compile(r"/static/(cars/p\d+/[0-9a-z]+\.webp)")
+
+
+@functools.lru_cache(maxsize=500)                     # ходовые модели — из памяти: 500 × ~15 КБ
+def photo(path):
+    try:
+        with open(os.path.join(ROOT, path), "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+async def send_photo(path, method, send):
+    data = photo(path)
+    headers = {**(FOREVER if data else CHECK), "content-type": "image/webp" if data else "text/plain", "content-length": str(len(data or b""))}
+    await send({"type": "http.response.start", "status": 200 if data else 404, "headers": [(k.encode(), v.encode()) for k, v in headers.items()]})
+    await send({"type": "http.response.body", "body": data if data and method == "GET" else b""})
+
+
 def warm(build):
     """Заранее, в стороне: страница, отпечатки и сжатые скрипты. Первый игрок после обновы не ждёт."""
     try:
@@ -196,7 +217,8 @@ class Traffic:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         path = scope["path"]
-        kind = "страница" if path == "/" else path if path.startswith("/static/") else f"{scope['method']} {_NUM.sub('/N', path)}"
+        shot = PHOTO.fullmatch(path) if path.startswith("/static/cars/p") and scope["method"] in ("GET", "HEAD") else None
+        kind = "фото машин" if shot else "страница" if path == "/" else path if path.startswith("/static/") else f"{scope['method']} {_NUM.sub('/N', path)}"
         row = self.by.get(kind)
         if row is None:
             row = self.by.setdefault(kind if len(self.by) < 400 else "прочее", [0, 0])
@@ -208,6 +230,8 @@ class Traffic:
             elif message["type"] == "http.response.body":
                 row[1] += len(message.get("body", b""))
             await send(message)
+        if shot:
+            return await send_photo(shot[1], scope["method"], count)
         await self.app(scope, receive, count)
 
     @classmethod

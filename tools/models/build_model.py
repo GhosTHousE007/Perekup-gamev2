@@ -39,7 +39,7 @@ from PIL import Image
 from scipy.spatial import cKDTree
 
 ROLE_ID = {"paint": 32, "glass": 20, "head": 21, "tail": 25, "tire": 29, "chrome": 30, "rim": 30,
-           "trim": 100, "interior": 40, "other": 100}
+           "trim": 100, "interior": 40, "other": 100, "badge": 45}      # 45 — эмблема марки: клиент прячет её на чужой машине (carmodel.js)
 ID_ROLE = {32: "paint", 20: "glass", 21: "head", 22: "head", 25: "tail", 35: "tail", 29: "tire", 30: "chrome", 40: "interior"}
 RULES = [  # (роль, регулярка по имени материала/сетки) — по порядку, первое совпадение
     ("glass", r"glass|window|windshield|windscreen|стекл|vidro|glas\b|okno"),
@@ -1225,9 +1225,10 @@ PANEL_ID = {"hood": 1, "roof": 2, "trunk": 3, "fbumper": 4, "rbumper": 5, "fl_fe
             "door_fl": 8, "door_fr": 9, "door_rl": 10, "door_rr": 11, "rl_fender": 12, "rr_fender": 13, "sill": 27}
 
 
-def assign_panels(parts, hinges):
+def assign_panels(parts, hinges, roof=.7, cut=False):
     """Каждому треугольнику краски — номер панели, как у E34 (по ним мастерская ставит дефекты, а толщиномер — замеры):
-    открывающиеся детали — по своим петлям, остальное — по месту на кузове."""
+    открывающиеся детали — по своим петлям, остальное — по месту на кузове. roof — с какой доли высоты начинается крыша;
+    cut — резать краску по границам панелей, чтобы линия между ними была ровной (у крупных треугольников — «пила»)."""
     paint = [p for p in parts if p["role"] == "paint"]
     if not paint:
         return parts
@@ -1241,15 +1242,21 @@ def assign_panels(parts, hinges):
         xs = np.concatenate(door_x); xf, xr = xs.max(), xs.min()
     else:
         xf, xr = hi[0] - .44 * L, lo[0] + .3 * L
-    out = []
+    if cut:
+        for p in paint:
+            p["_mk"] = p["grp"] if p.get("grp") is not None else np.zeros(len(p["tri"]), np.uint8)
+            for n, k in (((0, 1, 0), roof * H), ((0, 1, 0), .3 * H), ((0, 1, 0), .62 * H), ((1, 0, 0), xf - .05), ((1, 0, 0), xr + .05),
+                         ((1, 0, 0), hi[0] - .32), ((1, 0, 0), lo[0] + .32)):
+                _split_plane(p, np.array(n, float), float(k))
+            p["grp"] = p.pop("_mk")
     for p in paint:
         t = p["tri"]
         c = p["pos"][t].mean(1)
         pid = np.full(len(t), 32, np.int64)
         left = c[:, 2] < 0
-        pid[c[:, 1] > .7 * H] = 2
-        pid[(c[:, 0] > xf - .05) & (c[:, 1] <= .7 * H)] = np.where(left, 6, 7)[(c[:, 0] > xf - .05) & (c[:, 1] <= .7 * H)]
-        pid[(c[:, 0] < xr + .05) & (c[:, 1] <= .7 * H)] = np.where(left, 12, 13)[(c[:, 0] < xr + .05) & (c[:, 1] <= .7 * H)]
+        pid[c[:, 1] > roof * H] = 2
+        pid[(c[:, 0] > xf - .05) & (c[:, 1] <= roof * H)] = np.where(left, 6, 7)[(c[:, 0] > xf - .05) & (c[:, 1] <= roof * H)]
+        pid[(c[:, 0] < xr + .05) & (c[:, 1] <= roof * H)] = np.where(left, 12, 13)[(c[:, 0] < xr + .05) & (c[:, 1] <= roof * H)]
         pid[(c[:, 0] > xr) & (c[:, 0] < xf) & (c[:, 1] < .3 * H)] = 27
         pid[(c[:, 0] > hi[0] - .32) & (c[:, 1] < .62 * H)] = 4
         pid[(c[:, 0] < lo[0] + .32) & (c[:, 1] < .62 * H)] = 5

@@ -126,8 +126,20 @@ def test_dark_horse_cover_serves_its_own_model_without_name(client, M):
     assert E.game_model_file("ВАЗ", "2101 «Копейка»") == "legends/kopeika_md.bin"
     assert E.game_model_file("BMW", "M5 E34 «ООМ 500»", "oom500") == "legends/oom500_md.bin"
     assert E.game_model_file("BMW", "5 серии E34") == "legends/oom500_md.bin"
-    assert E.game_model_file("ВАЗ", "2107") == "e34.bin"
-    assert E.game_model_file("Lada", "Vesta") == "e34.bin"
+    # без своей модели — самая похожая по форме и возрасту
+    assert E.game_model_file("ВАЗ", "2107") == "legends/kopeika_md.bin"
+    assert E.game_model_file("ВАЗ", "2114") == "bodies/samara.bin"
+    assert E.game_model_file("Lada", "Веста", None, "sedan") == "bodies/priora.bin"
+    assert E.game_model_file("Lada", "Vesta") == "e34.bin"                                   # кузов неизвестен
+    assert E.game_model_file("Porsche", "911 GT3 RS", None, "coupe") == "bodies/p911rs.bin"
+    # у остальных — общая модель по кузову; легковой минивэн отдельно от грузового фургона
+    assert E.game_model_file("BMW", "X5 G05", None, "suv") == "bodies/suv.bin"
+    assert E.game_model_file("Ferrari", "812 Superfast", None, "coupe") == "bodies/coupe.bin"
+    assert E.game_model_file("Mercedes-Benz", "Sprinter", None, "van") == "bodies/van.bin"
+    assert E.game_model_file("Toyota", "Alphard", None, "van") == "bodies/alphard.bin"
+    assert E.game_model_file("Volkswagen", "Multivan T6", None, "van") == "bodies/minivan.bin"
+    assert E.game_model_file("Skoda", "Octavia A7", None, "sedan") == "bodies/camry.bin"
+    assert E.game_model_file("BMW", "5 серии E34", None, "sedan") == "legends/oom500_md.bin"
 
 
 @needs_db

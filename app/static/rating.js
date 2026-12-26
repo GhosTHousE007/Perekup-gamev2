@@ -264,7 +264,7 @@
             <div class="mkp-sec"><b>Мои объявления</b><small>${myListings.length}</small></div>
             ${myListings.length ? `<div class="rt-cars">${myListings.map(c => `
                 <button class="rt-car" onclick="showScreen('myListings')">
-                    ${typeof marketCarPhoto === "function" ? marketCarPhoto({ id: c.car_id, body: c.body, color_hex: c.color_hex }) : ""}
+                    ${typeof marketCarPhoto === "function" ? marketCarPhoto({ id: c.car_id, name: c.name, body: c.body, color_hex: c.color_hex }) : ""}
                     <b>${esc(c.name)}, ${c.year}</b>
                     <span>${rub(c.price)}</span>
                     <small>👁 ${Number(c.views || 0)} · 💬 ${Number(c.contacts || 0)}</small>

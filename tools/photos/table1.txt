@@ -1,0 +1,306 @@
+@ВАЗ
+2101|sk|407 161 144 242|vaz_2101|f:s|
+2102|skw|406 161 146 242|vaz_2101|f:s|
+2103|sk|412 161 144 242|vaz_2106r|f:s|
+2106|sk|417 161 144 242|vaz_2106r|f:s|
+2107|sk|414 162 144 242|vaz_2107|f:s|
+VFTS|sk|413 170 138 242|vaz_2105|h:w|
+2105|sk|413 162 144 242|vaz_2105|f:s|
+2104|skw|411 162 144 242|vaz_2105|f:s|
+2108|hm|401 165 140 246|vaz_2109|f:s|
+2109|hm|401 165 140 246|vaz_2109|h:s|
+2113|hm|412 165 140 246|keep|p:s|
+2114|hm|412 165 140 246|keep|p:s|
+2115|sm|433 165 140 246|keep||
+2110|sp|427 168 142 249|vaz_2110|o:s|
+2111|w9|429 168 146 249|vaz_2110|h:s|
+2112|hp|417 168 142 249|vaz_2110|p:s|
+@Lada
+Калина 2|h1|389 170 150 248|lada_x|e|
+Калина Спорт|h1|385 170 148 247|kalina|a:s|
+Калина|h1|385 170 150 247|kalina|e|
+Приора ун|w9|434 168 151 249|kalina|h:s|
+Приора|sp|435 168 142 249|keep||
+Гранта \(рес|sp|427 170 150 248|lada_x|a:s|
+Гранта Кросс|w3|412 170 156 248|lada_x|a:g|lift=.03
+Гранта лиф|h1|425 170 150 248|kalina|h:s|
+Гранта|sp|426 170 150 248|kalina|e|
+Ларгус \(нов|w4|447 175 167 290|lada_x|e|
+Ларгус|w4|447 175 167 290|renault_logan|e|
+Веста SW|w1|442 178 154 263|lada_x|a:g|lift=.03
+Веста|s2|441 176 150 263|lada_x|a:s|
+XRAY|uh|417 176 157 259|lada_x|a:g|
+Искра|s2|435 175 152 262|lada_x|a:s|
+Урбан|uv|374 168 164 220|keep|h:s|
+Bronto|uv|374 178 172 220|keep|m:b|r=.38,lift=.05
+Нива Тревел|ux|420 180 169 245|niva_x|m:s|r=.35
+Нива|uv|374 168 164 220|keep|f:s|
+Ока|h2|320 142 140 218|gen_80|f:s|belt=.92
+@Chevrolet
+Нива|ux|406 180 169 245|gen_00|h:s|r=.34
+Aveo T250|h1|392 168 150 248|chevy|e|
+Aveo T300|h1|404 173 152 252|chevy|a:s|
+Cruze|s2|460 179 148 268|chevy|h:s|
+Lacetti|sp|452 172 144 260|chevy|h:s|
+Cobalt|s2|448 173 151 262|chevy|e|
+Captiva|u1|467 185 172 271|chevy|h:s|
+GMT900|ux|513 200 195 294|tahoe|i:s|r=.40
+T1XX|ux|535 206 193 307|tahoe|c:s|r=.42
+Camaro ZL1|cs|478 190 135 281|camaro|j:b|r=.36
+Camaro|cs|478 190 135 281|camaro|c:g|r=.36
+Corvette C6|c1|443 184 124 269|corvette|h:s|r=.345
+ZR1 C8|cm|470 202 123 272|corvette|c:b|
+Corvette C8|cm|463 193 123 272|corvette|b:g|
+C2 Sting|cs|445 177 126 249|muscle2|g|r=.34
+Spark|h1|360 160 152 238|chevy|e|r=.28
+Lanos|sp|424 168 143 252|gen_90|e|
+Orlando|v3|465 184 163 276|chevy|h:s|
+Impala|sv|541 203 141 302|muscle_r|g|belt=.90
+Bel Air|sv|508 188 153 292|classic_r|g|belt=1.02
+@ГАЗ
+21 |sv|481 180 162 270|keep|g|
+24 |s7|473 180 149 280|gaz_24r|g|r=.33
+3110 |s7|489 180 142 280|gaz_3110|f:s|r=.32
+31105|s7|489 180 142 280|gaz_31105|h:s|r=.32
+Сайбер|s0|486 179 141 274|gen_00|h:s|
+13 «|sv|560 200 162 325|classic_r|g|belt=1.10
+3102|s7|496 182 148 280|gaz_3102r|f:s|r=.33
+Соболь|v5|484 207 220 276|gazel|e|
+Победа|sv|466 170 164 270|classic_r|g|rt=.98,rb=1.42
+ЗИМ|sv|553 190 166 320|classic_r|g|rt=.94,rb=1.34
+Эмка|pw|462 177 178 284|prewar|g|
+Next|v5|563 207 227 315|gazel|e|
+Тигр|ux|570 230 230 330|uaz_r|m:b|r=.50
+14 «|s7|611 202 153 345|zil2|g|r=.38
+@УАЗ
+469|un|403 178 202 238|uaz_r|f:s|r=.38
+Хантер|un|410 173 202 238|uaz_r|h:s|r=.38
+Патриот \(р|ux|478 190 191 276|patriot|c:s|r=.38
+Патриот|ux|475 190 191 276|patriot|h:s|r=.38
+Буханка|v6|434 194 209 230|uaz_b|f:s|r=.38
+Профи|p1|494 199 192 300|patriot|e|r=.38
+@Москвич
+2140|sk|425 155 148 240|moskvich|f:s|
+2141|h9|435 169 140 258|gen_80|f:s|
+412|sk|409 155 148 240|moskvich|f:s|
+408|sk|409 155 148 240|moskvich|g|
+2715|kb|406 157 163 240|moskvich|f:s|
+400|sv|385 140 155 234|classic_r|g|
+3|uh|441 180 166 262|china2|a:g|
+G5|co|420 160 95 240|sport60_r|g|open=1
+@ЗАЗ
+968|sk|373 157 140 216|zaz_r|f:s|
+965|sv|333 139 145 202|zaz_r|f:s|
+Таврия|h2|371 155 141 232|gen_80|f:s|
+Chance|sp|424 168 143 252|gen_90|e|
+@Aurus
+Komendant|u1|538 200 182 330|aurus|i:s|r=.41
+Limousine|s7|663 202 170 430|aurus|i:s|r=.40
+Senat|s7|563 202 169 330|aurus|i:s|r=.40
+Arsenal|va|538 205 200 330|aurus|i:s|r=.38
+@Daewoo
+Matiz|h1|350 150 149 234|gen_90|e|r=.27
+Nexia|sp|448 166 139 252|gen_90|f:s|
+Gentra|sp|452 172 144 260|chevy|h:s|
+Espero|s9|461 172 139 262|gen_90|h:s|
+Lanos|sp|424 168 143 252|gen_90|e|
+Leganza|s9|467 178 144 267|gen_90|h:s|
+@Renault
+Logan 2|s2|435 173 152 263|renault_new|e|
+Logan|sp|429 174 152 263|renault_logan|e|
+Sandero Step|h1|408 173 162 259|renault_new|a:g|lift=.04
+Sandero|h1|402 175 153 259|renault_logan|e|
+Duster 2|ux|434 180 169 267|duster|h:s|r=.35
+Duster|ux|431 182 163 267|duster|h:s|r=.35
+Kaptur|uh|433 181 161 267|renault_new|a:g|
+Arkana|uc|455 182 157 272|renault_new|a:g|r=.345
+Megane RS|h1|430 185 144 264|renault_new|a:b|
+Megane 3|h1|430 181 147 264|renault_new|h:s|
+Symbol|sp|415 164 144 247|renault_logan|e|
+Fluence|s2|462 181 148 270|renault_new|h:s|
+Scenic|v3|426 181 162 269|renault_logan|h:s|
+5 Turbo|h2|367 175 132 243|gen_80|h:s|
+@Nissan
+Classic|sp|451 171 145 254|nissan_00|e|
+G15|s2|466 170 152 270|nissan_08|e|
+Tiida|h1|430 170 153 260|nissan_08|h:s|
+J32|s0|485 180 148 278|nissan_08|h:s|
+L33|s1|488 183 149 278|nissan_v|a:s|
+J10|u1|432 178 162 263|nissan_08|h:s|r=.335
+J11|u1|438 181 160 265|nissan_v|a:s|r=.34
+T31|ux|463 179 169 263|nissan_08|h:s|r=.345
+T32|u1|464 182 171 271|nissan_v|c:s|r=.35
+Juke|uh|414 177 157 253|juke|a:b|
+Terrano|ux|434 182 167 267|nissan_08|h:s|r=.35
+Murano|u1|486 189 170 283|infiniti|c:s|r=.37
+Pathfinder|ux|474 185 186 285|nissan_08|m:s|r=.38
+Patrol Nismo|ux|526 203 193 308|nissan_v|j:b|r=.41
+Patrol|ux|514 200 194 308|nissan_v|i:s|r=.40
+GT-R R35|cs|471 190 137 278|gtr|j:g|r=.355
+GT-R Nismo|cs|469 190 137 278|gtr|c:b|r=.355
+350Z|cs|431 182 132 265|jap_00|h:s|r=.33
+370Z|cs|425 184 132 255|jap_00|b:g|r=.34
+R34|cs|460 179 136 267|jap_90|j:s|r=.33
+R33|cs|468 178 136 272|jap_90|h:s|r=.33
+R32|cs|455 176 134 262|jap_90|h:s|r=.325
+Хакосука|c8|443 167 137 257|muscle_r|h:g|r=.31
+Silvia|cs|445 170 129 253|jap_00|j:s|r=.32
+V36|cs|465 182 140 285|infiniti|c:s|r=.34
+R390|cm|472 200 114 272|hyper|j:s|
+P11|sp|443 172 141 260|nissan_00|h:s|
+N14|sp|422 167 140 243|gen_90|e|
+P12|s0|457 176 148 268|nissan_00|h:s|
+Note|h1|408 169 155 260|nissan_08|e|
+Micra|h1|372 166 154 243|nissan_00|e|
+Wingroad|w9|444 170 151 260|nissan_08|h:s|
+Cube|v3|398 170 165 253|nissan_08|e|
+Navara|p1|530 185 178 320|nissan_08|h:s|r=.37
+@Toyota
+E120|sp|438 171 147 260|toyota_03|e|
+E150|s0|454 176 147 260|toyota_08|h:s|
+E180|s2|462 178 147 270|toyota_14|h:s|
+E210|s2|463 178 144 270|toyota_new|a:s|
+XV30|s0|482 180 150 272|toyota_03|h:s|
+XV40|s0|482 182 146 278|toyota_08|h:s|
+XV50|s1|483 183 148 278|toyota_14|h:s|
+XV70|s3|489 184 146 283|keep||
+Prius|h1|448 175 149 270|toyota_14|a:s|rt=1.05,rb=1.30
+XA30|u1|437 182 169 256|toyota_08|h:s|r=.35
+XA40|u1|457 185 167 266|toyota_14|c:s|r=.35
+XA50|u1|460 186 169 269|rav|a:g|r=.355
+Prado 90|ux|440 173 185 268|cruiser_old|h:s|r=.37
+Prado 120|ux|485 188 190 279|cruiser_old|h:s|r=.38
+Prado 150|ux|484 189 185 279|cruiser|c:s|r=.38
+Cruiser 100|ux|489 194 189 285|cruiser_old|i:s|r=.39
+Cruiser 200|ux|495 198 188 285|keep||r=.39
+Cruiser 300|ux|499 198 194 285|cruiser|c:s|r=.40
+Cruiser 70|un|489 179 193 273|niva_r|f:s|r=.39
+Cruiser 250|ux|493 198 187 285|tank_r|m:g|r=.40
+Highlander|u1|489 193 173 279|toyota_14|c:s|r=.37
+Harrier|u1|472 184 169 266|rav|a:g|r=.36
+Venza|u1|474 186 167 269|rav|a:g|r=.36
+4Runner|ux|483 192 182 279|rav|m:g|r=.39
+Sequoia|ux|529 202 189 309|tundra|c:b|r=.42
+Hilux|p1|533 185 182 309|cruiser|h:s|r=.38
+Tundra|p1|593 203 198 370|tundra|m:s|r=.42
+Mark II X|s9|476 176 140 273|keep|h:s|
+Chaser|s9|472 176 140 273|toyota_90|j:s|
+Mark X|s1|473 180 143 285|toyota_14|b:s|
+Crown|s1|489 180 146 285|lexus_old|c:s|
+Century|s7|533 193 150 309|classic_lux2|i:s|r=.37
+A80|cs|452 181 127 255|supra80|c:s|r=.335
+A90|cs|438 187 129 247|gt86|b:g|r=.345
+GT86|cs|424 178 129 257|gt86|a:g|r=.32
+Alphard|va|492 185 189 300|keep||r=.35
+AE86|cs|418 163 134 240|gen_80|h:w|r=.29
+C-HR|uh|436 180 157 264|rav|a:g|
+Carina E|s9|453 170 141 258|toyota_90|e|
+T190|s9|453 170 141 258|toyota_90|e|
+Avensis|s0|463 176 148 270|toyota_08|h:s|
+Auris|h1|422 176 151 260|toyota_08|h:s|
+Vitz|h1|364 166 150 237|toyota_03|e|
+Fielder|w9|442 170 152 260|toyota_08|h:s|
+Celica|cs|442 175 130 254|celica|h:s|r=.32
+GR Yaris|h1|399 180 146 256|rav|a:b|
+2000GT|cs|418 160 116 233|sport60_r|g|r=.31
+@Lexus
+RX 300|u1|458 182 170 262|toyota_03|h:s|r=.35
+RX 350|u1|477 188 172 274|lexus_old|h:s|r=.36
+RX|u1|489 192 171 285|lexus|c:s|r=.37
+ES|s1|498 187 144 287|lexus|a:s|
+LS|s1|521 188 147 309|lexus|c:s|r=.36
+NX|u1|464 184 164 266|lexus|a:g|r=.36
+LX 470|ux|489 194 185 285|cruiser_old|h:s|r=.39
+LX 570|ux|507 198 191 285|lexus|i:s|r=.40
+LX|ux|510 199 189 285|lexus|c:s|r=.42
+GX|ux|488 188 188 279|lexus|c:s|r=.38
+IS|s0|458 180 142 273|lexus_old|h:s|
+GS|s0|483 182 142 285|lexus_old|h:s|
+LC|cs|476 192 134 287|lexus|c:g|r=.36
+LM|va|513 189 196 300|vellfire|c:s|r=.36
+LFA|cs|450 190 122 260|gt86|b:g|r=.35
+@Honda
+Civic 6|s9|445 170 139 262|honda_90|h:s|
+Civic 8|s0|453 175 143 270|honda_08|h:s|
+Civic 10|s1|463 180 142 270|honda_new|a:s|
+Type R FL5|h1|459 189 140 273|honda_new|a:b|
+Accord 7|s0|466 176 145 268|honda_08|h:s|
+Accord 8|s0|473 184 144 270|honda_08|b:s|
+Accord 9|s1|489 185 147 278|honda_08|a:s|
+CR-V 2|ux|457 178 171 262|honda_90|h:s|r=.34
+CR-V 3|u1|453 182 168 262|honda_08|h:s|r=.35
+CR-V 4|u1|455 182 168 262|honda_08|a:s|r=.35
+S2000|co|412 175 128 240|jap_00|h:s|open=1,r=.32
+Integra|cs|438 170 132 257|honda_i|h:w|r=.30
+Vezel|uh|430 177 160 261|honda_new|a:g|
+NSX \(2|cm|449 194 121 263|nsx|b:g|
+NSX|cm|440 181 116 253|exotic_80|h:w|r=.32
+Fit|h1|384 168 153 245|honda_90|e|
+Jazz|h1|390 170 153 250|honda_08|h:s|
+Stepwgn|va|469 170 182 286|honda_08|e|
+Odyssey|v3|483 182 169 290|honda_08|c:s|r=.34
+Pilot|u1|496 200 178 282|honda_new|c:s|r=.38
+@Mazda
+3 BK|s0|449 176 147 264|mazda_08|h:s|
+3 BL|s0|458 176 147 264|mazda_08|h:s|
+3 BM|s2|458 180 145 270|mazda_new|a:g|
+6 GG|s0|468 178 144 268|mazda_08|h:s|
+6 MPS|s0|476 178 143 268|mazda_08|b:s|
+6 GH|s0|474 180 144 273|mazda_08|b:s|
+6 GJ|s1|487 184 145 283|mazda_new|a:g|
+CX-5|u1|455 184 168 270|mazda_new|a:g|r=.355
+CX-9|u1|508 197 173 293|mazda_new|c:g|r=.38
+MX-5|co|399 172 125 233|mazda_90|h:s|open=1,r=.30
+RX-7|cs|429 176 123 243|jap_90|h:s|r=.32
+RX-8|cs|443 177 134 270|jap_00|h:s|r=.33
+626|s9|469 175 140 261|mazda_90|e|
+Demio|h1|389 170 148 249|mazda_08|e|
+Premacy|v3|450 175 162 275|mazda_08|h:s|
+Cosmo|cs|414 160 117 220|sport60_r|g|r=.29
+@Mitsubishi
+Lancer 7|sp|431 169 139 250|mitsu_90|e|
+Lancer 9|sp|453 172 144 260|mitsu_90|h:s|
+Lancer 10|s0|457 176 149 264|mitsu_x|h:s|
+Evolution IX|s9|449 177 145 263|mitsu_evo|h:g|r=.33
+Evolution X|s0|450 181 148 265|mitsu_x|j:s|r=.335
+Evolution VI|s9|435 177 142 251|mitsu_evo|h:w|r=.32
+Outlander|u1|470 180 168 267|mitsu_new|a:s|r=.35
+ASX|u1|430 177 162 267|mitsu_new|h:s|r=.34
+Pajero 3|ux|480 188 186 278|pajero|h:s|r=.38
+Pajero 4|ux|490 188 187 278|pajero|h:s|r=.39
+Pajero Sport|ux|479 182 181 280|mitsu_new|h:s|r=.38
+L200|p1|521 179 178 300|mitsu_new|h:s|r=.37
+Galant|s9|463 174 142 263|mitsu_90|h:s|
+Colt|h1|394 170 155 250|gen_00|e|
+Carisma|sp|448 171 141 255|mitsu_90|e|
+Delica|va|473 180 187 285|mitsu_new|h:s|r=.35
+3000GT|cs|456 184 129 247|jap_90|h:s|r=.335
+@Subaru
+22B|c9|437 177 139 252|subaru|j:z|r=.32
+Forester SG|ux|449 174 159 253|subaru|h:s|r=.33
+Forester|u1|461 180 172 265|subaru|a:s|r=.35
+Outback|w1|482 184 161 275|subaru|h:s|lift=.05,r=.345
+XV|uh|445 178 161 264|subaru|a:g|
+BRZ|cs|424 178 129 257|gt86|a:g|r=.32
+Legacy|s0|463 173 143 267|subaru|h:s|
+Levorg|w1|469 178 149 265|subaru|a:g|
+GRB|s0|442 180 147 263|subaru|j:g|
+VA|s1|460 180 148 265|subaru|j:z|
+STI|s0|442 180 147 263|subaru|j:z|
+@Suzuki
+Grand|ux|450 181 170 264|suzuki|h:s|r=.35
+Jimny|un|364 160 171 225|gwagen_r|f:s|r=.33
+Vitara|uh|418 178 161 250|suzuki|a:g|
+SX4|uh|414 176 160 250|suzuki|h:s|
+Swift|h1|385 170 151 243|gen_10|h:s|
+@Infiniti
+FX35|u1|480 193 166 285|infiniti|h:s|r=.40
+QX70|u1|486 193 168 289|infiniti|c:s|r=.41
+QX80 \(|ux|536 212 195 310|genesis|c:s|r=.43
+QX56|ux|529 203 192 308|infiniti|c:s|r=.42
+Q50|s1|480 182 145 285|infiniti|b:s|
+G35|s0|474 175 147 285|infiniti|h:s|
+QX50|u1|469 190 168 280|infiniti|a:g|r=.37
+@Acura
+MDX|u1|492 196 172 282|genesis|c:s|r=.37
+NSX|cm|443 181 117 253|exotic_80|h:s|r=.32

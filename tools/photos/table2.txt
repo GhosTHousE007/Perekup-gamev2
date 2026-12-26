@@ -1,0 +1,295 @@
+@Hyundai
+Solaris 2|s2|441 173 147 260|hyundai_new|a:s|
+Solaris|s2|437 170 147 257|hyundai_12|h:s|
+Elantra N|s2|468 183 142 272|kia_new|a:b|
+Elantra|s2|455 178 144 270|hyundai_12|h:s|
+Sonata|s1|482 184 147 280|hyundai_12|h:s|
+Creta 2|u1|430 179 162 261|creta2|a:s|r=.34
+Creta|u1|427 178 163 259|hyundai_12|a:s|r=.34
+Tucson|u1|441 182 166 264|hyundai_12|a:s|r=.35
+Santa Fe 2|u1|466 189 173 270|hyundai_00|h:s|r=.36
+Santa Fe 3|u1|470 188 168 270|hyundai_12|c:s|r=.36
+Santa Fe 4|u1|479 190 169 277|creta2|c:s|r=.37
+Palisade|ux|498 198 175 290|palisade|c:s|r=.39
+Ioniq|u1|464 189 161 300|ioniq|a:g|r=.37
+Accent|sp|426 168 140 244|hyundai_00|e|
+Getz|h1|383 167 149 246|hyundai_00|e|
+Matrix|v3|403 174 164 260|hyundai_00|e|
+i20|h1|394 171 149 253|hyundai_00|h:s|
+i30|h1|425 178 148 265|hyundai_00|h:s|
+Kona|uh|421 180 157 260|creta2|a:g|
+Staria|va|525 200 199 327|staria|a:s|r=.35
+@Genesis
+G70|s1|469 185 140 284|genesis|b:s|
+G80|s1|500 193 147 301|genesis|c:s|r=.36
+G90|s1|527 193 149 318|genesis|c:s|r=.37
+GV80|u1|495 198 172 296|genesis|c:s|r=.39
+GV70|u1|472 191 163 288|genesis|b:g|r=.375
+@Kia
+Rio 2|sp|424 170 147 250|kia_00|e|
+Rio 3|s2|437 170 147 257|kia_12|h:s|
+Rio 4|s2|442 174 147 260|kia_new|a:s|
+Ceed|h1|431 178 147 265|kia_12|h:s|
+Cerato|s2|456 178 145 270|kia_12|h:s|
+Optima|s1|485 186 146 281|kia_12|b:s|
+K5|s1|491 186 145 285|kia_new|a:g|
+Sportage 2|ux|435 180 170 263|kia_00|h:s|r=.35
+Sportage 3|u1|445 186 164 264|kia_12|a:s|r=.35
+Sportage 4|u1|449 186 165 267|kia_new|c:s|r=.355
+Sportage 5|u1|466 187 166 276|sport5|a:g|r=.365
+Sorento|u1|469 189 171 270|kia_12|c:s|r=.36
+Picanto|h1|360 160 149 239|kia_12|e|r=.28
+Mohave|ux|493 192 181 290|kia_12|c:s|r=.38
+Stinger|s1f|483 187 140 291|kia_new|b:g|r=.35
+Seltos|u1|437 180 162 263|kia_new|a:g|r=.35
+EV6|u1|468 188 155 290|ev|a:g|r=.36
+Spectra|sp|451 172 142 256|kia_00|e|
+Venga|h1|407 177 160 262|kia_12|h:s|
+Soul|v3|414 179 161 255|kia_12|a:g|r=.32
+Carnival|v3|516 200 178 309|sport5|c:s|r=.36
+@SsangYong
+Kyron|u1|466 188 175 274|gen_00|h:s|r=.37
+Rexton|ux|472 187 176 282|gen_00|h:s|r=.37
+@Volkswagen
+Golf 3|h2|402 171 142 247|vw_90|e|
+Golf 4|h2|415 174 144 251|vw_90|h:s|
+Golf 5|h1|420 176 148 258|vw_08|h:s|
+Golf R32|h1|425 176 147 258|vw_08|b:s|
+Golf 6|h1|420 178 148 257|vw_12|h:s|
+Golf Plus|h1|421 176 158 258|vw_08|h:s|
+Golf|h1|426 180 145 264|keep|a:s|
+Polo лиф|s2f|447 171 147 260|vw_12|a:s|
+Polo|s2|439 170 147 255|vw_12|h:s|
+Jetta|s2|464 178 148 265|vw_12|h:s|
+Passat B3|s8|457 170 143 262|vw_b3|e|
+Passat B4|s8|461 170 143 262|vw_90|h:s|
+Passat B5|s9|467 174 146 270|vw_90|h:s|
+Passat B6|s1|477 182 147 271|vw_08|h:s|
+Passat B7|s1|477 182 147 271|vw_12|h:s|
+Passat B8|s1|477 183 146 279|vw_new|a:s|
+CC|s1f|480 186 142 271|vw_12|b:s|
+Tiguan 2|u1|449 184 167 268|vw_suv|a:s|r=.36
+Tiguan|u1|443 181 170 260|vw_08|h:s|r=.35
+Touareg 3|u1|488 198 170 290|vw_suv|c:s|r=.39
+Touareg 2|u1|480 194 171 290|vw_12|c:s|r=.38
+Touareg|u1|475 193 173 286|vw_08|h:s|r=.38
+Teramont|ux|504 199 178 298|vw_suv|c:s|r=.40
+Multivan|v4|489 190 197 300|vw_12|h:s|r=.35
+Caravelle|v4|489 190 197 300|vw_08|e|r=.34
+Amarok|p1|525 195 183 310|vw_12|h:s|r=.38
+Beetle|bt|407 154 150 240|beetle|g|
+Scirocco|h1|426 181 140 258|vw_12|a:s|rt=1.06,rb=1.30
+Arteon|s1f|486 187 145 284|vw_new|b:s|r=.35
+Vento|s8|438 170 143 247|vw_90|e|
+Bora|s9|438 174 145 251|vw_90|h:s|
+Touran|v3|439 179 163 268|vw_08|h:s|
+Caddy|v4|441 179 182 268|vw_08|e|r=.32
+Phaeton|s6|506 190 145 288|vw_08|i:s|r=.36
+@Skoda
+Octavia Tour|sp|451 173 143 251|skoda|e|
+Octavia A5|s2f|457 177 146 258|skoda|h:s|
+Octavia A7|s2f|466 181 146 269|skoda|a:s|
+Octavia A8|s1f|469 183 147 269|skoda|a:s|
+Octavia|s2f|469 181 145 268|skoda|b:b|
+Rapid|s2f|448 171 147 260|skoda|h:s|
+Superb|s1|486 186 147 284|skoda|c:s|
+Yeti|ux|422 179 169 258|skoda|h:s|r=.34
+Kodiaq|u1|470 188 168 279|skoda|c:s|r=.365
+Karoq|u1|438 184 161 264|skoda|a:s|r=.35
+Fabia|h1|399 164 150 246|skoda|e|
+@Audi
+80 B3|s8|439 169 140 254|audi_90|e|
+80 B4|s8|448 170 141 261|audi_90|h:s|
+100 C4|s8|479 178 143 269|audi_90|h:s|
+A4 B5|s9|448 173 142 262|audi_90|h:s|
+A4 B6|s9|455 177 143 265|audi_90|h:s|
+A4 B7|s0|459 177 143 265|audi_08|h:s|
+S4 B8|s0|472 183 141 281|audi_08|b:s|
+A4 B8|s0|470 183 143 281|audi_08|h:s|
+A4 B9|sa|476 184 143 282|keep2|b:s|
+A5|s1f|471 185 139 275|audi_08|b:s|
+A6 C5|s9|480 181 145 276|audi_90|h:s|
+A6 C6|s0|492 186 146 284|audi_08|h:s|
+A6 C7|s1|492 187 146 291|audi_08|c:s|
+A6 C8|sa|494 189 146 292|keep2|b:s|
+A8 D3|s6|505 189 144 294|audi_08|i:s|r=.36
+A8 D4|s1|514 195 146 299|audi_08|c:s|r=.37
+A8 D5|sa|517 195 147 300|keep2|c:s|r=.37
+S8 D2|s6|503 188 142 288|audi_90|h:s|r=.35
+S8|s1|515 195 146 299|audi_08|b:g|r=.37
+Q3 Sport|uc|450 184 157 268|audi_q|b:g|r=.36
+Q3|u1|439 183 161 260|audi_08|a:s|r=.35
+Q5 \(2|u1|466 189 166 282|audi_q|c:s|r=.37
+Q5|u1|463 190 165 281|audi_08|c:s|r=.365
+Q7 \(2|u1|505 197 174 299|audi_q|c:s|r=.39
+Q7|u1|509 198 174 300|audi_08|h:s|r=.39
+RS Q8|uc|501 200 175 300|audi_q|b:g|r=.415
+Q8|uc|499 200 171 300|audi_q|c:s|r=.41
+TT|cs|418 184 135 247|audi_tt|b:s|r=.335
+RS 3|sa|448 180 141 263|keep2|b:g|r=.335
+RS 6 GT|w1|501 195 148 293|keep|b:b|r=.38
+RS 6|w1|500 195 149 293|keep|b:g|r=.37
+R8 V10|cm|443 194 124 265|audi_r8|b:b|
+R8|cm|443 190 125 265|audi_r8|b:s|
+A3|h1|424 177 142 258|audi_08|h:s|
+A7|s1f|497 191 142 291|audi_08|c:s|r=.36
+e-tron|s1f|499 196 140 290|etron|b:g|r=.37
+RS 7|saf|501 195 142 293|keep2|b:g|r=.375
+Quattro|c8|416 180 134 220|audi_90|h:w|r=.33
+@BMW
+3 серии E21|s8|436 161 138 256|e21|g|r=.30
+M3 E30|c8|435 168 137 257|e30_r|j:s|r=.31
+3 серии E30|s8|432 165 138 257|e30_r|h:s|r=.30
+M3 E36|c8|443 171 134 270|keep|b:s|r=.325
+3 серии E36|s8|443 170 139 270|keep|h:s|r=.31
+M3 E46|c9|449 178 138 273|bmw_00|j:s|r=.335
+3 серии E46|s0|447 174 142 273|bmw_00|h:s|r=.32
+M3 E92|c0|462 180 142 276|keep|b:s|r=.34
+3 серии E90|s0|453 182 142 276|keep|h:s|r=.325
+3 серии F30|s0|462 181 143 281|bmw_f|h:s|r=.33
+M3 G80|s1|479 190 143 286|bmw_g8|c:g|r=.35
+3 серии G20|s5|471 183 144 285|keep|a:s|r=.335
+5 серии E34|s8|472 175 141 276|keep|h:s|
+M5 E34|s8|472 175 140 276|keep|l|
+5 серии E39|s6|478 180 144 283|bmw_00|h:s|r=.33
+M5 E39|s6|479 180 144 283|bmw_00|j:s|r=.34
+5 серии E60|s0|484 185 147 289|keep|h:s|
+M5 E60|s0|486 185 147 289|keep|j:s|r=.345
+5 серии F10|s0|490 186 146 297|bmw_f|c:s|r=.345
+M5 F10|s0|491 189 146 296|bmw_f|b:g|r=.35
+5 серии G30|s5|494 187 148 298|keep|c:s|r=.345
+5 серии G60|s5|506 190 152 300|keep|a:s|r=.36
+M5 F90|s5|497 190 147 298|keep|b:g|r=.355
+M5 G90|s1|510 197 151 301|bmw_g8|c:b|r=.37
+7 серии E38|s6|498 186 143 293|keep|k|
+7 серии E65|s0|503 190 149 299|bmw_00|c:s|r=.36
+7 серии F01|s0|507 190 148 307|bmw_f|c:s|r=.36
+7 серии G11|s5|510 190 148 307|keep|c:s|r=.36
+i7|s1|539 195 154 322|bmw_7|c:s|r=.38
+7 серии G70|s1|539 195 154 322|bmw_7|c:s|r=.38
+X1 E84|u1|445 180 155 276|bmw_f|h:s|r=.335
+X1|u1|444 182 160 267|keep|a:s|r=.35
+X3 E83|u1|457 185 167 280|bmw_00|h:s|r=.35
+X3 F25|u1|465 188 166 281|bmw_f|h:s|r=.355
+X3|u1|472 189 168 286|keep|a:s|r=.365
+X4|uc|475 192 162 286|keep|c:g|r=.37
+X5 E53|u1|467 187 171 282|bmw_00|h:s|r=.37
+X5 E70|u1|485 193 177 293|bmw_f|c:s|r=.38
+X5 F15|u1|489 194 176 293|bmw_f|c:s|r=.38
+X5 M F95|u1|494 202 175 297|keep|c:b|r=.395
+X5 M|u1|488 199 172 293|keep|b:g|r=.39
+X5|u1|492 200 174 297|keep|c:s|r=.385
+X6 E71|uc|488 198 169 293|bmw_f|c:s|r=.39
+X6|uc|491 199 170 293|keep|c:s|r=.39
+X7|ux|515 200 180 310|bmw_7|c:s|r=.41
+XM|u1|511 200 175 310|bmw_7|c:b|r=.42
+iX|u1|495 197 170 300|bmw_ix|a:g|r=.39
+M4 CSL|s1f|479 192 139 286|bmw_g8|j:z|r=.35
+M4|s1f|467 187 138 281|bmw_f|b:g|r=.345
+M8 Comp|s5f|509 194 142 303|keep|b:g|r=.365
+M8|c5|487 191 134 283|keep|b:g|r=.365
+Z4|co|424 179 129 250|bmw_z|h:s|open=1,r=.335
+i8|cm|469 194 129 280|bmw_i8|a:s|
+M6|c0|487 186 137 278|keep|b:s|r=.35
+6 серии|c0|482 186 137 278|keep|c:s|r=.345
+4 серии|s1f|464 183 138 281|bmw_f|h:s|r=.335
+8 серии|c6|478 186 134 268|e31|h:s|r=.335
+1 серии E87|h1|424 175 142 266|bmw_00|h:s|
+1 серии|h1|432 177 142 269|bmw_f|h:s|
+M135|h1|432 177 141 269|bmw_f|b:g|
+M2 G87|s1f|458 189 140 275|bmw_f|c:b|r=.35
+M2|s1f|447 185 141 269|bmw_f|b:g|r=.345
+1M|c0|438 180 142 266|keep|b:s|r=.34
+Z8|co|440 183 132 251|bmw_z|b:s|open=1,r=.35
+E9|c8|466 173 137 262|e21|j:s|r=.33
+3.0 CSL|s1f|479 192 138 286|bmw_f|j:z|r=.35
+M1|cm|436 182 114 256|exotic_80|h:s|r=.33
+507|co|438 165 126 248|sport60_r|g|open=1,r=.32
+@Mercedes-Benz
+Волчок|s7|474 180 141 280|merc_90|i:s|r=.32
+W124|s7|474 174 143 280|merc_90|f:s|r=.31
+W123|s7|473 179 144 280|merc_70r|g|r=.32
+190E|s8|454 171 134 266|merc_90|i:s|r=.32
+190 W201|s8|442 168 139 266|merc_90|f:s|r=.305
+W210|s6|482 180 144 283|merc_03r|h:s|r=.325
+W211|s0|482 182 145 285|merc_03r|h:s|r=.33
+W212|s0|487 185 147 287|merc_12|h:s|r=.335
+W213|s1|492 185 147 294|merc_new|b:s|r=.34
+W214|s1|495 188 147 296|merc_new|c:s|r=.36
+W203|s9|453 173 143 272|merc_03r|h:s|
+W204|s0|458 177 145 276|merc_12|h:s|r=.325
+W205|s1|469 181 144 284|merc_new|a:s|r=.335
+W206|s1|475 182 144 287|merc_new|a:g|r=.345
+W140|s7|511 189 149 304|keep|i:s|
+W220|s6|504 186 144 297|merc_220|h:s|r=.345
+W221|s0|508 187 147 304|merc_12|c:s|r=.355
+W222|s1|512 190 149 304|merc_12|c:s|r=.36
+W223|s1|518 192 150 311|merc_new|c:s|r=.37
+Maybach S|s1|547 192 151 340|merc_12|i:s|r=.37
+GLS 600|ux|521 203 184 314|maybach|i:s|r=.42
+Maybach 62|s7|617 198 157 383|merc_03r|i:s|r=.37
+G-Class|un|466 176 193 285|keep||r=.39
+ML W164|u1|478 191 182 292|merc_12|h:s|r=.38
+W166|u1|480 193 180 292|merc_12|c:s|r=.38
+V167|u1|492 195 177 300|merc_new|c:s|r=.39
+GL |ux|512 193 185 308|merc_12|c:s|r=.40
+GLC|u1|466 189 164 287|merc_new|a:s|r=.36
+GLA|uh|441 183 161 273|merc_new|a:g|
+CLA|s1f|469 183 144 273|merc_new|a:g|r=.335
+CLS|s1f|494 188 142 287|merc_12|c:s|r=.35
+Vito|v4|514 193 188 320|merc_12|h:s|r=.345
+Uhlenhaut|c1|437 175 121 238|merc_300r|g|r=.34
+300 SL|cs|452 179 130 240|merc_300r|g|r=.34
+SL 65|c1|461 182 129 256|merc_gt|c:g|r=.36
+SLK|co|408 178 130 243|merc_12|h:s|open=1,r=.325
+SLR|c1|466 191 126 270|merc_gt|b:s|r=.36
+SLS|c1|464 194 126 268|merc_gt|c:s|r=.36
+SL|co|461 188 131 259|merc_12|c:s|open=1,r=.35
+A-Class|h1|429 178 143 270|merc_new|a:g|
+B-Class|h1|427 178 160 278|merc_12|h:s|
+CLK DTM|c9|468 186 138 272|merc_12|j:g|r=.34
+CLK GTR|cm|486 195 116 267|hyper|j:s|
+CLK|c9|464 174 141 272|merc_03r|h:s|r=.33
+Sprinter|v1|591 199 260 367|keep|e|
+EQS|s1f|522 193 151 321|eqs|c:s|r=.375
+Unimog|p1|548 230 290 330|uaz_r|m:b|r=.60
+Pullman|s7|624 195 151 390|merc_70r|g|r=.37
+SSK|pw|420 170 172 295|prewar|g|
+540K|pw|525 190 165 329|prewar|g|
+@Mercedes-AMG
+6x6|un|587 210 221 420|keep|m:b|r=.46
+4x4|un|476 212 225 285|keep|m:g|r=.47
+G 63|un|487 198 197 289|keep||r=.41
+GT 63|s1f|505 195 144 295|merc_gt|b:g|r=.37
+GT Black|c1|475 201 128 263|merc_gt|c:b|r=.36
+GT|c1|455 194 129 263|merc_gt|c:g|r=.355
+^C 63|s1|475 184 143 284|merc_gt|b:g|r=.345
+^E 63|s1|499 191 146 294|merc_gt|b:g|r=.355
+GLE 63|u1|494 201 177 300|merc_gt|b:g|r=.40
+GLS 63|ux|524 203 178 314|merc_gt|b:g|r=.42
+S 63|c1|504 191 142 295|merc_gt|c:s|r=.36
+CLS 53|s1f|501 190 142 294|merc_gt|b:g|r=.355
+SL 63|co|471 192 136 270|merc_gt|b:g|open=1,r=.36
+ONE|cm|476 201 126 272|hyper|j:b|
+@Mercedes-Maybach
+SL|co|470 192 136 270|maybach|i:s|open=1,r=.36
+EQS|u1|513 203 172 321|eqs|c:s|r=.40
+Pullman|s1|650 192 160 442|merc_12|i:s|r=.38
+Landaulet|un|535 211 224 343|keep|i:s|r=.45
+@Maybach
+57|s7|573 198 157 339|merc_03r|i:s|r=.37
+Exelero|c1|589 214 139 339|merc_12|c:b|r=.41
+@Opel
+Astra G|h2|411 171 142 261|opel_90|e|
+Astra H|h1|425 175 146 261|opel|h:s|
+Astra J|h1|442 181 151 269|opel|h:s|
+OPC|h1|447 184 148 270|opel|b:g|
+Vectra A|s8|443 170 140 260|gen_90|e|
+Vectra C|s0|460 180 146 270|opel|h:s|
+Insignia|s1|483 186 150 274|opel|a:s|
+Antara|u1|458 185 170 271|opel|h:s|r=.355
+Kadett|h2|400 166 140 252|gen_80|f:s|
+Omega|s6|490 179 146 273|opel_90|h:s|
+Corsa|h1|400 174 149 251|opel|e|
+Zafira|v3|447 180 164 270|opel|h:s|
+Meriva|v3|429 181 162 264|opel|e|

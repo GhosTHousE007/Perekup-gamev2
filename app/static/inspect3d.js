@@ -38,7 +38,7 @@ function build3D(T) {
       vec3 n = normalize(vNrm);
       bool inside = !gl_FrontFacing;
       if (inside) n = -n;
-      float id = inside ? 38.0 : floor(vId + 0.5);       // интерполяция varying даёт 19.9999 вместо 20 — округляем
+      float id = floor(vId + 0.5); if (inside && id != 40.0) id = 38.0;       // интерполяция varying даёт 19.9999 вместо 20 — округляем
       if (uMode > 0.5) { gl_FragColor = vec4(n * 0.5 + 0.5, id / 255.0); return; }
       float v = floor(id / 64.0 + 0.001), b = id - v * 64.0;
       bool paint = v < 0.5 && (b < 13.5 || b == 27.0 || b == 32.0 || b == 34.0 || b == 36.0);
@@ -73,6 +73,7 @@ function build3D(T) {
   car.add(carMesh);
 
   // мягкая тень на полу (только в цветном проходе)
+  let shadowMesh = null;
   {
     const sc = document.createElement("canvas"); sc.width = 256; sc.height = 128;
     const sx = sc.getContext("2d");
@@ -84,7 +85,7 @@ function build3D(T) {
     }
     const tex = new T.CanvasTexture(sc);
     const sh = new T.Mesh(new T.PlaneGeometry(5.9, 2.9), new T.MeshBasicMaterial({map: tex, transparent: true, depthWrite: false}));
-    sh.rotation.x = -Math.PI / 2; sh.position.y = .002; sh.layers.set(1); scene.add(sh);
+    sh.rotation.x = -Math.PI / 2; sh.position.y = .002; sh.layers.set(1); scene.add(sh); shadowMesh = sh;
   }
 
   // ---------- рендер ----------
@@ -148,7 +149,7 @@ function build3D(T) {
   }
 
   // подписи замеров
-  const ANCH = {   // точки на поверхности модели и направление, откуда подпись видна
+  const ANCH_E34 = {   // точки на поверхности модели и направление, откуда подпись видна
     hood: [[1.7, .861, 0, .15, 1, 0]], roof: [[-.37, 1.426, 0, 0, 1, 0]],
     trunk: [[-1.92, 1.034, 0, 0, 1, 0], [-2.259, .66, 0, -1, 0, 0]],
     fbumper: [[2.348, .425, 0, 1, 0, 0], [2.178, .425, -.786, .45, 0, -.9], [2.178, .425, .786, .45, 0, .9]],
@@ -158,6 +159,28 @@ function build3D(T) {
     rl_door: [[-.48, .62, -.866, 0, 0, -1]], rr_door: [[-.48, .62, .866, 0, 0, 1]],
     rl_fender: [[-1.62, .795, -.83, 0, .15, -1]], rr_fender: [[-1.62, .795, .83, 0, .15, 1]]
   };
+  let ANCH = ANCH_E34;
+  // у своей модели — по её панелям (meta.parts: от, до, точка на панели); нет задних дверей (купе) — цифра у проёма, на боковине
+  function anchorsOf(d) {
+    const m = d.meta || {}, P = m.parts;
+    if (!Array.isArray(m.hinges) || !P) return ANCH_E34;
+    const A = {}, side = (pid, up) => { const q = P[pid]; return q ? [[q[2][0], q[2][1], q[2][2], 0, up, Math.sign(q[2][2]) || 1]] : null; };
+    for (const [key, pid] of Object.entries(PID)) {
+      const q = P[pid];
+      if (!q) continue;
+      const [lo, hi, c] = q, mx = (lo[0] + hi[0]) / 2, my = (lo[1] + hi[1]) / 2;
+      if (key === "hood") A[key] = [[c[0], c[1], 0, .15, 1, 0]];
+      else if (key === "roof") A[key] = [[lerp(lo[0], hi[0], .5), hi[1], 0, 0, 1, 0]];
+      else if (key === "trunk") A[key] = [[lo[0], my, 0, -1, 0, 0], [mx, hi[1], 0, 0, 1, 0]];
+      else if (key === "fbumper") A[key] = [[hi[0], my, 0, 1, 0, 0], [mx, my, lo[2], .45, 0, -.9], [mx, my, hi[2], .45, 0, .9]];
+      else if (key === "rbumper") A[key] = [[lo[0], my, 0, -1, 0, 0], [mx, my, lo[2], -.5, 0, -.87], [mx, my, hi[2], -.5, 0, .87]];
+      else A[key] = side(pid, /fender/.test(key) ? .15 : 0);
+    }
+    if (!A.rl_door && P[12]) { const q = P[12], d8 = P[8]; A.rl_door = [[d8 ? d8[0][0] - .22 : q[1][0] - .3, q[2][1] - .12, q[2][2], 0, 0, -1]]; }
+    if (!A.rr_door && P[13]) { const q = P[13], d9 = P[9]; A.rr_door = [[d9 ? d9[0][0] - .22 : q[1][0] - .3, q[2][1] - .12, q[2][2], 0, 0, 1]]; }
+    if (!A.rbumper && P[3]) { const q = P[3]; A.rbumper = [[q[0][0], q[0][1] + .05, 0, -1, 0, 0]]; }
+    return A;
+  }
   const labelsEl = el.labels, labelEls = {};
   function updateLabels() {
     for (const el0 of Object.values(labelEls)) el0.style.display = "none";
@@ -272,6 +295,9 @@ function build3D(T) {
     D = d;
     const old = carMesh.geometry; carMesh.geometry = CarModel.geometryOf(T, d); old.dispose();
     corners.length = 0; ((d.meta && d.meta.pts) || []).forEach(p => corners.push(new T.Vector3(p[0], p[1], p[2])));
+    ANCH = anchorsOf(d);
+    const q = (d.meta && d.meta.dims) || [4.72, 1.43, 1.8];
+    target.y = .447 * q[1]; shadowMesh.scale.set(q[0] / 4.72, Math.max(1, Math.min(q[2], 2.1) / 1.9), 1);
     fitZ = 0;
   }
   return {

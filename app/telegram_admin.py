@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import html
 import os
+import re
 from datetime import timedelta
 
 from aiogram import Bot, Dispatcher, F
@@ -55,7 +56,7 @@ _dp = None
 _polling_task = None
 _last_error = None
 
-# Черновик поста: {"chat_id": ..., "message_id": ...} или {"waiting": True}
+# Черновик поста: {"chat_id": ..., "message_id": ..., "html": текст с тегами или None, "media": есть ли фото} или {"waiting": True}
 drafts = {}
 
 MSK = timedelta(hours=3)
@@ -93,9 +94,32 @@ def admin_keyboard():
 
 
 def play_keyboard():
+    """Зелёная кнопка «Играть» под постом."""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🚘 ИГРАТЬ", url=PLAY_URL)]
+        [InlineKeyboardButton(text="🚘 Играть", url=PLAY_URL, style="success")]
     ])
+
+
+# Пост с разметкой прямо в тексте: <b>жирный</b>, <blockquote>цитата</blockquote>. Удобно вставить готовый текст с телефона.
+_TAGS = re.compile(r"</?(b|strong|i|em|u|s|code|pre|a|blockquote|tg-spoiler|tg-emoji)(\s[^>]*)?>", re.I)
+
+
+def post_markup(message):
+    """Текст поста, если в нём теги, иначе None — тогда пост копируется как есть, со своим форматированием."""
+    text = message.text or message.caption or ""
+    return text if _TAGS.search(text) else None
+
+
+async def send_post(bot, chat_id, draft):
+    """Предпросмотр и публикация — одинаково."""
+    markup = draft.get("html")
+    if markup and not draft.get("media"):
+        return await bot.send_message(chat_id, markup, parse_mode="HTML", reply_markup=play_keyboard(),
+                                      link_preview_options=LinkPreviewOptions(is_disabled=True))
+    extra = {"caption": markup, "parse_mode": "HTML"} if markup else {}
+    # копия сохраняет форматирование, медиа и подпись
+    return await bot.copy_message(chat_id=chat_id, from_chat_id=draft["chat_id"], message_id=draft["message_id"],
+                                  reply_markup=play_keyboard(), **extra)
 
 
 def build_dispatcher(bot):
@@ -230,6 +254,7 @@ def build_dispatcher(bot):
         await message.answer(
             "📝 Отправь мне пост одним сообщением: текст, фото, видео "
             "или гифку с подписью. Форматирование сохранится.\n\n"
+            "Можно и тегами: <b>жирный</b>, <blockquote>цитата</blockquote>.\n\n"
             "Для отмены отправь /cancel."
         )
 
@@ -676,22 +701,24 @@ def build_dispatcher(bot):
             )
             return
 
-        drafts[ADMIN_ID] = {
+        draft = {
             "waiting": False,
             "chat_id": message.chat.id,
             "message_id": message.message_id,
+            "html": post_markup(message),
+            "media": not message.text,
         }
 
         await message.answer("👀 Так пост будет выглядеть в канале:")
+        try:
+            await send_post(bot, message.chat.id, draft)
+        except Exception as error:
+            print(f"[POST PREVIEW ERROR] {type(error).__name__}: {error}")
+            await message.answer("⚠️ Telegram не принял пост: " + str(error)[:300]
+                                 + "\n\nПоправь текст и отправь ещё раз.")
+            return
 
-        # Копия сохраняет форматирование, медиа и подпись.
-        await bot.copy_message(
-            chat_id=message.chat.id,
-            from_chat_id=message.chat.id,
-            message_id=message.message_id,
-            reply_markup=play_keyboard()
-        )
-
+        drafts[ADMIN_ID] = draft
         await message.answer("Публикуем?", reply_markup=admin_keyboard())
 
     @dp.callback_query(F.data == "post_cancel")
@@ -723,12 +750,7 @@ def build_dispatcher(bot):
             return
 
         try:
-            await bot.copy_message(
-                chat_id=CHANNEL_ID,
-                from_chat_id=draft["chat_id"],
-                message_id=draft["message_id"],
-                reply_markup=play_keyboard()
-            )
+            await send_post(bot, CHANNEL_ID, draft)
 
             drafts.pop(ADMIN_ID, None)
 

@@ -212,7 +212,7 @@ window.Museum3D = (() => {
       vec3 n = normalize(vNrm);
       bool inside = !gl_FrontFacing;
       if (inside) n = -n;
-      float id = (inside && uGlass < .5) ? 31.0 : floor(vId + .5);
+      float id = floor(vId + .5); if (inside && uGlass < .5 && id != 40.0) id = 31.0;
       float v = floor(id / 64.0 + .001), b = id - v * 64.0;
       bool paint = v < .5 && (b < 13.5 || b == 27.0 || b == 32.0 || b == 34.0 || b == 36.0);
       bool glass = b == 20.0, chrome = b == 30.0, tire = b == 29.0;

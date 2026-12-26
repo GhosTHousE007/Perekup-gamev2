@@ -30,12 +30,42 @@ function build3D(T) {
   let D = CarModel.data, M = D.meta, WH = M.wheels;
   let FA = WH[0][0], RA = WH[2][0], WCY = (WH[0][1] + WH[2][1]) / 2, ARF = M.arch[0], ARR = M.arch[1];
 
+  // Где у машины фары, фонари, зеркала, стекло и панели. У E34 всё снято с неё; у своей модели — считаем по ней,
+  // а точки дефектов и рамки деталей переносим с E34 на ту же панель (box — откуда брали).
+  const E34 = {head: [2.2, .59, .55], tail: [-2.22, .77, .68], mir: [.61, .98, .84], lamp: [1.9, .6, .58, -.16], wind: [.72, 1.107, .32, .3], ty: .64, len: 4.72, wid: 1.8, P: null};
+  function gauge(d) {
+    const m = d.meta || {};
+    if (!Array.isArray(m.hinges) || !m.parts) return E34;
+    const P = d.pos, I = d.idx, N = d.tid.length;
+    const box = ok => { const lo = [9, 9, 9], hi = [-9, -9, -9]; let n = 0;
+      for (let t = 0; t < N; t++) for (let j = 0; j < 3; j++) { const a = I[t * 3 + j] * 3, q = [P[a], P[a + 1], P[a + 2]]; if (!ok(d.tid[t], q, a)) continue; n++; for (let k = 0; k < 3; k++) { if (q[k] < lo[k]) lo[k] = q[k]; if (q[k] > hi[k]) hi[k] = q[k]; } }
+      return n ? {lo, hi, c: lo.map((v, k) => (v + hi[k]) / 2)} : null; };
+    const dims = m.dims || [4.7, 1.43, 1.8], pd = m.parts[9] || m.parts[8];
+    const hs = m.heads && m.heads[1], ts = m.tails && m.tails[1];
+    const mir = box((id, q) => id === 32 && q[2] > .5), gw = box((id, q, a) => id === 20 && d.nrm[a] > .3 && q[0] > (pd ? pd[0][0] : 0) - .3);
+    const dg = box((id, q) => id === 20 && q[2] > .5 && pd && q[0] > pd[0][0] && q[0] < pd[1][0]);
+    const g = {...E34, P: m.parts, ty: .45 * dims[1], len: dims[0], wid: Math.min(dims[2], (pd ? pd[1][2] * 2 : 1.8) + .1), belt: dg ? dg.lo[1] : dims[1] * .66, roof: dims[1]};
+    if (hs) { g.head = [hs[0], hs[1], Math.abs(hs[2])]; g.lamp = [hs[0] - .45, hs[1], Math.abs(hs[2]), pd ? pd[0][0] : -.16]; }
+    if (ts) g.tail = [ts[0], ts[1], Math.abs(ts[2])];
+    if (mir) g.mir = mir.c;
+    if (gw) g.wind = [gw.c[0], gw.c[1], .32, .3];
+    // точка на E34 → та же точка на этой машине (камера у детали)
+    const all = box(id => id !== 40), W = m.wheels, dr = pd || [[-.27], [.89]];
+    const KX = [[-2.36, all.lo[0]], [-1.26, W ? W[2][0] : -1.26], [-.27, dr[0][0]], [.89, dr[1][0]], [1.5, W ? W[0][0] : 1.5], [2.36, all.hi[0]]];
+    for (let i = 1; i < KX.length; i++) if (KX[i][1] <= KX[i - 1][1]) KX[i][1] = KX[i - 1][1] + .01;
+    g.map = t => { let i = 0; while (i < 4 && t[0] > KX[i + 1][0]) i++;
+      return [lerp(KX[i][1], KX[i + 1][1], (t[0] - KX[i][0]) / (KX[i + 1][0] - KX[i][0])), t[1] * dims[1] / 1.43, t[2] * g.wid / 1.8]; };
+    return g;
+  }
+  let G = gauge(D);
+
   // ---------- шейдеры: id детали и цвет из текстур лежат в вершинах модели ----------
   const VS = CarModel.VS;
   const FS = `
     uniform float uMode, uFlashId, uFlashT;
     uniform vec3 uLight, uCam, uBody;
     uniform float uMiss[14]; uniform vec4 uBreak;
+    uniform vec4 uLamp; uniform vec4 uWind;      // фары: дальше какого x, высота, |z|; w — где кончается передняя дверь. Лобовое: точка удара, w — порог n.x
     uniform vec4 uDA[12]; uniform vec4 uDB[12]; uniform vec4 uDC[12];
     float h1(float x) { return fract(sin(x * 127.1) * 43758.5453); }
     float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -85,11 +115,11 @@ function build3D(T) {
       float L = vPos.z < 0.0 ? 0.0 : 1.0;
       if (b == 32.0) gone = missing(8.0 + L);
       else if (b == 35.0) gone = missing(6.0 + L);
-      else if (b == 20.0 && abs(n.z) > 0.6) gone = missing((vPos.x > -0.16 ? 8.0 : 10.0) + L);
-      else if ((b == 21.0 || b == 22.0) && vPos.x > 1.9 && (L > 0.5 ? uBreak.y : uBreak.x) > 1.5) gone = 1.0;   // фары нет
+      else if (b == 20.0 && abs(n.z) > 0.6) gone = missing((vPos.x > uLamp.w ? 8.0 : 10.0) + L);
+      else if ((b == 21.0 || b == 22.0) && vPos.x > uLamp.x && (L > 0.5 ? uBreak.y : uBreak.x) > 1.5) gone = 1.0;   // фары нет
       if (gone > 0.5) discard;
       if (inside) n = -n;
-      float id = inside ? 38.0 : id0;        // изнанка — «салон», не колесо
+      float id = inside && id0 != 40.0 ? 38.0 : id0;        // изнанка — «салон», не колесо
       if (uMode > 0.5) { gl_FragColor = vec4(n * 0.5 + 0.5, id / 255.0); return; }
       v = floor(id / 64.0 + 0.001); b = id - v * 64.0;
       bool paint = v < 0.5 && (b < 13.5 || b == 27.0 || b == 32.0 || b == 34.0 || b == 36.0);
@@ -206,10 +236,10 @@ function build3D(T) {
       col = mix(col, dcol * (0.42 + 0.72 * sh), clamp(da, 0.0, 1.0));
       col += dlight;
       // цветом ничего не подсвечиваем: поломки видно на самой машине
-      if (!inside && (b == 21.0 || b == 22.0) && vPos.x > 1.9 && (L > 0.5 ? uBreak.y : uBreak.x) > 0.5)
-        col = glassBreak(col, vec2(vPos.z - (L > 0.5 ? 0.58 : -0.58), vPos.y - 0.6), 0.16, L > 0.5 ? 5.3 : 2.1, sh);
-      if (!inside && b == 20.0 && n.x > 0.3 && uBreak.z > 0.5) {
-        vec3 d = vPos - vec3(0.72, 1.107, 0.32);
+      if (!inside && (b == 21.0 || b == 22.0) && vPos.x > uLamp.x && (L > 0.5 ? uBreak.y : uBreak.x) > 0.5)
+        col = glassBreak(col, vec2(vPos.z - (L > 0.5 ? uLamp.z : -uLamp.z), vPos.y - uLamp.y), 0.16, L > 0.5 ? 5.3 : 2.1, sh);
+      if (!inside && b == 20.0 && n.x > uWind.w && vPos.x > uWind.x - 0.75 && uBreak.z > 0.5) {
+        vec3 d = vPos - uWind.xyz;
         vec3 t1 = normalize(cross(n, vec3(0.0, 1.0, 0.0))), t2 = normalize(cross(n, t1));
         col = glassBreak(col, vec2(dot(d, t1), dot(d, t2)), 0.34, 7.7, sh);
       }
@@ -220,7 +250,7 @@ function build3D(T) {
   const shared = {
     uMode: {value: 0}, uLight: {value: new T.Vector3()}, uCam: {value: new T.Vector3()},
     uTint: {value: Array.from({length: 14}, () => new T.Vector4(0, 0, 0, 0))}, uBody: {value: new T.Vector3(.7, .7, .72)}, uExtra: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uFlashId: {value: -1}, uFlashT: {value: 0}, uPx: {value: 1},
-    uMiss: {value: new Array(14).fill(0)}, uBreak: {value: new T.Vector4(0, 0, 0, 0)},
+    uMiss: {value: new Array(14).fill(0)}, uBreak: {value: new T.Vector4(0, 0, 0, 0)}, uLamp: {value: new T.Vector4(1.9, .6, .58, -.16)}, uWind: {value: new T.Vector4(.72, 1.107, .32, .3)},
     uDA: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uDB: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}, uDC: {value: Array.from({length: 12}, () => new T.Vector4(0, 0, 0, 0))}
   };
 
@@ -229,6 +259,7 @@ function build3D(T) {
   car.add(carMesh);
 
   // мягкая тень на полу (только в цветном проходе)
+  let shadowMesh = null;
   {
     const sc = document.createElement("canvas"); sc.width = 256; sc.height = 128;
     const sx = sc.getContext("2d");
@@ -240,7 +271,7 @@ function build3D(T) {
     }
     const tex = new T.CanvasTexture(sc);
     const sh = new T.Mesh(new T.PlaneGeometry(5.9, 2.9), new T.MeshBasicMaterial({map: tex, transparent: true, depthWrite: false}));
-    sh.rotation.x = -Math.PI / 2; sh.position.y = .002; sh.layers.set(1); scene.add(sh);
+    sh.rotation.x = -Math.PI / 2; sh.position.y = .002; sh.layers.set(1); scene.add(sh); shadowMesh = sh;
   }
 
   // ---------- рендер ----------
@@ -391,11 +422,12 @@ function build3D(T) {
     if (KEY_BY_ID[base]) return KEY_BY_ID[base];
     const n = lastNormal;
     if (base === 27) return n[2] < 0 ? "sill_l" : "sill_r";
-    if (base === 21 || base === 22 || base === 35) return nearest([["headlight_l", 2.2, .59, -.55], ["headlight_r", 2.2, .59, .55]]);
-    if (base === 25) return nearest([["taillight_l", -2.22, .77, -.68], ["taillight_r", -2.22, .77, .68]]);
+    const g = G;
+    if (base === 21 || base === 22 || base === 35) return nearest([["headlight_l", g.head[0], g.head[1], -g.head[2]], ["headlight_r", ...g.head]]);
+    if (base === 25) return nearest([["taillight_l", g.tail[0], g.tail[1], -g.tail[2]], ["taillight_r", ...g.tail]]);
     if (base === 20) return n[0] > .3 ? "windshield" : n[0] < -.3 ? "rear_glass" : (n[2] < 0 ? "glass_l" : "glass_r");
     if (base === 29 || base === 30 || base === 31) return nearest(WHEELS);
-    if (base === 32) return nearest([["mirror_l", .61, .98, -.84], ["mirror_r", .61, .98, .84]]);
+    if (base === 32) return nearest([["mirror_l", g.mir[0], g.mir[1], -g.mir[2]], ["mirror_r", ...g.mir]]);
     if (base === 23 || base === 24 || base === 33 || base === 34) return "front";
     if (base === 37) return "hood";
     if (base === 39) return "exhaust";
@@ -486,8 +518,9 @@ function build3D(T) {
     else if (/_door$/.test(key || "")) b = (key[0] === "f" ? BOX.door_f : BOX.door_r)(sg);
     else if (/_fender$/.test(key || "")) b = (key[0] === "f" ? BOX.fender_f : BOX.fender_r)(sg);
     else if (/^sill_/.test(key || "")) b = BOX.sill(key.endsWith("_l") ? -1 : 1);
-    const lo = new T.Vector3(), hi = new T.Vector3();
-    if (b) { lo.set(...b[0]); hi.set(...b[1]); }
+    const lo = new T.Vector3(), hi = new T.Vector3(), own = G.P && PID[key] && G.P[PID[key]];
+    if (own) { lo.set(...own[0]).addScalar(-.06); hi.set(...own[1]).addScalar(.06); }
+    else if (b && !G.P) { lo.set(...b[0]); hi.set(...b[1]); }
     else { lo.copy(p).subScalar(.35); hi.copy(p).addScalar(.35); }
     lo.min(p); hi.max(p);
     return {lo, hi};
@@ -515,7 +548,7 @@ function build3D(T) {
     poke(10);
   }
   function resetView() {
-    focusBox = null; allBtn.classList.remove("on"); zoomGoal = 1; tgoal = new T.Vector3(0, .64, 0); unlockAfter = true;
+    focusBox = null; allBtn.classList.remove("on"); zoomGoal = 1; tgoal = new T.Vector3(0, G.ty, 0); unlockAfter = true;
     hint.textContent = "↔ Крути · нажми на деталь · щипок — ближе";
     poke(60);
   }
@@ -550,6 +583,30 @@ function build3D(T) {
     fender_f: [[1.48, .80], [1.76, .76], [2.03, .58]], fender_r: [[-1.25, .80], [-1.95, .62], [-1.58, .86]],
     hood: [[1.6, .25], [1.85, -.3], [1.35, .05]], roof: [[-.66, 0], [-.52, .42], [-.74, -.42]], trunk: [[-1.95, .3], [-1.85, -.35], [-2.02, .5]]
   };
+  // панель другой машины: та же доля длины и высоты, что у E34; нет задних дверей (купе) — боковина у проёма
+  const FROM = {door_f: [-.27, .89, .22, .98], door_r: [-1.2, -.12, .22, .98], fender_f: [.85, 2.3, .25, .92], fender_r: [-2.3, -.75, .25, .98],
+                hood: [.95, 2.33], roof: [-.95, .2], trunk: [-2.3, -1.45]};
+  function ownRays(key, i, pid) {
+    const b = G.P[pid]; if (!b) return [];
+    const side = key[1] === "r" ? 1 : -1, W2 = Math.max(Math.abs(b[0][2]), Math.abs(b[1][2]));
+    const kind = /_door$/.test(key) ? (key[0] === "f" ? "door_f" : "door_r") : /_fender$/.test(key) ? (key[0] === "f" ? "fender_f" : "fender_r") : key;
+    const out = [], F = FROM[kind];
+    if (SL[kind] && F && F.length === 4) {
+      const top = Math.min(b[1][1], G.belt), sd = (x, y) => [[x, y, side * 3], [0, 0, -side]];
+      for (const j of [i, (i + 1) % 3, (i + 2) % 3]) { const [x, y] = SL[kind][j]; out.push(sd(lerp(b[0][0], b[1][0], (x - F[0]) / (F[1] - F[0])), lerp(b[0][1], top, (y - F[2]) / (F[3] - F[2])))); }
+    } else if (SL[kind] && F) {
+      for (const j of [i, (i + 1) % 3, (i + 2) % 3]) for (const kx of [0, .12, -.12]) {
+        const [x, z] = SL[kind][j], u = clamp((x - F[0]) / (F[1] - F[0]) + kx, .05, .95);
+        out.push([[kind === "roof" ? lerp(b[0][0] + (b[1][0] - b[0][0]) * .3, b[0][0] + (b[1][0] - b[0][0]) * .75, u) : lerp(b[0][0], b[1][0], u), 4, z / .8 * W2 * .85], [0, -1, 0]]);
+      }
+      if (kind === "trunk") { const y = lerp(b[0][1], b[1][1], .4); out.unshift([[-4.5, y, [.3, -.35, .1][i] * W2 / .8], [1, 0, 0]]); }     // пятая дверь и борт — сзади, а не сверху
+    } else if (kind === "fbumper" || kind === "rbumper") {
+      const f = kind[0] === "f" ? 1 : -1, y = (b[0][1] + b[1][1]) / 2, x = (b[0][0] + b[1][0]) / 2;
+      for (const j of [i, (i + 1) % 3, (i + 2) % 3]) for (const dy of [0, .12, -.12]) out.push([[[x, y + dy, 3], [0, 0, -1]], [[f * 4.5, y + dy, f * .45], [-f, 0, 0]], [[x, y + dy, -3], [0, 0, 1]]][j]);
+    }
+    out.push([[b[2][0], b[2][1], b[2][2] + Math.sign(b[2][2] || side) * 2], [0, 0, -Math.sign(b[2][2] || side)]]);
+    return out;
+  }
   function slotRay(key, i) {
     const side = key[1] === "r" ? 1 : -1;
     const sideRay = (x, y) => [[x, y, side * 3], [0, 0, -side]];
@@ -578,13 +635,17 @@ function build3D(T) {
   function defectDecals(panels) {
     const main = [], extra = [];
     for (const p of panels || []) {
-      const pid = PID[p.key];
+      const alt = G.P && !G.P[PID[p.key]] ? {rl_door: PID.rl_fender, rr_door: PID.rr_fender, rbumper: PID.trunk}[p.key] : 0;
+      const pid = alt || PID[p.key];
       if (!pid || !(p.defects || []).length) continue;
       p.defects.forEach((d, j) => {
         const h = k => frac(Math.sin((d.s + 1) * 91.7 + k * 13.1 + pid * 7.7) * 43758.5);
         const slot = (Math.min(2, Math.floor(d.s * 3)) + j) % 3;
-        const r0 = slotRay(p.key, d.t === "haze" ? 0 : slot); if (!r0) return;
-        const hit = surf(r0[0], r0[1], pid); if (!hit) return;
+        const sl = d.t === "haze" ? 0 : slot;
+        let hit = null;
+        if (G.P) { for (const r of ownRays(p.key, sl, pid)) if ((hit = surf(r[0], r[1], pid))) break; }
+        else { const r0 = slotRay(p.key, sl); if (r0) hit = surf(r0[0], r0[1], pid); }
+        if (!hit) return;
         const n = hit.n, up = Math.abs(n.y) > .85 ? new T.Vector3(0, 0, 1) : new T.Vector3(0, 1, 0);
         const u = new T.Vector3().crossVectors(up, n).normalize(), v = new T.Vector3().crossVectors(n, u).normalize();
         const along = (ang, len) => u.clone().multiplyScalar(Math.cos(ang)).add(v.clone().multiplyScalar(Math.sin(ang))).multiplyScalar(len);
@@ -604,7 +665,7 @@ function build3D(T) {
         else if (d.t === "dent_crack") { const dir = along((h(2) - .5) * .4, 1); main.push({a: [...P, (d.big ? .17 : .1) + .015 * h(1)], b: [t, pid, d.big ? 1.6 : 1, seed], c: [dir.x, dir.y, dir.z, 0]}); }
         else if (d.t === "rot") {
           const ax = /^f/.test(p.key) ? FA : RA, ar = /^f/.test(p.key) ? ARF : ARR, side = p.key[1] === "r" ? 1 : -1;
-          const hh = surf([ax + .06, WCY + ar + .03, side * 3], [0, 0, -side], pid) || hit;
+          const hh = surf([ax + .06, WCY + ar + .03, side * 3], [0, 0, -side], pid) || surf([ax - .05, WCY + ar + .07, side * 3], [0, 0, -side], pid) || hit;
           main.push({a: [hh.p.x, hh.p.y, hh.p.z, .2], b: [t, pid, 1, seed], c: [ax, WCY, ar, 0]});
         }
         else if (d.t === "haze") main.push({a: [...P, HAZE_R[p.key] || .28], b: [t, pid, 1, seed], c: [0, 0, 0, 0]});
@@ -637,6 +698,10 @@ function build3D(T) {
       if (M.wheels && M.wheels.length === 4) WH = M.wheels;
       FA = WH[0][0]; RA = WH[2][0]; WCY = (WH[0][1] + WH[2][1]) / 2;
       if (M.arch) { ARF = M.arch[0]; ARR = M.arch[1]; }
+      G = gauge(d);
+      shared.uLamp.value.set(...G.lamp); shared.uWind.value.set(...G.wind);
+      if (shadowMesh) shadowMesh.scale.set(G.len / 4.72, G.wid / 1.8, 1);
+      target.y = G.ty;
       const old = carMesh.geometry; carMesh.geometry = CarModel.geometryOf(T, d); old.dispose();
       corners.length = 0; (M.pts || []).forEach(p => corners.push(new T.Vector3(p[0], p[1], p[2])));
       for (const k in panelMesh) { panelMesh[k].geometry.dispose(); delete panelMesh[k]; }
@@ -646,7 +711,7 @@ function build3D(T) {
     get model() { return D; },
     start() {
       active = true; auto = true; yaw = 0.85; pitch = 0.22; zoom = 1; vYaw = 0; targetYaw = targetPitch = null; fitZ = 0;
-      target.set(0, .64, 0); zoomGoal = null; tgoal = null; lockFit = false; unlockAfter = false;
+      target.set(0, G.ty, 0); zoomGoal = null; tgoal = null; lockFit = false; unlockAfter = false;
       shared.uTint.value.forEach(v => v.set(0, 0, 0, 0)); shared.uFlashT.value = 0;
       for (const key of Object.keys(measured)) this.mark(key);
       hint.style.opacity = 1; resize(); poke(80);
@@ -673,9 +738,10 @@ function build3D(T) {
     focus(y, p, z, t) {
       auto = false; vYaw = 0; focusBox = null; allBtn.classList.remove("on");
       targetYaw = yaw + (((y - yaw) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
+      if (G.map) t = G.map(t);
       targetPitch = p; zoomGoal = z; tgoal = new T.Vector3(t[0], t[1], t[2]); lockFit = true; unlockAfter = false; poke(60);
     },
-    unfocus() { focusBox = null; allBtn.classList.remove("on"); zoomGoal = 1; targetPitch = .22; tgoal = new T.Vector3(0, .64, 0); unlockAfter = true; poke(60); },
+    unfocus() { focusBox = null; allBtn.classList.remove("on"); zoomGoal = 1; targetPitch = .22; tgoal = new T.Vector3(0, G.ty, 0); unlockAfter = true; poke(60); },
     pause() { active = false; },
     resume() { if (!active) { active = true; if (!running) { running = true; requestAnimationFrame(loop); } } poke(30); },
     debug: {set(y, p) { auto = false; yaw = y; pitch = p; targetYaw = targetPitch = null; vYaw = 0; poke(); }, readId,

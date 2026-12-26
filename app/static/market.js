@@ -100,11 +100,15 @@
     }
     const colorOf = c => c.color_hex || LEGACY_COLORS[(Number(c.id || 0) * 7) % LEGACY_COLORS.length];
     function ph(c, extra = "", shift = 0) {
+        const k = window.CarPhoto && CarPhoto.key(c);                      // есть настоящее фото этой модели
+        if (k) return `<span class="mk-ph mk-photo" style="${CarPhoto.css(k, colorOf(c))}">${extra}</span>`;
         const bg = BG[(hash(c.id) + shift) % BG.length];
         const art = window.CarArt ? CarArt.svg({ ...c, color_hex: colorOf(c) }) : carSVG(colorOf(c), c.body);
         return `<span class="mk-ph" style="background:radial-gradient(120% 80% at 50% 110%,${bg[1]},${bg[0]})">${art}${extra}</span>`;
     }
     window.marketCarPhoto = ph;
+    // Сколько снимков в объявлении: настоящих или нарисованных
+    const shotsN = c => window.CarPhoto && CarPhoto.count(c) || Number(c.photos) || 1;
 
     // Уровень: дороже лимита — замочек.
     const CAPS = [[5, 1e6], [8, 3e6], [12, 10e6], [15, 30e6]];
@@ -163,7 +167,7 @@
         const on = favs.has(Number(c.id));
         const lk = lockedPrice(c.price);
         return `<div class="mk-card ${lk ? "mk-locked" : ""}">
-            <button class="mk-open" onclick="Market.openAd(${Number(c.id)})">${ph(c, `<span class="mk-cnt">1 из ${Number(c.photos) || 1}</span>${lk ? `<span class="mk-badge lock">🔒 ${lvlFor(Number(c.price))} ур.</span>` : b ? `<span class="mk-badge ${b[0]}">${b[1]}</span>` : ""}`)}</button>
+            <button class="mk-open" onclick="Market.openAd(${Number(c.id)})">${ph(c, `<span class="mk-cnt">1 из ${shotsN(c)}</span>${lk ? `<span class="mk-badge lock">🔒 ${lvlFor(Number(c.price))} ур.</span>` : b ? `<span class="mk-badge ${b[0]}">${b[1]}</span>` : ""}`)}</button>
             <div class="mk-ct"><button class="mk-t" onclick="Market.openAd(${Number(c.id)})">${title(c)}</button><button class="mk-heart ${on ? "on" : ""}" data-fav="${Number(c.id)}" onclick="Market.fav(${Number(c.id)})">${heart(on)}</button></div>
             <div class="mk-pr">${rub(c.price)}${avgChip(c)}</div>
             ${avgLine(c, false)}
@@ -455,8 +459,8 @@
         const avaC = ["#5b8def", "#3ccf7a", "#e0703d", "#a66cf0", "#e04b6b", "#2bb6b0"][hash(c.seller_name) % 6];
         const rating = (4 + (hash("r" + c.id) % 10) / 10).toFixed(1).replace(".", ",");
         const reviews = hash("v" + c.id) % 140;
-        const n = Math.min(Number(c.photos) || 1, 5);
-        const gal = Array.from({ length: n }, (_, i) => ph(c, i ? "" : `<span class="mk-cnt">1 из ${Number(c.photos) || 1}</span>`, i)).join("");
+        const n = Math.min(Number(c.photos) || 1, 5), shots = window.CarPhoto && CarPhoto.slides(c, colorOf(c));
+        const gal = shots ? shots.map((s, i) => `<span class="mk-ph mk-photo" style="${s.css}"${s.big ? ` data-big="${s.big}"` : ""}>${i ? "" : `<span class="mk-cnt">1 из ${shots.length}</span>`}</span>`).join("") : Array.from({ length: n }, (_, i) => ph(c, i ? "" : `<span class="mk-cnt">1 из ${Number(c.photos) || 1}</span>`, i)).join("");
         const b = BADGE[c.tag];
         const sold = c.status !== "market" && !c.mine;
         box.innerHTML = `
@@ -496,6 +500,7 @@
                 : sold ? `<button class="mk-big gray" disabled>${c.gone_reason === "sold" ? "Продано" : "Снято с публикации"}</button>`
                 : lockedPrice(c.price) ? `<button class="mk-big gray" onclick="showLocked(${lvlFor(Number(c.price))}, 'Машины за ${rub(c.price)}', 'Чем выше уровень — тем дороже машины можно покупать')">🔒 Откроется на ${lvlFor(Number(c.price))} уровне</button>`
                 : `<button class="mk-big blue" onclick="Market.write(${Number(c.id)})">Написать</button>`}</div>`;
+        if (shots) CarPhoto.upgrade(box);
         box.onscroll = () => { const t = $("mk-dttl"); if (t) t.style.opacity = box.scrollTop > 380 ? 1 : 0; };
     }
     const backIcon = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>`;

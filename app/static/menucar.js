@@ -120,7 +120,7 @@ function buildCar(T, stage, cv, opts = {}) {
       vec3 n = normalize(vNrm);
       bool inside = !gl_FrontFacing;
       if (inside) n = -n;
-      float id = inside ? 31.0 : floor(vId + 0.5);   // интерполяция varying даёт 19.9999 вместо 20 — округляем
+      float id = floor(vId + 0.5); if (inside && id != 40.0) id = 31.0;   // интерполяция varying даёт 19.9999 вместо 20 — округляем
       if (uMode > 0.5) { gl_FragColor = vec4(n * 0.5 + 0.5, id / 255.0); return; }
       float v = floor(id / 64.0 + 0.001), b = id - v * 64.0;
       bool paint = v < 0.5 && (b < 13.5 || b == 27.0 || b == 32.0 || b == 34.0 || b == 36.0);
@@ -288,11 +288,17 @@ function buildCar(T, stage, cv, opts = {}) {
   new ResizeObserver(resize).observe(stage);
 
   const corners = [];
+  // размеры машины: пикап длиннее и выше седана — тень, подиум и точка взгляда под неё
+  const size = () => { const q = (D.meta && D.meta.dims) || [4.72, 1.43, 1.8]; return {len: q[0], h: q[1], wid: Math.min(q[2], 2.1), pod: Math.max(1, (q[0] / 2 + .22) / 2.75)}; };
   const setCorners = () => {
     corners.length = 0;
+    const z = size();
+    target.y = .447 * z.h + (ny ? .28 : 0);
+    if (shadowMesh) shadowMesh.scale.set(z.len / 4.72, Math.max(1, z.wid / 1.9), 1);
+    if (podium) podium.scale.set(z.pod, 1, z.pod);
     ((D.meta && D.meta.pts) || []).forEach(p => corners.push(new T.Vector3(p[0], p[1], p[2])));
-    if (ny) [-1, 1].forEach(s => corners.push(new T.Vector3(s * .9, 2.12, 0)));      // чтобы ёлка на крыше помещалась в кадр
-    if (opts.podium) for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; corners.push(new T.Vector3(Math.cos(a) * 3.0, -.2, Math.sin(a) * 3.0)); }
+    if (ny) [-1, 1].forEach(s => corners.push(new T.Vector3(s * .9, z.h + .69, 0)));      // чтобы ёлка на крыше помещалась в кадр
+    if (opts.podium) for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; corners.push(new T.Vector3(Math.cos(a) * 3.0 * z.pod, -.2, Math.sin(a) * 3.0 * z.pod)); }
   };
   setCorners();
   const tmp = new T.Vector3();

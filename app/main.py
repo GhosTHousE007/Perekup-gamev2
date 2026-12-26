@@ -1717,6 +1717,15 @@ def reprice_special(conn):
                      (price, low, json.dumps(w, ensure_ascii=False) if w else None, car["id"]))
 
 
+def fix_bodies(conn):
+    """Один раз: у проданных и купленных машин — тот же кузов, что теперь в каталоге (от него зависят 3D-модель и фото)."""
+    if not war.once(conn, "bodies-by-catalog"):
+        return
+    conn.execute("""UPDATE cars c SET body=t.body FROM unnest(%s::text[], %s::text[], %s::text[]) AS t(brand, model, body)
+                    WHERE c.brand=t.brand AND c.model=t.model AND c.legend IS NULL AND c.body IS DISTINCT FROM t.body""",
+                 tuple([t[k] for t in car_catalog.CATALOG] for k in ("brand", "model", "body")))
+
+
 def heal_legends(conn):
     """Купленная легенда — всегда на постаменте и в гараже (раньше уезжала только в музей)."""
     conn.execute("UPDATE cars SET status='owned' WHERE status='museum' AND owner_id IS NOT NULL")
@@ -1828,6 +1837,7 @@ def fix_old_listings(conn):
 MARKET_STEPS = (
     ("reprice", lambda conn: reprice_special(conn), 86400),                     # один раз: битые и «не заводится» — по новым ценам деталей
     ("fix_old", fix_old_listings, 86400),
+    ("fix_bodies", lambda conn: fix_bodies(conn), 86400),                       # один раз: кузов старых машин — как в каталоге
     ("mp_tick", lambda conn: empire_routes.mp_tick(conn), 0),                   # онлайн-торги: закрываем лоты, даже если в зале никого
     ("season_settle", lambda conn: empire_routes.season_settle(conn), 0),       # награды прошедших сезонов
     ("war", lambda conn: war.tick(conn), 0),                                    # война районов: доход за день, новые районы, напоминания
@@ -5749,7 +5759,10 @@ CAR_COLORS = [
 ]
 
 
-def car_color(car_id):
+def car_color(car_id, name=None, hex_=None):
+    """Цвет машины: название и RGB 0…1 — тот же, что в объявлении; у старых машин без цвета — по номеру."""
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", hex_ or ""):
+        return name or "Свой цвет", [round(int(hex_[i:i + 2], 16) / 255, 3) for i in (1, 3, 5)]
     return CAR_COLORS[random.Random(f"color:{car_id}").randrange(len(CAR_COLORS))]
 
 
@@ -5761,7 +5774,7 @@ def api_workshop_car(car_id: int, x_telegram_init_data: str | None = Header(defa
     with db() as conn:
         car = conn.execute("""
             SELECT id, name, year, mileage, condition, price, hidden_defects, repairs_done, repairs_removed, body_work, wreck, elec_diag,
-                   brand, model, legend
+                   brand, model, legend, body, color, color_hex
             FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned', 'listed')
         """, (car_id, pid)).fetchone()
 
@@ -5787,9 +5800,9 @@ def workshop_gate(conn, pid, car):
 
 
 def workshop_view(conn, pid, car):
-    if "legend" not in car:                     # марка, модель и легенда — для своей 3D-модели в мастерской
-        car.update(conn.execute("SELECT brand, model, legend FROM cars WHERE id=%s", (car["id"],)).fetchone() or {})
-    color_name, rgb = car_color(car["id"])
+    if "legend" not in car or "color_hex" not in car:      # марка, модель, легенда, кузов и цвет — для 3D-модели в мастерской
+        car.update(conn.execute("SELECT brand, model, legend, body, color, color_hex FROM cars WHERE id=%s", (car["id"],)).fetchone() or {})
+    color_name, rgb = car_color(car["id"], car.get("color"), car.get("color_hex"))
     stock = player_parts(conn, pid)
     owned = player_tools(conn, pid, car.get("city"))
     car["elec_known"] = car.get("elec_diag") == pid
@@ -5842,6 +5855,7 @@ def workshop_view(conn, pid, car):
         "id": car["id"],
         "name": car["name"],
         "brand": car.get("brand"), "model": car.get("model"), "legend": car.get("legend"),   # своя 3D-модель в мастерской
+        "body_type": car.get("body"),                          # "body" ниже — состояние кузова по деталям
         "year": car["year"],
         "mileage": car["mileage"],
         "color": rgb,
@@ -5871,7 +5885,8 @@ def workshop_view(conn, pid, car):
 
 
 PAINT_CODES = {"Серебристый": "354", "Чёрный": "668", "Белый": "040", "Тёмно-синий": "303", "Красный": "3R3",
-               "Тёмно-зелёный": "6V4", "Графитовый": "1G3", "Бежевый": "4T3"}
+               "Тёмно-зелёный": "6V4", "Графитовый": "1G3", "Бежевый": "4T3", "Серый": "1F7", "Синий": "8B6", "Зелёный": "6W7",
+               "Вишнёвый": "3N6", "Жёлтый": "5A7", "Оранжевый": "4R8", "Голубой": "8T5"}
 
 
 def class_stock(stock, cls):

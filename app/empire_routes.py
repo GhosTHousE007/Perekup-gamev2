@@ -1318,7 +1318,7 @@ def api_mp_cover(request: Request, hour: str = Query(...), i: int = Query(...)):
     if not (0 <= i < len(lots)) or not lots[i].get("hidden"):
         raise HTTPException(404, "Нет такого лота")
     lot = lots[i]
-    path = "models/" + E.game_model_file(lot.get("brand"), lot.get("model"), lot.get("legend")).removesuffix(".bin") + ".pk"
+    path = "models/" + E.game_model_file(lot.get("brand"), lot.get("model"), lot.get("legend"), lot.get("body")).removesuffix(".bin") + ".pk"
     return assets.model(path, request.headers.get("accept-encoding"), {"cache-control": "private, max-age=7200"})
 
 

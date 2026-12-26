@@ -829,11 +829,14 @@ window.Prologue = (() => {
             const cars = [
                 { brand: "ВАЗ", model: "2107", year: 2003, price: 48000, color_hex: "#d9d6cf", city: "Подольск" },
                 { brand: "Daewoo", model: "Nexia", year: 2005, price: 45000, color_hex: "#c43a31", city: "Химки" },
-                { brand: "BMW", model: "525i E34", year: 1991, price: 50000, color_hex: RUST, city: "Люберцы", hot: true },
+                { brand: "BMW", model: "525i E34", as: "5 серии E34", year: 1991, price: 50000, color_hex: RUST, city: "Люберцы", hot: true },
                 { brand: "ВАЗ", model: "2110", year: 2001, price: 42000, color_hex: "#2f5fb3", city: "Мытищи" },
                 { brand: "Opel", model: "Vectra A", year: 1993, price: 39000, color_hex: "#8a96a8", city: "Балашиха" },
             ];
-            const art = c => window.CarArt ? CarArt.svg({ ...c, name: `${c.brand} ${c.model}` }) : "";
+            const art = c => {
+                const k = window.CarPhoto && CarPhoto.key({ brand: c.brand, model: c.as || c.model });
+                return k ? `<span class="mk-photo" style="${CarPhoto.css(k, c.color_hex)}"></span>` : window.CarArt ? CarArt.svg({ ...c, name: `${c.brand} ${c.model}` }) : "";
+            };
             ph.innerHTML = `<div class="pp-body">
                 <div class="pp-head"><span>🚘</span><b>Авторынок</b><i>до 50 тыс.</i></div>
                 <div class="pp-view"><div class="pp-list">${cars.map((c, i) => `<div class="pp-row ${c.hot ? "hot" : ""}" style="--i:${i}">

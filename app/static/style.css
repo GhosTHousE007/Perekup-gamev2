@@ -3183,6 +3183,8 @@ body.rp-open{overflow:hidden}
 .mk-open { display: block; width: 100%; padding: 0; border: 0; background: none; }
 .mk-ph { aspect-ratio: 1 / 1; border-radius: 16px; position: relative; overflow: hidden; display: block; width: 100%; }
 .mk-ph .mk-car { position: absolute; left: 3%; width: 94%; bottom: 16%; }
+/* фото: в файле два слоя рядом (отражения | поля | свет на краске), цвет кузова — цвет фона. 203.125% — ширина файла к ширине слоя */
+.mk-photo { background-repeat: no-repeat; background-size: 203.125% auto; background-position: 0 50%, 100% 50%; background-blend-mode: screen, multiply; }
 .mk-cnt { position: absolute; left: 8px; top: 8px; background: rgba(0,0,0,.45); color: #fff; font-size: 11px; border-radius: 8px; padding: 2px 7px; }
 .mk-badge { position: absolute; left: 8px; bottom: 8px; font-size: 11px; font-weight: 650; border-radius: 8px; padding: 3px 7px; }
 .mk-badge.g { background: #3ccf7a; color: #06210f; }
@@ -5412,7 +5414,7 @@ em.ok { font-style: normal; color: var(--green); font-weight: 900; font-size: 13
 @keyframes mxShake{0%,60%,100%{transform:none}70%{transform:translateY(-3px) rotate(-8deg)}80%{transform:translateY(2px) rotate(6deg)}90%{transform:translateY(-2px) rotate(-4deg)}}
 .mx-car{display:flex;align-items:center;gap:12px;padding:10px;border-radius:18px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.05);margin-bottom:14px}
 .mx-car-ph{width:96px;height:62px;border-radius:13px;overflow:hidden;flex:none;display:block}
-.mx-car-ph svg{width:100%;height:100%;display:block}
+.mx-car-ph svg{width:100%;height:100%;display:block}.mx-car-ph .mk-ph{width:100%;height:100%;border-radius:0}
 .mx-car b{display:block;font-size:14.5px}
 .mx-car small{display:block;color:#aeb4c2;font-size:12px;margin:2px 0 4px}
 .mx-car em{font-style:normal;color:#aeb4c2;font-size:12px}
@@ -6063,6 +6065,7 @@ body.plg-on #toast-container, body.plg-on .tip-ov { opacity: 0; pointer-events: 
     transition: transform .3s, border-color .3s, box-shadow .3s; }
 .pp-ph { width: 74px; flex: none; border-radius: 9px; background: linear-gradient(180deg, #2c3343, #1b2029); overflow: hidden; }
 .pp-ph svg { display: block; width: 100%; height: auto; }
+.pp-ph .mk-photo { display: block; width: 100%; aspect-ratio: 3 / 2; }
 .pp-tx b { display: block; font-size: 12.5px; font-weight: 800; }
 .pp-tx small { display: block; font-size: 10.5px; color: #8e97a8; margin: 1px 0 2px; }
 .pp-tx em { font-style: normal; font-size: 13px; font-weight: 850; color: #7dffb8; }

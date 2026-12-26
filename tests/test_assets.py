@@ -83,7 +83,7 @@ def test_models_go_out_already_packed(client):
 
 def test_packed_models_are_whole():
     files = glob.glob(STATIC + "/models/**/*.pk.gz", recursive=True)
-    assert len(files) == 26 and not glob.glob(STATIC + "/models/**/*.bin", recursive=True)
+    assert len(files) == 43 and not glob.glob(STATIC + "/models/**/*.bin", recursive=True)
     for f in files:
         d = gzip.open(f).read()
         n = struct.unpack("<I", d[:4])[0]

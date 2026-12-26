@@ -1,93 +1,140 @@
 [
  {
-  "slug": "vaz-2114",
-  "model": "ВАЗ 2114",
-  "author": "Throwawayacc222",
-  "license": "CC0",
-  "source": "https://commons.wikimedia.org/wiki/File%3A2007_VAZ_21144_silver_front.jpg"
- },
- {
-  "slug": "lada-granta",
-  "model": "Lada Granta",
-  "author": "Throwawayacc222",
-  "license": "CC0",
-  "source": "https://commons.wikimedia.org/wiki/File%3A2014_Lada_Granta_219010_sedan_silver_front.jpg"
- },
- {
-  "slug": "lada-vesta",
-  "model": "Lada Vesta",
-  "author": "Throwawayacc222",
-  "license": "CC0",
-  "source": "https://commons.wikimedia.org/wiki/File%3A2016_Lada_Vesta_sedan_GFL130_brown_front.jpg"
- },
- {
-  "slug": "kia-rio",
-  "model": "Kia Rio",
-  "author": "Self-Proclaimed-Car-Enthusiast",
-  "license": "CC BY-SA 4.0",
-  "source": "https://commons.wikimedia.org/wiki/File%3AKia_Rio_QB_Sedan_%28front%29.jpg"
- },
- {
-  "slug": "hyundai-solaris",
-  "model": "Hyundai Solaris",
-  "author": "Self-Proclaimed-Car-Enthusiast",
-  "license": "CC BY-SA 4.0",
-  "source": "https://commons.wikimedia.org/wiki/File%3A2014-2017_Hyundai_Solaris_Sedan_%28front%29.jpg"
- },
- {
-  "slug": "vw-polo",
-  "model": "Volkswagen Polo",
-  "author": "Rutger van der Maar",
-  "license": "CC BY 2.0",
-  "source": "https://commons.wikimedia.org/wiki/File%3A2015_Volkswagen_Polo_sedan_1.6.jpg"
- },
- {
-  "slug": "skoda-octavia",
-  "model": "Škoda Octavia",
-  "author": "Cutlass",
-  "license": "CC0",
-  "source": "https://commons.wikimedia.org/wiki/File%3A2015_%C5%A0koda_Octavia_in_Brilliant_Silver_Metallic%2C_front_right%2C_06-05-2025.jpg"
- },
- {
-  "slug": "vw-passat",
-  "model": "Volkswagen Passat",
-  "author": "Kruglovsasha",
-  "license": "CC BY-SA 3.0",
-  "source": "https://commons.wikimedia.org/wiki/File%3AVolkswagen_Passat_B7_%282011%29.JPG"
- },
- {
-  "slug": "ford-focus",
-  "model": "Ford Focus",
-  "author": "Vauxford",
-  "license": "CC BY-SA 4.0",
-  "source": "https://commons.wikimedia.org/wiki/File%3A2015_Ford_Focus_Titanium_1.0_Front.jpg"
- },
- {
-  "slug": "mazda-6",
-  "model": "Mazda 6",
-  "author": "Mr.choppers",
-  "license": "CC BY-SA 3.0",
-  "source": "https://commons.wikimedia.org/wiki/File%3A2011_Mazda6i_Touring_Sedan_front_left_side.jpg"
- },
- {
-  "slug": "bmw-3",
-  "model": "BMW 3 серии",
-  "author": "Elise240SX",
-  "license": "CC BY-SA 4.0",
-  "source": "https://commons.wikimedia.org/wiki/File%3A2016_BMW_320i_xDrive_Sedan_in_Melbourne_Red_Metallic%2C_front_right%2C_2021-11-21.jpg"
- },
- {
-  "slug": "mercedes-e-class",
-  "model": "Mercedes-Benz E-Class",
-  "author": "Tokumeigakarinoaoshima",
-  "license": "CC BY-SA 4.0",
-  "source": "https://commons.wikimedia.org/wiki/File%3AMercedes-Benz_E220_BLUETEC_AVANTGARDE_%28W212%29_front.JPG"
- },
- {
-  "slug": "nissan-qashqai",
-  "model": "Nissan Qashqai",
-  "author": "Harvey Bold",
+  "model": "Купе",
+  "author": "DisneyCars",
   "license": "CC BY 4.0",
-  "source": "https://commons.wikimedia.org/wiki/File%3A2015_Nissan_Qashqai_Acenta_dCi_-_1461cc_1.5_%28110PS%29_Diesel_-_White_-_04-2024%2C_Front.jpg"
+  "source": "https://sketchfab.com/3d-models/2017-cavallo-812-superfast-78af4b539c7e46e5b19fe7e5a7c33902"
+ },
+ {
+  "model": "Универсал",
+  "author": "DisneyCars",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/2020-audi-rs-6-avant-c8-134938388d1a4993a518ef26f373ff10"
+ },
+ {
+  "model": "Внедорожник",
+  "author": "Mona x Supercars",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/bmw-x5-m-g05-4abeaa4dfee24ae5a49e12b624882e1b"
+ },
+ {
+  "model": "Хэтчбек",
+  "author": "Mona x Supercars",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/volkswagen-golf-8-gti-a8-e87d7c0f8937481db236529beb5ecab7"
+ },
+ {
+  "model": "Пикап",
+  "author": "sickmyself8 (LUX ETHOS)",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/dodge-ram-trx-sandblast-edition-de045bf2f3b141a48a4248885d3fee1c"
+ },
+ {
+  "model": "Фургон и минивэн",
+  "author": "Max",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/mercedes-benz-sprinter-2006-f69de1315bb049c8946d57f6006acd73"
+ },
+ {
+  "model": "Toyota Camry",
+  "author": "ItsDiyor",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/toyota-camry-2020-236a5a6e2fa6420fbdf641f4800cd544"
+ },
+ {
+  "model": "Lada Приора",
+  "author": "blender aboba",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/faffdf"
+ },
+ {
+  "model": "ВАЗ-2115 «Самара»",
+  "author": "aleksandrkorolkov091",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/vaz-2115-samara-facb2f007bd04b9ab8e6a1ee5d73d0aa"
+ },
+ {
+  "model": "Lada Нива",
+  "author": "tiunov.se",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/lada-niva-5a83c0cc63df418fa5bb9a2bf98dc9a6"
+ },
+ {
+  "model": "Mercedes-AMG G 65",
+  "author": "Mona x Supercars",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/mercedes-amg-g-65-46e4138a69604e348058b91c58cd488f"
+ },
+ {
+  "model": "Toyota Land Cruiser 200",
+  "author": "David_Holiday",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/toyota-land-cruiser-j200-2017-374e85a6e18743429f6d9c0e7bbffb3c"
+ },
+ {
+  "model": "Porsche 911 GT3",
+  "author": "ChevroletSS",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/porsche-911-gt3-78d5c47ab2554c2592b7e499179a0792"
+ },
+ {
+  "model": "Lamborghini Huracan EVO",
+  "author": "DisneyCars",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/supercarmodels"
+ },
+ {
+  "model": "Toyota Alphard",
+  "author": "Jean Wally's™",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/2006-toyota-alphard-6eec19100cdc4a2b8903d42d98910d91"
+ },
+ {
+  "model": "ВАЗ-2101 «Копейка за миллиард»",
+  "author": "ivantrevojny",
+  "license": "Sketchfab Free Standard",
+  "source": "https://sketchfab.com/3d-models/906d7cb2312f43f1bfd302da56d7d34c"
+ },
+ {
+  "model": "Toyota Supra A80 «10 секунд»",
+  "author": "sudhakar2378",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/172e4b0b890a463e80e4dc483fffe7a6"
+ },
+ {
+  "model": "ГАЗ-21 «Волга» Деточкина",
+  "author": "Nieve5677",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/1ff56d18e9bb4af78cefbe8212711956"
+ },
+ {
+  "model": "Toyota Mark II JZX100 «Владивосток»",
+  "author": "own.guest",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/383483429d0e43378b7e049804b08fc4"
+ },
+ {
+  "model": "Mercedes-Benz S600 W140 «Шестисотый»",
+  "author": "Black Snow",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/ad9650076f4c491eb90d65ccb1378b9a"
+ },
+ {
+  "model": "BMW M5 E60 «Smotra»",
+  "author": "lostbobcat4952812",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/f4e5d063bbd9473c89b5fc5f17283982"
+ },
+ {
+  "model": "BMW 750iL E38 «Бумер»",
+  "author": "DisneyCars",
+  "license": "CC BY 4.0",
+  "source": "https://sketchfab.com/3d-models/327493267ab348ce98d60c5385798bd7"
+ },
+ {
+  "model": "Места на фото",
+  "author": "Poly Haven",
+  "license": "CC0",
+  "source": "https://polyhaven.com/hdris"
  }
 ]

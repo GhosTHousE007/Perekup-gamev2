@@ -7,6 +7,7 @@ import math
 import random
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 MSK = timezone(timedelta(hours=3))
 
@@ -242,16 +243,29 @@ LEGEND_MODELS = {
 
 # Своя 3D-модель машины в игре — как CarModel.keyFor в app/static/carmodel.js: легенда или марка + модель
 GAME_MODELS = ("kopeika", "supra", "detochkin", "vladivostok", "w140", "smotra", "e38", "oom500")
-_MODEL_MAP = [(r"^ваз$", r"^2101\b", "kopeika"), (r"^газ$", r"^21\b", "detochkin"), (r"^toyota$", r"mark\s*ii.*(x100|jzx100)", "vladivostok"),
-              (r"^toyota$", r"supra.*a80", "supra"), (r"^mercedes", r"w140", "w140"), (r"^bmw$", r"\be38\b", "e38"),
-              (r"^bmw$", r"\be60\b", "smotra"), (r"^bmw$", r"\be34\b", "oom500")]
+def _model_rules():
+    """Правила «марка, модель → 3D-модель» — одни на игру и сервер: лежат в app/static/carmodel.js (MAP)."""
+    src = (Path(__file__).parent / "static" / "carmodel.js").read_text(encoding="utf-8")
+    src = src[src.index("const MAP = ["):src.index("const DEF = ")]
+    # строчные буквы и re.A: так \b, \d и кириллица ведут себя как в браузере
+    return [(re.compile(b, re.A), re.compile(m, re.A), k) for b, m, k in re.findall(r'\[/(.+?)/i, /(.+?)/i, "(\w+)"\]', src)]
 
 
-def game_model_file(brand, model, legend=None):
-    """Файл 3D-модели машины в app/static/models/ (средняя версия) или E34, если своей нет."""
-    key = legend if legend in GAME_MODELS else next(
-        (k for rb, rm, k in _MODEL_MAP if re.search(rb, brand or "", re.I) and re.search(rm, model or "", re.I)), None)
-    return f"legends/{key}_md.bin" if key else "e34.bin"
+MODEL_RULES = _model_rules()
+BODY_MODELS = ("coupe", "wagon", "suv", "hatch", "pickup", "van", "minivan", "camry", "priora", "samara", "niva", "gwagen", "lc200", "p911", "p911rs",
+               "huracan", "alphard")
+_CARGO = re.compile(r"sprinter|спринтер|газель|соболь|буханка|каблук|2715", re.I)
+
+
+def game_model_file(brand, model, legend=None, body=None):
+    """Файл 3D-модели машины в app/static/models/: своя, самая похожая (правила MAP) или общая по кузову — как keyFor в carmodel.js."""
+    b, m = (brand or "").lower(), (model or "").lower()
+    key = legend if legend in GAME_MODELS else next((k for rb, rm, k in MODEL_RULES if rb.search(b) and rm.search(m)), None)
+    if key is None:
+        key = "minivan" if body == "van" and not _CARGO.search(f"{brand} {model}") else "camry" if body == "sedan" else body
+    if key in BODY_MODELS:
+        return f"bodies/{key}.bin"
+    return f"legends/{key}_md.bin" if key in GAME_MODELS else "e34.bin"
 
 
 def legend_model(key):

@@ -7,25 +7,82 @@ window.CarModel = (() => {
 const URL = "/static/models/e34.bin?v=2";
 let data = null, loading = null, activeUrl = URL, ver = 0;
 
-// Своя модель у машин, для которых она есть: «копейка», «Волга» ГАЗ-21, Mark II X100, Supra A80, W140, E38, E60, E34
-// (и легенды на их основе). Остальные — E34 без салона. В игре — средние версии (запечённый цвет, двери и капот на петлях).
+// Какая модель у какой машины. Своя — там, где она есть: «копейка», «Волга» ГАЗ-21, Mark II, Supra, W140, E38, E60, E34 (и легенды
+// на их основе), Camry, Приора, «Самара», «Нива», Гелендваген, Land Cruiser, 911, Huracan, Alphard… Остальным — самая похожая по
+// форме и возрасту, по правилам MAP: марка, модель → ключ; первое совпавшее. Не нашлось — общая модель своего кузова.
+// ВАЖНО: эти же правила читает сервер (app/empire.py, _model_rules) — пишем строчными буквами, по одному [/…/i, /…/i, "ключ"].
 const GAME = {kopeika: "legends/kopeika_md.bin?v=2", supra: "legends/supra_md.bin?v=3", detochkin: "legends/detochkin_md.bin?v=2",
               vladivostok: "legends/vladivostok_md.bin?v=2", w140: "legends/w140_md.bin?v=2", smotra: "legends/smotra_md.bin?v=2",
-              e38: "legends/e38_md.bin?v=2", oom500: "legends/oom500_md.bin?v=2"};
-const MAP = [[/^ваз$/i, /^2101\b/, "kopeika"], [/^газ$/i, /^21\b/, "detochkin"], [/^toyota$/i, /mark\s*ii.*(x100|jzx100)/i, "vladivostok"],
-             [/^toyota$/i, /supra.*a80/i, "supra"], [/^mercedes/i, /w140/i, "w140"], [/^bmw$/i, /\be38\b/i, "e38"], [/^bmw$/i, /\be60\b/i, "smotra"],
-             [/^bmw$/i, /\be34\b/i, "oom500"]];
+              e38: "legends/e38_md.bin?v=2", oom500: "legends/oom500_md.bin?v=2", e34: "e34.bin?v=2"};
+["coupe", "wagon", "suv", "hatch", "pickup", "van", "minivan", "camry", "priora", "samara", "niva", "gwagen", "lc200", "p911", "p911rs",
+ "huracan", "alphard"].forEach(k => { GAME[k] = `bodies/${k}.bin?v=2`; });          // tools/models/build_bodies.py, build_more.py
+const MAP = [
+  // отечественные
+  [/^ваз$/i, /^210[1-7]/i, "kopeika"], [/^ваз$/i, /^21(08|09|13|14|15)/i, "samara"], [/^ваз$/i, /^211[0-2]/i, "priora"],
+  [/^(lada|chevrolet)$/i, /нива|^4x4/i, "niva"], [/^lada$/i, /приора|гранта|веста|искра/i, "priora"],
+  [/^москвич$/i, /^(2140|412|408)/i, "kopeika"], [/^москвич$/i, /^2141/i, "samara"], [/^москвич$/i, /^(400|g5)/i, "detochkin"],
+  [/^иж$/i, /^2126/i, "samara"], [/^заз$/i, /запорожец/i, "kopeika"], [/^заз$/i, /таврия/i, "samara"], [/^заз$/i, /chance/i, "priora"],
+  [/^газ$/i, /^(21|13|12|м-20|м-1) /i, "detochkin"], [/^газ$/i, /^14 /i, "w140"], [/^газ$/i, /^(24|3102|3110|31105) /i, "e34"], [/^газ$/i, /тигр/i, "gwagen"],
+  [/^уаз$/i, /^(469|хантер)/i, "gwagen"], [/^уаз$/i, /патриот/i, "lc200"], [/^зис$/i, /./i, "detochkin"], [/^зил$/i, /^111/i, "detochkin"], [/^зил$/i, /./i, "w140"],
+  [/^aurus$/i, /senat/i, "w140"], [/^aurus$/i, /komendant/i, "lc200"],
+  // седаны
+  [/^(bmw|jaguar)$/i, /e38|e39|e31|x308|s-type/i, "e38"], [/^bmw$/i, /e34|e30|e36|e21|^e9 /i, "oom500"],
+  [/^bmw$/i, /^[1-7] серии (e46|e90|f30|g20|e60|f10|g30|g60|e65|f01|g11|g70)|^(4|6) серии|^m[2-6] |^m4|^1m |^i7|gran coupe/i, "smotra"],
+  [/^mercedes/i, /w140|w220|pullman|maybach 62/i, "w140"], [/^mercedes/i, /w12[34]|190|w210/i, "e34"], [/^maybach$/i, /^57/i, "w140"],
+  [/^rolls-royce$/i, /silver (cloud|shadow)|phantom v$|corniche/i, "detochkin"], [/^rolls-royce$/i, /phantom|ghost|seraph/i, "w140"],
+  [/^bentley$/i, /mulsanne$|arnage|flying spur/i, "w140"], [/^(lincoln|toyota|hongqi)$/i, /town car|century|^l5/i, "w140"],
+  [/^toyota$/i, /mark ii|jzx100|chaser|carina|corona/i, "vladivostok"], [/^(nissan|honda|mazda|mitsubishi|subaru)$/i, /primera p11|sunny|civic 6|626|galant|carisma|lancer 7|legacy/i, "vladivostok"],
+  [/^audi$/i, /^(80|100) |a4 b5|s8 d2/i, "e34"], [/^volkswagen$/i, /passat b[345]|vento|bora/i, "e34"], [/^(volvo|opel|saab)$/i, /^240|vectra a|omega|^9-/i, "e34"], [/^daewoo$/i, /espero|leganza/i, "e34"],
+  [/^(renault|nissan|hyundai|kia|skoda)$/i, /logan|symbol|almera|solaris|accent|^rio|cerato|spectra|rapid|tour$/i, "priora"], [/^volkswagen$/i, /polo седан/i, "priora"],
+  [/^(chevrolet|daewoo)$/i, /lacetti|cobalt|lanos|nexia|gentra/i, "priora"], [/^(fiat|lifan|byd|geely|chery|citroen)$/i, /albea|solano|^f3|^mk|amulet|elysee/i, "priora"], [/^(mitsubishi|toyota)$/i, /lancer 9|corolla e120/i, "priora"],
+  [/^(chevrolet|volkswagen)$/i, /impala|bel air|beetle/i, "detochkin"], [/^(duesenberg|bugatti|cadillac|alfa romeo|bentley|mercedes-benz)$/i, /^sj|^type|eldorado|8c 2900|speed six|blower|^ssk|540k/i, "detochkin"],
+  // внедорожники
+  [/^(mercedes.*|brabus)$/i, /g-class|^g [69]/i, "gwagen"], [/^(suzuki|jeep|ford|tank|lamborghini)$/i, /jimny|wrangler|bronco|^300|lm002/i, "gwagen"], [/^land rover$/i, /defender/i, "gwagen"], [/^hummer$/i, /./i, "gwagen"],
+  [/^toyota$/i, /land cruiser 70/i, "gwagen"], [/^(toyota|lexus)$/i, /land cruiser|4runner|sequoia|^lx|^gx/i, "lc200"], [/^(nissan|infiniti|mitsubishi|kia|ssangyong)$/i, /patrol|pathfinder|qx56|qx80|pajero|mohave|rexton|kyron/i, "lc200"],
+  [/^(chevrolet|gmc|cadillac|lincoln|dodge|jeep|great wall|tank)$/i, /tahoe|yukon|escalade|navigator|durango|wagoneer|hover|^500/i, "lc200"], [/^(land rover|rolls-royce|bentley)$/i, /range rover (l|sv)|discovery [45]|cullinan|bentayga/i, "lc200"],
+  // купе: заднемоторные — 911, среднемоторные — Huracan, японские — Supra
+  [/^porsche$/i, /^carrera gt|^91[78]/i, "huracan"], [/^porsche$/i, /gt[234]|718 spyder|959/i, "p911rs"], [/^porsche$/i, /^911|boxster|^356|^944|^928|^550/i, "p911"],
+  [/^lamborghini$/i, /^(?!urus|espada)/i, "huracan"], [/^ferrari$/i, /^(?!california|roma|portofino|812|purosangue|599|ff |12cilindri|612|575|550|365|f12|275|monza|250)/i, "huracan"],
+  [/^(mclaren|koenigsegg|pagani|rimac|gordon murray|hennessey|ssc|zenvo|czinger|pininfarina|vector|noble|saleen|spyker|marussia|de tomaso|ktm|alpine)$/i, /./i, "huracan"],
+  [/^(bugatti|lotus)$/i, /^(?!eletre)/i, "huracan"], [/^(audi|bmw|honda|acura|jaguar|yangwang)$/i, /^r8|^i8|^m1 |nsx|xj220|^u9/i, "huracan"], [/^(maserati|aston martin|ford|chevrolet|tesla)$/i, /mc20|mc12|bora|valkyrie|vulcan|^gt|c8|^roadster/i, "huracan"],
+  [/^(mercedes.*|nissan|alfa romeo|lancia)$/i, /clk gtr|^one$|r390|^4c|33 stradale|stratos|^037/i, "huracan"],
+  [/^toyota$/i, /supra|gt86|celica|2000gt|ae86/i, "supra"], [/^(nissan|mazda|mitsubishi|subaru|honda)$/i, /gt-r|^3[57]0z|silvia|skyline|^rx-|mx-5|cosmo|3000gt|brz|s2000|integra/i, "supra"],
+  // минивэны
+  [/^(toyota|lexus|honda|mitsubishi|mazda|hyundai|kia|chrysler|opel|renault|ford|volkswagen|chevrolet)$/i, /alphard|^lm$|stepwgn|odyssey|delica|premacy|staria|carnival|pacifica|zafira|meriva|scenic|c-max|touran|orlando|matrix/i, "alphard"],
+];
+const DEF = {sedan: "camry"};             // седан, про который правила молчат
+// Эмблема на модели — только у своей марки: на чужой машине её не показываем.
+const OWN = {coupe: /^ferrari/i, wagon: /^audi/i, suv: /^bmw/i, hatch: /^volkswagen/i, pickup: /^(ram|dodge)/i, van: /^mercedes/i, minivan: /^mercedes/i, camry: /^toyota/i,
+             lc200: /^toyota/i, alphard: /^toyota/i, gwagen: /^(mercedes|brabus)/i, priora: /^(lada|ваз)/i};
+const CARGO = /sprinter|спринтер|газель|соболь|буханка|каблук|2715/i;
+function bodyOf(car) {
+  let b = String(car.body_type || (typeof car.body === "string" ? car.body : "")).toLowerCase();     // в мастерской body — состояние деталей
+  if (!b) {                                 // объявление без кузова — по названию
+    const n = `${car.brand || ""} ${car.model || ""} ${car.name || ""}`.toLowerCase();
+    b = CARGO.test(n) || /vito|v-class|multivan|caravelle|alphard|staria|carnival|odyssey|touran|zafira|caddy/.test(n) ? "van"
+      : /hilux|amarok|l200|navara|\bram\b|f-150|tundra|ranger|cybertruck|профи/.test(n) ? "pickup"
+      : /cruiser|\bx[3-7]\b|\bq[3-8]\b|cayenne|macan|urus|range rover|tahoe|escalade|patrol|g-class|гелик|нива|niva|уаз|cullinan|bentayga|\bgl[ces]?\b|rav4|duster|tiguan|touareg/.test(n) ? "suv"
+      : /ferrari|lamborghini|mclaren|bugatti|\b911\b|supra|mustang|corvette|gt-r|купе/.test(n) ? "coupe"
+      : /golf|2108|2109|2113|2114|калина|focus|matiz|yaris/.test(n) ? "hatch" : "sedan";
+  }
+  if (b === "van" && !CARGO.test(`${car.brand || ""} ${car.model || ""} ${car.name || ""}`)) b = "minivan";
+  return b;
+}
 function keyFor(car) {
   if (!car) return null;
   if (car.legend && GAME[car.legend]) return car.legend;
-  const b = String(car.brand || ""), m = String(car.model || "");
-  for (const [rb, rm, k] of MAP) if (rb.test(b) && rm.test(m)) return k;
-  // нет марки и модели — по названию объявления («ВАЗ 2101 «Копейка»»)
-  const n = String(car.name || "");
-  for (const [rb, rm, k] of MAP) { const mm = n.match(/^(\S+)\s+(.*)$/); if (mm && rb.test(mm[1]) && rm.test(mm[2])) return k; }
-  return null;
+  const find = (b, m) => { for (const [rb, rm, k] of MAP) if (rb.test(b) && rm.test(m)) return k; return null; };
+  const n = String(car.name || "").match(/^(\S+)\s+(.*)$/);      // нет марки и модели — по названию объявления («ВАЗ 2101 «Копейка»»)
+  const k = find(String(car.brand || ""), String(car.model || "")) || (n && !car.brand ? find(n[1], n[2]) : null);
+  if (k) return k;
+  const own = bodyOf(car);
+  return DEF[own] || (GAME[own] ? own : null);
 }
-const urlFor = car => { const k = keyFor(car); return k ? "/static/models/" + GAME[k] : URL; };
+function urlFor(car) {
+  const k = keyFor(car);
+  if (!k) return URL;
+  return "/static/models/" + GAME[k] + (OWN[k] && !OWN[k].test(String(car.brand || car.name || "")) ? "#nb" : "");
+}
 // Какую модель показывают сцены (меню, покупка, осмотр, ремонт, тест-драйв): машина или адрес; без аргумента — E34.
 function use(car) {
   const url = typeof car === "string" ? car : car ? urlFor(car) : URL;
@@ -66,13 +123,30 @@ function decode(buf) {
   // id каждого треугольника — для отдельных сеток деталей (лучи наклеек, тапы)
   const nt = head.ni / 3, tid = new Uint8Array(nt), tg = grp ? new Uint8Array(nt) : null;
   for (let t = 0; t < nt; t++) { const a = idx[t * 3]; tid[t] = ci[a * 4 + 3]; if (tg) tg[t] = grp[a]; }
-  return {head, meta: head.meta || {}, pos, nrm, ci, uv, idx, tid, tg};
+  // 45 — эмблема марки: рисуем как хром, но помним, где она, — на машине другой марки её убирает plain()
+  let bt = null;
+  for (let t = 0; t < nt; t++) if (tid[t] === 45) { (bt = bt || new Uint8Array(nt))[t] = 1; tid[t] = 30; }
+  if (bt) for (let i = 3; i < nv * 4; i += 4) if (ci[i] === 45) ci[i] = 30;
+  return {head, meta: head.meta || {}, pos, nrm, ci, uv, idx, tid, tg, bt};
+}
+// Та же модель без эмблемы марки (адрес с «#nb»): вершины общие, меньше только треугольников.
+function plain(d) {
+  if (!d.bt) return d;
+  const n = d.tid.length - d.bt.reduce((s, v) => s + v, 0), idx = new Uint32Array(n * 3), tid = new Uint8Array(n), tg = d.tg ? new Uint8Array(n) : null;
+  for (let t = 0, o = 0; t < d.tid.length; t++) {
+    if (d.bt[t]) continue;
+    idx[o * 3] = d.idx[t * 3]; idx[o * 3 + 1] = d.idx[t * 3 + 1]; idx[o * 3 + 2] = d.idx[t * 3 + 2];
+    tid[o] = d.tid[t]; if (tg) tg[o] = d.tg[t];
+    o++;
+  }
+  return {...d, idx, tid, tg, bt: null, _attr: null};
 }
 
 // Любая модель по адресу (музей и игра): кэш по адресу, повторно не качаем.
 const files = {};
 function fetchModel(url) {
-  if (!files[url]) files[url] = Assets.bin(url).then(decode).catch(e => { delete files[url]; throw e; });
+  if (!files[url]) files[url] = (url.endsWith("#nb") ? fetchModel(url.slice(0, -3)).then(plain) : Assets.bin(url).then(decode))
+    .catch(e => { delete files[url]; throw e; });
   return files[url];
 }
 // Модель больше не нужна (дальний экспонат): забыть из кэша, чтобы не держать память.
@@ -222,7 +296,7 @@ function plateMesh(T, text, spec, tint = 0xd8d8d8) {
   return m;
 }
 
-return {load, use, urlFor, keyFor, geometry, center, corners, VS, fetchModel, geometryOf, forget, URL, PLATE, plateCanvas, plateParts, platesOf, plateMesh,
+return {load, use, urlFor, keyFor, bodyOf, geometry, center, corners, VS, fetchModel, geometryOf, forget, URL, PLATE, plateCanvas, plateParts, platesOf, plateMesh,
         get meta() { return data ? data.meta : null; }, get ready() { return !!data; }, get data() { return data; },
         get version() { return ver; }, get active() { return activeUrl; }, get own() { return activeUrl !== URL; }};
 })();

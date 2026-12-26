@@ -200,7 +200,7 @@ window.Meet3D = (() => {
       float id0 = floor(vId + 0.5);
       // в отсеке стоит наш мотор: старые заглушки в его объёме не рисуем
       if (uEngine > 0.5 && id0 == 37.0 && vLoc.x > 0.99 && vLoc.x < 2.0 && vLoc.y > 0.46 && abs(vLoc.z) < 0.47) discard;
-      float id = (inside && uGlassMode < 0.5) ? 31.0 : id0;
+      float id = (inside && uGlassMode < 0.5 && id0 != 40.0) ? 31.0 : id0;   // обивка салона (40) видна с обеих сторон
       float v = floor(id / 64.0 + 0.001), b = id - v * 64.0;
       bool paint = v < 0.5 && (b < 13.5 || b == 27.0 || b == 32.0 || b == 34.0 || b == 36.0);
       bool glass = b == 20.0;
@@ -295,7 +295,7 @@ window.Meet3D = (() => {
       if (id !== 29 && id !== 30) return -1;
       const c = center(t); let best = -1, bd = 1e9;
       W.forEach((w, i) => { const dd = (c[0] - w[0]) ** 2 + (c[1] - w[1]) ** 2 + (c[2] - w[2]) ** 2; if (dd < bd) { bd = dd; best = i; } });
-      if (own) { const w = W[best]; return Math.hypot(c[0] - w[0], c[1] - w[1]) < w[3] * 1.12 && Math.abs(c[2] - w[2]) < .17 ? best : -1; }
+      if (own) { const w = W[best]; return Math.hypot(c[0] - w[0], c[1] - w[1]) < w[3] * 1.12 && Math.abs(c[2] - w[2]) < Math.max(.17, w[3] * .45) ? best : -1; }
       return bd < .36 ? best : -1;
     };
     // свой руль модели прячем: на его месте — анимированный (за него берутся руками и крутят)
@@ -348,7 +348,7 @@ window.Meet3D = (() => {
     if (!Array.isArray(m.hinges)) return {...E34RIG, heads: m.heads, tails: m.tails};
     const h = k => m.hinges.find(x => x.k === k && !x.empty);
     const hood = h("hood"), dr = h("door_fr"), dl = h("door_fl");
-    const r = {...E34RIG, own: true, heads: m.heads, tails: m.tails, engine: !!m.engine, cabin: !!m.seat};
+    const r = {...E34RIG, own: true, heads: m.heads, tails: m.tails, engine: !!m.engine, cabin: !!m.seat, frunk: !!m.frunk};
     if (hood) r.hood = [hood.o[0], hood.o[1]];
     if (dr) r.doorR = [dr.o[0], dr.o[2]];
     if (dl) r.doorL = [dl.o[0], dl.o[2]];
@@ -361,6 +361,65 @@ window.Meet3D = (() => {
     }
     return r;
   }
+  // Сцена поставлена под E34: куда встать, за что взяться, откуда смотреть. У другой машины те же точки едут за её носом, бортом,
+  // дверью и сиденьем: x(), z() — где встать; lip — кромка капота; top — верх крыла; side — борт; cam — камера; s* — от сиденья.
+  const FITS = new Map();
+  function fitOf(d, rig) {
+    if (!rig.own) {
+      const same = q => q;
+      return {x: v => v, z: v => v, lip: z => [2.25, .74, z], top: (x, y, z) => [x, y, z], side: (x, y, z) => [x, y, z], cam: same, scam: same, sx: v => v, sy: v => v,
+              up: 0, dn: 0, dl: 0, nose: 2.36, tail: -2.36, half: .86, roof: 1.4, bend: 1, len: 4.72, wid: 1.8};
+    }
+    if (FITS.has(d)) return FITS.get(d);
+    const P = d.pos, I = d.idx, N = d.tid.length, M = d.meta;
+    const gi = k => M.hinges.findIndex(h => h.k === k && !h.empty) + 1, gh = gi("hood"), gl = gi("door_fl");
+    const paint = id => id < 14 || id === 27 || id === 34 || id === 36;           // зеркала (32) не в счёт
+    const each = (ok, fn) => { for (let t = 0; t < N; t++) if (ok(d.tid[t], t)) for (let j = 0; j < 3; j++) { const a = I[t * 3 + j] * 3; fn(P[a], P[a + 1], P[a + 2]); } };
+    let nose = -9, tail = 9, half = 0, roof = 0, d0 = 9, d1 = -9;
+    each(id => id !== 40, (x, y, z) => { if (y > .25 && y < 1.25 && Math.abs(z) < .75) { if (x > nose) nose = x; if (x < tail) tail = x; } if (y > roof && Math.abs(z) < .5) roof = y; });
+    if (gl) each((id, t) => d.tg[t] === gl && paint(id), x => { if (x < d0) d0 = x; if (x > d1) d1 = x; });
+    if (!(d1 > d0)) { d0 = -.27; d1 = .89; }
+    const beltY = .8 + (roof - 1.4) * .45;
+    each(paint, (x, y, z) => { if (x > d0 && x < d1 && Math.abs(y - beltY) < .12 && Math.abs(z) > half) half = Math.abs(z); });
+    if (half < .6) half = .86;
+    const dn = nose - 2.36, dl = -(tail + 2.36), dz = half - .86, hx = rig.doorL[0], seat = rig.seat;
+    const KX = [[-2.36, tail], [-.27, d0], [.86, hx], [2.36, nose]];
+    const X = v => {
+      if (v <= -2.36) return v - dl; if (v >= 2.36) return v + dn;
+      for (let i = 0; i < 3; i++) if (v <= KX[i + 1][0]) return lerp(KX[i][1], KX[i + 1][1], (v - KX[i][0]) / (KX[i + 1][0] - KX[i][0]));
+      return v;
+    };
+    const Z = v => Math.abs(v) < .5 ? v : v + Math.sign(v) * dz;
+    const memo = {};
+    const lip = z => memo["l" + z] || (memo["l" + z] = (() => {        // передняя кромка капота
+      let bx = -9, by = 0;
+      const on = (id, t) => gh ? d.tg[t] === gh : id === 1;
+      each(on, (x, y, q) => { if (Math.abs(q - z) < .1 && x > bx) bx = x; });
+      if (bx < 0) return [nose - .11, .74, z];
+      each(on, (x, y, q) => { if (Math.abs(q - z) < .1 && x > bx - .03 && y > by) by = y; });
+      return [bx, by, z];
+    })());
+    const top = (x, y, z) => memo["t" + x + z] || (memo["t" + x + z] = (() => {   // верх крыла (кузов и капот)
+      const wx = M.wheels ? M.wheels[1][0] + (x - 1.536) : X(x), wz = Z(z) - .04 * Math.sign(z);
+      let b = 0;
+      each((id, t) => paint(id) && !(gl && d.tg[t] === gl), (a, h, q) => { if (Math.abs(a - wx) < .09 && Math.abs(q - wz) < .07 && h > b) b = h; });
+      return [wx, b > .5 ? b : y + (roof - 1.4) * .5, wz];
+    })());
+    const side = (x, y, z) => memo["s" + x + z] || (memo["s" + x + z] = (() => {  // краска борта на высоте руки
+      const wx = X(x), wy = y + (roof - 1.4) * .45, sg = Math.sign(z);
+      let b = 0;
+      each(paint, (a, h, q) => { if (Math.abs(a - wx) < .16 && Math.abs(h - wy) < .09 && q * sg > b) b = q * sg; });
+      return [wx, wy, sg * (b > .5 ? b : Math.abs(z) + dz)];
+    })());
+    const up = seat[1] - .555, sx = v => v + seat[0] + .15, sy = v => v + up;
+    const hy = (roof - 1.4) * .45;
+    const F = {x: X, z: Z, lip, top, side, sx, sy, up, dn, dl, nose, tail, half, roof, bend: clamp(1 - (lip(0)[1] - .74) * .9, .3, 1), len: nose - tail, wid: half * 2,
+               cam: q => ({...q, pos: [X(q.pos[0]), q.pos[1] + hy, Z(q.pos[2])], look: [X(q.look[0]), q.look[1] + hy * .8, Z(q.look[2])]}),
+               scam: q => ({...q, pos: [sx(q.pos[0]), q.pos[1] + up * .75, Z(q.pos[2])], look: [sx(q.look[0]), q.look[1] + up * .85, Z(q.look[2])]})};
+    FITS.set(d, F);
+    for (const k of [...FITS.keys()].slice(0, -3)) FITS.delete(k);
+    return F;
+  }
   // водитель садится в эту машину: точки посадки — её
   function useRig(A) {
     const r = (A && A.rig) || E34RIG;
@@ -368,10 +427,10 @@ window.Meet3D = (() => {
   }
   function makeCar(T, S, hex, opts = {}) {
     const d = opts.data || CarModel.data, rig = rigOf(d);
-    const g = carGeometry(T, d), P = S.pal;
+    const g = carGeometry(T, d), P = S.pal, F = fitOf(d, rig);
     const uni = {
       uLight: S.shared.uLight, uCam: S.shared.uCam, uSunDir: S.shared.uSunDir,
-      uP0: S.shared.uP0, uP1: S.shared.uP1, uP2: S.shared.uP2, uC0: S.shared.uC0, uC1: S.shared.uC1, uC2: S.shared.uC2, uStripe: {value: new T.Vector4()},
+      uP0: S.shared.uP0, uP1: S.shared.uP1, uP2: S.shared.uP2, uC0: S.shared.uC0, uC1: S.shared.uC1, uC2: S.shared.uC2, uStripe: {value: new T.Vector4(0, 0, 0, 0)},
       uSun: {value: v3(T, P.sun)}, uAmb: {value: v3(T, P.amb)}, uRim: {value: colV(T, P.rimC).multiplyScalar(P.rimI)},
       uZen: {value: colV(T, P.zen)}, uHor: {value: colV(T, P.hor)}, uGround: {value: colV(T, P.asphalt).multiplyScalar(.5)},
       uBody: {value: colV(T, hex || "#8a8f99")}, uGlow: {value: 0}, uLights: {value: 0}, uBrake: {value: 0}, uEngine: {value: opts.engine ? 1 : 0}, uGlassMode: {value: 0}, uReverse: {value: 0},
@@ -399,8 +458,8 @@ window.Meet3D = (() => {
       const m = new T.Mesh(w.g, mat); m.position.set(-w.c[0], -w.c[1], -w.c[2]); piv.add(m);
       return {piv, r: w.c[3]};
     });
-    const sh = new T.Mesh(new T.PlaneGeometry(5.9, 2.7), new T.MeshBasicMaterial({map: shadowTex(T), transparent: true, depthWrite: false, opacity: .95}));
-    sh.rotation.x = -Math.PI / 2; sh.position.y = .006; root.add(sh);
+    const sh = new T.Mesh(new T.PlaneGeometry(5.9 * F.len / 4.72, 2.7 * F.wid / 1.72), new T.MeshBasicMaterial({map: shadowTex(T), transparent: true, depthWrite: false, opacity: .95}));
+    sh.rotation.x = -Math.PI / 2; sh.position.set((F.nose + F.tail) / 2, .006, 0); root.add(sh);
     // фары и фонари: ореолы, свет на асфальте
     const glows = [];
     const glow = (x, y, z, color, s) => {
@@ -411,7 +470,7 @@ window.Meet3D = (() => {
       [0, 1].forEach(i => { const h = rig.heads[i], t = rig.tails[i]; glow(h[0] + .08, h[1], h[2], 0xfff1d0, 1.05); glow(t[0] - .06, t[1], t[2], 0xff2a18, .5); });
     } else [-.56, .56].forEach(z => { glow(2.27, .59, z, 0xfff1d0, 1.05); glow(-2.27, .77, z * 1.2, 0xff2a18, .5); });
     const beam = new T.Mesh(new T.PlaneGeometry(7, 4.2), new T.MeshBasicMaterial({map: glowTex(T), color: 0xfff0cc, transparent: true, opacity: 0, blending: T.AdditiveBlending, depthWrite: false}));
-    beam.rotation.x = -Math.PI / 2; beam.position.set(5.4, .012, 0); root.add(beam);
+    beam.rotation.x = -Math.PI / 2; beam.position.set(5.4 + F.dn, .012, 0); root.add(beam);
     let engine = null;
     if (opts.engine && !rig.engine) { engine = makeEngine(T); body.add(engine); }   // у своей модели мотор свой
     // руль: основание по оси колонки (локальная X — вперёд-вниз), обод крутится вокруг неё
@@ -427,7 +486,7 @@ window.Meet3D = (() => {
     const kf = new T.Mesh(new T.BoxGeometry(.016, .05, .03), INTERIOR.mats.trim); kf.position.set(-.01, -.035, 0); key.add(kf);
     let roll = 0;
     const car = {
-      root, body, hinge, doorH, doorLH, uni, mat, wheels, engine, x: 0, lights: 0, steer, steerBase, grips, key, rig,
+      root, body, hinge, doorH, doorLH, uni, mat, wheels, engine, x: 0, lights: 0, steer, steerBase, grips, key, rig, fit: F,
       // поворот: передние колёса на угол d (влево +), руль — в 13 раз больше
       steerTo(d) { wheels[0].piv.rotation.y = wheels[1].piv.rotation.y = d; steer.rotation.x = -d * 13; },
       setLights(k) {
@@ -1476,7 +1535,7 @@ window.Meet3D = (() => {
     H.root.position.set(-.9, 0, 2.35); H.heading = Math.PI; H.ground = groundAt(2.35);
     G.root.visible = false;
     // гость подъезжает и паркуется позади
-    const bx = -6.4;
+    const bx = -6.4 - Math.max(0, A.fit.dl) - Math.max(0, B.fit.dn);      // длинной машине — больше места
     B.root.position.set(bx - 26, 0, .05); B.setLights(1);
     S.cut({pos: [3.6, 2.9, 2.1], look: [-6.2, .5, .8]});
     S.move({pos: [3.0, 2.6, 2.6], look: [-6.0, .6, .9]}, 4.2);
@@ -1486,12 +1545,12 @@ window.Meet3D = (() => {
     B.uni.uBrake.value = 0;
     await S.wait(.25);
     // выходит: из такси — с пассажирской стороны, из своей — с водительской и обходит машину спереди
-    const start = taxi ? [bx - .75, 1.15] : [bx + .25, -1.15];
+    const start = taxi ? [bx - .75, 1.15] : [bx + B.fit.sx(.25), B.fit.z(-1.15)];
     G.root.position.set(start[0], 0, start[1]); G.heading = taxi ? Math.PI / 2 * -1 : 0; G.root.visible = true; G.ground = groundAt(start[1]);
     SND.play(taxi ? "door_open" : "door_close", .55);
     if (!taxi) B.setLights(0);
     const meetG = [-2.8, 2.2], meetH = [-2.06, 2.28];
-    const route = taxi ? [[bx - .2, 1.85], meetG] : [[bx + 2.9, -.95], [bx + 3.3, .5], [-3.4, 1.95], meetG];
+    const route = taxi ? [[bx - .2, 1.85], meetG] : [[bx + B.fit.x(2.9), -.95], [bx + B.fit.x(3.3), .5], [-3.4, 1.95], meetG];
     S.move({pos: [1.2, 1.8, 6.6], look: [-3.3, 1.05, 1.8]}, 3.2);
     const gw = walk(S, gk, route, 1.5);
     if (taxi) {
@@ -1550,7 +1609,7 @@ window.Meet3D = (() => {
 
   function meetCard() {
     const {item, buy, person, car} = state;
-    const photo = window.CarArt ? CarArt.svg({...car}) : "";
+    const photo = window.marketCarPhoto ? marketCarPhoto(car) : window.CarArt ? CarArt.svg({...car}) : "";
     const ava = AVA[hash(person) % AVA.length];
     const m = v => (typeof money === "function" ? money(v) : `${Number(v || 0).toLocaleString("ru-RU")} ₽`);
     const k = v => (typeof km === "function" ? km(v) : `${Number(v || 0).toLocaleString("ru-RU")} км`);
@@ -1578,12 +1637,15 @@ window.Meet3D = (() => {
   const PHRASES = {
     hood: {buy: ["Так, что у нас под капотом…", "Гляну мотор…", "Посвечу сюда…"], sell: ["Гляну мотор…", "Так-так, что тут…"]},
     hoodHost: {buy: ["Мотор живой, не сомневайтесь", "Масло менял недавно", "Всё родное, не лезли"], sell: ["Всё обслужено, смотрите", "Масло свежее"]},
+    // мотор сзади (911, Huracan): под капотом — багажник
+    frunk: {buy: ["А мотор-то сзади 😄", "Так, тут багажник…", "Гляну, не битый ли перед…"], sell: ["О, тут багажник 😄", "Гляну, не битый ли перед…"]},
+    frunkHost: {buy: ["Мотор сзади, он как часы", "Перед целый, без ДТП", "Всё родное, не лезли"], sell: ["Мотор сзади, как часы", "Перед целый, смотрите"]},
     start: {buy: ["Заводится с пол-оборота 😎", "Слышите, как ровно?"], sell: ["Заводится с пол-оборота 😎", "Слушайте, как работает"]},
   };
   async function inspect(item, result) {
     if (!S || !host) throw new Error("нет сцены");
     const T = S.T, {buy} = state, ik = state.guest, hk = state.host;
-    const I = S.people[ik], H = S.people[hk], A = S.cars.main;
+    const I = S.people[ik], H = S.people[hk], A = S.cars.main, F = A.fit;
     const tools = result.tools || [];
     const gauge = buy ? !!result.paint || tools.includes("thickness") : true;
     const scanner = buy ? !!result.scan || tools.includes("scanner") : true;
@@ -1597,38 +1659,39 @@ window.Meet3D = (() => {
 
     // монтажная склейка: хозяин в стороне на тротуаре, гость подходит к капоту
     H.root.position.set(-3.7, 0, 3.05); H.ground = groundAt(3.05);
-    I.root.position.set(2.15, 0, 1.95); I.ground = groundAt(1.95); I.heading = 0;
-    S.cut({pos: [5.9, 2.3, 4.4], look: [2.3, .98, .45]});
+    I.root.position.set(F.x(2.15), 0, F.z(1.95)); I.ground = groundAt(F.z(1.95)); I.heading = 0;
+    S.cut(F.cam({pos: [5.9, 2.3, 4.4], look: [2.3, .98, .45]}));
     hud.begin("engine", "Под капотом");
-    await walk(S, ik, [[3.05, 1.15], [2.74, .1]], 1.8);
+    await walk(S, ik, [[F.x(3.05), 1.15], [F.x(2.74), .1]], 1.8);
     await turnTo(S, ik, Math.PI, .25);
 
     // ---- капот: поднимает руками за край, светит фонариком в мотор ----
-    S.move({pos: [4.95, 2.5, 3.35], look: [2.4, 1.0, .05]}, 1.2);
-    const hl = onHood(A, 2.25, .74, -.3), hr = onHood(A, 2.25, .74, .3);
-    await Promise.all([setp(S, I, {lean: .62, nod: .22}, .42), ikTo(I, "L", {t: hl, pole: [-.2, -1, -.7]}, .42), ikTo(I, "R", {t: hr, pole: [-.2, -1, .7]}, .42)]);
+    S.move(F.cam({pos: [4.95, 2.5, 3.35], look: [2.4, 1.0, .05]}), 1.2);
+    const hl = onHood(A, ...F.lip(-.3)), hr = onHood(A, ...F.lip(.3));
+    const [lx, ly] = F.lip(0), ex = lx - 2.25, ey = ly - .74, bd = F.bend;         // мотор и руки — от кромки капота; к высокому капоту не нагибаются
+    await Promise.all([setp(S, I, {lean: .62 * bd, nod: .22}, .42), ikTo(I, "L", {t: hl, pole: [-.2, -1, -.7]}, .42), ikTo(I, "R", {t: hr, pole: [-.2, -1, .7]}, .42)]);
     SND.play("hood_open", .7);
     if (A.engine) A.engine.visible = true;
-    await S.tween(.75, k => { const e = ease(k); A.hinge.rotation.z = .7 * e; I.lean = lerp(.62, .12, e); I.nod = lerp(.22, -.18, e); });
+    await S.tween(.75, k => { const e = ease(k); A.hinge.rotation.z = .7 * e; I.lean = lerp(.62 * bd, .12, e); I.nod = lerp(.22, -.18, e); });
     ikTo(I, "L", null, .35); ikTo(I, "R", null, .35);
     await S.tween(.4, k => { A.hinge.rotation.z = .7 + .32 * easeOut(k); });
     I.torch.visible = true;
     const tp = new T.Vector3(), aim = new T.Vector3();
     let sweep = 0;
-    const torchAt = () => tp.set(2.08, 1.2 + Math.sin(sweep * 2.1) * .03, .12 + Math.sin(sweep) * .12);
-    const torchAim = () => aim.set(1.5 + Math.sin(sweep * 1.3) * .18, .7, Math.sin(sweep) * .34 - .04).sub(torchAt()).normalize();
-    await Promise.all([setp(S, I, {lean: .56, nod: .36}, .42), ikTo(I, "R", {t: torchAt, aim: torchAim, k: 1, pole: [-.3, -1, .7]}, .42), ikTo(I, "L", {t: onBody(A, 2.18, .79, -.36), pole: [-.2, -1, -.7]}, .48)]);
+    const torchAt = () => tp.set(2.08 + ex, 1.2 + ey + Math.sin(sweep * 2.1) * .03, .12 + Math.sin(sweep) * .12);
+    const torchAim = () => aim.set(1.5 + ex + Math.sin(sweep * 1.3) * .18, .7 + ey, Math.sin(sweep) * .34 - .04).sub(torchAt()).normalize();
+    await Promise.all([setp(S, I, {lean: .56 * bd, nod: .36}, .42), ikTo(I, "R", {t: torchAt, aim: torchAim, k: 1, pole: [-.3, -1, .7]}, .42), ikTo(I, "L", {t: onBody(A, 2.18 + ex, .79 + ey, -.36), pole: [-.2, -1, -.7]}, .48)]);
     S.tween(.3, k => { A.uni.uGlow.value = k; });
-    say(ik, "hood");
-    const eng = new T.Vector3(1.45, 1.0, 0);
+    say(ik, A.rig.frunk ? "frunk" : "hood");
+    const eng = new T.Vector3(1.45 + ex, 1.0 + ey, 0);
     S.tween(3.0, k => { sweep = k * 6.5; });
     await S.wait(.35); S.pop(eng.clone().add(new T.Vector3(.25, .1, -.32)), "🛢️");
     await S.wait(.4); S.pop(eng.clone().add(new T.Vector3(-.15, .16, .3)), "💧");
-    say(hk, "hoodHost");
+    say(hk, A.rig.frunk ? "frunkHost" : "hoodHost");
     await S.wait(.45);
     hud.done("engine");
     hud.begin("gearbox", "Коробка передач");
-    await setp(S, I, {lean: .74, nod: .42}, .35);
+    await setp(S, I, {lean: .74 * bd, nod: .42}, .35);
     S.pop(eng.clone().add(new T.Vector3(-.35, -.05, -.1)), "⚙️");
     await S.wait(.6);
     hud.done("gearbox");
@@ -1638,7 +1701,7 @@ window.Meet3D = (() => {
     I.torch.visible = false;
     ikTo(I, "L", {t: hl, pole: [-.3, -1, -.7]}, .32); ikTo(I, "R", {t: hr, pole: [-.3, -1, .7]}, .32);
     await S.tween(.34, k => { A.hinge.rotation.z = lerp(1.02, .7, ease(k)); });
-    await S.tween(.36, k => { const e = ease(k); A.hinge.rotation.z = lerp(.7, .26, e); I.lean = lerp(.12, .55, e); I.nod = lerp(-.2, .18, e); });
+    await S.tween(.36, k => { const e = ease(k); A.hinge.rotation.z = lerp(.7, .26, e); I.lean = lerp(.12, .55 * bd, e); I.nod = lerp(-.2, .18, e); });
     ikTo(I, "L", null, .25); ikTo(I, "R", null, .25);
     await S.tween(.16, k => { A.hinge.rotation.z = .26 * (1 - k * k); });
     A.hinge.rotation.z = 0;
@@ -1649,14 +1712,16 @@ window.Meet3D = (() => {
 
     // ---- подвеска: ладони на крыло, качнуть машину ----
     hud.begin("suspension", "Подвеска и тормоза");
-    S.move({pos: [4.3, 1.55, 4.9], look: [1.35, .78, .95]}, 1.2);
-    await walk(S, ik, [[2.7, 1.48], [1.58, 1.4]], 1.9);
+    S.move(F.cam({pos: [4.3, 1.55, 4.9], look: [1.35, .78, .95]}), 1.2);
+    const w1t = F.top(1.3, .875, .72), w2t = F.top(1.86, .82, .7), wx = (w1t[0] + w2t[0]) / 2;
+    await walk(S, ik, [[F.x(2.7), F.z(1.48)], [wx, F.z(1.4)]], 1.9);
     await turnTo(S, ik, Math.PI / 2, .2);
-    S.pop(new T.Vector3(1.54, .75, 1.15), "🛞", 1.0);
-    await Promise.all([setp(S, I, {lean: .5}, .28), ikTo(I, "L", {t: onBody(A, 1.3, .875, .72), pole: [-.5, -1, -.4]}, .3), ikTo(I, "R", {t: onBody(A, 1.86, .82, .7), pole: [-.5, -1, .4]}, .3)]);
+    S.pop(new T.Vector3(wx - .04, .75, F.z(1.15)), "🛞", 1.0);
+    const fd = clamp(1 - (w1t[1] - .875) * .8, .4, 1);
+    await Promise.all([setp(S, I, {lean: .5 * fd}, .28), ikTo(I, "L", {t: onBody(A, ...w1t), pole: [-.5, -1, -.4]}, .3), ikTo(I, "R", {t: onBody(A, ...w2t), pole: [-.5, -1, .4]}, .3)]);
     for (let i = 0; i < 2; i++) {
-      await Promise.all([setp(S, I, {lean: .66, crouch: .08}, .14), S.tween(.14, k => { A.body.position.y = -.05 * ease(k); A.body.rotation.x = .012 * ease(k); })]);
-      await Promise.all([setp(S, I, {lean: .5, crouch: 0}, .18), S.tween(.42, k => { const d = Math.cos(k * Math.PI * 2.5) * Math.exp(-k * 3.5); A.body.position.y = -.05 * d; A.body.rotation.x = .012 * d; })]);
+      await Promise.all([setp(S, I, {lean: .66 * fd, crouch: .08}, .14), S.tween(.14, k => { A.body.position.y = -.05 * ease(k); A.body.rotation.x = .012 * ease(k); })]);
+      await Promise.all([setp(S, I, {lean: .5 * fd, crouch: 0}, .18), S.tween(.42, k => { const d = Math.cos(k * Math.PI * 2.5) * Math.exp(-k * 3.5); A.body.position.y = -.05 * d; A.body.rotation.x = .012 * d; })]);
     }
     A.body.position.y = 0; A.body.rotation.x = 0;
     hud.done("suspension");
@@ -1666,22 +1731,22 @@ window.Meet3D = (() => {
     hud.begin("body", gauge ? "Толщиномер по кузову" : "Осмотр кузова");
     if (gauge) I.gauge.visible = true;
     S.follow(I, [2.4, 1.5, 2.9], [-.6, .82, -.9], 2.6);
-    const spots = [[.45, .78, .846], [-.6, .78, .861], [-1.6, .8, .826]], into = new T.Vector3(0, 0, -1);
+    const spots = [[.45, .78, .846], [-.6, .78, .861], [-1.6, .8, .826]].map(q => F.side(...q)), into = new T.Vector3(0, 0, -1);
     for (let i = 0; i < spots.length; i++) {
       const [x, y, z] = spots[i];
-      await walk(S, ik, [[x - .14, 1.42]], 1.9, Math.PI / 2);
+      await walk(S, ik, [[x - .14, F.z(1.42)]], 1.9, Math.PI / 2);
       if (gauge) {
         await Promise.all([setp(S, I, {lean: .26, nod: .2}, .2), ikTo(I, "R", {t: onBody(A, x, y, z + .118), aim: into, k: 1, pole: [-.4, -1, .5]}, .22)]);
         ring(S, A, x, y, z + .008, 0x5dffb0);
         SND.beep(2050 + i * 140, .08);
         I.screen.material.color.setHex(0xffd166);
-        S.pop(new T.Vector3(x, y + .42, 1.0), "замер…", .65, "g");
+        S.pop(new T.Vector3(x, y + .42, z + .15), "замер…", .65, "g");
         await S.wait(.3);
         I.screen.material.color.setHex(0x5dffb0);
         await Promise.all([setp(S, I, {lean: 0, nod: 0}, .14), ikTo(I, "R", null, .16)]);
       } else {
         await Promise.all([setp(S, I, {lean: .35, nod: .2}, .18), ikTo(I, "R", {t: onBody(A, x, y + .05, z + .06), pole: [-.4, -1, .5]}, .2)]);
-        S.pop(new T.Vector3(x, y + .45, 1.0), "👀", .7);
+        S.pop(new T.Vector3(x, y + .45, z + .15), "👀", .7);
         await S.wait(.28);
         await Promise.all([setp(S, I, {lean: 0, nod: 0}, .16), ikTo(I, "R", null, .16)]);
       }
@@ -1695,20 +1760,21 @@ window.Meet3D = (() => {
     // ---- в салоне при открытой двери: руль, сканер в разъём, взгляд по салону ----
     await S.tween(.62, k => { A.steerTo(Math.sin(k * Math.PI * 2) * .045 * (1 - k * .3)); });
     A.steerTo(0);
+    const ST = A.rig.steer;
     if (scanner) {
       I.scan.visible = true;
-      await ikTo(I, "L", {t: onBody(A, .4, .62, -.58), pole: [-.1, -1, -.7], arc: [0, -.06, -.04]}, .44);
+      await ikTo(I, "L", {t: onBody(A, ST.x + .1, ST.y - .335, ST.z - .21), pole: [-.1, -1, -.7], arc: [0, -.06, -.04]}, .44);
       SND.play("connector", .6);
-      S.pop(new T.Vector3(.4, .82, -.62), "🔌", .9);
+      S.pop(new T.Vector3(ST.x + .1, ST.y - .135, ST.z - .25), "🔌", .9);
       await S.wait(.2);
-      await Promise.all([ikTo(I, "L", {t: onBody(A, .1, 1.0, -.5), pole: [-.4, -1, -.5], aim: dirBody(A, -.3, .85, .3), k: .85, arc: [0, .05, -.05]}, .45), setp(S, I, {nod: .26, look: .1}, .45)]);
+      await Promise.all([ikTo(I, "L", {t: onBody(A, ST.x - .2, ST.y + .045, ST.z - .13), pole: [-.4, -1, -.5], aim: dirBody(A, -.3, .85, .3), k: .85, arc: [0, .05, -.05]}, .45), setp(S, I, {nod: .26, look: .1}, .45)]);
       for (let i = 0; i < 3; i++) { await S.wait(.17); SND.beep(1500 + i * 300, .05, .03); I.scanScreen.material.color.setHex(i % 2 ? 0x7fc4ff : 0xb9f5ff); }
-    } else { S.pop(new T.Vector3(.45, 1.05, -.37), "💡", .9); await S.wait(.5); }
+    } else { S.pop(new T.Vector3(ST.x + .15, ST.y + .095, ST.z), "💡", .9); await S.wait(.5); }
     hud.done("electric");
     hud.begin("interior", "Салон");
     // взгляд по салону: вправо, назад через плечо и обратно
     await setp(S, I, {nod: -.05, look: -1.05, twist: -.25}, .42);
-    S.pop(new T.Vector3(-.95, 1.12, .1), "💺", .9);
+    S.pop(new T.Vector3(F.sx(-.95), F.sy(1.12), .1), "💺", .9);
     await S.wait(.25);
     await setp(S, I, {look: .15, twist: 0, nod: .05}, .38);
     I.scan.visible = false;
@@ -1718,8 +1784,8 @@ window.Meet3D = (() => {
     await driverCloseDoor(S, A, I, drv);
     hud.begin("drive", "Тест-драйв");
     // спереди слева, на дальней половине полосы: фары загораются, отсюда же провожаем машину
-    S.cut({pos: [4.75, .96, -3.62], look: [.55, .88, -.4], abs: true});
-    S.move({pos: [4.55, .95, -3.55], look: [.6, .88, -.4], abs: true}, 2.4);
+    S.cut(F.cam({pos: [4.75, .96, -3.62], look: [.55, .88, -.4], abs: true}));
+    S.move(F.cam({pos: [4.55, .95, -3.55], look: [.6, .88, -.4], abs: true}), 2.4);
     await ikTo(I, "R", {t: onKey(A), pole: [-.25, -1, .5], arc: [0, .05, .02]}, .34);
     let stopIdle = () => {};
     if (result.nostart) {
@@ -1730,10 +1796,10 @@ window.Meet3D = (() => {
         await S.tween(1.25, k => { const w = Math.sin(k * 70) * (1 - k * .5); A.body.position.y = -.003 + w * .0025; A.body.rotation.x = w * .0016; });
         A.body.position.y = 0; A.body.rotation.x = 0;
         await S.tween(.14, k => { A.key.rotation.x = 1.1 - .3 * k; });
-        if (!i) { S.pop(new T.Vector3(.45, 1.25, -.37), "…", .8); await S.wait(.55); }
+        if (!i) { S.pop(new T.Vector3(ST.x + .15, ST.y + .295, ST.z), "…", .8); await S.wait(.55); }
       }
       A.key.rotation.x = 1.1;
-      S.pop(new T.Vector3(.45, 1.28, -.37), "🚫", 1.2);
+      S.pop(new T.Vector3(ST.x + .15, ST.y + .325, ST.z), "🚫", 1.2);
       buzz("warning");
       S.say(ik, "Не заводится… 🤷", 1.8);
       await S.wait(1.75);
@@ -1756,11 +1822,12 @@ window.Meet3D = (() => {
     hud.done("drive");
     // ---- выходит: дверь, разворот, встаёт, захлопывает дверь ----
     await driverOut(S, A, I, ik, drv);
-    const finalPts = [[2.45, 0, -.9], [2.45, 1.0, -.9], [2.45, 0, .9], [-2.4, 0, .9], [-2.4, 1.45, .9], [-2.4, 1.45, -.9], [1.15, 0, 2.15], [1.15, 1.95, 2.15], [.3, 0, 2.62], [.3, 1.95, 2.62]];
-    S.move({pos: [7.2, 2.4, -3.2], look: [1.6, .9, -.2]}, 1.6);           // камера уходит вперёд машины, не сквозь неё
+    const fx0 = F.x(2.45), fx1 = F.x(-2.4), fh = F.roof + .05, fw = F.half + .04, gz = Math.max(2.15, F.z(1.95));
+    const finalPts = [[fx0, 0, -fw], [fx0, 1.0, -fw], [fx0, 0, fw], [fx1, 0, fw], [fx1, fh, fw], [fx1, fh, -fw], [1.15, 0, gz], [1.15, 1.95, gz], [.3, 0, gz + .47], [.3, 1.95, gz + .47]];
+    S.move(F.cam({pos: [7.2, 2.4, -3.2], look: [1.6, .9, -.2]}), 1.6);           // камера уходит вперёд машины, не сквозь неё
     H.watch = null;
-    walk(S, hk, [[-1.2, 2.9], [.3, 2.62]], 1.5).then(() => { H.watch = I; });
-    const w1 = walk(S, ik, [[1.2, -1.5], [2.95, -1.2], [3.25, 1.5], [1.15, 2.15]], 2.1);
+    walk(S, hk, [[-1.2, gz + .75], [.3, gz + .47]], 1.5).then(() => { H.watch = I; });
+    const w1 = walk(S, ik, [[F.x(1.2), F.z(-1.5)], [F.x(2.95), -1.2], [F.x(3.25), 1.5], [1.15, gz]], 2.1);
     await S.wait(1.5);
     S.move(S.fit({pts: finalPts, az: .62, el: .17, pad: .06}), 2.0);
     await w1;
@@ -1771,7 +1838,7 @@ window.Meet3D = (() => {
     await S.wait(.9);
     unskip();
     await S.wait(.2);
-    const shot = S.snapshot({pos: [5.9, 1.42, 4.55], look: [-.25, .82, .95]});
+    const big = Math.max(1, F.len / 4.9, F.roof / 1.75), shot = S.snapshot({pos: [-.25 + 6.15 * big, 1.42 + (F.roof - 1.4) * .4, .95 + 3.6 * big], look: [-.25, .82 + (F.roof - 1.4) * .4, .95]});
     const fl = host.querySelector(".mx-flash"); fl.classList.remove("on"); void fl.offsetWidth; fl.classList.add("on");
     SND.play("success", .45);
     buzz(bad ? "warning" : "success");
@@ -1805,18 +1872,19 @@ window.Meet3D = (() => {
       return {};
     }
     // камера спереди слева: он подходит вдоль машины, правой рукой берётся за ручку
-    I.root.position.set(-1.55, 0, -1.33); I.ground = groundAt(-1.33); I.heading = 0;
-    S.cut({pos: [3.45, 1.36, -3.75], look: [-.32, .97, -1.15], abs: true});
-    S.move({pos: [3.15, 1.32, -3.55], look: [-.28, .96, -1.12], abs: true}, 3.0);
-    await walk(S, ik, [[-.22, -1.27]], 1.45, 0);
-    await Promise.all([ikTo(I, "R", {t: onDoor(A, -.05, .9, -.835), pole: [-.3, -1, .35]}, .32), setp(S, I, {lean: .1, nod: .12}, .32)]);
+    const F = A.fit, hd = F.side(-.05, .9, -.835), hw = hd[0] - .17;
+    I.root.position.set(hw - 1.33, 0, F.z(-1.33)); I.ground = groundAt(-1.33); I.heading = 0;
+    S.cut(F.scam({pos: [3.45, 1.36, -3.75], look: [-.32, .97, -1.15], abs: true}));
+    S.move(F.scam({pos: [3.15, 1.32, -3.55], look: [-.28, .96, -1.12], abs: true}), 3.0);
+    await walk(S, ik, [[hw, F.z(-1.27)]], 1.45, 0);
+    await Promise.all([ikTo(I, "R", {t: onDoor(A, ...hd), pole: [-.3, -1, .35]}, .32), setp(S, I, {lean: .1, nod: .12}, .32)]);
     // тянет дверь на себя и отступает, потом отпускает — дверь доходит сама
     SND.play("door_open", .7);
     const p0 = I.root.position.clone();
     await S.tween(.5, k => {
       const e = ease(k);
       A.doorLH.rotation.y = OPEN * .3 * e;
-      I.root.position.x = lerp(p0.x, -.44, e); I.root.position.z = lerp(p0.z, -1.4, e);
+      I.root.position.x = lerp(p0.x, hw - .22, e); I.root.position.z = lerp(p0.z, F.z(-1.4), e);
       I.phase -= .045; I.walk = Math.sin(k * Math.PI) * .3;
     });
     I.walk = 0;
@@ -1824,9 +1892,9 @@ window.Meet3D = (() => {
     S.tween(.6, k => { A.doorLH.rotation.y = OPEN * (.3 + .7 * easeOut(k)); });
     await S.wait(.25);
     // шаг в проём, разворот спиной к сиденью; камера сзади слева, сверху — видно проём и как он садится
-    S.cut({pos: [-2.95, 2.02, -3.65], look: [-.1, .95, -.95], abs: true});
-    S.move({pos: [-2.05, 1.62, -3.12], look: [-.03, .9, -.85], abs: true}, 2.9);
-    await walk(S, ik, [[-.1, -1.2]], 1.2);
+    S.cut(F.scam({pos: [-2.95, 2.02, -3.65], look: [-.1, .95, -.95], abs: true}));
+    S.move(F.scam({pos: [-2.05, 1.62, -3.12], look: [-.03, .9, -.85], abs: true}), 2.9);
+    await walk(S, ik, [[F.sx(-.1), F.z(-1.2)]], 1.2);
     ikTo(I, "L", {t: onBody(A, ...PILLAR), pole: [-.7, -.6, -.5]}, .45);
     await turnTo(S, ik, Math.PI / 2, .5);
     // садится на край: стопы стоят, таз назад и вниз, голова под проём
@@ -1854,7 +1922,7 @@ window.Meet3D = (() => {
       I.lean = .48 * smooth(0, .7, k); I.nod = .32 * smooth(.1, .8, k); I.pelvis = -.1 * e;
     });
     // разворот: ноги через порог — правая первой; корпус выпрямляется уже под крышей
-    const mR = [.3, .62, -.9], mL = [.14, .58, -.94];
+    const mR = [F.sx(.3), F.sy(.62), F.z(-.9)], mL = [F.sx(.14), F.sy(.58), F.z(-.94)];
     const pR = PEDAL.R, pL = PEDAL.L;
     ikTo(I, "L", {t: onWheel(A, "L"), pole: [-.35, -1, -.55], arc: [.05, .1, .05]}, .55);
     S.wait(.35).then(() => ikTo(I, "R", {t: onWheel(A, "R"), pole: [-.35, -1, .55], arc: [0, .08, 0]}, .45));
@@ -1870,16 +1938,18 @@ window.Meet3D = (() => {
     I.ik.fL = Object.assign({w: 1, pole: [1, .45, -.1]}, pedalFoot(A, "L"));
     I.sit = 1;
     // через лобовое стекло: водитель за рулём, руки на ободе
-    S.cut({pos: [2.4, 1.37, -.98], look: [-.05, 1.1, -.4], abs: true});
-    S.move({pos: [2.12, 1.34, -.9], look: [-.05, 1.1, -.4], abs: true}, 4.5);
+    const wz = A.rig.own ? SEAT[2] - .42 : -.98, wl = A.rig.own ? SEAT[2] : -.4;
+    S.cut({pos: [F.sx(2.4), F.sy(1.37), wz], look: [F.sx(-.05), F.sy(1.1), wl], abs: true});
+    S.move({pos: [F.sx(2.12), F.sy(1.34), wz + .08], look: [F.sx(-.05), F.sy(1.1), wl], abs: true}, 4.5);
     await S.wait(.1);
     return {};
   }
   async function driverCloseDoor(S, A, I) {
     // тянется к двери, подтягивает и захлопывает; камера сзади слева
-    S.cut({pos: [-2.15, 1.62, -3.15], look: [.08, .95, -.95], abs: true});
-    S.move({pos: [-1.95, 1.56, -3.0], look: [.1, .95, -.9], abs: true}, 2.0);
-    const pull = onDoor(A, .14, .8, -.68);
+    const F = A.fit;
+    S.cut(F.scam({pos: [-2.15, 1.62, -3.15], look: [.08, .95, -.95], abs: true}));
+    S.move(F.scam({pos: [-1.95, 1.56, -3.0], look: [.1, .95, -.9], abs: true}), 2.0);
+    const pull = onDoor(A, F.x(.14), F.sy(.8), F.z(-.68));
     await Promise.all([ikTo(I, "L", {t: pull, pole: [-.3, -1, -.7], arc: [0, .05, -.05]}, .45), setp(S, I, {roll: -.32, lean: .12, look: .55}, .45)]);
     const a0 = A.doorLH.rotation.y;
     await S.tween(.38, k => { A.doorLH.rotation.y = lerp(a0, OPEN * .42, ease(k)); });
@@ -1915,7 +1985,7 @@ window.Meet3D = (() => {
     S.tween(.35, k => { A.setLights(1 - k); });
     await S.wait(.15);
     // открывает дверь изнутри
-    const pull = onDoor(A, .14, .8, -.68);
+    const F = A.fit, pull = onDoor(A, F.x(.14), F.sy(.8), F.z(-.68));
     ikTo(I, "R", {t: onWheel(A, "R"), pole: [-.35, -1, .55], arc: [0, .05, 0]}, .3);
     await Promise.all([ikTo(I, "L", {t: pull, pole: [-.3, -1, -.7], arc: [0, .04, -.04]}, .36), setp(S, I, {roll: -.12, look: .35}, .36)]);
     SND.play("door_open", .65);
@@ -1924,8 +1994,8 @@ window.Meet3D = (() => {
     ikTo(I, "L", {t: onBody(A, ...PILLAR), pole: [-.7, -.6, -.5], arc: [0, .06, -.06]}, .45);
     setp(S, I, {roll: 0, look: 0}, .4);
     // разворот наружу: ноги через порог — левая первой
-    const gR = [.12, .072 + .024, -1.25], gL = [-.24, .072 + .024, -1.27];
-    const mR = [.3, .62, -.9], mL = [.12, .58, -.94];
+    const gR = [F.sx(.12), .072 + .024, F.z(-1.25)], gL = [F.sx(-.24), .072 + .024, F.z(-1.27)];
+    const mR = [F.sx(.3), F.sy(.62), F.z(-.9)], mL = [F.sx(.12), F.sy(.58), F.z(-.94)];
     const fR = new T.Vector3(...PEDAL.R), fL = new T.Vector3(...PEDAL.L);
     const fw = {L: new T.Vector3(), R: new T.Vector3()}, up = {L: new T.Vector3(), R: new T.Vector3()};
     const footDir = (side, h, p) => { fw[side].set(Math.cos(h) * Math.cos(p), Math.sin(p), -Math.sin(h) * Math.cos(p)); up[side].set(-Math.cos(h) * Math.sin(p), Math.cos(p), Math.sin(h) * Math.sin(p)); };
@@ -1947,7 +2017,7 @@ window.Meet3D = (() => {
     });
     I.sit = 0;
     // встаёт: таз вверх и наружу, стопы на месте
-    const hip1 = [-.08, .933 + .024, -1.22];
+    const hip1 = [F.sx(-.08), .933 + .024, F.z(-1.22)];
     ikTo(I, "R", null, .5);
     await S.tween(.95, k => {
       const e = ease(k);
@@ -1959,11 +2029,11 @@ window.Meet3D = (() => {
     S.scene.attach(I.root);
     I.seated = false; I.lean = 0; I.nod = 0; I.pelvis = 0; I.ground = groundAt(I.root.position.z);
     // выходит из проёма, разворачивается к двери и захлопывает её правой рукой; камера спереди слева
-    S.cut({pos: [2.75, 1.42, -3.95], look: [-.32, 1.02, -1.72], abs: true});
-    S.move({pos: [2.5, 1.4, -3.8], look: [-.3, 1.02, -1.7], abs: true}, 2.2);
-    await walk(S, ik, [[-.12, -1.62], [-.28, -1.95]], 1.3);
-    await turnTo(S, ik, angTo(I.root.position, .3, -1.6), .25);
-    const edge = onDoor(A, -.12, .94, -.845);
+    S.cut(F.scam({pos: [2.75, 1.42, -3.95], look: [-.32, 1.02, -1.72], abs: true}));
+    S.move(F.scam({pos: [2.5, 1.4, -3.8], look: [-.3, 1.02, -1.7], abs: true}), 2.2);
+    await walk(S, ik, [[F.sx(-.12), F.z(-1.62)], [F.sx(-.28), F.z(-1.95)]], 1.3);
+    await turnTo(S, ik, angTo(I.root.position, F.sx(.3), F.z(-1.6)), .25);
+    const edge = onDoor(A, F.x(-.12), .94 + (F.roof - 1.4) * .4, F.z(-.845));
     await Promise.all([ikTo(I, "R", {t: edge, pole: [-.3, -1, .4]}, .3), setp(S, I, {lean: .12}, .3)]);
     const a0 = A.doorLH.rotation.y;
     const st = I.root.position.clone();
@@ -2000,7 +2070,7 @@ window.Meet3D = (() => {
       lx = x; lz = z;
     };
     // та же камера: машина выруливает к ней, проходит совсем рядом, камера поворачивается вслед
-    const camP = new T.Vector3(4.55, .95, -3.55), look = new T.Vector3(), tmp = new T.Vector3(), cp = new T.Vector3();
+    const camP = v3(T, A.fit.cam({pos: [4.55, .95, -3.55], look: [0, 0, 0]}).pos), look = new T.Vector3(), tmp = new T.Vector3(), cp = new T.Vector3();
     S.rig(() => {
       tmp.set(Math.cos(R.rotation.y), 0, -Math.sin(R.rotation.y));
       look.set(R.position.x, .8, R.position.z).addScaledVector(tmp, .8);
@@ -2029,9 +2099,9 @@ window.Meet3D = (() => {
     SND.rev(.5);
     // он уже вернулся: стоит чуть позади места, камера — у водительской двери
     A.steerTo(0); R.rotation.y = 0; R.position.set(-.6, 0, 0); lx = -.6; lz = 0;
-    S.cut({pos: [-2.85, 1.95, -3.6], look: [-.08, .95, -.92], abs: true});
+    S.cut(A.fit.scam({pos: [-2.85, 1.95, -3.6], look: [-.08, .95, -.92], abs: true}));
     await S.tween(1.85, k => route(ease(k)));
-    S.move({pos: [-2.6, 1.85, -3.45], look: [-.08, .95, -.95], abs: true}, 6);
+    S.move(A.fit.scam({pos: [-2.6, 1.85, -3.45], look: [-.08, .95, -.95], abs: true}), 6);
     SND.rev(.15);
     // экран светлеет, машина докатывается на место и встаёт
     S.tween(.7, k => { fade.style.opacity = 1 - k; }).then(() => { fade.style.opacity = ""; });
@@ -2046,7 +2116,7 @@ window.Meet3D = (() => {
 
   // холостой ход: дрожь кузова и дым из трубы
   function idle(S, A) {
-    const T = S.T, puffs = [];
+    const T = S.T, puffs = [], ex = -2.4 - A.fit.dl;
     let acc = 0;
     const off = S.every(dt => {
       const t = S.time;
@@ -2055,12 +2125,12 @@ window.Meet3D = (() => {
       if (acc > .18) {
         acc = 0;
         const sp = new T.Sprite(new T.SpriteMaterial({map: puffTex(T), color: S.pal === PAL.day ? 0xdedede : 0x9c94a8, transparent: true, opacity: .0, depthWrite: false}));
-        sp.position.set(-2.4, .3, -.6); sp.scale.set(.2, .2, 1); A.root.add(sp); puffs.push({sp, t: 0});
+        sp.position.set(ex, .3, -.6); sp.scale.set(.2, .2, 1); A.root.add(sp); puffs.push({sp, t: 0});
       }
       for (let i = puffs.length - 1; i >= 0; i--) {
         const p = puffs[i]; p.t += dt;
         const k = p.t / 1.8;
-        p.sp.position.set(-2.4 - k * 1.1, .3 + k * .6, -.6 - k * .25);
+        p.sp.position.set(ex - k * 1.1, .3 + k * .6, -.6 - k * .25);
         const s = .2 + k * 1.1; p.sp.scale.set(s, s, 1); p.sp.material.opacity = .32 * Math.sin(Math.min(1, k) * Math.PI) ;
         if (k >= 1) { A.root.remove(p.sp); p.sp.material.dispose(); puffs.splice(i, 1); }
       }
