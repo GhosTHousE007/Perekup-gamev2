@@ -1447,7 +1447,7 @@ def defect_loss(base, defect, jobs=(), car_id=None):
         parts_price = part_price(electric.cause(car_id, defect), cls)
     else:
         parts_price = sum(part_price(j["part"], cls) for j in jobs if j["defect"] == defect)
-    if parts_price and defect != electric.NO_START:
+    if defect in electric.DEFECTS or defect == "Горит Check Engine":
         # копеечная деталь не добавляет дорогой машине миллионы
         loss = min(loss, max(parts_price * pricing.GAIN_MAX, loss * pricing.GAIN_FREE / max(1, base)))
     return max(loss, parts_price * 1.5)
@@ -1703,7 +1703,7 @@ def ensure_buckets(conn):
 
 def reprice_special(conn):
     """Один раз после обновления цен на запчасти: битые и «не заводится» на рынке пересчитываем по новым правилам."""
-    if not war.once(conn, "parts-real-prices"):
+    if not war.once(conn, "parts-electric-only"):
         return
     for car in conn.execute("""SELECT id, price, market_price, tag, wreck FROM cars
                                WHERE status='market' AND owner_id IS NULL AND legend IS NULL AND tag IN ('wreck', 'nostart')
@@ -1718,6 +1718,24 @@ def reprice_special(conn):
             price, low = nostart_price(market)
         conn.execute("UPDATE cars SET price=%s, min_price=%s, wreck=%s WHERE id=%s",
                      (price, low, json.dumps(w, ensure_ascii=False) if w else None, car["id"]))
+
+
+def undo_cheap_parts(conn):
+    """Один раз: 26.12 после 13:15 детали на дорогие машины продавались за копейки. Кто купил и не поставил — деньги назад,
+    деталь в магазин, иначе её вернули бы за полцены от настоящей и заработали миллионы."""
+    if not war.once(conn, "parts-cheap-window"):
+        return
+    names = {f"Запчасть: {part_name(p, c)}": (p, c) for p in PARTS if p not in pricing.GROW for c in range(1, len(pricing.STEPS))}
+    for t in conn.execute("""SELECT player_id, title, amount FROM transactions
+                             WHERE kind='shop' AND amount < 0 AND created_at >= '2026-12-26T10:15:00+00:00' AND title = ANY(%s)""",
+                          (list(names),)).fetchall():
+        part, cls = names[t["title"]]
+        if -t["amount"] >= part_price(part, cls) * .6:
+            continue
+        if conn.execute("UPDATE player_parts SET qty=qty-1 WHERE player_id=%s AND part=%s AND qty>0 RETURNING qty",
+                        (t["player_id"], pricing.key(part, cls))).fetchone():
+            conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (-t["amount"], t["player_id"]))
+            log_transaction(conn, t["player_id"], "shop", f"Возврат в магазин: {part_name(part, cls)}", -t["amount"])
 
 
 def fix_bodies(conn):
@@ -1840,6 +1858,7 @@ def fix_old_listings(conn):
 MARKET_STEPS = (
     ("reprice", lambda conn: reprice_special(conn), 86400),                     # один раз: битые и «не заводится» — по новым ценам деталей
     ("fix_old", fix_old_listings, 86400),
+    ("undo_cheap", lambda conn: undo_cheap_parts(conn), 86400),                 # один раз: детали, купленные по ошибочной цене
     ("fix_bodies", lambda conn: fix_bodies(conn), 86400),                       # один раз: кузов старых машин — как в каталоге
     ("mp_tick", lambda conn: empire_routes.mp_tick(conn), 0),                   # онлайн-торги: закрываем лоты, даже если в зале никого
     ("season_settle", lambda conn: empire_routes.season_settle(conn), 0),       # награды прошедших сезонов

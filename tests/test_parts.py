@@ -32,7 +32,7 @@ def test_price_follows_the_car(M):
         for c in range(3, len(P.STEPS)):
             if part not in P.GROW:
                 assert prices[c] == pytest.approx(P.STEPS[c] * P.REF * P.SHARE[part], rel=.06), (part, c)
-    assert {k for k, p in M.PARTS.items() if p["category"] != "Кузов"} == set(P.GROW)
+    assert {k for k, p in M.PARTS.items() if p["category"] == "Электрика"} | {"ignition_coil", "spark_plugs"} == set(P.GROW)
 
 
 def test_small_parts_are_not_millions(M):
@@ -123,7 +123,7 @@ def test_cheap_part_does_not_fit_expensive_car(client, M, player):
     car = own_car(M, pid, 505_000_000, ["Трещина на лобовом стекле"])
     view = client.get(f"/api/workshop/{car}", headers=h).json()
     job = view["groups"][0]["jobs"][0]
-    assert job["part"] == "windshield" and job["buy"] == "windshield@10" and 500_000 < job["price"] < 1_000_000 and job["qty"] == 0
+    assert job["part"] == "windshield" and job["buy"] == "windshield@10" and job["price"] > 5_000_000 and job["qty"] == 0
     assert view["parts_for"] == "для машин 500 млн – 1 млрд ₽"
 
     # деталь для дешёвой машины на гиперкар не ставится
@@ -289,7 +289,7 @@ def test_worth_counts_only_what_player_knows(client, M, player):
 @needs_db
 def test_special_listings_are_repriced_once(client, M, player):
     with M.db() as conn:
-        conn.execute("DELETE FROM war_log WHERE key='parts-real-prices'")
+        conn.execute("DELETE FROM war_log WHERE key='parts-electric-only'")
         w = M.make_wreck(40_000_000)
         w.update(asking=1_000_000, loss=1)
         ids = [conn.execute("""
@@ -298,7 +298,7 @@ def test_special_listings_are_repriced_once(client, M, player):
             VALUES (NULL, 'Тест Особая', 'Тест', 'Особая', 2015, 90000, 'Хорошее', 1000000, 900000, 'market', 'Олег', 40000000, %s, %s,
                     'sedan', '#ffffff', '[]', 'Москва', 'Москва', NOW() + INTERVAL '5 hours', NOW()) RETURNING id""", (tag, wr)).fetchone()["id"]
                for tag, wr in (("wreck", json.dumps(w, ensure_ascii=False)), ("nostart", None))]
-        M.war._done.discard("parts-real-prices")
+        M.war._done.discard("parts-electric-only")
         M.reprice_special(conn)
         rows = [conn.execute("SELECT price, min_price, wreck FROM cars WHERE id=%s", (i,)).fetchone() for i in ids]
         assert 20_000_000 < rows[0]["price"] < 34_000_000 and json.loads(rows[0]["wreck"])["asking"] == rows[0]["price"]
@@ -384,3 +384,19 @@ def test_part_from_lada_never_becomes_a_hypercar_part(client, M, player):
     for j in view["groups"][0]["jobs"]:
         assert j["qty"] == 0 and j["price"] < 40_000
         assert client.post("/api/workshop/repair", json={"car_id": hyper, "job": j["id"]}, headers=h).status_code == 400
+
+
+@needs_db
+def test_parts_bought_by_mistake_price_are_refunded(client, M, player):
+    pid, h = player
+    ready(M, pid, 100_000_000)
+    with M.db() as conn:
+        conn.execute("DELETE FROM war_log WHERE key='parts-cheap-window'")
+        M.war._done.discard("parts-cheap-window")
+        for part, paid in (("gearbox_kit", 4_150_000), ("brake_disc", 2_900_000)):          # первая — за копейки, вторая — по честной цене
+            conn.execute("INSERT INTO player_parts VALUES (%s, %s, 1)", (pid, P.key(part, 10)))
+            M.log_transaction(conn, pid, "shop", f"Запчасть: {M.part_name(part, 10)}", -paid)
+        M.undo_cheap_parts(conn)
+        M.undo_cheap_parts(conn)
+    assert not stock(M, pid).get("gearbox_kit@10") and stock(M, pid)["brake_disc@10"] == 1
+    assert balance(M, pid) == 104_150_000
