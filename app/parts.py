@@ -1,7 +1,8 @@
 """Цены запчастей по цене машины.
 
 Раньше капот стоил 24 тысячи и на «ведро» за сто тысяч, и на гиперкар за полмиллиарда. Теперь деталь стоит
-соразмерно машине: примерно половину того, что добавит к её цене.
+соразмерно машине: примерно половину того, что добавит к её цене. Но так дорожает только кузов. Аккумулятор, катушка,
+предохранитель, масло и прочее на гиперкар дороже обычных в разы, а не в тысячи раз (см. GROW).
 
 Машины поделены на классы — по цене машины без поломок. Деталь для одного класса на другой не ставится: иначе капот
 покупали бы для «ведра», а ставили на гиперкар. Класс 0 — машины до миллиона: у них базовые цены, как и были.
@@ -37,8 +38,16 @@ SHARE = {
     # Электрика
     "battery": .018, "alternator": .024, "relay": .015, "fuse": .015, "ground_strap": .015,
 }
-# На машинах дороже миллиона мелочь идёт целым узлом — потому и цена другая.
-TITLES = {"fuse": "Блок предохранителей", "relay": "Блок реле", "ground_strap": "Силовой жгут массы"}
+# Всё, кроме кузова: цена = базовая × (цена машины в миллионах) ^ степень. При .4 машина дороже в 10 раз — деталь дороже в 2,5.
+GROW = {
+    "headlight_l": .60, "headlight_r": .60, "windshield": .55,
+    "spark_plugs": .40, "ignition_coil": .40, "valve_gasket": .40, "oil_pan_gasket": .40, "crank_seal": .40,
+    "gearbox_kit": .60, "gearbox_oil": .35, "ac_compressor": .45,
+    "arm_l": .50, "arm_r": .50, "strut_l": .55, "strut_r": .55, "brake_disc": .55, "brake_pads": .50, "tire": .45,
+    "battery": .40, "alternator": .45, "relay": .40, "fuse": .35, "ground_strap": .40,
+}
+GAIN_MAX = 6           # ремонт поднимает цену машины не больше чем на шесть цен деталей…
+GAIN_FREE = 1_000_000  # …но и не меньше, чем на машине за миллион
 
 RETURN_K = .5          # новую деталь магазин забирает обратно за полцены
 
@@ -76,11 +85,8 @@ def price(part, base, cls):
         return int(base)
     if cls in CHEAP_REF:
         return min(int(base), nice(CHEAP_REF[cls] * SHARE.get(part, .015)))
-    return max(int(base), nice(STEPS[min(cls, len(STEPS) - 1)] * REF * SHARE.get(part, .015)))
-
-
-def title(part, base_title, cls):
-    return TITLES.get(part, base_title) if cls > 0 and cls not in CHEAP_REF else base_title
+    ref = STEPS[min(cls, len(STEPS) - 1)] * REF
+    return max(int(base), nice(base * (ref / 1_000_000) ** GROW[part] if part in GROW else ref * SHARE.get(part, .015)))
 
 
 def label(cls):

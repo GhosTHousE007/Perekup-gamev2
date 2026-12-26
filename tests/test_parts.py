@@ -15,7 +15,7 @@ TOOLS = ["ratchet", "jack", "s8", "s10", "s13", "s16", "s17", "s19", "multimeter
 # ---------------- без базы: цены ----------------
 def test_cheap_cars_keep_old_prices(M):
     for part, p in M.PARTS.items():
-        assert M.part_price(part, 0) == p["price"] and M.part_title(part, 0) == p["title"]
+        assert M.part_price(part, 0) == p["price"] and M.part_title(part, 0) == M.part_title(part, 9) == p["title"]
     assert P.class_of(600_000) == P.class_of(999_999) == 0 and P.class_of(1_000_000) == 1
     assert P.class_of(0) == P.class_of(99_999) == 14 and P.class_of(100_000) == P.class_of(299_999) == 15 and P.class_of(400_000) == 16
     assert len(P.STEPS) + len(P.CHEAP) == len(P.LABELS) and P.STEPS == sorted(P.STEPS)
@@ -30,7 +30,18 @@ def test_price_follows_the_car(M):
         prices = [M.part_price(part, c) for c in range(len(P.STEPS))]
         assert prices == sorted(prices), part
         for c in range(3, len(P.STEPS)):
-            assert prices[c] == pytest.approx(P.STEPS[c] * P.REF * P.SHARE[part], rel=.06), (part, c)
+            if part not in P.GROW:
+                assert prices[c] == pytest.approx(P.STEPS[c] * P.REF * P.SHARE[part], rel=.06), (part, c)
+    assert {k for k, p in M.PARTS.items() if p["category"] != "Кузов"} == set(P.GROW)
+
+
+def test_small_parts_are_not_millions(M):
+    """Жалоба игрока: аккумулятор, катушка и предохранитель на дорогой машине стоили больше миллиона."""
+    top = len(P.STEPS) - 1
+    for part in ("battery", "alternator", "relay", "fuse", "ground_strap", "ignition_coil", "spark_plugs"):
+        assert M.part_price(part, top) < 1_000_000, part
+    cls = P.class_of(100_000_000)
+    assert M.part_price("fuse", cls) < 3_000 and M.part_price("ignition_coil", cls) < 30_000 and 30_000 < M.part_price("battery", cls) < 80_000
 
 
 def test_part_never_gives_crazy_profit(M):
@@ -43,7 +54,7 @@ def test_part_never_gives_crazy_profit(M):
             jobs = M.repair_jobs(car)
             cost = sum(M.part_price(j["part"], M.car_class(car)) for j in jobs)
             gain = M.defect_loss(price, defect, jobs, car_id)
-            assert cost * 1.45 <= gain <= cost * (20 if defect == E.NO_START else 6), (price, defect, cost, gain)
+            assert cost * 1.45 <= gain <= (price if defect == E.NO_START else max(cost * 6.01, 150_000)), (price, defect, cost, gain)
 
 
 def test_wreck_and_nostart_leave_profit_at_any_price(M):
@@ -112,7 +123,7 @@ def test_cheap_part_does_not_fit_expensive_car(client, M, player):
     car = own_car(M, pid, 505_000_000, ["Трещина на лобовом стекле"])
     view = client.get(f"/api/workshop/{car}", headers=h).json()
     job = view["groups"][0]["jobs"][0]
-    assert job["part"] == "windshield" and job["buy"] == "windshield@10" and job["price"] > 5_000_000 and job["qty"] == 0
+    assert job["part"] == "windshield" and job["buy"] == "windshield@10" and 500_000 < job["price"] < 1_000_000 and job["qty"] == 0
     assert view["parts_for"] == "для машин 500 млн – 1 млрд ₽"
 
     # деталь для дешёвой машины на гиперкар не ставится
@@ -125,7 +136,7 @@ def test_cheap_part_does_not_fit_expensive_car(client, M, player):
     assert client.post("/api/shop/buy", json={"item": job["buy"]}, headers=h).status_code == 200
     assert before - balance(M, pid) == job["price"]
     r = client.post("/api/workshop/repair", json={"car_id": car, "job": job["id"]}, headers=h).json()
-    assert r["fixed"] and job["price"] * 1.4 < r["gain"] < job["price"] * 6
+    assert r["fixed"] and job["price"] * 1.4 < r["gain"] < job["price"] * 6.1
     left = stock(M, pid)
     assert left.get("windshield") == 1 and "windshield@10" not in left
 
@@ -278,7 +289,7 @@ def test_worth_counts_only_what_player_knows(client, M, player):
 @needs_db
 def test_special_listings_are_repriced_once(client, M, player):
     with M.db() as conn:
-        conn.execute("DELETE FROM war_log WHERE key='parts-by-price'")
+        conn.execute("DELETE FROM war_log WHERE key='parts-real-prices'")
         w = M.make_wreck(40_000_000)
         w.update(asking=1_000_000, loss=1)
         ids = [conn.execute("""
@@ -287,7 +298,7 @@ def test_special_listings_are_repriced_once(client, M, player):
             VALUES (NULL, 'Тест Особая', 'Тест', 'Особая', 2015, 90000, 'Хорошее', 1000000, 900000, 'market', 'Олег', 40000000, %s, %s,
                     'sedan', '#ffffff', '[]', 'Москва', 'Москва', NOW() + INTERVAL '5 hours', NOW()) RETURNING id""", (tag, wr)).fetchone()["id"]
                for tag, wr in (("wreck", json.dumps(w, ensure_ascii=False)), ("nostart", None))]
-        M.war._done.discard("parts-by-price")
+        M.war._done.discard("parts-real-prices")
         M.reprice_special(conn)
         rows = [conn.execute("SELECT price, min_price, wreck FROM cars WHERE id=%s", (i,)).fetchone() for i in ids]
         assert 20_000_000 < rows[0]["price"] < 34_000_000 and json.loads(rows[0]["wreck"])["asking"] == rows[0]["price"]
@@ -345,3 +356,31 @@ def test_base_part_from_old_stock_fits_a_bucket(client, M, player):
     assert job["qty"] == 1 and job["buy"] == "ac_compressor@14" and job["price"] < 5_000
     assert client.post("/api/workshop/repair", json={"car_id": car, "job": job["id"]}, headers=h).json()["fixed"]
     assert not stock(M, pid).get("ac_compressor")
+
+
+@needs_db
+def test_part_from_lada_never_becomes_a_hypercar_part(client, M, player):
+    """Жалоба игрока: снял предохранитель с Лады, а на складе он стоит как на гиперкар."""
+    pid, h = player
+    ready(M, pid)
+    lada = own_car(M, pid, 700_000, [E.FUSE])
+    hyper = own_car(M, pid, 1_500_000_000, [E.FUSE])
+    with M.db() as conn:
+        conn.execute("UPDATE cars SET elec_diag=%s WHERE id = ANY(%s)", (pid, [lada, hyper]))
+    jobs = client.get(f"/api/workshop/{lada}", headers=h).json()["groups"][0]["jobs"]
+    for j in jobs:
+        r = client.post("/api/workshop/repair", json={"car_id": lada, "job": j["id"], "mode": "remove"}, headers=h)
+        assert r.status_code == 200, r.text
+    old = client.get("/api/storage", headers=h).json()["items"]
+    assert len(old) == len(jobs)
+    for o in old:
+        assert o["price"] == M.PARTS[o["part"]]["price"] and o["sell"] < o["price"] and o["for"] == "для машин 600 тыс. – 1 млн ₽"
+    # восстановленная — тоже только на свой класс машин
+    for o in old:
+        if o["can_restore"]:
+            assert client.post("/api/storage/restore", json={"id": o["id"]}, headers=h).status_code == 200
+    client.post("/api/shop/buy", json={"item": "fuse"}, headers=h)
+    view = client.get(f"/api/workshop/{hyper}", headers=h).json()
+    for j in view["groups"][0]["jobs"]:
+        assert j["qty"] == 0 and j["price"] < 40_000
+        assert client.post("/api/workshop/repair", json={"car_id": hyper, "job": j["id"]}, headers=h).status_code == 400

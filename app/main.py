@@ -1219,7 +1219,7 @@ def part_price(part, cls=0):
 
 
 def part_title(part, cls=0):
-    return pricing.title(part, PARTS[part]["title"], cls)
+    return PARTS[part]["title"]
 
 
 def part_name(part, cls=0):
@@ -1447,6 +1447,9 @@ def defect_loss(base, defect, jobs=(), car_id=None):
         parts_price = part_price(electric.cause(car_id, defect), cls)
     else:
         parts_price = sum(part_price(j["part"], cls) for j in jobs if j["defect"] == defect)
+    if parts_price and defect != electric.NO_START:
+        # копеечная деталь не добавляет дорогой машине миллионы
+        loss = min(loss, max(parts_price * pricing.GAIN_MAX, loss * pricing.GAIN_FREE / max(1, base)))
     return max(loss, parts_price * 1.5)
 
 
@@ -1700,7 +1703,7 @@ def ensure_buckets(conn):
 
 def reprice_special(conn):
     """Один раз после обновления цен на запчасти: битые и «не заводится» на рынке пересчитываем по новым правилам."""
-    if not war.once(conn, "parts-by-price"):
+    if not war.once(conn, "parts-real-prices"):
         return
     for car in conn.execute("""SELECT id, price, market_price, tag, wreck FROM cars
                                WHERE status='market' AND owner_id IS NULL AND legend IS NULL AND tag IN ('wreck', 'nostart')
@@ -6414,7 +6417,7 @@ def old_part_json(row):
     can = old_can_restore(part, wear)
     return {
         "id": row["id"], "part": part, "title": part_title(part, cls), "icon": PARTS[part]["icon"], "price": part_price(part, cls),
-        "for": pricing.label(cls) if cls else "",
+        "for": pricing.label(cls),
         "wear": wear, "car_name": row["car_name"] or "", "broken": wear >= BROKEN_WEAR,
         "consumable": part in NOT_RESTORABLE, "can_restore": can,
         "sell": old_sell_price(part, wear, cls), "restore": old_restore_cost(part, wear, cls) if can else None,
