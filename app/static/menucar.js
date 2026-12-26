@@ -120,7 +120,8 @@ function buildCar(T, stage, cv, opts = {}) {
       vec3 n = normalize(vNrm);
       bool inside = !gl_FrontFacing;
       if (inside) n = -n;
-      float id = floor(vId + 0.5); if (inside && id != 40.0) id = 31.0;   // интерполяция varying даёт 19.9999 вместо 20 — округляем
+      float id = floor(vId + 0.5); bool vinyl = id > 127.5 && !inside; if (id > 127.5) id -= 128.0;   // интерполяция varying даёт 19.9999 вместо 20 — округляем; 128 + n — наклейка на панели n
+      if (inside && id != 40.0) id = 31.0;
       if (uMode > 0.5) { gl_FragColor = vec4(n * 0.5 + 0.5, id / 255.0); return; }
       float v = floor(id / 64.0 + 0.001), b = id - v * 64.0;
       bool paint = v < 0.5 && (b < 13.5 || b == 27.0 || b == 32.0 || b == 34.0 || b == 36.0);
@@ -134,6 +135,7 @@ function buildCar(T, stage, cv, opts = {}) {
       else if (b == 21.0 || b == 22.0) { c0 = vCol * 0.5 + vec3(0.3, 0.25, 0.17); c1 = vCol * 0.6 + vec3(0.62, 0.53, 0.38); }
       else if (b == 25.0 || b == 35.0) { c0 = vCol * 0.45; c1 = vCol * 1.25; }
       else if (b == 31.0) { c0 = vec3(0.0); c1 = vec3(0.02); }
+      if (vinyl) { c0 = vCol * 0.42; c1 = min(vCol * 1.12 + 0.04, vec3(1.0)); }
       vec3 V = normalize(uCam - vPos);
       float sh = clamp(0.2 + 0.8 * max(dot(n, uLight), 0.0), 0.0, 1.0);
       vec3 col = mix(c0, c1, sh);

@@ -51,9 +51,11 @@ const MAP = [
   [/^(toyota|lexus|honda|mitsubishi|mazda|hyundai|kia|chrysler|opel|renault|ford|volkswagen|chevrolet)$/i, /alphard|^lm$|stepwgn|odyssey|delica|premacy|staria|carnival|pacifica|zafira|meriva|scenic|c-max|touran|orlando|matrix/i, "alphard"],
 ];
 const DEF = {sedan: "camry"};             // седан, про который правила молчат
-// Эмблема на модели — только у своей марки: на чужой машине её не показываем.
-const OWN = {coupe: /^ferrari/i, wagon: /^audi/i, suv: /^bmw/i, hatch: /^volkswagen/i, pickup: /^(ram|dodge)/i, van: /^mercedes/i, minivan: /^mercedes/i, camry: /^toyota/i,
+// Эмблема на модели (и антикрыло «Супры») — только у своей машины: на чужой их не показываем.
+const OWN = {supra: /^toyota supra/i, coupe: /^ferrari/i, wagon: /^audi/i, suv: /^bmw/i, hatch: /^volkswagen/i, pickup: /^(ram|dodge)/i, van: /^mercedes/i, minivan: /^mercedes/i, camry: /^toyota/i,
              lc200: /^toyota/i, alphard: /^toyota/i, gwagen: /^(mercedes|brabus)/i, priora: /^(lada|ваз)/i};
+// Наклейки легенды — только на самой легенде: у обычной машины на этой модели борта чистые.
+const LIVERY = {supra: /10 секунд/i};
 const CARGO = /sprinter|спринтер|газель|соболь|буханка|каблук|2715/i;
 function bodyOf(car) {
   let b = String(car.body_type || (typeof car.body === "string" ? car.body : "")).toLowerCase();     // в мастерской body — состояние деталей
@@ -81,7 +83,9 @@ function keyFor(car) {
 function urlFor(car) {
   const k = keyFor(car);
   if (!k) return URL;
-  return "/static/models/" + GAME[k] + (OWN[k] && !OWN[k].test(String(car.brand || car.name || "")) ? "#nb" : "");
+  const who = car.brand ? `${car.brand} ${car.model || ""}` : String(car.name || "");
+  const tag = OWN[k] && !OWN[k].test(who) ? "#nb" : LIVERY[k] && car.legend !== k && !LIVERY[k].test(`${who} ${car.name || ""}`) ? "#st" : "";
+  return "/static/models/" + GAME[k] + tag;
 }
 // Какую модель показывают сцены (меню, покупка, осмотр, ремонт, тест-драйв): машина или адрес; без аргумента — E34.
 function use(car) {
@@ -123,14 +127,22 @@ function decode(buf) {
   // id каждого треугольника — для отдельных сеток деталей (лучи наклеек, тапы)
   const nt = head.ni / 3, tid = new Uint8Array(nt), tg = grp ? new Uint8Array(nt) : null;
   for (let t = 0; t < nt; t++) { const a = idx[t * 3]; tid[t] = ci[a * 4 + 3]; if (tg) tg[t] = grp[a]; }
-  // 45 — эмблема марки: рисуем как хром, но помним, где она, — на машине другой марки её убирает plain()
+  // 45 — эмблема марки, 46 — навесное своей машины (антикрыло): рисуем как хром, но помним, где они, — на чужой машине их убирает plain()
+  // 128 + n — наклейка на панели n (или на стекле, n = 20): свой цвет под лаком; у обычной машины plain() превращает её в саму панель
   let bt = null;
-  for (let t = 0; t < nt; t++) if (tid[t] === 45) { (bt = bt || new Uint8Array(nt))[t] = 1; tid[t] = 30; }
-  if (bt) for (let i = 3; i < nv * 4; i += 4) if (ci[i] === 45) ci[i] = 30;
+  for (let t = 0; t < nt; t++) if (tid[t] === 45 || tid[t] === 46) { (bt = bt || new Uint8Array(nt))[t] = 1; tid[t] = 30; }
+  if (bt) for (let i = 3; i < nv * 4; i += 4) if (ci[i] === 45 || ci[i] === 46) ci[i] = 30;
   return {head, meta: head.meta || {}, pos, nrm, ci, uv, idx, tid, tg, bt};
 }
-// Та же модель без эмблемы марки (адрес с «#nb»): вершины общие, меньше только треугольников.
+// Та же модель без наклеек (адрес с «#st») и без эмблемы марки (адрес с «#nb»): вершины общие, меньше только треугольников.
+function stock(d) {
+  if (!d.tid.some(v => v > 127)) return d;
+  const ci = d.ci.slice(), tid = d.tid.map(v => v > 127 ? v - 128 : v);
+  for (let i = 0; i < ci.length; i += 4) if (ci[i + 3] > 127) { ci[i + 3] -= 128; ci[i] = 219; ci[i + 1] = 87; ci[i + 2] = 15; }     // цвет краски модели: его перекрасят вместе с кузовом
+  return {...d, ci, tid, _attr: null};
+}
 function plain(d) {
+  d = stock(d);
   if (!d.bt) return d;
   const n = d.tid.length - d.bt.reduce((s, v) => s + v, 0), idx = new Uint32Array(n * 3), tid = new Uint8Array(n), tg = d.tg ? new Uint8Array(n) : null;
   for (let t = 0, o = 0; t < d.tid.length; t++) {
@@ -145,7 +157,8 @@ function plain(d) {
 // Любая модель по адресу (музей и игра): кэш по адресу, повторно не качаем.
 const files = {};
 function fetchModel(url) {
-  if (!files[url]) files[url] = (url.endsWith("#nb") ? fetchModel(url.slice(0, -3)).then(plain) : Assets.bin(url).then(decode))
+  const tag = url.slice(-3);
+  if (!files[url]) files[url] = (tag === "#nb" ? fetchModel(url.slice(0, -3)).then(plain) : tag === "#st" ? fetchModel(url.slice(0, -3)).then(stock) : Assets.bin(url).then(decode))
     .catch(e => { delete files[url]; throw e; });
   return files[url];
 }

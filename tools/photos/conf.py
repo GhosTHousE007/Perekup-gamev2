@@ -22,13 +22,19 @@ def items():
     return car_catalog.CATALOG + [{'brand': x['brand'], 'model': x['model'], 'y1': x['year'], 'y2': x['year'], 'p1': x['value'], 'p2': x['value'], 'lg': x['key']} for x in empire.LEGENDS]
 
 
+# «Супра» теперь собирается заново (tools/models/supra.py). Форма японских купе (supra_md) выверена по прежней сетке — берём её из истории
+# проекта; сама Supra A80 снимается с новой модели: supra80_md — обычная, supra10_md — легенда с наклейками.
+OLD = {'supra_md': 'b859e39:app/static/models/legends/supra_md.pk.gz'}
+NEW = {'supra80_md': 'supra_md', 'supra10_md': 'supra_md'}
+
+
 def model(name):
-    """Модель игры без сжатия: base/<имя>.bin в рабочей папке."""
-    out = os.path.join(WORK, 'base', name + '.bin')
-    if not os.path.exists(out):
-        import pack
-        src = next(p for p in (os.path.join(ROOT, 'app/static/models', d, name + '.pk.gz') for d in ('bodies', 'legends')) if os.path.exists(p))
-        head, body = pack.unpack_car(gzip.decompress(open(src, 'rb').read()))
+    """Модель игры без сжатия: base/<имя>.bin в рабочей папке. Поменялась модель в игре — распакуется заново."""
+    out = os.path.join(WORK, 'base', name + '.bin'); src = None
+    if name not in OLD: src = next(p for p in (os.path.join(ROOT, 'app/static/models', d, NEW.get(name, name) + '.pk.gz') for d in ('bodies', 'legends')) if os.path.exists(p))
+    if not os.path.exists(out) or src and os.path.getmtime(src) > os.path.getmtime(out):
+        import pack, subprocess
+        head, body = pack.unpack_car(gzip.decompress(open(src, 'rb').read() if src else subprocess.check_output(['git', '-C', ROOT, 'show', OLD[name]])))
         if isinstance(head, dict): h = json.dumps(head, separators=(',', ':')).encode(); h += b' ' * ((4 - (4 + len(h)) % 4) % 4); head = struct.pack('<I', len(h)) + h
         open(out, 'wb').write(head + body)
     return out

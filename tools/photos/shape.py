@@ -24,6 +24,8 @@ def read(name):
 
 def role_of(i):
     v, b = i // 64, i % 64
+    if v == 2: return 'glass' if b == 20 else 'vinyl'                                  # наклейка на панели (tools/models/supra.py)
+    if i == 46: return 'chrome'                                                        # антикрыло
     if v == 0 and b in PAINT: return 'paint'
     return {45: 'chrome', 20: 'glass', 21: 'head', 22: 'head', 25: 'tail', 35: 'tail', 29: 'tire', 30: 'chrome', 40: 'interior', 31: 'other'}.get(b if v == 0 else -1, 'other')
 
@@ -65,6 +67,8 @@ ST = {
     'detochkin_md': dict(cowl=1.02, wt=.52, rt=-.95, rb=-1.50, belt=1.12, roof=1.66),
     'vladivostok_md': dict(cowl=1.07, wt=.38, rt=-.85, rb=-1.72, belt=1.0, roof=1.375),
     'supra_md':    dict(cowl=.83, wt=.00, rt=-.78, rb=-1.85, belt=1.02, roof=1.40),
+    'supra80_md':  dict(cowl=.80, wt=.085, rt=-1.00, rb=-1.68, belt=.895, roof=1.262),
+    'supra10_md':  dict(cowl=.80, wt=.085, rt=-1.00, rb=-1.68, belt=.895, roof=1.262),
     'w140_md':     dict(cowl=1.08, wt=.42, rt=-.98, rb=-1.95, belt=1.05, roof=1.475),
     'smotra_md':   dict(cowl=1.05, wt=.22, rt=-.88, rb=-1.80, belt=1.0, roof=1.45),
     'e38_md':      dict(cowl=1.13, wt=.45, rt=-.98, rb=-1.88, belt=.98, roof=1.41),
@@ -83,7 +87,7 @@ ST = {
 
 # высота верха решётки и кромки багажника у базы
 EDGE = {'coupe': (.60, .95), 'wagon': (.71, .97), 'suv': (.98, 1.16), 'hatch': (.77, .97), 'pickup': (1.32, 1.50), 'minivan': (.98, 1.20), 'van': (1.02, 1.25), 'kopeika_md': (.77, .80),
-        'detochkin_md': (.93, 1.02), 'vladivostok_md': (.78, .97), 'supra_md': (.66, .98), 'w140_md': (.875, 1.05), 'smotra_md': (.74, .98), 'e38_md': (.79, .97), 'oom500_md': (.76, .96),
+        'detochkin_md': (.93, 1.02), 'vladivostok_md': (.78, .97), 'supra_md': (.66, .98), 'supra80_md': (.56, .93), 'supra10_md': (.56, .93), 'w140_md': (.875, 1.05), 'smotra_md': (.74, .98), 'e38_md': (.79, .97), 'oom500_md': (.76, .96),
         'camry': (.77, 1.06), 'priora': (.71, .93), 'samara': (.68, .95), 'niva': (.93, .97), 'gwagen': (1.00, 1.15), 'lc200': (1.10, 1.24), 'p911': (.58, .86), 'p911rs': (.58, .86), 'huracan': (.68, .91), 'alphard': (1.00, 1.15)}
 
 
@@ -120,6 +124,7 @@ def load(name):
     if name == 'supra_md': W[:2, 0] -= .054; W[2:, 0] -= .073; W[:, 1] = .353; W[:, 3] = .355; B['meta'] = {**B['meta'], 'wheels': W.tolist()}          # колёса у неё стоят чуть не там, где записано
     P = B['pos']; rl = ROLE[B['rid'][B['tri'][:, 0]]]
     if name == 'supra_md': rl = supra_fix(B, rl); P = B['pos']
+    if name == 'supra80_md': rl = np.where(rl == 'vinyl', 'paint', rl)                       # обычная машина — без наклеек
     B['role'] = rl; B['badge'] = np.nonzero(B['rid'][B['tri'][:, 0]] == 45)[0]
     B['wheel'] = wheel_mask({**B})
     if name in SEEN: hid = ~seen(name, B); rl = rl.copy(); rl[hid & (B['wheel'] < 0) & ~np.isin(rl, ['interior', 'glass'])] = 'drop'; B['role'] = rl

@@ -188,7 +188,7 @@ Chaser|s9|472 176 140 273|toyota_90|j:s|
 Mark X|s1|473 180 143 285|toyota_14|b:s|
 Crown|s1|489 180 146 285|lexus_old|c:s|
 Century|s7|533 193 150 309|classic_lux2|i:s|r=.37
-A80|cs|452 181 127 255|supra80|c:s|r=.335
+A80|c80|452 184 127 257|keep||
 A90|cs|438 187 129 247|gt86|b:g|r=.345
 GT86|cs|424 178 129 257|gt86|a:g|r=.32
 Alphard|va|492 185 189 300|keep||r=.35

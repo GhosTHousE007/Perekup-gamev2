@@ -46,6 +46,7 @@ def mats():
     M['tint'] = principled('tint', (.006, .007, .009), .03, 0, 1, .93)
     M['head'] = principled('head', attr=True, rough=.12, metal=.35, coat=1, emis=.22)
     M['tail'] = principled('tail', attr=True, rough=.25, coat=1, emis=.25)
+    M['vinyl'] = principled('vinyl', attr=True, rough=.42, coat=1, coat_rough=.02)
     M['tire'] = principled('tire', attr=True, rough=.85, spec=.25); M['rubber'] = principled('rubber', (.018, .018, .019), .8, spec=.3)
     M['chrome'] = principled('chrome', (.82, .83, .85), .10, 1)
     M['rim'] = principled('rim', attr=True, rough=.24, metal=.85)

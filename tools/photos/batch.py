@@ -4,7 +4,7 @@ import conf, numpy as np, studio as S, grain, make, places, specs
 from conf import key
 from PIL import Image
 ITEMS=conf.items()
-OUT=os.environ.get('OUT',conf.WORK+'/final/'); os.makedirs(OUT,exist_ok=True); RES=512; SMP=6
+OUT=os.environ.get('OUT',conf.WORK+'/final/'); os.makedirs(OUT,exist_ok=True); RES=512; SMP=int(os.environ.get('SMP',6))          # для машин с надписями — SMP=40: буквы не смажет
 PAL=np.array([[int(h[i:i+2],16)/255 for i in (1,3,5)] for h in ('#e9ecef','#26282d','#aab2bd','#6f7782','#2f5fb3','#c43a31','#2e7d4f','#cdb48f','#6e1d2a','#e5b622','#e8742a','#5aa6d6')],np.float32)
 WGT=np.array([2.2,2.2,1.6,1.6,1.2,1.2,1,1,1,1,1,1],np.float32)
 
@@ -44,10 +44,10 @@ def main():
         if os.path.exists(done): continue
         try:
             r=random.Random(int(k,16)); price=(cc['p1']+cc['p2'])/2; pl=place_for(price,r); seed=r.randrange(10**6); face=r.choice([1,-1]); az=r.uniform(25,39)*face; ra=(180-r.uniform(27,41))*r.choice([1,-1]); lens=r.choice([35,40,46,52]); tall=1.32; year=(cc['y1']+cc['y2'])//2
-            sp=dict(base=cc['lg']+'_md',kind='lg',d={},face='keep',brand=cc['brand'],row='') if cc.get('lg') else specs.spec(cc['brand'],cc['model']); C=make.build(sp,back,year,cc['model']); a0=ra if back else az; S.clear('car'); S.put_car(C,M); txt='%s%03d%s%s'%(r.choice('АВЕКМНОРСТУХ'),r.randint(1,999),r.choice('АВЕКМНОРСТУХ'),r.choice('АВЕКМНОРСТУХ')); S.put_plates(C,txt,r.choice(['77','99','97','78','98','50','161','23','66','116','777','197','54','63','199']))
+            sp=dict(base='supra10_md' if cc['lg']=='supra' else cc['lg']+'_md',kind='lg',d={},face='keep',brand=cc['brand'],row='') if cc.get('lg') else specs.spec(cc['brand'],cc['model']); C=make.build(sp,back,year,cc['model']); a0=ra if back else az; S.clear('car'); S.put_car(C,M); txt='%s%03d%s%s'%(r.choice('АВЕКМНОРСТУХ'),r.randint(1,999),r.choice('АВЕКМНОРСТУХ'),r.choice('АВЕКМНОРСТУХ')); S.put_plates(C,txt,r.choice(['77','99','97','78','98','50','161','23','66','116','777','197','54','63','199']))
             af,ev=places.setup(pl,seed,a0,M); v=np.concatenate([C['pos'][C['tri'][C['role']!='drop']].reshape(-1,3)]+[e[1] for e in C['extra']]); q=np.random.default_rng(1).choice(len(v),5000); S.aim(v[q],a0,r.uniform(1.15,1.4)+(.22 if C['t']['roof']>1.62 else 0),lens=lens,fill=.90,cy=.52,roll=r.uniform(-.8,.8))
             if af: af(sc.camera.location)
-            c.use_fast_gi=pl not in ('parking','showroom'); A,B=S.shoot(M,dn); a,b=fit(A,B,ev*r.uniform(.93,1.08)); a,b,_=grain.smooth((np.clip(a,0,1)*255+.5).astype(np.uint8),(np.clip(b,0,1)*255+.5).astype(np.uint8)); a,b=a/255,b/255
+            c.use_fast_gi=pl not in ('parking','showroom'); A,B=S.shoot(M,dn); a,b=fit(A,B,ev*r.uniform(.93,1.08)); a,b=(a,b) if SMP>30 else [v/255 for v in grain.smooth((np.clip(a,0,1)*255+.5).astype(np.uint8),(np.clip(b,0,1)*255+.5).astype(np.uint8))[:2]]          # на чистом снимке зерна нет — сглаживать нечего
             if not back: atlas(a,b,320).save(OUT+k+'s.webp',quality=72,method=6)
             atlas(a,b,RES).save(done+'.tmp',format='WEBP',quality=74,method=6); os.replace(done+'.tmp',done); n+=1
             for m in [m for m in S.D.materials if m.name.startswith('pl_') and not m.users]: S.D.materials.remove(m)

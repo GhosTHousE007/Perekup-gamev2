@@ -5,6 +5,8 @@ window.CarPhoto = (() => {
     const SET = window.CAR_PHOTOS || { dir: "", front: "", back: "" };
     const list = s => { const out = new Set(); for (let i = 0; i < s.length; i += 6) out.add(s.slice(i, i + 6)); return out; };
     const FRONT = list(SET.front), BACK = list(SET.back === "=" ? SET.front : SET.back);
+    // отдельные машины пересняты: их снимки в своей папке, остальной каталог телефон заново не качает
+    const REDO = new Map(); Object.entries(SET.redo || {}).forEach(([dir, s]) => list(s).forEach(h => REDO.set(h, dir)));
     const enc = typeof TextEncoder === "function" ? new TextEncoder() : null;
     let works = !!enc && !!(window.CSS && CSS.supports && CSS.supports("background-blend-mode", "multiply"));
     // старый телефон без WebP — останутся рисованные силуэты
@@ -30,7 +32,7 @@ window.CarPhoto = (() => {
         for (let i = 1; i < w.length && i < 4; i++) { const h = hash(`${w.slice(0, i).join(" ")}|${w.slice(i).join(" ")}`); if (has(h)) return h; }
         return null;
     }
-    const url = name => `/static/cars/${SET.dir}/${name}.webp`;
+    const url = name => `/static/cars/${REDO.get(name.slice(0, 6)) || SET.dir}/${name}.webp`;
     // Стиль блока с фото. size: s — для списка, l — крупно, b — вид сзади
     const css = (h, color, size = "s") => { const u = `url(${url(h + size)})`; return `background-color:${/^#[0-9a-f]{6}$/i.test(color || "") ? color : "#8a8f99"};background-image:${u},${u}`; };
 

@@ -177,18 +177,20 @@ window.Museum3D = (() => {
   // ---------------- шейдеры ----------------
   // общий «зал» в отражениях: тёмный пол, тёплые полосы стен, точки софитов на потолке
   const ENV = `
-    vec3 env(vec3 R) {
+    vec3 envSoft(vec3 R, float w) {       // w — насколько размыт свет софитов: на стёклах мягче, у них нормали неровные
       float up = R.y;
       vec3 c = mix(vec3(.018, .019, .024), vec3(.055, .05, .046), smoothstep(-.25, .25, up));
       c += vec3(.42, .32, .2) * exp(-pow((up - .12) / .1, 2.0)) * .55;
-      float a = atan(R.z, R.x);
-      c += vec3(1.0, .93, .8) * smoothstep(.93, .995, cos(a * 5.0)) * smoothstep(.45, .7, up) * 1.5;
-      c += vec3(1.15, 1.05, .9) * smoothstep(.95, .995, up) * 1.8;
-      float pan = smoothstep(.975, .997, cos(a * 10.0 + 3.14159));
-      c += vec3(1.0, .9, .74) * pan * smoothstep(-.12, .02, up) * smoothstep(.55, .3, up) * 1.15;
+      // кольцо софитов над экспонатом. Считаем по потолку, а не по углу: лучи, сходящиеся в зените, рвались на стекле и капоте «трещинами»
+      float r = length(R.xz) / max(up, .2);
+      c += vec3(1.0, .93, .8) * smoothstep(.24 + w, .10, abs(r - .78)) * smoothstep(.3, .6, up) * (1.35 - 2.2 * w);
+      c += vec3(1.15, 1.05, .9) * smoothstep(.93, .998, up) * 1.6;
+      float a = atan(R.z, R.x), pan = smoothstep(.72, 1.0, cos(a * 10.0 + 3.14159));      // подсвеченные пилястры — мягкими полосами
+      c += vec3(1.0, .9, .74) * pan * smoothstep(-.12, .02, up) * smoothstep(.55, .3, up) * .5;
       c += vec3(.5, .42, .32) * smoothstep(.0, .3, up) * smoothstep(.75, .35, up) * .18;
       return c;
-    }`;
+    }
+    vec3 env(vec3 R) { return envSoft(R, 0.0); }`;
   const FOG = `
     vec3 fogMix(vec3 c, vec3 p) { float f = smoothstep(16.0, 44.0, length(p - uCam)) * .7; return mix(c, vec3(.012, .013, .017), f); }`;
   const MIRROR = `if (uMirror > .5) col *= .85 * exp(vPos.y * .55);`;
@@ -212,7 +214,8 @@ window.Museum3D = (() => {
       vec3 n = normalize(vNrm);
       bool inside = !gl_FrontFacing;
       if (inside) n = -n;
-      float id = floor(vId + .5); if (inside && uGlass < .5 && id != 40.0) id = 31.0;
+      float id = floor(vId + .5); bool vinyl = id > 127.5 && !inside; if (id > 127.5) id -= 128.0;      // наклейка: свой цвет под тем же лаком
+      if (inside && uGlass < .5 && id != 40.0) id = 31.0;
       float v = floor(id / 64.0 + .001), b = id - v * 64.0;
       bool paint = v < .5 && (b < 13.5 || b == 27.0 || b == 32.0 || b == 34.0 || b == 36.0);
       bool glass = b == 20.0, chrome = b == 30.0, tire = b == 29.0;
@@ -224,16 +227,16 @@ window.Museum3D = (() => {
       float dif = max(dot(n, uKey), 0.0), sky = n.y * .5 + .5;
       vec3 light = vec3(.07, .07, .085) + vec3(.12, .11, .1) * sky + uKeyC * dif * uSpot;
       vec3 col;
-      if (paint) {
+      if (paint || vinyl) {
         float k = uPaintRef > 0.0 ? clamp(luma(alb) / uPaintRef, .35, 1.3) : 1.0;
-        vec3 base = uBody * k;
+        vec3 base = vinyl ? pow(alb, vec3(1.25)) : uBody * k;
         col = base * light;
         vec3 e = env(R);
         col = mix(col, e, .05 + .62 * fr) + e * .06;
         col += pow(max(dot(R, uKey), 0.0), 90.0) * uKeyC * 1.25 * uSpot;
         col += pow(max(dot(R, uKey), 0.0), 12.0) * uKeyC * .08 * uSpot;
       } else if (glass) {
-        col = vec3(.008, .009, .012) + env(R) * (.16 + .74 * fr);
+        col = vec3(.008, .009, .012) + envSoft(R, .34) * (.16 + .74 * fr);
         col += pow(max(dot(R, uKey), 0.0), 140.0) * uKeyC * 1.6 * uSpot;
       } else if (chrome) {
         col = alb * light * .3 + env(R) * mix(vec3(.85), alb * 1.2 + .1, .35);

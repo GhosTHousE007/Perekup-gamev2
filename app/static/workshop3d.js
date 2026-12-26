@@ -109,6 +109,7 @@ function build3D(T) {
       vec3 n = normalize(vNrm);
       bool inside = !gl_FrontFacing;
       float id0 = floor(vId + 0.5);                       // интерполяция varying даёт 19.9999 вместо 20 — округляем
+      bool vinyl = id0 > 127.5 && !inside; if (id0 > 127.5) id0 -= 128.0;      // наклейка на панели
       float v = floor(id0 / 64.0 + 0.001), b = id0 - v * 64.0;
       // снятые детали: сама панель, её отделка и то, что на ней висит (зеркало, стекло двери, повторитель)
       float gone = b < 13.5 ? missing(b) : 0.0;
@@ -133,6 +134,7 @@ function build3D(T) {
       else if (b == 25.0 || b == 35.0) { c0 = vCol * 0.5; c1 = min(vCol * 1.3 + 0.04, vec3(1.0)); }
       else if (b == 30.0) { c0 = vCol * 0.45; c1 = min(vCol * 1.12, vec3(1.0)); }
       else if (b == 31.0) { c0 = vec3(0.01); c1 = vec3(0.04); }
+      if (vinyl) { c0 = vCol * 0.42; c1 = min(vCol * 1.12 + 0.04, vec3(1.0)); }
       vec3 V = normalize(uCam - vPos);
       // ---- мелкие дефекты кузова: рыжики, сколы, царапины, вмятины, гниль, мутный лак ----
       vec3 dcol = vec3(0.0); float da = 0.0, dspec = 1.0, dlight = 0.0; vec3 nP = vec3(0.0);
@@ -577,7 +579,7 @@ function build3D(T) {
   const ray = new T.Raycaster();
   // для лучей наклеек — отдельная сетка на каждую панель (только окрашенная часть): быстро и без промахов по стёклам и молдингам
   const pickMat = new T.MeshBasicMaterial({side: T.DoubleSide}), panelMesh = {};
-  const panelOf = pid => panelMesh[pid] || (panelMesh[pid] = new T.Mesh(CarModel.geometryOf(T, D, id => id === pid), pickMat));
+  const panelOf = pid => panelMesh[pid] || (panelMesh[pid] = new T.Mesh(CarModel.geometryOf(T, D, id => id === pid || id === pid + 128), pickMat));
   const SL = {
     door_f: [[.62, .38], [.30, .58], [.82, .70]], door_r: [[-.55, .60], [-.30, .40], [-.72, .72]],
     fender_f: [[1.48, .80], [1.76, .76], [2.03, .58]], fender_r: [[-1.25, .80], [-1.95, .62], [-1.58, .86]],

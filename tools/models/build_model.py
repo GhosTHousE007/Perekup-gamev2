@@ -19,7 +19,7 @@
   позиции int16×3, нормали int8×4, цвет RGB + номер детали uint8×4, [UV uint16×2 — если uv], индексы uint16/uint32.
 Номера деталей — как у E34, чтобы модель понимали все шейдеры игры:
   32 кузов (красится в цвет легенды), 20 стекло, 21 фары, 25 задние фонари, 29 шины, 30 хром и диски,
-  40 салон (в тени крыши), 100 всё остальное (пластик, номера — свой цвет).
+  40 салон (в тени крыши), 100 всё остальное (пластик, номера — свой цвет), 128 + n — наклейка на панели n (свой цвет под лаком).
 v3: после UV — номер открывающейся детали на вершину (uint8), детали и петли — в meta.parts:
   [{"k": "hood" | "trunk" | "door_fl" | …, "o": точка петли, "a": ось, "ang": угол открытия в радианах}], k-й элемент — номер k+1.
 Ось X — вперёд (нос машины в +X), Y — вверх (колёса стоят на y=0), Z — вбок, размеры в метрах.
@@ -39,7 +39,7 @@ from PIL import Image
 from scipy.spatial import cKDTree
 
 ROLE_ID = {"paint": 32, "glass": 20, "head": 21, "tail": 25, "tire": 29, "chrome": 30, "rim": 30,
-           "trim": 100, "interior": 40, "other": 100, "badge": 45}      # 45 — эмблема марки: клиент прячет её на чужой машине (carmodel.js)
+           "trim": 100, "interior": 40, "other": 100, "badge": 45, "wing": 46}      # 45 — эмблема марки, 46 — навесное своей машины: клиент прячет их на чужой (carmodel.js)
 ID_ROLE = {32: "paint", 20: "glass", 21: "head", 22: "head", 25: "tail", 35: "tail", 29: "tire", 30: "chrome", 40: "interior"}
 RULES = [  # (роль, регулярка по имени материала/сетки) — по порядку, первое совпадение
     ("glass", r"glass|window|windshield|windscreen|стекл|vidro|glas\b|okno"),
@@ -722,6 +722,28 @@ def clip_movables(parts, rules, gid):
             p["_mk"][inside & (p["_mk"] == 0)] = gid[r["key"]]
 
 
+def hinge_of(k, P, over=None):
+    """Петля детали по её точкам P: точка на оси, ось, угол открытия. over — поправки из legends.json (hinge)."""
+    over = over or {}; lo, hi = P.min(0), P.max(0)
+    ang = math.radians(over.get("ang", HINGE.get(k, 55)))
+    if k.startswith("door"):
+        # петля — у переднего края по наружной обшивке (зеркало и ручка не в счёт)
+        side = 1 if (lo[2] + hi[2]) > 0 else -1
+        fr = P[P[:, 0] > hi[0] - .15]
+        zo = fr[:, 2].max() if side > 0 else fr[:, 2].min()
+        o = [hi[0] - .025, (lo[1] + hi[1]) / 2, zo - .03 * side]
+        a, ang = [0, 1, 0], ang * side
+    elif k == "hood":
+        # петли у лобового стекла: верх заднего края
+        rear = P[P[:, 0] < lo[0] + .12]
+        o, a = [lo[0] + .02, rear[:, 1].max() if len(rear) else hi[1], 0], [0, 0, 1]
+    else:
+        front = P[P[:, 0] > hi[0] - .12]
+        o, a, ang = [hi[0] - .02, front[:, 1].max() if len(front) else hi[1], 0], [0, 0, 1], -ang
+    o = over.get("o", o); a = over.get("a", a)
+    return {"k": k, "o": [round(float(v), 4) for v in o], "a": [round(float(v), 4) for v in a], "ang": round(float(ang), 4)}
+
+
 def assign_movables(parts, cfg):
     """Правила cfg["open"]: какие куски — капот, багажник, двери. На выходе у кусков p["grp"] (номер для каждого
     треугольника, 0 — неподвижное) и описание петель для meta.parts."""
@@ -806,27 +828,11 @@ def assign_movables(parts, cfg):
         if not pts:
             hinges.append({"k": k, "o": [0, 0, 0], "a": [0, 1, 0], "ang": 0, "empty": True})
             log(f"  ! «{k}»: ничего не нашлось"); continue
-        P = np.concatenate(pts); lo, hi = P.min(0), P.max(0)
-        over = next((r.get("hinge") for r in rules if r.get("key") == k and r.get("hinge")), None) or {}
-        ang = math.radians(over.get("ang", HINGE.get(k, 55)))
-        if k.startswith("door"):
-            # петля — у переднего края по наружной обшивке (зеркало и ручка не в счёт)
-            side = 1 if (lo[2] + hi[2]) > 0 else -1
-            fr = P[P[:, 0] > hi[0] - .15]
-            zo = fr[:, 2].max() if side > 0 else fr[:, 2].min()
-            o = [hi[0] - .025, (lo[1] + hi[1]) / 2, zo - .03 * side]
-            a, ang = [0, 1, 0], ang * side
-        elif k == "hood":
-            # петли у лобового стекла: верх заднего края
-            rear = P[P[:, 0] < lo[0] + .12]
-            o, a = [lo[0] + .02, rear[:, 1].max() if len(rear) else hi[1], 0], [0, 0, 1]
-        else:
-            front = P[P[:, 0] > hi[0] - .12]
-            o, a, ang = [hi[0] - .02, front[:, 1].max() if len(front) else hi[1], 0], [0, 0, 1], -ang
-        o = over.get("o", o); a = over.get("a", a)
+        P = np.concatenate(pts)
+        h = hinge_of(k, P, next((r.get("hinge") for r in rules if r.get("key") == k and r.get("hinge")), None))
         n = sum(int((p["grp"] == gid[k]).sum()) for p in parts)
-        log(f"  открывается «{k}»: {n} треугольников, петля {np.round(o, 2).tolist()}")
-        hinges.append({"k": k, "o": [round(float(v), 4) for v in o], "a": [round(float(v), 4) for v in a], "ang": round(float(ang), 4)})
+        log(f"  открывается «{k}»: {n} треугольников, петля {np.round(h['o'], 2).tolist()}")
+        hinges.append(h)
     return hinges
 
 # =============================================================== мотор для моделей с пустым подкапотным
@@ -1091,7 +1097,35 @@ def glass_from_tex(parts, cfg):
         log(f"  окно {reg.get('name', '')}: контур из {len(poly)} сторон, {n_in} треугольников стекла")
 
 
-def make_engine(e):
+def lid_height(parts, e, step=.02):
+    """Низ капота над моторным отсеком: y(x, z). Берём самую нижнюю точку крышки над клеткой (у капота есть изнанка)
+    и расширяем на соседние клетки — деталь мотора не заденет её и краем."""
+    from scipy.ndimage import minimum_filter
+    x0, x1 = e["x"][0] - .15, e["x"][1] + .15; w = e.get("w", 1.2) / 2 + .1
+    nx, nz = int((x1 - x0) / step) + 1, int(2 * w / step) + 1
+    H = np.full((nx, nz), np.inf)
+    P = np.concatenate([p["pos"][p["tri"]] for p in parts if p["role"] in ("paint", "other", "trim")])
+    P = P[(P[:, :, 0].max(1) > x0) & (P[:, :, 0].min(1) < x1) & (np.abs(P[:, :, 2]).min(1) < w)]
+    n = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+    P = P[(np.abs(n[:, 1]) > .5) & (P[:, :, 1].mean(1) > e["y"] + .25)]          # только лежачие грани: борта и щиток не в счёт
+    # самая высокая поверхность в клетке — капот; то, что ниже неё не больше чем на 9 см, — его изнанка
+    k = np.arange(1, 7) / 7
+    a, b = np.meshgrid(k, k); m = a + b <= 1; a, b = a[m], b[m]
+    q = (P[:, None, 0] * (1 - a - b)[None, :, None] + P[:, None, 1] * a[None, :, None] + P[:, None, 2] * b[None, :, None]).reshape(-1, 3)
+    q = np.concatenate([q, P.reshape(-1, 3)])
+    i, j = ((q[:, 0] - x0) / step).astype(int), ((q[:, 2] + w) / step).astype(int)
+    ok = (i >= 0) & (i < nx) & (j >= 0) & (j < nz); i, j, y = i[ok], j[ok], q[ok, 1]
+    top = np.full((nx, nz), -np.inf); np.maximum.at(top, (i, j), y)
+    near = y > top[i, j] - .09
+    np.minimum.at(H, (i[near], j[near]), y[near])
+    H = minimum_filter(H, 3)
+    def f(x, z):
+        i = np.clip(((x - x0) / step).astype(int), 0, nx - 1); j = np.clip(((z + w) / step).astype(int), 0, nz - 1)
+        return H[i, j]
+    return f
+
+
+def make_engine(e, lid=None):
     """Простой, но узнаваемый мотор в пустой моторный отсек: блок, головка, крышки, фильтр, радиатор, АКБ, бачки, шланги.
     e: {"x": [зад, перед], "y": пол, "w": ширина отсека, "kind": "i4" | "i6" | "v12"}."""
     x0, x1 = e["x"]; y0 = e["y"]; w = e.get("w", 1.2); L = x1 - x0
@@ -1100,9 +1134,20 @@ def make_engine(e):
 
     def add(key, geo, rgb, role="other"):
         P, T, N = geo
+        if lid is not None:
+            P = under(P)
         o = out.setdefault(key, {"P": [], "T": [], "N": [], "n": 0, "rgb": rgb, "role": role})
         o["P"].append(P); o["N"].append(N); o["T"].append(T + o["n"]); o["n"] += len(P)
 
+    def under(P, gap=.02):
+        """Деталь мотора выше капота — опускаем: иначе она торчит из капота «клапаном»."""
+        up = float((P[:, 1] - (lid(P[:, 0], P[:, 2]) - gap)).max())
+        if up <= 0:
+            return P
+        moved.append(up)
+        return P - [0, up, 0]
+
+    moved = []
     blk, dark, alu, black, rust = (.27, .29, .31), (.16, .17, .19), (.62, .64, .67), (.07, .07, .08), (.36, .24, .17)
     if e.get("kind", "i4") == "v12":
         add("block", _box([cx, y0 + .2, 0], [.78, .3, .42]), blk)
@@ -1160,6 +1205,8 @@ def make_engine(e):
     parts = []
     for k, o in out.items():
         parts.append(_mk_part(k, np.concatenate(o["P"]), np.concatenate(o["T"]), np.concatenate(o["N"]), o["rgb"], o["role"]))
+    if moved:
+        log(f"  мотор: {len(moved)} деталей были выше капота — опущены (до {max(moved) * 100:.0f} см)")
     return parts
 
 
@@ -1614,6 +1661,8 @@ def main():
     ap.add_argument("-v", action="store_true")
     a = ap.parse_args()
     cfg = (json.load(open(a.config, encoding="utf-8")) if os.path.exists(a.config) else {}).get(a.key, {})
+    if cfg.get("custom"):
+        raise SystemExit(f"{a.key}: эту модель собирает свой скрипт — tools/models/{cfg['custom']}")
     out = os.path.normpath(a.out)
     os.makedirs(out, exist_ok=True)
     hd_budget, ld_budget = a.hd or cfg.get("hd", 120_000), a.ld or cfg.get("ld", 14_000)
@@ -1642,7 +1691,7 @@ def main():
     if cfg.get("glass_tex"):
         glass_from_tex(parts, cfg)                    # окна нарисованы на текстуре — делаем настоящие стёкла
     if cfg.get("engine"):
-        parts += make_engine(cfg["engine"])           # в модели нет мотора — ставим свой, капот открывается не в пустоту
+        parts += make_engine(cfg["engine"], lid_height(parts, cfg["engine"]))           # в модели нет мотора — ставим свой, капот открывается не в пустоту
     if cfg.get("interior"):
         parts += make_interior(cfg["interior"])       # внутри пусто — ставим салон
     hinges = assign_movables(parts, cfg)
@@ -1688,7 +1737,8 @@ def main():
         written.append(f"{a.key}.bin ({fmt_n(sum(len(g['tri']) for g in hd))} тр., {fmt_mb(size)} МБ)")
         # средняя версия для игры (покупка, осмотр, ремонт, тест-драйв): двери открываются, панели размечены,
         # текстура запечена в цвета вершин — шейдерам меню, мастерской и осмотра текстура не нужна
-        md = reduce_groups(build_groups(parts, use_tex=False), min(cfg.get("md", 90_000), hd_budget), cfg.get("keep_border", 2500))
+        # md_drop — прозрачные крышки фар: в этих сценах стёкла глухие, и отражателей за ними было бы не видно
+        md = reduce_groups(build_groups([p for p in parts if not (cfg.get("md_drop") and re.search(cfg["md_drop"], p["info"]["name"], re.I))], use_tex=False), min(cfg.get("md", 90_000), hd_budget), cfg.get("keep_border", 2500))
         meta_md = extra({**meta_for(md), **({"paintRef": meta["paintRef"]} if meta.get("paintRef") else {})}, md)
         size = write_bin(os.path.join(out, f"{a.key}_md.bin"), md, meta_md, uv=False)
         written.append(f"{a.key}_md.bin ({fmt_n(sum(len(g['tri']) for g in md))} тр., {fmt_mb(size)} МБ)")

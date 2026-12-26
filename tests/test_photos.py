@@ -30,7 +30,8 @@ def models():
 def photo_set():
     s = json.loads(re.search(r"window\.CAR_PHOTOS\s*=\s*(\{.*\})", open(STATIC + "/carphotos.js", encoding="utf-8").read())[1])
     cut = lambda t: {t[i:i + 6] for i in range(0, len(t), 6)}
-    return s["dir"], cut(s["front"]), cut(s["front"] if s["back"] == "=" else s["back"])
+    redo = {h: d for d, t in s.get("redo", {}).items() for h in cut(t)}                       # переснятые машины — в своих папках
+    return (lambda k: redo.get(k[:6], s["dir"])), cut(s["front"]), cut(s["front"] if s["back"] == "=" else s["back"])
 
 
 def test_every_model_has_its_photos():
@@ -39,14 +40,13 @@ def test_every_model_has_its_photos():
     assert len(keys) == len(set(models())) and len({k[:6] for k in keys}) == len(keys)       # имена не совпали
     missing = [m for k, m in keys.items() if k[:6] not in front or k[:6] not in back]
     assert not missing, missing[:10]
-    names = {os.path.basename(f) for f in glob.glob(f"{STATIC}/cars/{folder}/*")}
-    assert names == {f"{k}{size}.webp" for k in keys for size in "slb"}                       # ни пропавших, ни лишних
+    names = {os.path.relpath(f, STATIC + "/cars") for f in glob.glob(f"{STATIC}/cars/p*/*")}
+    assert names == {f"{folder(k)}/{k}{size}.webp" for k in keys for size in "slb"}           # ни пропавших, ни лишних
 
 
 def test_photo_files_fit_the_layout():
     """В файле два слоя и поля между ними: ширина к высоте — 2,03125, на это рассчитан .mk-photo в style.css."""
-    folder, _, _ = photo_set()
-    files = glob.glob(f"{STATIC}/cars/{folder}/*.webp")
+    files = glob.glob(f"{STATIC}/cars/p*/*.webp")
     total = {"s": 0, "l": 0, "b": 0}
     for f in files:
         d = open(f, "rb").read()
@@ -67,10 +67,12 @@ def test_phone_finds_the_same_names():
         eval(require("fs").readFileSync(process.argv[1] + "/carphotos.js", "utf8")); eval(require("fs").readFileSync(process.argv[1] + "/carphoto.js", "utf8"));
         const list = JSON.parse(require("fs").readFileSync(0, "utf8"));
         console.log(JSON.stringify({ keys: list.map(([brand, model]) => CarPhoto.key({ brand, model })), byName: list.map(([brand, model]) => CarPhoto.key({ name: brand + " " + model })),
-            hidden: CarPhoto.key({ brand: list[0][0], model: list[0][1], hidden: true }), none: CarPhoto.key({ name: "Самодельный вездеход" }), css: CarPhoto.css("0123abcd", "#c43a31"), odd: CarPhoto.css("0123abcd", "red;x:url(1)") }));"""
+            urls: list.map(([brand, model]) => CarPhoto.css(CarPhoto.key({ brand, model }), "#c43a31").match(/url\\((.+?)\\)/)[1]), hidden: CarPhoto.key({ brand: list[0][0], model: list[0][1], hidden: true }), none: CarPhoto.key({ name: "Самодельный вездеход" }), css: CarPhoto.css("0123abcd", "#c43a31"), odd: CarPhoto.css("0123abcd", "red;x:url(1)") }));"""
     want = models()
     out = json.loads(subprocess.run(["node", "-e", js, STATIC], input=json.dumps(want), capture_output=True, text=True, check=True).stdout)
     assert out["keys"] == [key(*m) for m in want]
+    folder = photo_set()[0]
+    assert out["urls"] == [f"/static/cars/{folder(key(*m))}/{key(*m)}s.webp" for m in want]    # переснятые — из своей папки
     assert sum(k is not None for k in out["byName"]) > len(want) * .98                         # старые машины без марки — по названию
     assert out["hidden"] is None and out["none"] is None
     assert out["css"].startswith("background-color:#c43a31;") and "red" not in out["odd"]
@@ -78,7 +80,7 @@ def test_phone_finds_the_same_names():
 
 @needs_db
 def test_photo_is_kept_forever_and_counted(client):
-    folder, _, _ = photo_set()
+    folder = photo_set()[0](key("BMW", "X5 M"))
     path = f"/static/cars/{folder}/{key('BMW', 'X5 M')}s.webp"
     r = client.get(path)
     assert r.status_code == 200 and r.headers["content-type"] == "image/webp" and "immutable" in r.headers["cache-control"]

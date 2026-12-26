@@ -198,6 +198,7 @@ window.Meet3D = (() => {
       bool inside = !gl_FrontFacing;
       if (inside) n = -n;
       float id0 = floor(vId + 0.5);
+      bool vinyl = id0 > 127.5 && !inside; if (id0 > 127.5) id0 -= 128.0;      // наклейка на панели
       // в отсеке стоит наш мотор: старые заглушки в его объёме не рисуем
       if (uEngine > 0.5 && id0 == 37.0 && vLoc.x > 0.99 && vLoc.x < 2.0 && vLoc.y > 0.46 && abs(vLoc.z) < 0.47) discard;
       float id = (inside && uGlassMode < 0.5 && id0 != 40.0) ? 31.0 : id0;   // обивка салона (40) видна с обеих сторон
@@ -227,6 +228,7 @@ window.Meet3D = (() => {
       else if (b == 25.0 || b == 35.0) { c0 = vCol * 0.45; c1 = vCol * 1.2; }
       else if (b == 31.0) { c0 = vec3(0.0); c1 = vec3(0.03); }
       else if (b == 37.0) { c0 = vec3(0.04, 0.04, 0.05) + uGlow * vec3(0.05, 0.05, 0.05); c1 = vec3(0.3, 0.29, 0.28) + uGlow * vec3(0.32, 0.31, 0.28); }
+      if (vinyl) { c0 = vCol * 0.34; c1 = min(vCol * 1.08 + 0.04, vec3(1.0)); }
       vec3 V = normalize(uCam - vPos);
       float dif = max(dot(n, uLight), 0.0);
       vec3 col = mix(c0, c1, clamp(0.16 + 0.84 * dif, 0.0, 1.0)) * mix(uAmb, uSun, dif);

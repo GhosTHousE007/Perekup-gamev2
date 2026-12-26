@@ -150,4 +150,4 @@ def build(sp, back=False, year=2010, model=''):
 
 
 OWN = {'camry': ('Toyota',), 'lc200': ('Toyota',), 'alphard': ('Toyota',), 'gwagen': ('Mercedes-Benz', 'Mercedes-AMG', 'Mercedes-Maybach', 'Brabus'), 'p911': ('Porsche',), 'p911rs': ('Porsche',), 'huracan': ('Lamborghini',),
-       'priora': ('Lada', 'ВАЗ'), 'samara': ('ВАЗ',), 'niva': ('Lada',), 'wagon': ('Audi',), 'suv': ('BMW',), 'hatch': ('Volkswagen',), 'coupe': ('Ferrari',), 'oom500_md': ('BMW',), 'e38_md': ('BMW',), 'smotra_md': ('BMW',), 'w140_md': ('Mercedes-Benz',), 'detochkin_md': ('ГАЗ',)}
+       'priora': ('Lada', 'ВАЗ'), 'samara': ('ВАЗ',), 'niva': ('Lada',), 'wagon': ('Audi',), 'suv': ('BMW',), 'hatch': ('Volkswagen',), 'coupe': ('Ferrari',), 'supra80_md': ('Toyota',), 'oom500_md': ('BMW',), 'e38_md': ('BMW',), 'smotra_md': ('BMW',), 'w140_md': ('Mercedes-Benz',), 'detochkin_md': ('ГАЗ',)}

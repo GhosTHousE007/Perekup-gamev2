@@ -1,5 +1,5 @@
 """Поменять в готовых моделях (app/static/models/legends/<key>*.bin) только meta из legends.json — без пересборки.
-Берёт seat, steer, heads, tails, plates. Пример: python3 tools/models/patch_meta.py kopeika supra"""
+Берёт seat, steer, heads, tails, plates. Пример: python3 tools/models/patch_meta.py kopeika w140"""
 import json, os, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))

@@ -38,7 +38,7 @@ function build3D(T) {
       vec3 n = normalize(vNrm);
       bool inside = !gl_FrontFacing;
       if (inside) n = -n;
-      float id = floor(vId + 0.5); if (inside && id != 40.0) id = 38.0;       // интерполяция varying даёт 19.9999 вместо 20 — округляем
+      float id = floor(vId + 0.5); if (id > 127.5) id -= 128.0; if (inside && id != 40.0) id = 38.0;       // интерполяция varying даёт 19.9999 вместо 20 — округляем; наклейка (128 + n) на чертеже — сама панель
       if (uMode > 0.5) { gl_FragColor = vec4(n * 0.5 + 0.5, id / 255.0); return; }
       float v = floor(id / 64.0 + 0.001), b = id - v * 64.0;
       bool paint = v < 0.5 && (b < 13.5 || b == 27.0 || b == 32.0 || b == 34.0 || b == 36.0);
