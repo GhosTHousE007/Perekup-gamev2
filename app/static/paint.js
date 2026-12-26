@@ -970,7 +970,7 @@ function polishCell(i, c, pad) {
 // Каждый шаг: async (ctx) — настраивает лоток, зону и ждёт выполнения.
 const STEP = {};
 const DONE_AT = .995;   // шаг засчитывается только на 100%
-const POLISH_AT = .95;  // полировка и шлифовка грунта — на 95%: последние крошки на блестящей детали не разглядеть, они дополируются сами
+const POLISH_AT = .95;  // полировка, шлифовка грунта и шпаклёвки — на 95%: последние крошки на блестящей детали не разглядеть, они дополируются сами
 const pc = p => p >= DONE_AT ? 100 : Math.min(99, Math.floor(p * 100));
 function waitZone(fmt, th = DONE_AT) {
   return new Promise(res => {
@@ -1620,7 +1620,7 @@ async function flowRepair(kind) {
         if (low > 60) sub("Чёрное в ямках не уходит — добей шпаклёвку шпателем", "pt-err");
         else sub(`Выровнено: ${pc(p)}% · чёрная проявка = ещё не ровно`);
       }
-    });
+    }, POLISH_AT);
     R.showMiss = false; el.miss.innerHTML = "";
     // риски от P80 проступят
     let hi = 0, all = 0; for (let i = 0; i < N; i += 2) if (zone[i] && !(R.onlyMiss && okA[i])) { all++; if (T3[i * 4 + RISK] > 200) hi++; }
