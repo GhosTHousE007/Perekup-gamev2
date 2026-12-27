@@ -482,6 +482,7 @@ async function sendHeartbeat() {
         handleAppointments(beat.appointments, beat.arrived);
         showUnread(beat.unread_messages, beat.unread_notifications);
         if (window.Empire && Empire.online) Empire.online(beat.players);
+        if (window.Torgi) Torgi.beat(beat.mp);
         refreshChanged();
         // подходит время осмотра — отметиться ровно к нему, не дожидаясь своей очереди
         if (beat.next_in != null && beat.next_in * 1000 < BEAT_MS) beatSoon = setTimeout(sendHeartbeat, beat.next_in * 1000 + 400);
@@ -700,7 +701,7 @@ async function enterGame() {
         // пролог не держит игру: пульс и обновления идут, пока он показывается
         const pro = window.Prologue && !Prologue.seen() ? Prologue.play().catch(e => console.warn(e)) : null;
         Promise.resolve(pro).then(() => openNickname(true));
-    }
+    } else if (window.Torgi) Torgi.fromLink();
 
     startHeartbeat();
 
@@ -970,6 +971,7 @@ function showScreen(name) {
     if (name === "tickets" && window.World) World.tickets();
     if (name === "auction" && window.Auction) Auction.open();
     if (window.Empire) Empire.onScreen(name);
+    if (window.Torgi) Torgi.onScreen(name);
     if (name === "menu") {
         loadAppointments();
         loadStateIfOld().catch(() => {});
@@ -983,7 +985,7 @@ function showScreen(name) {
 // Полоска внизу: из приложения телефона — на рабочий стол, из разделов меню и с рабочего стола — в меню.
 function goHome() {
     // онлайн-торги, открытые из блока «Онлайн» в меню, возвращают в меню
-    if (currentScreen === "auction" && window.Empire && Empire.backToMenu()) {
+    if (currentScreen === "auction" && window.Torgi && Torgi.backToMenu()) {
         showScreen("menu");
         return;
     }
@@ -1198,6 +1200,7 @@ async function loadState() {
         applyWorldState(gameState);
         if (window.Empire) Empire.applyState(gameState);
         if (window.War) War.applyState(gameState);
+        if (window.Torgi) Torgi.applyState(gameState);
         if (window.LegendFX) LegendFX.offer(gameState.empire?.new_legends);   // выбил легенду — праздник
         renderHomeAppointments();
         const aucBadge = document.getElementById("badge-auction");
@@ -1378,8 +1381,10 @@ async function loadGarage() {
         const state = await api("/api/state");
         const cars = state.garage || [];
 
+        // выиграл на онлайн-торгах, а мест не было: машина ждёт там
+        const parked = state.parked ? `<button class="garage-parked" onclick="Torgi.open()"><i>🅿️</i><span><b>На стоянке торгов: ${state.parked}</b><small>Выиграл на онлайн-торгах, ждут места в гараже</small></span><em>›</em></button>` : "";
         if (!cars.length) {
-            container.innerHTML = `
+            container.innerHTML = parked + `
                 <div class="empty-state">
                     <div class="empty-icon">🚗</div>
                     <h3>Гараж пока пуст</h3>
@@ -1391,10 +1396,10 @@ async function loadGarage() {
         }
 
         const w = state.world || {};
-        const slotsLine = w.home_city ? `<div class="garage-slots">🅿️ Мест в гаражах: <b>${cars.length} / ${state.limits?.garage_slots ?? "?"}</b>
+        const slotsLine = w.home_city ? `<div class="garage-slots">🅿️ Мест в гаражах: <b>${cars.filter(c => !c.legend && !c.quest).length} / ${state.limits?.garage_slots ?? "?"}</b>
             <button class="wm-link" onclick="showScreen('map')">Расширить на карте ›</button></div>` : "";
         if (window.World && !World.data()) World.load().catch(() => {});
-        container.innerHTML = slotsLine + cars.map(car => `
+        container.innerHTML = parked + slotsLine + cars.map(car => `
             <article class="car-card">
                 ${carImageHTML(car, "small")}
 
@@ -1405,7 +1410,7 @@ async function loadGarage() {
                         ${car.city && w.home_city ? `<p class="car-city">${car.on_tow ? `🚛 Едет в ${safe(car.city)} · прибудет ${safe(car.arrive_label)} <button class="tow-skip" onclick="event.stopPropagation(); World.towSkip(${Number(car.id)})">⏩ Пригнать сейчас</button>` : `📍 ${safe(car.city)}${car.city === w.city ? ` · ${({ workshop: "в мастерской", home: "у дома", station: "у вокзала", auction: "на стоянке аукциона" })[car.spot] || "в гараже"}` : " · не в твоём городе"}`}</p>` : ""}
                     </div>
                     <span class="listing-status ${car.is_listed ? "" : "neutral"} ${car.legend ? "legend" : ""}">
-                        ${car.legend ? "🏛️ Легенда" : car.is_listed ? "На продаже" : "В гараже"}
+                        ${car.legend ? "🏛️ Легенда" : car.quest ? "🏚️ Для музея" : car.is_listed ? "На продаже" : "В гараже"}
                     </span>
                 </div>
 
@@ -1418,6 +1423,8 @@ async function loadGarage() {
                 <div class="car-card-actions">
                     ${car.legend
                         ? `<button class="primary-button" onclick="Empire.openMuseum(0)">🏛️ В музее · не продаётся</button>`
+                        : car.quest
+                        ? `<button class="primary-button" onclick="Paths.open()">🗺️ Почини и выставь в музей</button>`
                         : car.is_listed
                         ? `<button class="secondary-button" onclick="openMyOffers()">Статистика объявления</button>`
                         : `<button class="primary-button" onclick="prepareListing(${Number(car.id)})">Выставить на продажу</button>`

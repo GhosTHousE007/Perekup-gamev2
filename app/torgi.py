@@ -327,7 +327,8 @@ class Hall:
 
     def __init__(self, hour):
         self.hour = hour
-        self.v, self.body, self.packed = 0, b"", b""
+        # номер вида растёт и после перезапуска сервера — телефон поймёт, что новый ответ свежее
+        self.v, self.body, self.packed = int(time.time() * 10), b"", b""
         self.until, self.dirty, self.made, self.people = -1e9, True, 0.0, 0
         self.lock = threading.Lock()
         self.seen = {}                       # игрок → когда смотрел в последний раз
@@ -582,6 +583,10 @@ def api_mp_register(data: MpHourInput, x_telegram_init_data: str | None = Header
             raise HTTPException(400, "Эти торги уже закончились — бери билет на следующие")
         taken = {int(r["paddle"]) for r in conn.execute("SELECT paddle FROM mp_regs WHERE hour=%s", (data.hour,)).fetchall()}
         paddle = random.Random(f"pad:{data.hour}:{me}").choice([n for n in range(3, 1000) if n not in taken][:200])
+        cap = progress.price_cap(M.player_level(conn, me))
+        if cap is not None and cap <= E.MP_MIN_START:
+            raise HTTPException(403, f"🔒 Машины на торгах от {M.money_text(E.MP_MIN_START)} ₽, а такие ставки открываются на "
+                                     f"{progress.level_for_price(E.MP_MIN_START)} уровне. Смотреть можно и без билета")
         label, price = mp_label(data.hour), ticket_price(conn, me)
         M.charge(conn, me, price, f"Залог за билет на торги {label}", kind="auction")
         if not conn.execute("INSERT INTO mp_regs (hour, player_id, paddle, created_at, paid) VALUES (%s,%s,%s,%s,%s) "
@@ -724,7 +729,7 @@ def mp_brief(conn, pid):
         if pid in mp_tickets(conn, hour) and E.mp_current(mp_read(conn, hour)[1]) is not None:
             mine = mp_label(hour)
             break
-    return {"ticket": mine, "halls": [E.mp_view(h) for h in E.mp_halls(n=3, back=1)], "now": live_now()}
+    return {"at": utcnow().isoformat(), "ticket": mine, "halls": [E.mp_view(h) for h in E.mp_halls(n=3, back=1)], "now": live_now()}
 
 
 def live_now():

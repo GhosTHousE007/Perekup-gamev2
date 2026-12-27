@@ -131,13 +131,13 @@ body.on-home .ny-corner, body.on-menu .ny-corner, body.locked .ny-corner, body.w
 .ny-on .wr-pick .wr-board { padding-top: 10px; }
 .wr-gar { position: absolute; z-index: 1; left: 0; right: 0; top: 4px; }
 /* снежные шапки: на карточках, карте, вариантах района и полоске в меню */
-.ny-on .wr-hero, .ny-on .wr-pan, .ny-on .wr-duo-i, .ny-on .wr-hour, .ny-on .menu-war { position: relative; }
-.ny-on .wr-board::before, .ny-on .wr-hero::before, .ny-on .wr-pan::before, .ny-on .wr-duo-i::before, .ny-on .wr-hour::before, .ny-on .wr-opt::before, .ny-on .menu-war::before {
+.ny-on .wr-hero, .ny-on .wr-pan, .ny-on .wr-duo-i, .ny-on .wr-hour, .ny-on .menu-war, .ny-on .menu-mp, .ny-on .tg-hero { position: relative; }
+.ny-on .wr-board::before, .ny-on .wr-hero::before, .ny-on .wr-pan::before, .ny-on .wr-duo-i::before, .ny-on .wr-hour::before, .ny-on .wr-opt::before, .ny-on .menu-war::before, .ny-on .menu-mp::before, .ny-on .tg-hero::before {
     content: ""; position: absolute; z-index: 2; left: 5px; right: 5px; top: -6px; height: 14px; background: var(--ny-cap-xl) 0 0 / 100% 100% no-repeat; pointer-events: none; filter: drop-shadow(0 1.5px 1px rgba(20, 35, 90, .28)); }
 .ny-on .wr-duo-i::before { background-image: var(--ny-cap-m); } .ny-on .wr-duo-i:nth-child(2)::before { background-image: var(--ny-cap-m2); }
 .ny-on .wr-duo-i { padding-top: 13px; }
 .ny-on .wr-opt::before { height: 11px; top: -5px; } .ny-on .wr-opts { gap: 11px; }
-.ny-on .menu-war::before { height: 11px; top: -5px; }
+.ny-on .menu-war::before, .ny-on .menu-mp::before { height: 11px; top: -5px; }
 /* зимняя карта: снег по краям, белые границы и замёрзшая река */
 .ny-on .wr-slab { fill: #7189cb; } .ny-on .wr-slab.b { fill: #dfe9ff; } .ny-on .wr-base { fill: #222d51; }
 .ny-on .wr-d.shut { fill: #2c385f !important; }

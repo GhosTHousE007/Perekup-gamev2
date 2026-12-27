@@ -140,22 +140,67 @@ window.Auction = (() => {
     let hall = null;       // DOM и анимации
     let poller = null, busy = false;
     let SRC = null;        // null — обычный аукцион в городе; {hour} — онлайн-торги (тот же зал, другие адреса)
-    const hallUrl = () => SRC ? `/api/mp/hall?hour=${encodeURIComponent(SRC.hour)}` : "/api/auction/hall";
 
     // ---------- онлайн-торги: тот же зал, но ставят только живые игроки ----------
+    // Зал сам присылает новости: запрос ждёт на сервере, пока что-нибудь поменяется (или 12 секунд — «ничего нового»).
+    // Страница зала у всех одна, а своё — табличка, баланс, цена билета — приходит в заголовке x-me.
+    async function mpFetch(url, options = {}) {
+        const r = await fetch(API + url, { ...options, headers: headers() });
+        const t = Number(r.headers.get("x-t"));
+        if (r.status === 204) { if (H && SRC) { H.t = t; if (hall) hall.perf = performance.now(); } return null; }
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) {
+            const info = d.detail && typeof d.detail === "object" ? d.detail : { message: d.detail || d.message };
+            throw Object.assign(new Error(info.message || "Ошибка сервера"), { info, status: r.status });
+        }
+        const me = JSON.parse(r.headers.get("x-me") || "{}");
+        const mark = w => { if (w) { w.id = w.pid; w.me = w.pid === me.pid; } return w; };
+        d.lots.forEach(l => mark(l.winner));
+        if (d.live) { mark(d.live.leader); d.live.bids.forEach(b => mark(b.who)); d.live.bidders.forEach(mark); }
+        return Object.assign(d, me, { t, v: Number(r.headers.get("x-v")) });
+    }
+    const nap = ms => new Promise(r => setTimeout(r, ms));
+    let watcher = 0;       // номер слежки за залом: вышел или вошёл в другой — старая остановится сама
+    async function watch() {
+        const my = ++watcher, here = () => hall && SRC && my === watcher;
+        for (let fails = 0; here() && H.status !== "done";) {
+            if (document.hidden) { await nap(600); continue; }            // игру свернули — зал не спрашиваем
+            const began = performance.now();
+            try {
+                const d = await mpFetch(`/api/mp/hall?hour=${encodeURIComponent(SRC.hour)}&v=${H.v || 0}`);
+                fails = 0;
+                if (d && here() && d.v >= (H.v || 0)) apply(d);
+            } catch (e) {
+                if (e.status === 404) return;                             // торги давно кончились — итоги остаются на экране
+                fails++;
+            }
+            await nap(fails ? Math.min(6000, 400 * 2 ** fails) : Math.max(0, 200 - (performance.now() - began)));
+        }
+    }
     async function enterOnline(hour) {
         S.unlock();
         let d;
         try {
-            d = await api(`/api/mp/hall?hour=${encodeURIComponent(hour)}`);
+            d = await mpFetch(`/api/mp/hall?hour=${encodeURIComponent(hour)}`);
         } catch (e) {
-            toast((e.info && e.info.message) || e.message, "error", 5000);
+            toast(e.message, "error", 5000);
             return;
         }
         SRC = { hour };
         openHall(d);
     }
-    const yrs = y => window.I18N && I18N.lang === "en" ? String(y || "").replace("-е", "s") : (y || "");   // «2010-е» → «2010s»
+    // билет прямо из зала: зал обновится сам — в нём прибавится табличка
+    async function ticket() {
+        if (!hall || !SRC || hall.bidding) return;
+        hall.bidding = true;
+        S.unlock(); hapt("medium");
+        try {
+            const r = await api("/api/mp/register", { method: "POST", body: JSON.stringify({ hour: SRC.hour }) });
+            haptic("success");
+            toast(r.message, "success", 4500);
+        } catch (e) { toast(e.message, "error", 4500); }
+        if (hall) hall.bidding = false;
+    }
     const lotName = l => l.hidden ? "❓ Тёмная лошадка" : l.name;
     const fmtSec = s => { s = Math.max(0, Math.ceil(s)); const m = Math.floor(s / 60); return m ? `${m} мин ${String(s % 60).padStart(2, "0")} с` : `${s} с`; };
     const mskClock = () => { try { return new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Moscow" }); } catch (e) { return ""; } };
@@ -219,8 +264,8 @@ window.Auction = (() => {
             <div class="auc-bg"><i class="auc-sp a"></i><i class="auc-sp b"></i><i class="auc-sp c"></i><i class="auc-haze"></i></div>
             <header class="auc-top">
                 <button class="auc-exit" onclick="Auction.leave()">‹ Выйти</button>
-                <div class="auc-brand"><b>${d.online ? "🌐 ОНЛАЙН-ТОРГИ" : "🔨 АУКЦИОН"}</b><small id="auc-sub">${esc(d.online ? "только игроки" : cityName(d.city))}</small></div>
-                <div class="auc-mypad"><small>табличка</small><b>№${d.paddle}</b></div>
+                <div class="auc-brand"><b>${d.online ? `${d.icon} ${esc(d.title)}` : "🔨 АУКЦИОН"}</b><small id="auc-sub">${esc(d.online ? "только игроки" : cityName(d.city))}</small></div>
+                <div class="auc-mypad" id="auc-pad"></div>
             </header>
             <div class="auc-lots" id="auc-lots"></div>
             <div class="auc-stage" id="auc-stage">
@@ -252,7 +297,7 @@ window.Auction = (() => {
                  lastLotStatus: {}, say: "", sayAt: 0, countBeat: 0, perf: 0 };
         setup3D();
         apply(d);
-        schedule();
+        if (SRC) watch(); else schedule();
     }
 
     async function setup3D() {
@@ -273,7 +318,7 @@ window.Auction = (() => {
     function lotModel(lot) {
         if (hall && hall.car && hall.car.setModelFor) hall.car.setModelFor(lot && !lot.hidden ? lot : null);
     }
-    // машина на подиуме: цвет и модель; «тёмная лошадка» стоит под покрывалом, а под ним — она сама (форма ткани — её)
+    // машина на подиуме: цвет и модель; «тёмная лошадка» стоит под покрывалом
     const CLOTH = {c: "#1d0b2e", s: "#b78cf0"};
     function dress(lot) {
         const car = hall && hall.car;
@@ -282,7 +327,7 @@ window.Auction = (() => {
         if (lot.hidden) {
             car.setColor("#0b0b10");
             if (car.cover) car.cover(true, CLOTH);
-            if (lot.cover && car.setModelUrl) car.setModelUrl(lot.cover); else lotModel(null);
+            lotModel(null);                                         // у всех «лошадок» под тканью один и тот же силуэт: форма — тоже подсказка
         } else {
             if (car.cover && car.covered) car.cover(false);         // лежит покрывало от прошлого лота — убрать (слетающее пусть долетит)
             car.setColor(lot.color_hex); lotModel(lot);
@@ -333,14 +378,15 @@ window.Auction = (() => {
     // ---------- опрос сервера ----------
     function schedule() {
         clearTimeout(poller);
-        if (!hall) return;
+        if (!hall || SRC) return;
         const live = H && H.status === "live";
         poller = setTimeout(poll, live ? 650 : 1500);
     }
     async function poll() {
+        if (SRC) return;
         if (!hall || busy) return schedule();
         busy = true;
-        try { apply(await api(hallUrl())); }
+        try { apply(await api("/api/auction/hall")); }
         catch (e) {
             if (e.info && e.info.code === "go_place") { leave(true); }
             else if (!/Failed to fetch|Load failed/.test(e.message)) console.warn(e.message);
@@ -355,6 +401,8 @@ window.Auction = (() => {
         H = d;
         hall.perf = performance.now();
         if (d.balance != null && typeof gameState !== "undefined" && gameState) gameState.balance = d.balance;
+        const pad = $("auc-pad");
+        if (pad) pad.innerHTML = d.paddle ? `<small>табличка</small><b>№${d.paddle}</b>` : `<small>без билета</small><b>👀</b>`;
         renderLots();
         syncLot();
         renderBoard();
@@ -453,7 +501,9 @@ window.Auction = (() => {
         st?.classList.toggle("mystery", !!on);
         m?.classList.remove("out");
     }
-    function reveal(l) {
+    async function reveal(l) {
+        if (hall.unveil) await Promise.race([hall.unveil, nap(2500)]);     // модель настоящей машины ещё едет — подождём
+        if (!hall || hall.presented !== l.i) return;
         const m = $("auc-myst");
         if (m) { m.classList.add("out"); setTimeout(() => $("auc-stage")?.classList.remove("mystery"), 650); }
         // сдёргиваем покрывало — под ним уже стоит сама машина
@@ -477,7 +527,7 @@ window.Auction = (() => {
         el.innerHTML = !lot
             ? `<small>Аукцион</small><b>Торги окончены</b><span>Спасибо всем участникам!</span>`
             : `<small>${H.status === "waiting" ? "Первым выйдет" : "Следующий лот"} · ${lot.i + 1} из ${H.lots.length}</small><b>${esc(lotName(lot))}</b>
-               <span>${lot.hidden ? `${esc(yrs(lot.years))} · ${esc(lot.segment)} · что за машина — после удара молотка` : `${lot.year} · ${esc(lot.segment)}`} · старт ${rub(lot.start)}</span>`;
+               <span>${lot.hidden ? (lot.legend ? "под покрывалом — легенда музея" : "что за машина — после удара молотка") : `${lot.year} · ${esc(lot.segment)}`} · старт ${rub(lot.start)}</span>`;
         el.classList.remove("on"); void el.offsetWidth; el.classList.add("on");
     }
 
@@ -485,8 +535,8 @@ window.Auction = (() => {
         const p = $("auc-plate"); if (!p) return;
         if (!lot) { p.classList.remove("on"); return; }
         p.innerHTML = lot.hidden
-            ? `<span class="ap-seg ${SEG_CLS[lot.i]}">Лот ${lot.i + 1} · ${esc(lot.segment)}</span>
-               <b>❓ Тёмная лошадка</b><small>${esc(yrs(lot.years))} · ${esc(lot.legend ? "под покрывалом — экспонат музея!" : "что за машина — узнаешь после удара молотка")}</small>
+            ? `<span class="ap-seg ${SEG_CLS[lot.i]}">Лот ${lot.i + 1} · под покрывалом</span>
+               <b>❓ Тёмная лошадка</b><small>${lot.legend ? "🏛️ это точно легенда музея" : "что за машина — узнаешь после удара молотка"}</small>
                <small class="pl-est">Оценка — секрет</small>`
             : `<span class="ap-seg ${SEG_CLS[lot.i]}">Лот ${lot.i + 1} · ${esc(lot.segment)}</span>
                <b>${esc(lot.name)}</b><small>${lot.year} · ${kms(lot.mileage)} · ${esc(lot.condition)}</small>
@@ -517,10 +567,13 @@ window.Auction = (() => {
         } else if (l.status === "sold") {
             hapt("heavy");
             say(`Продано! Табличка №${l.winner?.paddle} за ${rub(l.price)}!`, true);
-        } else say(l.failed ? "Покупатель не смог оплатить…" : "Ставок нет — лот снимается с торгов.", true);
+        } else say(l.failed ? "Покупатель не смог оплатить…" : l.hidden ? "Ставок нет — лошадку увозят под покрывалом. Что там было, уже не узнать." : "Ставок нет — лот снимается с торгов.", true);
         clearTimeout(hall.pendingClose);
-        if (l.was_hidden) setTimeout(() => { if (hall && hall.presented === l.i) reveal(l); }, 1100);
-        hall.pendingClose = setTimeout(() => { if (hall) closeCurtain(); }, l.was_hidden ? 4300 : 2300);
+        if (l.was_hidden) {
+            hall.unveil = hall.car && hall.car.setModelFor ? hall.car.setModelFor(l) : null;     // пока стучит молоток, грузим машину
+            setTimeout(() => { if (hall && hall.presented === l.i) reveal(l); }, 1100);
+        }
+        hall.pendingClose = setTimeout(() => { if (hall) closeCurtain(); }, l.was_hidden ? 6200 : 2300);
     }
 
     function confetti() {
@@ -558,9 +611,10 @@ window.Auction = (() => {
         if (sub) sub.textContent = subText();
         if (H.status === "waiting") {
             const mins = Math.max(0, Math.ceil(-tNow()));
-            const start = H.online ? H.start_label : "12:00";
-            board.innerHTML = `<div class="ab-wait"><small>До начала торгов</small><b id="ab-cd">${H.online ? fmtSec(-tNow()) : fmtMin(mins)}</b><span>Начало в ${start}${H.online ? ` по Москве · в зале ${H.players} ${H.players % 10 === 1 && H.players % 100 !== 11 ? "игрок" : "игроков"}` : " · в зале собираются участники"}</span></div>`;
+            const start = H.online ? H.label : "12:00";
+            board.innerHTML = `<div class="ab-wait"><small>До начала торгов</small><b id="ab-cd">${H.online ? fmtSec(-tNow()) : fmtMin(mins)}</b><span>Начало в ${start}${H.online ? ` по Москве · в зале ${folks(H.people)}` : " · в зале собираются участники"}</span></div>`;
             ppl.innerHTML = `<div class="ab-cat">${H.lots.map((l, i) => `<div><span class="ap-seg ${SEG_CLS[i]}">${i + 1}</span><b>${esc(lotName(l))}</b><em>от ${short(l.start)}</em></div>`).join("")}</div>`;
+            if (needTicket()) return ticketButton();
             ctrl._html = null;
             ctrl.innerHTML = `<button class="auc-bid" disabled><span>Ставки откроются в ${start}</span></button>`;
             say(H.online ? "Добрый вечер! Сегодня торгуются только живые игроки. Скоро начинаем." : "Добрый день, дамы и господа! Скоро начинаем.");
@@ -568,11 +622,11 @@ window.Auction = (() => {
         }
         if (H.status === "done" || !H.live) {
             const mine = H.lots.filter(l => l.winner?.me);
-            board.innerHTML = `<div class="ab-done"><b>Торги окончены</b><span>${mine.length ? `Твои покупки: ${mine.map(l => esc(l.name)).join(", ")}` : H.online ? "В этот раз без покупок — следующие торги через час" : "Сегодня без покупок — приходи на следующие торги"}</span></div>`;
+            board.innerHTML = `<div class="ab-done"><b>Торги окончены</b><span>${mine.length ? `Твои покупки: ${mine.map(l => esc(l.name)).join(", ")}` : H.online ? `Следующие — в ${esc(H.next.label)} по Москве: ${H.next.icon} ${esc(H.next.title)}` : "Сегодня без покупок — приходи на следующие торги"}</span></div>`;
             ppl.innerHTML = `<div class="ab-res">${H.lots.map((l, i) => `<div class="${l.winner?.me ? "me" : ""}"><span>${i + 1}. ${esc(l.name)}</span><b>${l.status === "sold" ? `${rub(l.price)} · №${l.winner?.paddle}` : "не продан"}</b></div>`).join("")}</div>`;
             ctrl._html = null;
             ctrl.innerHTML = mine.length
-                ? `<button class="auc-bid" onclick="Auction.leave(); showScreen('garage')"><span>🚗 К моим машинам</span><b>${H.online ? "они уже в гараже" : "они на стоянке аукциона"}</b></button>`
+                ? `<button class="auc-bid" onclick="Auction.leave(); showScreen('garage')"><span>🚗 К моим машинам</span><b>${H.online ? "" : "они на стоянке аукциона"}</b></button>`
                 : `<button class="auc-bid gray" onclick="Auction.leave()"><span>Выйти из зала</span></button>`;
             say("Торги окончены. Спасибо всем участникам!");
             return;
@@ -581,8 +635,11 @@ window.Auction = (() => {
         if (live.status !== "live") {
             board.innerHTML = `<div class="ab-wait"><small>Лот ${live.i + 1} из ${H.lots.length}</small><b>${live.status === "intro" ? "На подиум!" : "Следующий лот…"}</b><span>${esc(lotName(lot))} · старт ${rub(lot.start)}</span></div>`;
             people(live);
-            ctrl._html = null;
-            ctrl.innerHTML = `<button class="auc-bid" disabled><span>Готовься — сейчас начнём</span><b>старт ${rub(lot.start)}</b></button>`;
+            if (needTicket()) ticketButton();
+            else {
+                ctrl._html = null;
+                ctrl.innerHTML = `<button class="auc-bid" disabled><span>Готовься — сейчас начнём</span><b>старт ${rub(lot.start)}</b></button>`;
+            }
             if (live.status === "intro" && !hall.introSaid) {
                 hall.introSaid = true;
                 say(lot.hidden ? `Лот номер ${live.i + 1} — тёмная лошадка! Что под покрывалом — узнаете после удара молотка. Старт — ${rub(lot.start)}!`
@@ -622,18 +679,21 @@ window.Auction = (() => {
         if (H && H.online) return mskClock();
         try { return fmtGame(gameNowDate(), { hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; }
     }
-    const subText = () => H && H.online ? `только игроки · ${H.players} в зале · ${clockText()} МСК` : `${cityName(H.city)} · ${clockText()}`;
+    const folks = n => `${n} ${n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? "человека" : "человек"}`;
+    const subText = () => H && H.online ? `в зале ${folks(H.people)} · ${clockText()} МСК` : `${cityName(H.city)} · ${clockText()}`;
 
     function people(live) {
         const ppl = $("auc-people"); if (!ppl) return;
-        const list = [...live.bidders, { id: "me", me: true, name: "Ты", paddle: H.paddle, color: "#ff9f32" }];
-        if (ppl.dataset.lot !== String(live.i)) {
-            ppl.dataset.lot = String(live.i);
+        const list = H.online ? [...live.bidders.filter(b => !b.me), ...(H.paddle ? [{ id: H.pid, me: true, name: "Ты", paddle: H.paddle, color: "#ff9f32" }] : [])]
+            : [...live.bidders, { id: "me", me: true, name: "Ты", paddle: H.paddle, color: "#ff9f32" }];
+        const key = `${live.i}:${H.online ? list.map(b => b.id).join() : ""}`;          // в онлайн-зал заходят и посреди торгов
+        if (ppl.dataset.lot !== key) {
+            ppl.dataset.lot = key;
             ppl.innerHTML = list.map((b, i) => `<div class="ap-p ${b.me ? "me" : ""} ${b.online ? "on" : ""}" data-id="${b.id}" style="animation-delay:${i * 0.06}s">
                 <span class="ap-av" style="background:${b.color}">${esc((b.name || "?").replace(/[«»"]/g, "").trim()[0] || "?")}</span>
-                <span class="ap-paddle"><b>${b.paddle}</b></span><small>${esc(b.me ? "Ты" : b.name)}</small></div>`).join("");
+                <span class="ap-paddle"><b>${b.paddle}</b></span><small>${esc(b.me ? "Ты" : b.name)}</small></div>`).join("") || `<p class="ab-empty">Пока ни одной таблички: возьми билет, и лоты твои</p>`;
         }
-        ppl.querySelectorAll(".ap-p").forEach(el => el.classList.toggle("lead", !!(live.leader && el.dataset.id === live.leader.id)));
+        ppl.querySelectorAll(".ap-p").forEach(el => el.classList.toggle("lead", !!(live.leader && el.dataset.id === String(live.leader.id))));
     }
     function raise(b) {
         const el = document.querySelector(`#auc-people .ap-p[data-id="${b.who.id}"]`);
@@ -645,17 +705,30 @@ window.Auction = (() => {
         if (b.who.me) S.bid(); else { S.bid(); hapt("light"); }
     }
 
+    // онлайн-торги можно смотреть и без билета, а ставить — только с ним
+    const needTicket = () => H && H.online && !H.paddle;
+    function ticketButton() {
+        const ctrl = $("auc-ctrl"); if (!ctrl) return;
+        const low = H.cap != null && H.cap <= Math.min(...H.lots.map(l => l.start));
+        const html = low
+            ? `<button class="auc-bid gray wide" disabled><span>👀 Ты в зале как зритель</span></button><div class="auc-bal">Машины здесь от миллиона: ставить можно с 5 уровня</div>`
+            : `<button class="auc-bid wide" onclick="Auction.ticket()"><span>🎟️ Взять билет и ставить</span><b>${H.ticket ? rub(H.ticket) : "бесплатно"}</b></button>
+               <div class="auc-bal">${H.ticket ? "Залог: не выиграешь — вернём" : "Первый билет бесплатно"}. Смотреть можно и без него</div>`;
+        if (ctrl._html !== html) { ctrl.innerHTML = html; ctrl._html = html; }
+    }
+
     function controls(live, lot) {
         const ctrl = $("auc-ctrl"); if (!ctrl) return;
+        if (needTicket()) return ticketButton();
         const me = live.leader && live.leader.me;
-        const p1 = live.next_price, p3 = live.price == null ? lot.start + live.step * 2 : live.price + live.step * 3;
+        const p1 = live.next_price, p3 = live.next3 ?? (live.price == null ? lot.start + live.step * 2 : live.price + live.step * 3);
         const bal = Number(H.balance || 0), cap = H.cap;
         const why = p => me ? "Твоя ставка лидирует" : p > bal ? "Не хватает денег" : cap != null && p >= cap ? "🔒 Выше твоего уровня" : "";
         const w1 = why(p1), w3 = why(p3);
         const html = `
             <button class="auc-bid ${w1 ? "off" : ""}" ${w1 ? "disabled" : ""} onclick="Auction.bid(1)"><span>${w1 || "🙋 Поднять табличку"}</span><b>${rub(p1)}</b></button>
             <button class="auc-bid3 ${w3 ? "off" : ""}" ${w3 ? "disabled" : ""} onclick="Auction.bid(3)"><span>+3 шага</span><b>${short(p3)}</b></button>
-            <div class="auc-bal">Баланс ${rub(bal)} · ${lot.hidden ? "оценка — секрет" : `оценка ${short(lot.est[0])}–${short(lot.est[1])}`}${H.online ? " · ставка блокируется на счету" : ""}</div>`;
+            <div class="auc-bal">Баланс ${rub(bal)} · ${lot.hidden ? "оценка — секрет" : `оценка ${short(lot.est[0])}–${short(lot.est[1])}`}</div>`;
         if (ctrl._html !== html) { ctrl.innerHTML = html; ctrl._html = html; }
     }
 
@@ -664,8 +737,9 @@ window.Auction = (() => {
         hall.bidding = true;
         S.unlock(); hapt("medium");
         try {
-            apply(SRC ? await api("/api/mp/bid", { method: "POST", body: JSON.stringify({ hour: SRC.hour, jump }) })
-                      : await api("/api/auction/bid", { method: "POST", body: JSON.stringify({ jump }) }));
+            const d = SRC ? await mpFetch("/api/mp/bid", { method: "POST", body: JSON.stringify({ hour: SRC.hour, jump }) })
+                          : await api("/api/auction/bid", { method: "POST", body: JSON.stringify({ jump }) });
+            if (!SRC || (H && d.v >= (H.v || 0))) apply(d);
         }
         catch (e) { toast(e.message, "error"); }
         hall.bidding = false;
@@ -676,7 +750,7 @@ window.Auction = (() => {
         if (!hall || !H) return;
         if (H.status === "waiting") {
             const cd = $("ab-cd"); if (cd) cd.textContent = H.online ? fmtSec(-tNow()) : fmtMin(Math.max(0, Math.ceil(-tNow())));
-            if (tNow() >= 0) poll();
+            if (tNow() >= 0) poll();                       // онлайн-зал пришлёт первый лот сам
             return;
         }
         const live = H.live;
@@ -713,11 +787,12 @@ window.Auction = (() => {
         }
         document.body.classList.remove("locked");
         if (!silent && typeof currentScreen !== "undefined" && currentScreen === "map" && window.World) World.render();
-        if (SRC && window.Empire && Empire.mpRefresh) Empire.mpRefresh();
+        if (SRC && window.Torgi) Torgi.refresh();
+        SRC = null;
     }
 
     return {
-        open, render, register, go, enter, enterOnline, deny, closeDeny, leave, bid, sound: k => S[k] && S[k](),
+        open, render, register, go, enter, enterOnline, ticket, deny, closeDeny, leave, bid, sound: k => S[k] && S[k](),
         pickCity: name => { selCity = name; selDay = null; const C = A.cities.find(c => c.name === name); selDay = (C.days.find(d => d.registered) || C.days.find(d => d.reg_open) || C.days[0]).day; render(); },
         pickDay: day => { selDay = day; render(); },
     };

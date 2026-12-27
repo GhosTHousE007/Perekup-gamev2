@@ -1,0 +1,137 @@
+/* Онлайн-торги (torgi.js): карточка в меню, плашка «торги начинаются», приложение. Пути к легендам (paths.js). */
+
+/* ---------- главное меню ---------- */
+.menu-mp { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 6px 12px; border-radius: 16px; border: 1px solid #3b3350; background: linear-gradient(100deg, rgba(166, 108, 240, .26), #171a22 70%); color: #fff; font: inherit; text-align: left; }
+.menu-mp.hidden { display: none; }
+.menu-mp i { flex: none; font-style: normal; font-size: 22px; line-height: 1; }
+.menu-mp span { flex: 1; min-width: 0; }
+.menu-mp b { display: block; font-size: 14px; font-weight: 900; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-mp small { display: block; margin-top: 1px; color: #b9b3c9; font-size: 11.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-mp em { flex: none; font-style: normal; font-size: 14px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.menu-mp.prime { border-color: rgba(212, 167, 44, .55); background: linear-gradient(100deg, rgba(212, 167, 44, .3), #171a22 70%); }
+.menu-mp.st-soon { border-color: var(--accent); } .menu-mp.st-soon em { color: var(--accent); }
+.menu-mp.st-live { border-color: rgba(255, 90, 103, .7); background: linear-gradient(100deg, #5b1524, #8c1d33 35%, #b3263f 50%, #8c1d33 65%, #5b1524); background-size: 260% 100%; animation: tg-fire 3s linear infinite; opacity: 1; transform: none; }
+.menu-mp.st-live small { color: #ffd9de; }
+.menu-mp:active { transform: scale(.985); }
+@keyframes tg-fire { from { background-position: 130% 0; } to { background-position: -130% 0; } }
+.menu-online button em.mo-hot.off { background: rgba(var(--glow-rgb), .14); color: #c9ccd3; }
+
+/* ---------- плашка поверх экрана ---------- */
+.mp-bar { position: fixed; z-index: 1250; left: 10px; right: 10px; top: calc(var(--top-safe, 0px) + 8px); display: flex; align-items: center; max-width: 520px; margin: 0 auto; border-radius: 18px; border: 1px solid rgba(166, 108, 240, .6); background: linear-gradient(100deg, #33254a, #1b1e26 75%); box-shadow: 0 12px 34px rgba(0, 0, 0, .5); color: #fff; opacity: 0; transform: translateY(-120%); transition: transform .35s cubic-bezier(.2, .9, .3, 1), opacity .25s; }
+.mp-bar.on { opacity: 1; transform: none; }
+.mp-bar.b-live { border-color: rgba(255, 90, 103, .75); background: linear-gradient(100deg, #6b1a2b, #1f171c 80%); }
+.mp-bar .mb-go { flex: 1; min-width: 0; display: flex; align-items: center; gap: 11px; padding: 10px 4px 10px 13px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.mp-bar i { flex: none; font-style: normal; font-size: 24px; line-height: 1; }
+.mp-bar span { flex: 1; min-width: 0; }
+.mp-bar b { display: block; font-size: 14.5px; font-weight: 900; }
+.mp-bar small { display: block; margin-top: 1px; color: #cfc8dd; font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-bar em { flex: none; padding: 7px 12px; border-radius: 11px; background: rgba(255, 255, 255, .12); font-style: normal; font-size: 14px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.mp-bar.b-live em { background: #fff; color: #7a1328; }
+.mp-bar .mb-x { flex: none; width: 40px; height: 44px; border: 0; background: none; color: #b9b3c9; font-size: 15px; }
+
+/* ---------- приложение «Онлайн» ---------- */
+.tg-hero { position: relative; padding: 15px 15px 13px; border-radius: 22px; border: 1px solid #3b3350; background: radial-gradient(120% 90% at 100% 0, rgba(166, 108, 240, .34), transparent 60%), #1b1e26; }
+.tg-hero.prime { border-color: rgba(212, 167, 44, .5); background: radial-gradient(120% 90% at 100% 0, rgba(212, 167, 44, .36), transparent 60%), #1b1e26; }
+.tg-hero.live { border-color: rgba(255, 90, 103, .6); }
+.tg-h { display: flex; align-items: center; gap: 13px; }
+.tg-h > i { flex: none; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 17px; background: rgba(255, 255, 255, .08); font-style: normal; font-size: 32px; }
+.tg-h div { min-width: 0; }
+.tg-h small { display: block; color: #b9b3c9; font-size: 12px; font-weight: 800; }
+.tg-hero.live .tg-h small { color: #ff8d8d; }
+.tg-h b { display: block; font-size: 22px; font-weight: 900; line-height: 1.12; }
+.tg-h span { display: block; margin-top: 2px; color: #c9ccd3; font-size: 12.5px; line-height: 1.3; }
+.tg-time { display: grid; grid-template-columns: 1fr 1.25fr; gap: 8px; margin-top: 13px; }
+.tg-time > div { padding: 9px 12px; border-radius: 14px; background: rgba(0, 0, 0, .28); }
+.tg-time small { display: block; color: #9299a8; font-size: 11.5px; font-weight: 700; }
+.tg-time b { display: block; font-size: 19px; font-weight: 900; line-height: 1.25; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tg-time em { display: block; color: #9299a8; font-style: normal; font-size: 11.5px; }
+.tg-hero p { margin: 11px 1px 0; color: #dfe3ea; font-size: 13px; line-height: 1.4; }
+.tg-hero.prime p b { color: #f0d48a; }
+#mp-lots .ap-pr { justify-content: space-between; gap: 8px; } #mp-lots .ap-pr b { font-size: 13px; white-space: nowrap; }
+.tg-side { float: right; color: #9299a8; font-size: 12px; font-weight: 800; }
+
+.tg-sched { display: grid; gap: 6px; }
+.tg-sched button { display: flex; align-items: center; gap: 11px; width: 100%; padding: 9px 13px; border-radius: 15px; border: 1px solid #2c313a; background: #1b1e26; color: #fff; font: inherit; text-align: left; }
+.tg-sched button b { flex: none; width: 50px; font-size: 16px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.tg-sched button i { flex: none; font-style: normal; font-size: 20px; line-height: 1; }
+.tg-sched button span { flex: 1; min-width: 0; font-size: 14px; font-weight: 800; line-height: 1.2; }
+.tg-sched button small { display: block; margin-top: 2px; color: #9299a8; font-size: 12px; font-weight: 700; } .tg-sched u { text-decoration: none; }
+.tg-sched button.prime { border-color: rgba(212, 167, 44, .4); } .tg-sched button.prime small { color: #e4c063; }
+.tg-sched button.on { border-color: var(--accent); background: #262019; }
+.tg-sched button:disabled { opacity: .62; }
+
+.tg-park { display: grid; gap: 7px; }
+.tg-park > div { display: flex; align-items: center; gap: 11px; padding: 8px 10px 8px 8px; border-radius: 15px; border: 1px solid rgba(91, 141, 239, .45); background: #1b1e26; }
+.tg-ph { flex: none; width: 74px; height: 50px; border-radius: 11px; overflow: hidden; background: #101217; } .tg-ph > * { width: 100%; height: 100%; }
+.tg-park span { flex: 1; min-width: 0; } .tg-park span b { display: block; font-size: 13.5px; font-weight: 800; line-height: 1.2; } .tg-park span small { display: block; margin-top: 2px; color: #9299a8; font-size: 12px; }
+.tg-park p { margin: 2px 2px 0; color: #c9ccd3; font-size: 12.5px; line-height: 1.4; } .tg-park a { color: var(--accent); font-weight: 800; }
+
+.tg-feed { border-radius: 18px; border: 1px solid #2c313a; background: #1b1e26; overflow: hidden; }
+.tg-feed button { display: flex; align-items: center; gap: 11px; width: 100%; padding: 10px 13px; border: 0; border-bottom: 1px solid #262b36; background: none; color: #fff; font: inherit; text-align: left; }
+.tg-feed button:last-child { border-bottom: 0; }
+.tg-feed i { flex: none; width: 24px; font-style: normal; font-size: 18px; text-align: center; }
+.tg-feed span { flex: 1; min-width: 0; } .tg-feed b { display: block; font-size: 13.5px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-feed small { display: block; color: #9299a8; font-size: 12px; } .tg-feed em { flex: none; font-style: normal; font-size: 13.5px; font-weight: 900; }
+.tg-feed .leg em { color: #f0d48a; } .tg-feed .me small { color: var(--green); font-weight: 800; }
+.tg-feed .tg-more { justify-content: center; color: var(--accent); font-size: 13px; font-weight: 800; }
+
+.tg-bell { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 11px 13px; border-radius: 17px; border: 1px solid #2c313a; background: #1b1e26; }
+.tg-bell > i { flex: none; font-style: normal; font-size: 21px; }
+.tg-bell span { flex: 1; min-width: 0; } .tg-bell b { display: block; font-size: 14px; font-weight: 800; } .tg-bell small { display: block; margin-top: 1px; color: #9299a8; font-size: 12px; line-height: 1.3; }
+.tg-bell button { flex: none; width: 52px; height: 44px; padding: 7px 0; border: 0; background: none; }
+.tg-bell u { position: relative; display: block; width: 50px; height: 30px; border-radius: 15px; background: #343a46; transition: background .2s; }
+.tg-bell u::after { content: ""; position: absolute; left: 3px; top: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .2s; }
+.tg-bell.on u { background: var(--green); } .tg-bell.on u::after { transform: translateX(20px); }
+
+.tg-two { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: stretch; }
+.tg-watch { min-width: 74px; padding: 0 10px; border-radius: 17px; border: 1px solid #3a414e; background: #242832; color: #fff; font: inherit; font-size: 12px; font-weight: 800; } .tg-watch i { display: block; margin-bottom: 1px; font-style: normal; font-size: 20px; line-height: 1.1; }
+.tg-two .ap-reg { min-width: 0; padding: 0 15px; gap: 8px; font-size: 15px; text-align: left; white-space: nowrap; } .tg-two .ap-reg b { font-size: 15.5px; } .tg-two .ap-reg small { display: block; margin-top: 1px; font-size: 11.5px; font-weight: 700; opacity: .75; }
+#mp-lots .mp-myst span { top: 27px; font-size: 32px; } #mp-lots .mp-myst .em-sil { margin-top: 44px; }
+.ap-reg i { font-style: normal; font-variant-numeric: tabular-nums; }
+.auc-bid.wide { grid-column: 1 / 3; }
+.ab-empty { margin: 0; padding: 4px 2px 8px; color: #b9b3c9; font-size: 13px; }
+
+/* ---------- стоянка в гараже ---------- */
+.garage-parked, .way-enter { display: flex; align-items: center; gap: 12px; width: 100%; margin-bottom: 12px; padding: 12px 14px; border-radius: 18px; border: 1px solid rgba(91, 141, 239, .5); background: linear-gradient(100deg, rgba(91, 141, 239, .22), #1b1e26 70%); color: #fff; font: inherit; text-align: left; }
+.garage-parked i, .way-enter i { flex: none; font-style: normal; font-size: 25px; line-height: 1; }
+.garage-parked span, .way-enter span { flex: 1; min-width: 0; } .garage-parked b, .way-enter b { display: block; font-size: 14.5px; font-weight: 900; }
+.garage-parked small, .way-enter small { display: block; margin-top: 2px; color: #b9c2d3; font-size: 12.5px; line-height: 1.3; } .garage-parked em, .way-enter em { flex: none; font-style: normal; font-size: 20px; color: #9299a8; }
+.way-enter { margin: 12px 0; border-color: rgba(212, 167, 44, .5); background: linear-gradient(100deg, rgba(212, 167, 44, .24), #1b1e26 70%); } .way-enter small { color: #d8cda9; }
+
+/* ---------- пути к легендам ---------- */
+.way .em-sheet { max-height: 90vh; padding-top: 8px; }
+.way-h { display: flex; align-items: center; gap: 11px; margin: 4px 0 13px; }
+.way-h > i { flex: none; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 15px; background: rgba(212, 167, 44, .16); font-style: normal; font-size: 25px; }
+.way-h b { display: block; font-size: 20px; font-weight: 900; } .way-h small { display: block; color: #b9a46c; font-size: 12.5px; font-weight: 700; }
+.way-list { display: grid; gap: 10px; }
+.way-c { padding: 14px; border-radius: 20px; border: 1px solid #2c313a; background: #1b1e26; }
+.way-c.run { border-color: #4a4230; }
+.way-c.ready { border-color: #d4a72c; background: radial-gradient(120% 100% at 100% 0, rgba(212, 167, 44, .28), transparent 60%), #1b1e26; }
+.way-c.off { padding: 11px 14px; opacity: .72; }
+.way-c-h { display: flex; align-items: center; gap: 11px; } .way-c-h > div { flex: 1; min-width: 0; }
+.way-c-h > i { flex: none; font-style: normal; font-size: 27px; line-height: 1; width: 32px; text-align: center; }
+.way-c-h b { display: block; font-size: 16.5px; font-weight: 900; line-height: 1.2; }
+.way-c-h small { display: block; margin-top: 2px; color: #e4c063; font-size: 12.5px; font-weight: 700; line-height: 1.25; }
+.way-c-h em { flex: none; color: var(--green); font-style: normal; font-size: 18px; font-weight: 900; }
+.way-c > p { margin: 10px 0 0; color: #dfe3ea; font-size: 13.5px; line-height: 1.42; }
+.way-c > p.way-note { color: #9ea6b5; font-size: 12.5px; } .way-c.off > p.way-note { margin: 5px 0 0 43px; color: var(--green); font-weight: 700; }
+.way-line { margin-top: 11px; } .way-line > div:first-child { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; font-weight: 800; }
+.way-line b { flex: none; color: #c9ccd3; font-variant-numeric: tabular-nums; } .way-line.ok .tk-pb i { background: var(--green); }
+.way-until { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 11px; padding: 9px 12px; border-radius: 13px; background: rgba(0, 0, 0, .28); font-size: 13px; font-weight: 700; color: #c9ccd3; }
+.way-until b { color: #fff; font-size: 16px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.way-parts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.way-parts span { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 11px; border: 1px dashed #3a414e; color: #838b9b; font-size: 12.5px; font-weight: 700; }
+.way-parts i { font-style: normal; filter: grayscale(1); opacity: .6; } .way-parts span.on { border: 1px solid rgba(57, 201, 138, .5); background: rgba(57, 201, 138, .12); color: #fff; } .way-parts span.on i { filter: none; opacity: 1; }
+.way-sales { margin-top: 10px; border-radius: 14px; background: rgba(0, 0, 0, .24); overflow: hidden; }
+.way-sales div { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; border-bottom: 1px solid #262b36; } .way-sales div:last-child { border-bottom: 0; }
+.way-sales span { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 800; } .way-sales small { display: block; color: #9299a8; font-size: 12px; font-weight: 700; }
+.way-sales button { flex: none; min-height: 36px; padding: 0 15px; border: 0; border-radius: 11px; background: var(--accent); color: #21170d; font: inherit; font-size: 13px; font-weight: 900; } .way-sales button:disabled { opacity: .4; }
+.way-empty { margin-top: 10px; padding: 11px 12px; border-radius: 13px; background: rgba(0, 0, 0, .24); color: #9ea6b5; font-size: 13px; }
+.way-btn { width: 100%; margin-top: 12px; }
+.way-else { margin: 16px 2px 4px; } .way-else > b { font-size: 14.5px; font-weight: 900; }
+.way-else p { display: flex; gap: 10px; margin: 8px 0 0; color: #c9ccd3; font-size: 13px; line-height: 1.4; } .way-else i { flex: none; width: 22px; font-style: normal; font-size: 17px; line-height: 1.2; text-align: center; }
+
+/* низкий экран: пока до торгов далеко, хватает времени на кнопке «Торги» */
+@media (max-height: 700px) { .menu-mp.st-calm { display: none; } }
+@media (max-height: 620px) { .menu-mp { min-height: 34px; padding: 3px 12px; } .menu-mp b { display: none; } .menu-mp small { margin: 0; color: #fff; font-size: 12.5px; } .menu-mp i { font-size: 18px; } }
+@media (prefers-reduced-motion: reduce) { .menu-mp.st-live { animation: none; } .mp-bar { transition: opacity .2s; transform: none; } }

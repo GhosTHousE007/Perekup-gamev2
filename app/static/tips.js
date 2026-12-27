@@ -19,7 +19,7 @@ const STEPS = {
     menu2: [
         ["#menu-story", "📖 Новое: сюжет «С нуля до империи» — главы, награды и свой бизнес. Нажми, чтобы открыть.", "📖 New: story «From zero to empire» — chapters, rewards and your own business. Tap to open."],
         ["#menu-life .ml-house", "🏠 Жильё, номер и личная тачка — твой статус. Их видно в меню и в профиле.", "🏠 Home, plate and personal car show your status — in the menu and in your profile."],
-        ["#menu-online", "🟢 Онлайн: лидеры, война районов, музеи игроков и онлайн-торги каждый час.", "🟢 Online: leaderboards, district war, players' museums and hourly live auctions."],
+        ["#menu-online", "🟢 Онлайн: лидеры, война районов, музеи игроков и онлайн-торги пять раз в день.", "🟢 Online: leaderboards, district war, players' museums and live auctions five times a day."],
     ],
     story: [
         [".em-chapter", "📖 Текущая глава: выполни цели — заберёшь награду и откроешь следующую.", "📖 Current chapter: complete the goals to get the reward and unlock the next one."],
@@ -34,7 +34,7 @@ const STEPS = {
     ],
     museum: [
         [".em-hall", "🏛️ 10 постаментов для легенд. Собери все — получишь титул «Легенда рынка».", "🏛️ 10 pedestals for legends. Collect them all to earn the «Market Legend» title."],
-        [".em-howto", "Легенды попадаются на онлайн-торгах и в наградах сезона. Заходи в музеи других игроков и ставь лайки.", "Legends come from live auctions and season rewards. Visit other players' museums and like them."],
+        [".way-enter", "🗺️ У каждой легенды свой путь: что для этого сделать, написано здесь. Ещё они попадаются на онлайн-торгах.", "🗺️ Every legend has its own path: tap to see what it takes. They also turn up at live auctions."],
     ],
     leaders: [
         [".em-seg", "🌍 Вся игра или 🏙️ по городам — таблицы обновляются сами, игроки живые.", "🌍 Whole game or 🏙️ by city — tables update live, the players are real."],
@@ -51,8 +51,9 @@ const STEPS = {
         ["#wr-map", "🗺️ Флаг — кто держит район, полоска под названием — чья сила больше. Стрелки показывают, кто на кого напал.", "🗺️ The flag shows who holds a district, the bar under the name shows whose power is bigger. Arrows show who attacks whom."],
         ["#wr-panel", "⚔️ Нажми на соседний район и напади: твои продажи начнут бить по нему, а не защищать свой.", "⚔️ Tap a neighbouring district and attack: your sales will hit it instead of defending your own."],
     ],
-    mp: [
-        [".mp-hero2", "🌐 Онлайн-торги каждый час в :00. Ставят только живые игроки, билет — 250 000 ₽.", "🌐 Live auctions every hour at :00. Only real players bid, a ticket costs 250,000 ₽."],
+    mp2: [
+        [".tg-hero", "🌐 Онлайн-торги пять раз в день, у каждого зала своя тема. Ставят только живые игроки, а смотреть можно и без билета.", "🌐 Live auctions five times a day, each with its own theme. Only real players bid, and you can watch without a ticket."],
+        [".tg-two", "🎟️ Первый билет бесплатно. Потом это залог: ничего не выиграл — деньги вернутся.", "🎟️ The first ticket is free. After that it's a deposit: win nothing and you get the money back."],
         ["#mp-lots .mp-hid", "❓ Последний лот — тёмная лошадка: что за машина, узнаешь только после удара молотка.", "❓ The last lot is a dark horse: you'll only see the car after the hammer falls."],
     ],
     home: [
@@ -172,7 +173,7 @@ function current() {
         if (document.querySelector("#season-body .wr")) return War.on() ? "war" : null;      // до старта карта войны без подсказок
         if (War.on()) return null;
     }
-    if (k === "auction" && document.getElementById("mp-body") && !document.getElementById("mp-body").classList.contains("hidden")) return "mp";
+    if (k === "auction" && document.getElementById("mp-body") && !document.getElementById("mp-body").classList.contains("hidden")) return "mp2";
     return k;
 }
 // новичок сначала смотрит пролог, выбирает ник и город — подсказки ждут

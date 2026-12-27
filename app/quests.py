@@ -214,7 +214,7 @@ def paths_view(conn, pid):
     out = []
     for p in PATHS:
         key, row = p["key"], rows.get(p["key"])
-        base = {**p, "name": E.LEGEND_BY_KEY[key]["name"], "color_hex": E.LEGEND_BY_KEY[key]["color_hex"], "lines": []}
+        base = {**p, "name": E.LEGEND_BY_KEY[key]["name"], "lines": []}
         if row and row["done_at"]:
             out.append({**base, "state": "done", "note": "✅ Путь пройден"})
         elif key in have and key != "smotra":

@@ -32,9 +32,9 @@ window.Unlock = (() => {
         { id: "museum", sel: "#menu-online button[onclick*=\"openMuseum\"]", icon: "🏛️", title: "Музей легенд", en_title: "Museum of legends",
           text: "Десять легендарных машин со своими историями. Собери все", en_text: "Ten legendary cars with their own stories. Collect them all",
           need: s => s.lvl >= 5 || s.ch >= 3, go: () => Empire.openMuseum(0) },
-        { id: "mp", sel: "#menu-online button[onclick*=\"openMp\"]", icon: "🌐", title: "Онлайн-торги", en_title: "Online auction",
-          text: "Каждый час 5 лотов только против живых игроков. Последний — под покрывалом", en_text: "5 lots every hour against real players only. The last one is under a cover",
-          need: s => s.lvl >= 5 || s.ch >= 3, go: () => Empire.openMp() },
+        { id: "mp", sel: "#mo-mp", icon: "🌐", title: "Онлайн-торги", en_title: "Online auction",
+          text: "Пять раз в день: 5 машин и только живые игроки. Последняя — под покрывалом", en_text: "Five times a day: 5 cars and real players only. The last one is under a cover",
+          need: s => s.lvl >= 5 || s.ch >= 3, go: () => Torgi.open() },
     ];
     const load = k => { try { const v = localStorage.getItem(k); return v === null ? null : new Set(JSON.parse(v)); } catch (e) { return null; } };
     const save = (k, set) => { try { localStorage.setItem(k, JSON.stringify([...set])); } catch (e) {} };

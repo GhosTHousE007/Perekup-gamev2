@@ -1,5 +1,5 @@
 // «С нуля до империи»: сюжет и долг, статус и жизнь, музей легенд, а в блоке «Онлайн» —
-// таблица лидеров, сезон с картой районов и онлайн-аукцион, где ставят только живые игроки.
+// таблица лидеров и сезон с картой районов. Онлайн-торги — torgi.js, пути к легендам — paths.js.
 window.Empire = (() => {
     const $ = id => document.getElementById(id);
     const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -18,8 +18,6 @@ window.Empire = (() => {
     const CITY_SHORT = { "Санкт-Петербург": "Петербург", "Нижний Новгород": "Н. Новгород", "Ростов-на-Дону": "Ростов" };
     const cityName = c => CITY_SHORT[c] || c;
     const AVA = ["#ff9f32", "#5b8def", "#3ccf7a", "#e04b6b", "#a66cf0", "#2bb6b0", "#d4a72c", "#e0703d"];
-    const yrs = y => window.I18N && I18N.lang === "en" ? String(y || "").replace("-е", "s") : (y || "");   // «2010-е» → «2010s»
-    const BODY = { sedan: "седан", hatch: "хэтчбек", suv: "внедорожник", wagon: "универсал", coupe: "купе", van: "минивэн", pickup: "пикап" };
     const calm = () => { try { return matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return false; } };
 
     let S = null;                  // последнее «empire» из /api/state
@@ -142,20 +140,13 @@ window.Empire = (() => {
         renderOnline();
     }
 
-    // Блок «Онлайн» в меню: сколько людей в игре и что с торгами. Обновляется с каждой отметкой телефона.
+    // Блок «Онлайн» в меню: сколько людей в игре. Обновляется с каждой отметкой телефона. Торги — в torgi.js.
     function renderOnline(online) {
         const e = S;
         if (!e) return;
         if (online != null) e.online = online;
         const cnt = $("mo-count");
         if (cnt) cnt.textContent = `${num(e.online || 0)} в игре`;
-        // «Торги»: свой билет, «LIVE» в первые минуты часа или время следующих торгов
-        const mt = document.querySelector(".menu-online .mo-hot");
-        if (mt) {
-            const live = mskMin() < 6;
-            mt.textContent = e.mp_ticket ? `🎟️${e.mp_ticket}` : live ? "LIVE" : mskNext();
-            mt.classList.toggle("off", !e.mp_ticket && !live);
-        }
     }
 
     // Блок «Статус и жизнь» в профиле
@@ -214,6 +205,7 @@ window.Empire = (() => {
             </div>` : `<div class="em-chapter ready"><div class="em-ch-h"><span>👑</span><div><small>Сюжет пройден</small><b>Ты — Легенда рынка</b></div></div></div>`}
             ${st.debt > 0 ? debtHTML(st) : ""}
             ${bizHTML(biz, st)}
+            ${window.Paths ? Paths.cardForStory() : ""}
             <div class="tk-sec"><b>Все главы</b><small>${st.chapters.filter(c => c.state === "done").length} из 5 пройдено</small></div>
             ${st.chapters.map(c => `<div class="em-chrow ${c.state}"><span>${c.state === "lock" ? "🔒" : c.icon}</span>
                 <div><b>Глава ${c.n} · ${esc(c.title)}</b><small>${c.state === "done" ? "✓ пройдена" : c.state === "cur" ? "сейчас" : `откроется после главы ${c.n - 1}`}</small>
@@ -397,11 +389,12 @@ window.Empire = (() => {
     }
     let lastList = null, muLeave = 0;
     const muDock = m => m.mine
-        ? [{k: "howto", html: "<i>📜</i> Где искать"}, {k: "players", html: "<i>🏛️</i> Музеи игроков"}]
+        ? [{k: "paths", html: "<i>🗺️</i> Пути к легендам"}, {k: "players", html: "<i>🏛️</i> Музеи игроков"}]
         : [{k: "like", cls: "like" + (m.liked ? " on" : ""), html: `<i>${m.liked ? "❤️" : "🤍"}</i> ${m.liked ? "Нравится" : "Лайкнуть"} <em>${m.likes}</em>`},
            {k: "home", html: "<i>🏛️</i> Мой музей"}];
-    // выезжающая панель поверх зала: «Где искать легенды» и «Музеи игроков»
-    function muPanel(kind) {
+    const LIST_BTN = `<button class="mu-switch big" onclick="Paths.close(); Empire.museumMode('2d')">🗂 Показать зал списком</button>`;
+    // выезжающая панель поверх зала: «Музеи игроков»
+    function muPanel() {
         const m = lastMuseum; if (!m) return;
         let p = $("mu-pan");
         if (!p) {
@@ -410,15 +403,12 @@ window.Empire = (() => {
             document.body.appendChild(p);
         }
         const head = (ico, t, sub) => `<div class="mu-pan-h"><i>${ico}</i><div><b>${t}</b><small>${sub}</small></div><button class="mu-pan-x" onclick="Empire.closePanel()" aria-label="Закрыть">✕</button></div>`;
-        const html = kind === "howto"
-            ? head("📜", "Где искать легенды", `${m.count} из ${m.total} уже в музее`) + howtoHTML(m)
-              + `<button class="mu-switch big" onclick="Empire.museumMode('2d')">🗂 Показать зал списком</button>`
-            : head("🏛️", "Музеи игроков", "заходи в гости и ставь лайки")
+        const html = head("🏛️", "Музеи игроков", "заходи в гости и ставь лайки")
               + `<div class="mu-pan-me"><b>${m.count ? "#" + m.rank : "—"}</b><span>Твой музей: ${m.count} из ${m.total} · ❤️ ${m.likes} · 👁 ${m.visits}</span></div>`
               + (lastList ? listHTML(m, lastList) : `<p class="muted">Загружаем…</p>`);
         p.innerHTML = `<div class="em-sheet mu-pan"><div class="sheet-handle"></div>${html}</div>`;
         p.classList.add("on"); hapt();
-        stagger(p.querySelector(".em-list") || p.querySelector(".em-howto"));
+        stagger(p.querySelector(".em-list"));
         // потянуть панель за ручку вниз — закрыть
         const sh = p.querySelector(".mu-pan");
         let y0 = null, dy = 0;
@@ -429,15 +419,6 @@ window.Empire = (() => {
     }
     function closePanel() { const p = $("mu-pan"); if (p) p.classList.remove("on"); }
 
-    const howtoHTML = m => `
-            <div class="em-howto" id="em-howto">
-                <b>Где искать легенды</b>
-                <div><span>🌐</span><p>Онлайн-аукцион: в каждой часовой партии с шансом <b>${m.legend_chance}%</b> под покрывалом — экспонат музея</p></div>
-                <div><span>🛒</span><p>Обычный авторынок: одна легенда продаётся там за <b>1 000 000 000 ₽</b> — заработай и забери</p></div>
-                <div><span>🏁</span><p>Сезон: лучший перекуп города в конце недели получает <b>случайную легенду</b>, которой у него ещё нет</p></div>
-                <div><span>📜</span><p>У каждой легенды своя история — нажми на постамент, когда поставишь её в музей</p></div>
-                <small>Купленная легенда сразу встаёт на постамент: продать её нельзя.${m.total > m.legends_ready ? ` Ещё ${m.total - m.legends_ready} ${plural(m.total - m.legends_ready, "легенда", "легенды", "легенд")} — скоро.` : ""}</small>
-            </div>`;
     const listHTML = (m, list) => list ? `<div class="tk-sec"><b>🏛️ Музеи игроков</b><small>заходи в гости и ставь лайки</small></div>
                 <div class="em-list">${list.rows.length ? list.rows.slice(0, 15).map((r, i) => `<button class="em-row" style="--r:${i}" onclick="Empire.openMuseum(${r.pid})">
                     ${ava(r.nick, r.pid, "", r.online)}<div><b>${esc(r.nick)}${crown(r)}</b><small>${r.level} ур. · ${esc(cityName(r.city || ""))}</small></div>
@@ -471,11 +452,12 @@ window.Empire = (() => {
                     unveil, startSlot: unveil, dock: muDock(m),
                     onBack: () => goMenu(),
                     onDock: (k, el) => {
-                        if (k === "howto" || k === "players") muPanel(k);
+                        if (k === "paths") Paths.open(LIST_BTN);
+                        else if (k === "players") muPanel();
                         else if (k === "like") like(o.pid, el);
                         else if (k === "home") openMuseum(0);
                     },
-                    onHint: () => muPanel("howto"),
+                    onHint: () => Paths.open(LIST_BTN),
                     onSoon: () => toast("Эта легенда появится в следующих обновлениях", "info", 3000),
                     onFail: () => { flat(true); museumCtl = null; loadMuseum(null, false); },
                 });
@@ -503,7 +485,7 @@ window.Empire = (() => {
                 <div class="em-ped-car">${s.have && window.CarArt ? CarArt.svg({ ...s, price: s.value }) : SIL}<span style="animation-delay:${(i * 0.29) % 2.4}s">${s.have ? "" : "?"}</span></div>
                 <div class="em-ped-base"><small>Легенда №${s.n}</small><b>${s.have ? esc(s.name) : s.known ? "Не найдена" : "Скоро"}</b></div>
             </div>`).join("")}</div>
-            ${howtoHTML(m)}
+            ${m.mine ? Paths.cardForStory() : ""}
             ${list ? listHTML(m, list) : `<button class="secondary-button em-wide" onclick="Empire.openMuseum(0)">‹ В свой музей</button>`}`;
         if (anim) stagger(box);
         if (anim) countUps(box);
@@ -769,151 +751,9 @@ window.Empire = (() => {
     }
 
     // =================================================================
-    // ОНЛАЙН-ТОРГИ: каталог — как у обычного аукциона, зал — тот же (Auction.enterOnline)
-    // =================================================================
-    let MP = null, mpTimer = null, mpTick = null, skew = 0, aucTab = "hall", busy = false, mpFirst = true, fromMenu = false, mpSel = 0;
-    try { aucTab = localStorage.getItem("auc-tab") || "hall"; } catch (e) {}
-
-    const msTo = iso => new Date(iso).getTime() - (Date.now() + skew);
-    // Обратный отсчёт словами, чтобы не путать с часами в игре: «22 мин 05 с»
-    const clock = ms => {
-        const s = Math.max(0, Math.ceil(ms / 1000)), m = Math.floor(s / 60), h = Math.floor(m / 60);
-        return h ? `${h} ч ${String(m % 60).padStart(2, "0")} мин` : m ? `${m} мин ${String(s % 60).padStart(2, "0")} с` : `${s} с`;
-    };
-    const mskMin = () => { try { return Number(new Intl.DateTimeFormat("ru-RU", { minute: "numeric", timeZone: "Europe/Moscow" }).format(new Date())); } catch (e) { return new Date().getMinutes(); } };
-    const mskNext = () => { try { return `${String((Number(new Intl.DateTimeFormat("ru-RU", { hour: "numeric", hourCycle: "h23", timeZone: "Europe/Moscow" }).format(new Date())) + 1) % 24).padStart(2, "0")}:00`; } catch (e) { return ""; } };
-
-    function aucTabs() {
-        const bar = $("auc-tabs");
-        if (!bar) return;
-        bar.innerHTML = `<button class="${aucTab === "hall" ? "on" : ""}" onclick="Empire.aucTab('hall')">🔨 Торги в городе</button>
-            <button class="${aucTab === "mp" ? "on" : ""}" onclick="Empire.aucTab('mp')"><i class="em-dot" style="${phase(1600)}"></i>Онлайн</button>`;
-        $("auction-body").classList.toggle("hidden", aucTab !== "hall");
-        $("mp-body").classList.toggle("hidden", aucTab !== "mp");
-        if (aucTab === "mp") mpStart(); else mpStop();
-    }
-    function setAucTab(t) { aucTab = t; try { localStorage.setItem("auc-tab", t); } catch (e) {} hapt(); aucTabs(); }
-    // из блока «Онлайн» в меню — сразу в онлайн-торги, а «назад» вернёт в меню
-    function openMp() { aucTab = "mp"; fromMenu = true; try { localStorage.setItem("auc-tab", "mp"); } catch (e) {} showScreen("auction"); }
-    function backToMenu() { const r = fromMenu; fromMenu = false; return r; }
-
-    function mpStart() {
-        mpFirst = true;
-        mpLoad();
-        clearInterval(mpTimer); clearInterval(mpTick);
-        mpTimer = setInterval(() => { if (currentScreen === "auction" && aucTab === "mp" && !gameAsleep() && !document.getElementById("auc")) mpLoad(); }, 5000);
-        mpTick = setInterval(mpClock, 1000);
-    }
-    function mpStop() { clearInterval(mpTimer); clearInterval(mpTick); mpTimer = mpTick = null; }
-    function mpRefresh() { if (currentScreen === "auction" && aucTab === "mp") mpLoad(); }
-
-    async function mpLoad() {
-        if (busy) return;
-        try { const d = await api("/api/mp"); skew = new Date(d.now).getTime() - Date.now(); MP = d; mpRender(); }
-        catch (e) { const b = $("mp-body"); if (b && !MP) b.innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
-    }
-
-    const phaseText = s => s.phase === "live" ? `🔴 идут · лот ${s.lot_now} из 5` : s.phase === "done" ? "окончены" : `через ${clock(msTo(s.starts))}`;
-    const players = n => `${n} ${plural(n, "игрок", "игрока", "игроков")}`;
-
-    function ticketHTML(s) {
-        return `<div class="ap-ticket today mp-ticket">
-            <div class="ap-tk-l"><small>Онлайн-торги · билет</small><b>${esc(s.label)} по Москве</b>
-                <span>${s.phase === "live" ? `🔴 Идут · лот ${s.lot_now} из 5` : `Начало через <i data-cd="${esc(s.starts)}">${clock(msTo(s.starts))}</i>`}</span>
-                <em>👥 ${players(s.players)} с билетами</em></div>
-            <div class="ap-tk-r"><small>табличка</small><b>№${s.paddle}</b><i class="ap-qr"></i></div>
-            <div class="ap-tk-btns"><button class="primary-button small-button" onclick="Empire.mpEnter('${esc(s.hour)}')">🔨 Войти в зал</button></div>
-        </div>`;
-    }
-
-    function lotCard(l, i, s) {
-        const hid = l.hidden;
-        const ph = hid ? `<div class="mp-myst">${SIL}<span style="${phase(2400)}">?</span><small>${esc(yrs(l.years))} · ${esc(BODY[l.body] || "")}</small></div>`
-            : (window.marketCarPhoto ? marketCarPhoto({ ...l, id: i + 11, market_price: l.est && l.est[0] }) : "");
-        const now = s.phase === "live" && (l.status === "live" || l.status === "intro");
-        const res = l.status === "sold" ? `<div class="mp-res ${l.mine ? "mine" : ""}">🔨 ${l.mine ? "Твой лот" : `Продано: ${esc(l.winner)}`} · ${rub(l.price)}</div>`
-            : l.status === "unsold" ? `<div class="mp-res un">Без ставок — снят с торгов</div>`
-            : now ? `<div class="mp-res now"><i class="em-dot" style="${phase(1600)}"></i>Сейчас на подиуме</div>` : "";
-        return `<div class="ap-lot ${hid ? "mp-hid" : ""} ${now ? "mp-now" : ""}" style="--i:${i}">
-            <div class="ap-lot-ph">${ph}<span class="ap-seg s${i + 1}">${esc(l.segment)}</span><span class="ap-no">Лот ${i + 1}</span>
-                ${hid ? `<span class="mp-tag">❓ Тёмная лошадка</span>` : ""}${l.legend ? `<span class="mp-tag leg">🏛️ Экспонат музея</span>` : ""}</div>
-            <div class="ap-lot-b"><b>${hid ? "Тёмная лошадка" : esc(l.name)}</b>
-                <small>${hid ? `${esc(yrs(l.years))} · ${esc(l.segment)} · покажут только после удара молотка` : `${l.year} · ${num(l.mileage)} км · ${esc(l.condition)} · ${esc(l.gearbox || "")}`}</small>
-                <small class="ap-src">${esc(l.source)}</small>
-                <div class="ap-pr"><span><small>Старт</small><b>${rub(l.start)}</b></span><span><small>Оценка</small><b>${hid ? "секрет" : `${short(l.est[0])} – ${short(l.est[1])}`}</b></span></div>
-                ${res}</div>
-        </div>`;
-    }
-
-    function stickyHTML(s) {
-        if (s.registered && s.phase !== "done")
-            return `<button class="ap-reg ok" onclick="Empire.mpEnter('${esc(s.hour)}')"><span>🔨 Войти в зал · табличка №${s.paddle}</span><b>${s.phase === "live" ? "идут!" : `<i data-cd="${esc(s.starts)}">${clock(msTo(s.starts))}</i>`}</b></button>`;
-        if (s.phase === "done")
-            return `<div class="ap-reg-closed">Торги ${esc(s.label)} окончены — билеты на ${esc(MP.sessions[1].label)} уже продаются</div>`;
-        return `<button class="ap-reg" onclick="Empire.mpBuy('${esc(s.hour)}', this)"><span>🎟️ Билет на ${esc(s.label)}${s.phase === "live" ? " · идут" : ""}</span><b>${short(MP.ticket).replace(" тыс.", " тыс. ₽")}</b></button>`;
-    }
-
-    function mpRender() {
-        const b = $("mp-body");
-        if (!b || !MP) return;
-        const ses = MP.sessions;
-        if (mpFirst) mpSel = ses[0].phase !== "done" ? 0 : 1;
-        const cur = ses[mpSel];
-        const mine = ses.filter(s => s.registered && s.phase !== "done");
-        const act = ses.find(s => s.phase !== "done" && !s.registered);     // ближайшие торги, на которые ещё нет билета
-        const y = window.scrollY;
-        b.innerHTML = `
-            <div class="ap-hero mp-hero2">
-                <div class="ap-hero-glow"></div>
-                <div class="ap-logo"><span>🌐</span><div><b>ОНЛАЙН-ТОРГИ</b><small><i class="em-dot" style="${phase(1600)}"></i>только живые игроки — без ботов</small></div></div>
-                <div class="ap-facts"><div><b>:00</b><small>каждый час</small></div><div><b>5</b><small>лотов</small></div><div><b>${short(MP.ticket).replace(" тыс.", "к")}</b><small>билет</small></div></div>
-                <p>Тот же зал, что на городском аукционе: подиум, кулисы, «раз… два… продано!». Но таблички поднимают только игроки. Последнюю машину выводят под покрывалом — что это, узнаешь после удара молотка.</p>
-                ${act ? `<div class="mp-cta">${stickyHTML(act)}</div>` : ""}
-            </div>
-            ${mine.length ? `<div class="ap-h">Мои билеты</div><div class="ap-tickets">${mine.map(ticketHTML).join("")}</div>` : ""}
-            <div class="ap-h">Торги <span class="mp-online"><i class="em-dot" style="${phase(1600)}"></i>в игре ${num(MP.online)}</span></div>
-            <div class="ap-days mp-days">${ses.map((s, i) => `<button class="${i === mpSel ? "on" : ""}" onclick="Empire.mpPick(${i})">
-                <b>${esc(s.label)}${s.registered && s.phase !== "done" ? " · 🎟️" : ""}</b><small data-ph="${i}">${phaseText(s)}</small></button>`).join("")}</div>
-            <div class="ap-lots" id="mp-lots">${cur.lots.map((l, i) => lotCard(l, i, cur)).join("")}</div>
-            <div class="ap-note">⚖️ Ставка сразу блокируется на счету: перебили — деньги мгновенно возвращаются. Выиграл — машина сразу едет в гараж родного города, нужно свободное место. Осмотра нет, лоты как есть. В зал пускают только с билетом — ${rub(MP.ticket)} за одни торги.</div>
-            <div class="ap-sticky">${stickyHTML(cur)}</div>`;
-        if (mpFirst) { stagger($("mp-lots")); mpFirst = false; }
-        else window.scrollTo(0, y);
-    }
-
-    function mpClock() {
-        if (!MP || currentScreen !== "auction" || aucTab !== "mp") return;
-        document.querySelectorAll("#mp-body [data-cd]").forEach(el => { el.textContent = clock(msTo(el.dataset.cd)); });
-        document.querySelectorAll("#mp-body [data-ph]").forEach(el => { const s = MP.sessions[Number(el.dataset.ph)]; if (s) el.textContent = phaseText(s); });
-        // торги начались — обновить сразу, не дожидаясь опроса
-        if (MP.sessions.some(s => s.phase === "waiting" && msTo(s.starts) <= 0)) mpLoad();
-    }
-
-    function mpPick(i) { mpSel = i; hapt(); mpRender(); }
-
-    async function mpBuy(hour, btn) {
-        const s = MP.sessions.find(x => x.hour === hour);
-        if (!(await askConfirm(`Билет на онлайн-торги ${s.label} — ${rub(MP.ticket)}. Один билет — одни торги, деньги за него не возвращаются. Покупаем?`))) return;
-        const [x, y] = center(btn);
-        busy = true;
-        try {
-            const r = await post("/api/mp/register", { hour });
-            haptic("success"); burst(x, y, { emoji: ["🎟️", "✨", "🔨"], n: 16 });
-            toast(r.message, "success", 4500);
-            refresh();
-            busy = false;
-            await mpLoad();
-            if (s.phase === "live" || msTo(s.starts) < 60000) setTimeout(() => mpEnter(hour), 600);
-        } catch (e) { toast(e.message, "error"); }
-        busy = false;
-    }
-    function mpEnter(hour) { if (window.Auction && Auction.enterOnline) Auction.enterOnline(hour); }
-
-    // =================================================================
     // ЭКРАНЫ
     // =================================================================
     function onScreen(name) {
-        if (name !== "auction") { mpStop(); fromMenu = false; }
         if (name !== "leaders" && name !== "season") clearInterval(live);
         if (name === "story") loadStory();
         if (name === "life") loadLife();
@@ -931,13 +771,12 @@ window.Empire = (() => {
         if (name === "leaders") { loadLeaders(); startLive("leaders"); }
         if (name !== "season" && window.War) War.stop();
         if (name === "season") { if (window.War) War.open(); else oldSeason(); }
-        if (name === "auction") aucTabs();
     }
 
     return {
         applyState, profileHTML, onScreen, plateHTML, burst,
         claim, repay, buyBiz, collect, house, plate, pickCar,
         openMuseum, legend, preloadMuseum, like, museumMode, closePanel, lb, card, closeCard, pickDistrict, seasonCity, focus, oldSeason, oldStop,
-        aucTab: setAucTab, openMp, backToMenu, online: renderOnline, mpPick, mpBuy, mpEnter, mpRefresh,
+        online: renderOnline, stagger, sil: SIL,
     };
 })();
