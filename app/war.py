@@ -717,6 +717,7 @@ def settle_season(conn, s):
         WHERE season=%s AND points >= %s ORDER BY player_id, points DESC, district""", (s, PRIZE_MIN)).fetchall()
     best = conn.execute("""SELECT city, district FROM season_points WHERE season=%s GROUP BY city, district
                            ORDER BY SUM(points) DESC, city, district LIMIT 1""", (s,)).fetchone()
+    M.quests.on_season(conn, s, best)            # «Бумер» — лучшему в сильнейшей команде
     for r in rows:
         pid, st = r["player_id"], all_states.get(r["city"])
         held = st["held"].get(r["district"], []) if st else []

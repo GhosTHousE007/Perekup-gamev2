@@ -33,6 +33,7 @@ WEBAPP_URL = os.getenv(
 BOT_MODE = os.getenv("BOT_MODE", "polling").strip().lower()
 
 PLAY_URL = "https://t.me/perekupcargamebot?startapp"
+MP_URL = "https://t.me/perekupcargamebot?startapp=mp"      # сразу открывает онлайн-торги
 
 
 def _parse_admin_id():
@@ -183,6 +184,11 @@ def build_dispatcher(bot):
     async def start(message: Message):
         name = html.escape(message.from_user.first_name or "игрок")
         payload = ((message.text or "").split(maxsplit=1) + [""])[1].strip()
+        try:                                  # раз написал сам — боту снова можно слать ему напоминания
+            from . import torgi
+            await asyncio.to_thread(torgi.bot_alive, message.from_user.id)
+        except Exception as error:
+            print(f"[BOT ALIVE ERROR] {type(error).__name__}: {error}")
         if payload:
             try:
                 from . import main as M
@@ -721,6 +727,58 @@ def build_dispatcher(bot):
         drafts[ADMIN_ID] = draft
         await message.answer("Публикуем?", reply_markup=admin_keyboard())
 
+    # ---------------- онлайн-торги ----------------
+    @dp.callback_query(F.data == "mp_mute")
+    async def mp_mute(callback: CallbackQuery):
+        """Кнопка «Не напоминать» под сообщением о торгах."""
+        from . import main as M, torgi
+
+        def off():
+            with M.db(quiet=True) as conn:
+                torgi.set_notify(conn, callback.from_user.id, False)
+        try:
+            await asyncio.to_thread(off)
+        except Exception as error:
+            print(f"[MP MUTE ERROR] {type(error).__name__}: {error}")
+            await callback.answer("Не получилось, попробуй ещё раз", show_alert=True)
+            return
+        await callback.answer("🔕 Больше не напомню о торгах. Включить обратно: игра → Торги → колокольчик", show_alert=True)
+        try:
+            await callback.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔨 Открыть торги", web_app=WebAppInfo(url=f"{WEBAPP_URL}/?go=mp"))]]))
+        except Exception:
+            pass
+
+    def mp_keyboard(cast, post):
+        return InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔕 Выключить напоминания всем" if cast else "🔔 Включить напоминания всем", callback_data="mp_adm:cast")],
+            [InlineKeyboardButton(text="📢 Выключить посты в канал" if post else "📢 Включить посты в канал", callback_data="mp_adm:post")]])
+
+    @dp.message(Command("torgi"))
+    async def admin_torgi(message: Message):
+        if not await guard(message):
+            return
+        from . import torgi
+        r = await run(torgi.admin_view)
+        if r[0] is None:
+            await message.answer(r[1])
+            return
+        await message.answer(r[0], parse_mode="HTML", reply_markup=mp_keyboard(r[1], r[2]))
+
+    @dp.callback_query(F.data.startswith("mp_adm:"))
+    async def admin_torgi_toggle(callback: CallbackQuery):
+        if not is_admin(callback.from_user.id):
+            await callback.answer("Нет доступа", show_alert=True)
+            return
+        from . import torgi
+        await asyncio.to_thread(torgi.admin_toggle, callback.data.split(":")[1])
+        text, cast, post = await asyncio.to_thread(torgi.admin_view)
+        await callback.answer("Готово")
+        try:
+            await callback.message.edit_text(text, parse_mode="HTML", reply_markup=mp_keyboard(cast, post))
+        except Exception:
+            pass
+
     @dp.callback_query(F.data == "post_cancel")
     async def cancel_preview(callback: CallbackQuery):
         if not is_admin(callback.from_user.id):
@@ -846,6 +904,22 @@ def notify_user_threadsafe(loop, chat_id, text, play=True):
     asyncio.run_coroutine_threadsafe(send(), loop)
 
 
+def notify_channel_threadsafe(loop, text):
+    """Пост в канал из любого потока: крупные покупки на онлайн-торгах."""
+    if _bot is None or loop is None:
+        return
+
+    async def send():
+        try:
+            await _bot.send_message(CHANNEL_ID, text, parse_mode="HTML", link_preview_options=LinkPreviewOptions(is_disabled=True),
+                                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                                        [InlineKeyboardButton(text="🔨 На торги", url=MP_URL, style="success")]]))
+        except Exception as error:
+            print(f"[CHANNEL AUTO POST ERROR] {type(error).__name__}: {error}")
+
+    asyncio.run_coroutine_threadsafe(send(), loop)
+
+
 def _on_polling_done(task):
     global _last_error
 
@@ -899,6 +973,7 @@ async def start_bot():
                 BotCommand(command="src", description="Реклама: кто сколько привёл"),
                 BotCommand(command="refs", description="Топ пригласивших"),
                 BotCommand(command="war", description="Война районов: кто где"),
+                BotCommand(command="torgi", description="Онлайн-торги: залы и напоминания"),
                 BotCommand(command="promo", description="Промокоды: создать и список"),
                 BotCommand(command="team", description="Кому ещё приходят уведомления"),
                 BotCommand(command="post", description="Пост в канал"),

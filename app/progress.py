@@ -204,6 +204,9 @@ DAILY_POOL = [
     {"id": "d_buyer", "icon": "🙋", "title": "Покажи машину покупателю на осмотре", "key": "buyer_inspect", "goal": 1,
      "xp": 40, "money": 0},
 ]
+# Ещё одно задание дня, каждый день — у тех, кому уже открыты онлайн-торги (как в unlock.js).
+MP_DAILY = {"id": "d_mp", "icon": "🔨", "title": "Сделай ставку на онлайн-торгах", "key": "mp_bid", "goal": 1, "xp": 80, "money": 25_000}
+MP_LEVEL, MP_CHAPTER = 5, 3
 
 ACHIEVEMENTS = [
     {"id": "a_sell10", "icon": "🚗", "title": "Продай 10 машин", "key": "sell", "goal": 10, "xp": 300, "money": 50_000},
@@ -219,6 +222,10 @@ ACHIEVEMENTS = [
      "xp": 400, "money": 0},
     {"id": "a_buy30m", "icon": "🚀", "title": "Купи суперкар дороже 30 млн", "key": "buy_price", "goal": 30_000_000,
      "xp": 800, "money": 0},
+    {"id": "a_mpwin1", "icon": "🔨", "title": "Выиграй машину на онлайн-торгах", "key": "mp_win", "goal": 1, "xp": 300, "money": 0},
+    {"id": "a_mpwin10", "icon": "🎟️", "title": "Выиграй 10 машин на онлайн-торгах", "key": "mp_win", "goal": 10,
+     "xp": 1500, "money": 500_000},
+    {"id": "a_mplegend", "icon": "❓", "title": "Забери легенду из-под покрывала", "key": "mp_legend", "goal": 1, "xp": 2000, "money": 0},
 ]
 
 
@@ -236,7 +243,7 @@ def daily_for(pid):
     while len(picked) < 3 and pool:
         picked.append(pool.pop(seed % len(pool)))
         seed //= 7
-    return picked
+    return picked + [MP_DAILY]
 
 
 @per_tx("player_task_claims")
@@ -277,7 +284,8 @@ def tasks_state(conn, pid, level, extra=None):
             first_open = False
         story.append(view)
 
-    daily = [task_view(t, today.get(t["key"], 0), (t["id"], today_key()) in got) for t in daily_for(pid)]
+    mp = level >= MP_LEVEL or life.get("@chapter", 1) >= MP_CHAPTER
+    daily = [task_view(t, today.get(t["key"], 0), (t["id"], today_key()) in got) for t in daily_for(pid) if mp or t is not MP_DAILY]
     achievements = [task_view(t, life.get(t["key"], 0), (t["id"], "") in got) for t in ALL_ACHIEVEMENTS]
     ready = sum(1 for t in story + daily if t["ready"])
     ach_ready = sum(1 for t in achievements if t["ready"])

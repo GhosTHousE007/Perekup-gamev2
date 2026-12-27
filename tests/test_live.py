@@ -376,58 +376,63 @@ def test_players_without_listings_cost_one_query(client, M, quiet, sql):
 # ---------------- торги ----------------
 def test_auction_of_a_sleeping_server_still_pays_out(client, M, quiet):
     """Игрок поставил и ушёл, сервер несколько часов без людей: машина всё равно приезжает к победителю."""
-    from app import empire as E
-    from app import empire_routes as R
+    from app import empire as E, torgi as T
     pid, h = newcomer(client)
-    hour = (E.mp_hour()[1] - timedelta(hours=6)).strftime("%Y%m%d%H")
+    hour = E.mp_halls(n=0, back=2)[0]
     with M.db() as conn:                                             # база тестов живёт между прогонами
         conn.execute("DELETE FROM mp_regs WHERE hour=%s", (hour,))
         conn.execute("DELETE FROM mp_sessions WHERE hour=%s", (hour,))
-    R._sessions.clear()
-    R._tickets.clear()
+        conn.execute("DELETE FROM mp_sales WHERE hour=%s", (hour,))
+    T._sessions.clear()
+    T._tickets.clear()
     with M.db() as conn:
-        R.mp_session(conn, hour)
+        T.mp_session(conn, hour)
         conn.execute("INSERT INTO mp_regs (hour, player_id, paddle, created_at) VALUES (%s,%s,7,%s) ON CONFLICT DO NOTHING", (hour, pid, M.now()))
-        lots, st = R.mp_read(conn, hour)
+        lots, st = T.mp_read(conn, hour)
         E.mp_advance(st, E.MP_INTRO + 1, lambda ls: None)
         E.mp_bid(st, E.MP_INTRO + 1, pid, lots[0]["start"])
         conn.execute("UPDATE mp_sessions SET state=%s WHERE hour=%s", (json.dumps(st), hour))
-    R._open["hours"] = None
+    T._open["hours"] = None
     with M.db() as conn:
-        R.mp_tick(conn)
+        T.mp_tick(conn)
     with M.db() as conn:
         cars = conn.execute("SELECT name FROM cars WHERE owner_id=%s", (pid,)).fetchall()
-        R.mp_tick(conn)
-    assert [c["name"] for c in cars] == [lots[0]["name"]] and hour not in R._open["hours"]
+        T.mp_tick(conn)
+    assert [c["name"] for c in cars] == [lots[0]["name"]] and hour not in T._open["hours"]
 
 
 def test_hall_is_free_between_bids(client, M, quiet, sql):
-    from app import empire_routes as R
+    """Пока ставок нет, зал не трогает базу вообще: своё игроку приходит из памяти."""
+    from app import torgi as T
     pid, h = newcomer(client)
     other, h2 = newcomer(client)
     for p in (pid, other):
         set_player(M, p, balance=900_000_000, level=30, home_city="Москва", city="Москва")
         with M.db() as conn:
             conn.execute("INSERT INTO player_property (player_id, city, kind, slots) VALUES (%s,'Москва','garage',5) ON CONFLICT DO NOTHING", (p,))
-    hour = R.mp_hours()[0]
+    hour = T.mp_hours()[0]
     assert client.post("/api/mp/dev/restart?delay=-20").status_code == 200           # первый лот уже открыт
     for hh in (h, h2):
         assert client.post("/api/mp/register", json={"hour": hour}, headers=hh).status_code == 200
-    look = lambda hh: client.get(f"/api/mp/hall?hour={hour}", headers=hh).json()
-    v = look(h)
-    assert v["live"]["status"] == "live" and v["players"] >= 2
+
+    def look(hh):
+        r = client.get(f"/api/mp/hall?hour={hour}", headers=hh)
+        return r.json(), json.loads(r.headers["x-me"])
+    v, mine = look(h)
+    assert v["live"]["status"] == "live" and v["players"] >= 2 and mine["paddle"] and mine["ticket"] == 0
     look(h2)
     before = sql.n
     for _ in range(6):
         look(h), look(h2)
     assert sql.n == before
-    money = v["balance"]
-    bid = client.post("/api/mp/bid", json={"hour": hour, "jump": 1}, headers=h).json()
-    assert bid["live"]["leader"]["me"] and look(h2)["live"]["leader"]["pid"] == pid
-    assert look(h)["balance"] == money - bid["live"]["price"]
+    money = mine["balance"]
+    r = client.post("/api/mp/bid", json={"hour": hour, "jump": 1}, headers=h)
+    bid = r.json()
+    assert bid["live"]["leader"]["pid"] == pid and look(h2)[0]["live"]["leader"]["pid"] == pid
+    assert look(h)[1]["balance"] == money - bid["live"]["price"] == json.loads(r.headers["x-me"])["balance"]
     assert client.post("/api/mp/bid", json={"hour": hour, "jump": 1}, headers=h2).status_code == 200
-    after = look(h)                                                                  # ставку перебили — деньги вернулись, и зал это показывает
-    assert after["balance"] == money and after["live"]["leader"]["pid"] == other
+    after, mine = look(h)                                                            # ставку перебили — деньги вернулись, и зал это показывает
+    assert mine["balance"] == money and after["live"]["leader"]["pid"] == other
 
 
 def test_city_auction_plays_the_same_without_saving(client, M):

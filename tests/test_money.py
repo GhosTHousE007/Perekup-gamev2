@@ -100,7 +100,7 @@ def test_legend_cannot_be_sold_and_takes_no_garage_spot(client, M, player):
 
 def test_online_auction_outbid_refunds_previous_leader(client, M, player):
     from app import empire as E
-    from app import empire_routes as R
+    from app import torgi as T
     a_pid, a = player
     b_pid = a_pid + 1
     b = {"X-Telegram-Init-Data": f"dev:{b_pid}"}
@@ -108,19 +108,23 @@ def test_online_auction_outbid_refunds_previous_leader(client, M, player):
         conn.execute("DELETE FROM players WHERE id=%s", (b_pid,))
     client.get("/api/state", headers=b)
     for p in (a_pid, b_pid):
-        set_player(M, p, balance=2_000_000)
+        set_player(M, p, balance=9_000_000, level=30)
+    with M.db() as conn:                                          # первый билет бесплатный — пусть у обоих он уже был
+        for p in (a_pid, b_pid):
+            conn.execute("DELETE FROM mp_regs WHERE player_id=%s", (p,))
+            conn.execute("INSERT INTO mp_regs (hour, player_id, paddle, back) VALUES ('2026010112',%s,5,0)", (p,))
     assert client.post(f"/api/mp/dev/restart?delay={-(E.MP_INTRO + 1)}", headers=a).status_code == 200
-    hour = R.mp_hours()[0]
+    hour = T.mp_hours()[0]
     for h in (a, b):
         assert client.post("/api/mp/register", json={"hour": hour}, headers=h).status_code == 200, "билет"
-    assert balance(M, a_pid) == balance(M, b_pid) == 2_000_000 - E.MP_TICKET
+    assert balance(M, a_pid) == balance(M, b_pid) == 9_000_000 - E.MP_TICKET
     ra = client.post("/api/mp/bid", json={"hour": hour, "jump": 1}, headers=a)
     assert ra.status_code == 200, ra.text
-    assert balance(M, a_pid) < 2_000_000 - E.MP_TICKET          # ставка заблокирована
+    assert balance(M, a_pid) < 9_000_000 - E.MP_TICKET          # ставка заблокирована
     rb = client.post("/api/mp/bid", json={"hour": hour, "jump": 1}, headers=b)
     assert rb.status_code == 200, rb.text
-    assert balance(M, a_pid) == 2_000_000 - E.MP_TICKET         # перебили — деньги вернулись
-    assert balance(M, b_pid) < 2_000_000 - E.MP_TICKET
+    assert balance(M, a_pid) == 9_000_000 - E.MP_TICKET         # перебили — деньги вернулись
+    assert balance(M, b_pid) < 9_000_000 - E.MP_TICKET
 
 
 def test_admin_money_never_goes_negative(client, M, player):

@@ -70,10 +70,10 @@ def test_retired_legend_goes_to_next_new_one_if_replacement_owned(client, M, pla
 
 @needs_db
 def test_hidden_auction_lot_with_retired_legend_is_swapped(client, M):
-    from app import empire_routes as R
-    hour, _ = R.mp_hours()
+    from app import empire_routes as R, torgi as T
+    hour = T.mp_hours()[1]
     with M.db() as conn:
-        row = R.mp_session(conn, hour)
+        row = T.mp_session(conn, hour)
         lots, old = json.loads(row["lots"]), row["lots"]
         lots[-1].update({"legend": "stalin", "name": "ЗИС-115С «Сталинский броневик»", "brand": "ЗИС"})
         conn.execute("UPDATE mp_sessions SET lots=%s WHERE hour=%s", (json.dumps(lots, ensure_ascii=False), hour))
@@ -100,29 +100,8 @@ def test_guest_museum_counts_visit_and_hides_missing(client, M, player):
     assert not hidden["have"] and hidden["name"] is None and hidden["where"] == "auction"
 
 
-@needs_db
-def test_dark_horse_cover_serves_its_own_model_without_name(client, M):
-    """Под покрывалом «тёмной лошадки» — сама машина: зал берёт её модель по номеру лота, имени в ответе нет."""
-    from app import empire as E, empire_routes as R
-    hour, _ = R.mp_hours()
-    with M.db() as conn:
-        row = R.mp_session(conn, hour)
-        lots, old = json.loads(row["lots"]), row["lots"]
-        lots[-1].update({**E.legend_lot(E.LEGEND_BY_KEY["detochkin"]), "hidden": True, "legend": "detochkin"})
-        conn.execute("UPDATE mp_sessions SET lots=%s WHERE hour=%s", (json.dumps(lots, ensure_ascii=False), hour))
-    try:
-        r = client.get(f"/api/mp/cover?hour={hour}&i={len(lots) - 1}")
-        assert r.status_code == 200
-        import gzip, os
-        from app import assets
-        want = os.path.join(assets.ROOT, "models", "legends", "detochkin_md.pk.gz")
-        assert r.content == gzip.decompress(open(want, "rb").read())
-        assert client.get(f"/api/mp/cover?hour={hour}&i=0").status_code == 404        # открытый лот — модель и так видна
-        pub = E.mp_public(lots[-1])
-        assert pub["hidden"] and pub["name"] == "Тёмная лошадка" and not pub["brand"] and not pub["model"]
-    finally:
-        with M.db() as conn:
-            conn.execute("UPDATE mp_sessions SET lots=%s WHERE hour=%s", (old, hour))
+def test_game_model_file():
+    from app import empire as E
     assert E.game_model_file("ВАЗ", "2101 «Копейка»") == "legends/kopeika_md.bin"
     assert E.game_model_file("BMW", "M5 E34 «ООМ 500»", "oom500") == "legends/oom500_md.bin"
     assert E.game_model_file("BMW", "5 серии E34") == "legends/oom500_md.bin"

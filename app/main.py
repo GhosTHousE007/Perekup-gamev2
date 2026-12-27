@@ -723,6 +723,7 @@ def process_referrals(conn):
         log_transaction(conn, inviter, "referral", f"Друг в игре: {nick}", REF_REWARD)
         add_notification(conn, inviter, f"🎁 Твой друг {nick} начал играть — +{money_text(REF_REWARD)} ₽ за приглашение!")
         paid.append((inviter, nick))
+        quests.on_friend(conn, inviter)
         inv = conn.execute("SELECT nickname, balance FROM players WHERE id=%s", (inviter,)).fetchone() or {}
         _notify_admin(
             "💰 <b>Выплата за друга</b>\n\n"
@@ -1068,7 +1069,7 @@ def require_workshop(conn, pid, car):
 @per_tx("cars")
 def garage_count(conn, pid):
     return conn.execute("""
-        SELECT COUNT(*) AS n FROM cars WHERE owner_id=%s AND status IN ('owned', 'listed') AND legend IS NULL
+        SELECT COUNT(*) AS n FROM cars WHERE owner_id=%s AND status IN ('owned', 'listed') AND legend IS NULL AND quest IS NULL
     """, (pid,)).fetchone()["n"]
 
 
@@ -1860,7 +1861,7 @@ MARKET_STEPS = (
     ("fix_old", fix_old_listings, 86400),
     ("undo_cheap", lambda conn: undo_cheap_parts(conn), 86400),                 # один раз: детали, купленные по ошибочной цене
     ("fix_bodies", lambda conn: fix_bodies(conn), 86400),                       # один раз: кузов старых машин — как в каталоге
-    ("mp_tick", lambda conn: empire_routes.mp_tick(conn), 0),                   # онлайн-торги: закрываем лоты, даже если в зале никого
+    ("mp_tick", lambda conn: torgi.mp_tick(conn), 0),                           # онлайн-торги: закрываем лоты, даже если в зале никого
     ("season_settle", lambda conn: empire_routes.season_settle(conn), 0),       # награды прошедших сезонов
     ("war", lambda conn: war.tick(conn), 0),                                    # война районов: доход за день, новые районы, напоминания
     ("buckets", ensure_buckets, 300),                                           # дешёвые машины для старта с 50 000 ₽
@@ -2464,6 +2465,8 @@ def init_db():
         ensure_market(conn)
         empire_routes.init_tables(conn)
         war.init_tables(conn)
+        torgi.init_tables(conn)
+        quests.init_tables(conn)
         ensure_indexes(conn)
 
 
@@ -2870,7 +2873,7 @@ def recheck():
     market.stale()
     war._recheck()
     war._outbox_soon(time.time())
-    empire_routes._open["hours"] = None
+    torgi.recheck()
 
 
 def worker_step(last):
@@ -2899,15 +2902,17 @@ def worker_step(last):
     job("refs", 600, refs, due=_refs["due"])
     if war.outbox_due():
         job("outbox", 0, war.send_outbox)
+    if torgi.cast_due():
+        job("mp_remind", 10, torgi.remind_tick)
     job("sales", 0, sales_tick)
     job("presence", PRESENCE_SAVE, save_presence)
 
 
 def worker_turn(last):
     """Никто не играет — базу не трогаем: через 5 минут тишины она засыпает, и часы не идут.
-    Будят её только дела с точным временем: сообщения бота, напоминание о вечерней войне, доход за вчера."""
+    Будят её только дела с точным временем: сообщения бота, напоминания о торгах и вечерней войне, доход за вчера."""
     awake = live.quiet_for() < IDLE_AFTER
-    if awake or war.alarm():
+    if awake or war.alarm() or torgi.alarm():
         worker_step(last)
     else:
         save_presence()              # последние ушедшие; дальше писать нечего
@@ -3958,7 +3963,7 @@ class _Quiet(logging.Filter):
     """Журнал запросов: отметки «я в игре» и проверки техработ — это половина строк, а смотреть в них не на что."""
     def filter(self, record):
         a = record.args
-        return not (isinstance(a, tuple) and len(a) == 5 and a[4] == 200 and str(a[2]).startswith(("/api/heartbeat", "/api/maintenance")))
+        return not (isinstance(a, tuple) and len(a) == 5 and a[4] == 200 and str(a[2]).startswith(("/api/heartbeat", "/api/maintenance", "/api/mp/hall")))
 
 
 logging.getLogger("uvicorn.access").addFilter(_Quiet())
@@ -4325,6 +4330,7 @@ def api_heartbeat(x_telegram_init_data: str | None = Header(default=None)):
         "appointments": appointments,
         "unread_notifications": view["notes"],
         "unread_messages": view["messages"],
+        "mp": torgi.live_now(),               # идут ли онлайн-торги и какой лот на подиуме
         "rev": live.rev(pid),                 # изменилось — телефон перечитает игру; нет — незачем
         "sales": live.sales_rev(pid),         # просмотры и избранное в его объявлениях
         "next_in": round(min(left), 1) if left and min(left) > 0 else None,
@@ -4393,20 +4399,23 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
         garage = conn.execute("""
             SELECT c.id, c.name, c.year, c.mileage, c.condition,
                    c.description, c.status, c.purchase_price,
-                   c.hidden_defects, c.known_defects, c.city, c.arrive_at, COALESCE(c.spot, 'garage') AS spot, c.legend,
+                   c.hidden_defects, c.known_defects, c.city, c.arrive_at, COALESCE(c.spot, 'garage') AS spot, c.legend, c.quest,
                    c.brand, c.model, c.body, c.color, c.color_hex, c.market_price,
                    c.price, c.price_city, c.wreck, c.repairs_done, c.body_work,
                    CASE WHEN sl.id IS NULL THEN 0 ELSE 1 END AS is_listed,
                    sl.price AS listing_price
             FROM cars c
             LEFT JOIN sale_listings sl ON sl.car_id=c.id AND sl.active=1
-            WHERE c.owner_id=%s AND c.status IN ('owned', 'listed')
+            WHERE c.owner_id=%s AND c.status IN ('owned', 'listed', 'parked')
             ORDER BY c.id DESC
         """, (pid,)).fetchall()
 
-        cars = []
+        cars, parked = [], 0
 
         for car in garage:
+            if car["status"] == "parked":          # выиграл на торгах, а гараж полный: ждёт на стоянке
+                parked += 1
+                continue
             item = dict(car)
             item.update(own_worth(item))
             for secret in ("price", "price_city", "wreck", "repairs_done", "body_work"):
@@ -4451,6 +4460,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             "world": world_brief(conn, pid),
             "auction": auction_brief(conn, pid),
             "empire": empire_info,
+            "parked": parked,
             "garage": cars
         }
 
@@ -4989,6 +4999,8 @@ def api_listing_create(
             raise HTTPException(400, "Этот автомобиль нельзя выставить")
         if car.get("legend"):
             raise HTTPException(400, "🏛️ Это легенда из твоего музея — её нельзя продать. Можно сделать личной машиной")
+        if car.get("quest"):
+            raise HTTPException(400, "🏚️ Эта машина готовится в музей: почини её и выставь там. Продать нельзя")
         if not car_arrived(car):
             raise HTTPException(400, "Машина ещё едет на эвакуаторе — выставишь, когда приедет")
         _, trip = resolve_travel(conn, pid)
@@ -6533,7 +6545,8 @@ def apply_job(conn, pid, car, job_id, mode, owned):
 
     if fixed:
         add_notification(conn, pid, f"🔧 {car['name']}: «{lower_first(defect)}» — исправлено!")
-        return {"fixed": True, "stored": stored, "message": f"Исправлено: {lower_first(defect)}!"}
+        news = [quests.on_wreck(conn, pid, car) if job.get("wreck") else "", "" if hidden else quests.on_repair(conn, pid, car["id"])]
+        return {"fixed": True, "stored": stored, "message": f"Исправлено: {lower_first(defect)}!", "news": " ".join(x for x in news if x)}
     if elec:
         return {"fixed": False, "stored": stored, "missed": True,
                 "message": f"Поставили: {title.lower()} — не помогло 🤷 Причина в другом"}
@@ -6593,6 +6606,9 @@ def api_workshop_repair(data: RepairInput, x_telegram_init_data: str | None = He
                 message += " · " + fixed[0]["message"].rstrip("!")
         if stored:
             message += " · старое — на склад б/у"
+        for r in results:
+            if r.get("news"):
+                message += " · " + r["news"]
 
         return {"ok": True, "gain": gain, "fixed": bool(fixed), "stored": stored, "message": message,
                 "missed": any(r.get("missed") for r in results), "car": workshop_view(conn, pid, car)}
@@ -7633,7 +7649,7 @@ def own_worth(car):
 
 def exchange_car_row(conn, pid, car_id):
     # Музейные легенды в обмен не отдаются.
-    return conn.execute("SELECT * FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned','listed') AND legend IS NULL",
+    return conn.execute("SELECT * FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned','listed') AND legend IS NULL AND quest IS NULL",
                         (car_id, pid)).fetchone()
 
 
@@ -7714,6 +7730,8 @@ def api_exchange_options(car_id: int, x_telegram_init_data: str | None = Header(
                 reason = "Сейчас в пути"
             if row.get("legend"):
                 reason = "🏛️ Музейная легенда — не продаётся"
+            if row.get("quest"):
+                reason = "🏚️ Готовится в музей — не продаётся"
             item["far"] = row["city"] != car.get("city")
             item["listed"] = row["status"] == "listed"
             item["ok"] = reason is None
@@ -9785,8 +9803,10 @@ def health(deep: bool = False, top: bool = False):
 # ---------------------------------------------------------
 # «С НУЛЯ ДО ИМПЕРИИ»: сюжет, статус, музей, лидеры, сезон, онлайн-аукцион
 # ---------------------------------------------------------
-from . import empire_routes, war  # noqa: E402
+from . import empire_routes, war, torgi, quests  # noqa: E402
 
 app.include_router(empire_routes.router)
 app.include_router(war.router)
+app.include_router(torgi.router)
+app.include_router(quests.router)
 app.add_middleware(assets.Traffic)           # последним — значит, снаружи всех: считает то, что правда уходит
