@@ -468,5 +468,7 @@ def test_daily_bid_task_only_when_the_auction_is_open(client, M):
     assert client.post("/api/tasks/claim", json={"id": "d_mp"}, headers=hb).status_code == 200
     assert balance(M, b) == before + 25_000
     st = client.get("/api/state", headers=hb).json()["empire"]
-    assert st["mp_ticket"] == T.mp_label(hour) and len(st["mp"]["halls"]) == 4 and st["mp"]["now"]["lot"] == 1
-    assert client.post("/api/heartbeat", headers=hb).json()["mp"]["hour"] == hour or client.get("/api/heartbeat", headers=hb).json()["mp"]["hour"] == hour
+    assert st["mp_ticket"] == T.mp_label(hour) and len(st["mp"]["halls"]) == 4
+    if T.mp_t(hour) < 2 * 3600:                # ночью последний зал давно закончился: «идут сейчас» не показываем
+        assert st["mp"]["now"]["lot"] == 1
+        assert client.post("/api/heartbeat", headers=hb).json()["mp"]["hour"] == hour or client.get("/api/heartbeat", headers=hb).json()["mp"]["hour"] == hour
