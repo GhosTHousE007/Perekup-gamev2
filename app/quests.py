@@ -120,7 +120,7 @@ def view_detochkin(conn, pid, me, row):
                             ORDER BY id DESC LIMIT 6""", (pid, GIVE_MIN, row["started_at"], given)).fetchall()
     out["sales"] = [{"id": r["id"], "car": car_name(r["title"]), "profit": int(r["profit"])} for r in sales]
     if given:
-        out["note"] = f"Детям отправлено {R.rub(data.get('sum', 0))}. " + out["note"].lower()
+        out["note"] = f"Детям отправлено {R.rub(data.get('sum', 0))}. " + out["note"]
     return out
 
 
@@ -128,7 +128,7 @@ def view_vladivostok(conn, pid, me, row):
     car = found_car(conn, pid) if row else None
     if not car:
         low = int(me["level"] or 1) < FIND_LEVEL and not me["legacy"]
-        return {"lines": [], "note": f"Поломок там на {len(FIND_DEFECTS)} работ, и почти все открываются к {FIND_LEVEL} уровню",
+        return {"lines": [], "note": "Поломок шесть: коробка, масло, подвеска, пороги, лобовое и резина",
                 "button": {"act": "start", "label": f"Позвонить деду · {R.rub(FIND_PRICE)}", "cost": FIND_PRICE,
                            "need": f"🔒 С {FIND_LEVEL} уровня" if low else None}}
     left = len(M.parse_defects(car["hidden_defects"]))

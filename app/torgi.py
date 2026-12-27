@@ -951,7 +951,7 @@ async def cast_run(hour, row, lots):
         _cast["done"].add(hour)
         print(f"[MP CAST] {hour}: отправлено {result['sent']}, не доставить {result['dead']}")
     except Exception as error:  # noqa: BLE001
-        print(f"[MP CAST ERROR] {type(error).__name__}: {error}")
+        print(f"[MP CAST ERROR] {type(error).__name__}: {str(error).replace(telegram_admin.BOT_TOKEN or '-', '…')}")
     finally:
         _cast["hour"] = None
 
