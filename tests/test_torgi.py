@@ -392,6 +392,47 @@ def test_channel_post_only_about_big_sales(client, M):
     assert cast and post and "Онлайн-торги" in text
 
 
+@needs_db
+def test_bot_buttons_mute_and_torgi_command(client, M, monkeypatch):
+    """«Не напоминать» под сообщением выключает напоминания, /torgi показывает залы и переключатели — только владельцу."""
+    from unittest.mock import AsyncMock
+    from aiogram import Bot
+    from aiogram.types import Update
+    from app import telegram_admin as T, torgi
+    (a, ha), = _fresh(client, M, 1)
+    monkeypatch.setattr(T, "ADMIN_ID", 555)
+    bot = Bot("123456:TEST")
+    calls = AsyncMock(return_value=True)
+    monkeypatch.setattr(type(bot), "__call__", calls)
+    dp, n = T.build_dispatcher(bot), [0]
+
+    def feed(**u):
+        n[0] += 1
+        calls.reset_mock()
+        asyncio.run(dp.feed_update(bot, Update.model_validate({"update_id": n[0], **u}, context={"bot": bot})))
+        return [c.args[-1] if c.args else None for c in calls.await_args_list]
+
+    def msg(uid, text):
+        return {"message_id": 5, "date": 0, "chat": {"id": uid, "type": "private"}, "from": {"id": uid, "is_bot": False, "first_name": "Я"}, "text": text}
+
+    def tap(uid, data):
+        return {"id": "1", "from": {"id": uid, "is_bot": False, "first_name": "Я"}, "chat_instance": "1", "data": data, "message": msg(uid, "торги")}
+    assert client.get("/api/mp", headers=ha).json()["notify"] is True
+    out = feed(callback_query=tap(a, "mp_mute"))
+    assert "Больше не напомню" in out[0].text and client.get("/api/mp", headers=ha).json()["notify"] is False
+    feed(callback_query=tap(a, "mp_adm:cast"))                                       # чужому кнопки админа не работают
+    with M.db() as conn:
+        assert torgi.setting(conn, "mp_cast_off") is None
+    out = feed(message=msg(555, "/torgi"))
+    assert "Онлайн-торги" in out[-1].text and "включены" in out[-1].text and len(out[-1].reply_markup.inline_keyboard) == 2
+    feed(callback_query=tap(555, "mp_adm:cast"))
+    with M.db() as conn:
+        assert torgi.setting(conn, "mp_cast_off") == "1"
+    feed(callback_query=tap(555, "mp_adm:cast"))
+    with M.db() as conn:
+        assert torgi.setting(conn, "mp_cast_off") is None
+
+
 # ---------------- задание дня и меню ----------------
 @needs_db
 def test_daily_bid_task_only_when_the_auction_is_open(client, M):

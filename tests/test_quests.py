@@ -216,3 +216,17 @@ def test_saturday_is_the_day_of_supra(client, M, me):
     p = paths(client, me[1])["supra"]
     at = datetime.fromisoformat(p["starts"]).astimezone(E.MSK)
     assert at.weekday() == 5 and at.hour == 20 and at > datetime.now(E.MSK)
+
+
+def test_those_who_did_it_before_are_told_once(client, M, me):
+    from app import quests as Q
+    pid, _ = me
+    _invite(M, pid, 10)
+    with M.db() as conn:
+        conn.execute("UPDATE player_empire SET house='penthouse', plate='А123МР 77' WHERE player_id=%s", (pid,))
+        conn.execute("DELETE FROM notifications WHERE player_id=%s", (pid,))
+        conn.execute("DELETE FROM app_settings WHERE key='paths_told'")
+        Q.init_tables(conn)
+        Q.init_tables(conn)
+        texts = [r["message"] for r in conn.execute("SELECT message FROM notifications WHERE player_id=%s", (pid,)).fetchall()]
+    assert len(texts) == 2 and any("Шестисотый" in t for t in texts) and any("10 друзей" in t for t in texts)

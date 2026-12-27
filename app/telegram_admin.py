@@ -343,6 +343,7 @@ def build_dispatcher(bot):
             "/src — рекламные ссылки: кто сколько привёл · /src <code>имя [цена]</code> — новая ссылка\n"
             "/refs <code>[с даты 24.12]</code> — топ пригласивших друзей\n"
             "/war — война районов: кто что выбрал и держит\n"
+            "/torgi — онлайн-торги: сколько пришло, напоминания и посты в канал\n"
             "/promo <code>[код сумма активации]</code> — промокоды на деньги\n"
             "/del <code>номер или ссылка</code> — удалить служебную надпись из канала\n"
             "/team <code>[ID]</code> — кому ещё приходят уведомления о рефералах и подписках\n"
@@ -542,6 +543,58 @@ def build_dispatcher(bot):
     async def admin_war(message: Message):
         await report_cmd(message, "war_report")
 
+    # ---------------- онлайн-торги ----------------
+    @dp.callback_query(F.data == "mp_mute")
+    async def mp_mute(callback: CallbackQuery):
+        """Кнопка «Не напоминать» под сообщением о торгах."""
+        from . import main as M, torgi
+
+        def off():
+            with M.db(quiet=True) as conn:
+                torgi.set_notify(conn, callback.from_user.id, False)
+        try:
+            await asyncio.to_thread(off)
+        except Exception as error:
+            print(f"[MP MUTE ERROR] {type(error).__name__}: {error}")
+            await callback.answer("Не получилось, попробуй ещё раз", show_alert=True)
+            return
+        await callback.answer("🔕 Больше не напомню о торгах. Включить обратно: игра → Торги → колокольчик", show_alert=True)
+        try:
+            await callback.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔨 Открыть торги", web_app=WebAppInfo(url=f"{WEBAPP_URL}/?go=mp"))]]))
+        except Exception:
+            pass
+
+    def mp_keyboard(cast, post):
+        return InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔕 Выключить напоминания всем" if cast else "🔔 Включить напоминания всем", callback_data="mp_adm:cast")],
+            [InlineKeyboardButton(text="📢 Выключить посты в канал" if post else "📢 Включить посты в канал", callback_data="mp_adm:post")]])
+
+    @dp.message(Command("torgi"))
+    async def admin_torgi(message: Message):
+        if not await guard(message):
+            return
+        from . import torgi
+        r = await run(torgi.admin_view)
+        if r[0] is None:
+            await message.answer(r[1])
+            return
+        await message.answer(r[0], parse_mode="HTML", reply_markup=mp_keyboard(r[1], r[2]))
+
+    @dp.callback_query(F.data.startswith("mp_adm:"))
+    async def admin_torgi_toggle(callback: CallbackQuery):
+        if not is_admin(callback.from_user.id):
+            await callback.answer("Нет доступа", show_alert=True)
+            return
+        from . import torgi
+        await asyncio.to_thread(torgi.admin_toggle, callback.data.split(":")[1])
+        text, cast, post = await asyncio.to_thread(torgi.admin_view)
+        await callback.answer("Готово")
+        try:
+            await callback.message.edit_text(text, parse_mode="HTML", reply_markup=mp_keyboard(cast, post))
+        except Exception:
+            pass
+
     @dp.message(Command("promo"))
     async def admin_promo(message: Message):
         # /promo — список; /promo НОВЫЙГОД 500к 100 [дней] — создать; /promo del НОВЫЙГОД — выключить
@@ -726,58 +779,6 @@ def build_dispatcher(bot):
 
         drafts[ADMIN_ID] = draft
         await message.answer("Публикуем?", reply_markup=admin_keyboard())
-
-    # ---------------- онлайн-торги ----------------
-    @dp.callback_query(F.data == "mp_mute")
-    async def mp_mute(callback: CallbackQuery):
-        """Кнопка «Не напоминать» под сообщением о торгах."""
-        from . import main as M, torgi
-
-        def off():
-            with M.db(quiet=True) as conn:
-                torgi.set_notify(conn, callback.from_user.id, False)
-        try:
-            await asyncio.to_thread(off)
-        except Exception as error:
-            print(f"[MP MUTE ERROR] {type(error).__name__}: {error}")
-            await callback.answer("Не получилось, попробуй ещё раз", show_alert=True)
-            return
-        await callback.answer("🔕 Больше не напомню о торгах. Включить обратно: игра → Торги → колокольчик", show_alert=True)
-        try:
-            await callback.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="🔨 Открыть торги", web_app=WebAppInfo(url=f"{WEBAPP_URL}/?go=mp"))]]))
-        except Exception:
-            pass
-
-    def mp_keyboard(cast, post):
-        return InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🔕 Выключить напоминания всем" if cast else "🔔 Включить напоминания всем", callback_data="mp_adm:cast")],
-            [InlineKeyboardButton(text="📢 Выключить посты в канал" if post else "📢 Включить посты в канал", callback_data="mp_adm:post")]])
-
-    @dp.message(Command("torgi"))
-    async def admin_torgi(message: Message):
-        if not await guard(message):
-            return
-        from . import torgi
-        r = await run(torgi.admin_view)
-        if r[0] is None:
-            await message.answer(r[1])
-            return
-        await message.answer(r[0], parse_mode="HTML", reply_markup=mp_keyboard(r[1], r[2]))
-
-    @dp.callback_query(F.data.startswith("mp_adm:"))
-    async def admin_torgi_toggle(callback: CallbackQuery):
-        if not is_admin(callback.from_user.id):
-            await callback.answer("Нет доступа", show_alert=True)
-            return
-        from . import torgi
-        await asyncio.to_thread(torgi.admin_toggle, callback.data.split(":")[1])
-        text, cast, post = await asyncio.to_thread(torgi.admin_view)
-        await callback.answer("Готово")
-        try:
-            await callback.message.edit_text(text, parse_mode="HTML", reply_markup=mp_keyboard(cast, post))
-        except Exception:
-            pass
 
     @dp.callback_query(F.data == "post_cancel")
     async def cancel_preview(callback: CallbackQuery):

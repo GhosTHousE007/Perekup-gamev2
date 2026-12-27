@@ -19,6 +19,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 
+import aiohttp
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
@@ -905,7 +906,7 @@ async def cast_run(hour, row, lots):
         for _ in range(3):
             try:
                 async with session.post(url, data=b'{"chat_id":%d,' % pid + tail[bool(ticket)],
-                                        headers={"content-type": "application/json"}) as r:
+                                        headers={"content-type": "application/json"}, timeout=aiohttp.ClientTimeout(total=20)) as r:
                     if r.status == 200:
                         return True
                     answer = await r.json(content_type=None)

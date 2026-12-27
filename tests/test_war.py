@@ -531,3 +531,21 @@ def test_new_map_is_visible_before_the_start(client, M, W, monkeypatch):
     assert d["attacks"] == [] and any(r["me"] for r in d["crew"])
     monkeypatch.setattr(W, "WAR_SEASON", E.season_now()["n"])
     assert client.get("/api/war", headers=h).json()["on"] is True
+
+
+def test_bumer_path_shows_where_the_team_stands(client, M, W):
+    """Путь к «Бумеру»: видно, какая по счёту команда в стране и какой ты в ней; в конце сезона он едет лучшему."""
+    from app import empire as E
+    (a, ha), (b, hb), (c, hc) = mk(client, M, A), mk(client, M, A), mk(client, M, B)
+    note = lambda h: next(p for p in client.get("/api/paths", headers=h).json()["paths"] if p["key"] == "e38")["note"]
+    assert "Продай хотя бы одну машину" in note(ha)
+    sell(M, a, 3), sell(M, b, 1), sell(M, c, 2)
+    M.quests._teams.clear()
+    assert "команда на 1 месте в стране, а ты в ней на 1-м" in note(ha) and "а ты в ней на 2-м" in note(hb)
+    assert "команда на 2 месте в стране, а ты в ней на 1-м" in note(hc)
+    s = E.season_now()["n"]
+    with M.db() as conn:
+        conn.execute("UPDATE season_points SET points=points+500 WHERE season=%s AND player_id IN (%s,%s)", (s, a, b))
+        W.settle_season(conn, s)
+        got = {r["player_id"] for r in conn.execute("SELECT player_id FROM museum WHERE legend='e38' AND player_id IN (%s,%s,%s)", (a, b, c)).fetchall()}
+    assert got == {a}

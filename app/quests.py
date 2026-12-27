@@ -58,6 +58,17 @@ def init_tables(conn):
             PRIMARY KEY (player_id, path)
         )""")
     M.add_column(conn, "cars", "quest", "TEXT")       # машина из пути к легенде: не продаётся и не занимает место в гараже
+    if conn.execute("INSERT INTO app_settings (key, value) VALUES ('paths_told', '1') ON CONFLICT DO NOTHING RETURNING key").fetchone():
+        tell_ready(conn)
+
+
+def tell_ready(conn):
+    """Один раз, при появлении путей: кто уже всё выполнил раньше — пусть об этом узнает."""
+    for r in conn.execute("SELECT player_id FROM player_empire WHERE house='penthouse'").fetchall():
+        on_status(conn, int(r["player_id"]))
+    for r in conn.execute("""SELECT inviter_id FROM referrals WHERE rewarded_at IS NOT NULL
+                             GROUP BY inviter_id HAVING COUNT(*) >= %s""", (FRIENDS,)).fetchall():
+        tell_friends(conn, int(r["inviter_id"]))
 
 
 # =====================================================================
@@ -433,10 +444,14 @@ def on_status(conn, pid):
     return " «Шестисотый» ждёт в музее!"
 
 
+def tell_friends(conn, pid):
+    M.add_notification(conn, pid, f"🤝 {FRIENDS} друзей уже в деле — забирай легенду: {WHERE}")
+
+
 def on_friend(conn, pid):
     """Засчитан ещё один друг."""
     if friends(conn, pid) == FRIENDS:
-        M.add_notification(conn, pid, f"🤝 {FRIENDS} друзей уже в деле — забирай легенду: {WHERE}")
+        tell_friends(conn, pid)
         text = f"🤝 <b>{FRIENDS} друзей купили в игре первую машину</b>\n\nЗа это тебе положена легенда. Забери её: {WHERE}."
         conn.after.append(lambda: telegram_admin.notify_user_threadsafe(guard.LOOP, pid, text))
 
