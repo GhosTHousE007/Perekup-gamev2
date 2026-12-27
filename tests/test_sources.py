@@ -96,4 +96,5 @@ def test_referral_still_counts_and_refs_top_shows_it(client, M, player):
     today = datetime.now(timezone(timedelta(hours=3)))
     text, err = admin.referrals_top(f"{today:%d.%m}")
     assert err is None and f"Друг{inviter}" in text and "0 / 1" in text
+    assert "Всего пришло по ссылкам" in text and "приглашали" in text
     assert admin.referrals_top("завтра")[0] is None

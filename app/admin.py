@@ -322,11 +322,17 @@ def referrals_top(args=""):
             WHERE %(since)s::timestamptz IS NULL OR r.created_at::timestamptz >= %(since)s
             GROUP BY r.inviter_id, p.nickname
             ORDER BY COUNT(r.rewarded_at) DESC, COUNT(*) DESC, r.inviter_id
-            LIMIT 15
+            LIMIT 20
         """, {"since": since}).fetchall()
+        total = conn.execute("""
+            SELECT COUNT(*) AS invited, COUNT(rewarded_at) AS done, COUNT(DISTINCT inviter_id) AS inviters FROM referrals
+            WHERE %(since)s::timestamptz IS NULL OR created_at::timestamptz >= %(since)s
+        """, {"since": since}).fetchone()
     if not rows:
         return f"🔗 <b>Приглашения {label}</b>\n\nПока никого.", None
-    lines = [f"🔗 <b>Топ пригласивших {label}</b>", "засчитано (друг купил машину) / всего пришло", ""]
+    lines = [f"🔗 <b>Топ пригласивших {label}</b>",
+             f"Всего пришло по ссылкам: <b>{total['invited']}</b>, купили машину: <b>{total['done']}</b>, приглашали: <b>{total['inviters']}</b>",
+             "", "засчитано (друг купил машину) / всего пришло", ""]
     medals = ["🥇", "🥈", "🥉"]
     for i, r in enumerate(rows):
         nick = html.escape(r["nick"] or "без ника")
