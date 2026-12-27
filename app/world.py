@@ -220,7 +220,7 @@ def workshop_price(city, home_city):
 
 
 # Инструмент, который носишь с собой. Остальное — оборудование конкретной мастерской.
-PORTABLE_GROUPS = {"hand", "socket", "diag"}
+PORTABLE_GROUPS = {"hand", "socket", "diag", "restore"}      # restore — ванна для склада б/у: склад один на все города, и она тоже
 
 
 def map_xy(lat, lon):

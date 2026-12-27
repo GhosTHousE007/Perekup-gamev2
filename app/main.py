@@ -1860,6 +1860,7 @@ MARKET_STEPS = (
     ("reprice", lambda conn: reprice_special(conn), 86400),                     # один раз: битые и «не заводится» — по новым ценам деталей
     ("fix_old", fix_old_listings, 86400),
     ("undo_cheap", lambda conn: undo_cheap_parts(conn), 86400),                 # один раз: детали, купленные по ошибочной цене
+    ("one_bath", lambda conn: one_bath(conn), 86400),                           # ванна, купленная в другом городе, — на общий склад
     ("fix_bodies", lambda conn: fix_bodies(conn), 86400),                       # один раз: кузов старых машин — как в каталоге
     ("mp_tick", lambda conn: torgi.mp_tick(conn), 0),                           # онлайн-торги: закрываем лоты, даже если в зале никого
     ("season_settle", lambda conn: empire_routes.season_settle(conn), 0),       # награды прошедших сезонов
@@ -5654,6 +5655,28 @@ ERROR_INFO = {
     "P0520": ("DME", "hi", "Датчик давления масла выдаёт сигнал вне нормы. Это может быть сам датчик, а может — реально низкое давление из-за течи или износа.",
               "6 000 – 60 000 ₽", "При низком давлении мотор может заклинить"),
 }
+
+
+def one_bath(conn):
+    """Склад б/у один на все города, а ванна, купленная не дома, оставалась в мастерской того города: деньги списались,
+    а на складе её «нет». Переносим на склад, а за лишние ванны возвращаем деньги (один раз)."""
+    conn.execute("""INSERT INTO player_tools (player_id, tool, bought_at) SELECT DISTINCT player_id, tool, %s FROM player_equipment WHERE tool='us_bath'
+                    ON CONFLICT (player_id, tool) DO NOTHING""", (now(),))
+    lost = {r["player_id"] for r in conn.execute("DELETE FROM player_equipment WHERE tool='us_bath' RETURNING player_id").fetchall()}
+    twice = {}
+    if conn.execute("INSERT INTO app_settings (key, value) VALUES ('bath_refund', '1') ON CONFLICT DO NOTHING RETURNING key").fetchone():
+        item = SHOP_ITEMS["us_bath"]
+        twice = {r["player_id"]: int(r["back"]) for r in conn.execute("""
+            SELECT player_id, -SUM(amount) + MIN(amount) AS back FROM transactions WHERE kind='shop' AND title=%s AND amount < 0
+            GROUP BY player_id HAVING COUNT(*) > 1""", (item["title"],)).fetchall()}
+    for pid in sorted(lost | set(twice)):
+        back = twice.get(pid, 0)
+        if back:
+            conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (back, pid))
+            log_transaction(conn, pid, "shop", "Возврат за лишнюю ультразвуковую ванну", back)
+        touch(conn, pid)
+        add_notification(conn, pid, "🫧 Ультразвуковая ванна теперь стоит на складе б/у и работает из любого города"
+                                    + (f". За лишнюю вернули {money_text(back)} ₽" if back else ""))
 
 
 def player_tools(conn, pid, city=None):

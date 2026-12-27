@@ -118,6 +118,8 @@ window.I18N_EN_P = Object.assign(window.I18N_EN_P || {}, {
 /*PARTS-END*/
 /*TORGI-BEGIN*/
 Object.assign(window.I18N_EN, {
+"🫧 Ультразвуковая ванна теперь стоит на складе б/у и работает из любого города": "🫧 Your ultrasonic bath is now in the used parts storage and works from any city",
+"Возврат за лишнюю ультразвуковую ванну": "Refund for the extra ultrasonic bath",
 "Последний шаг: разреши боту писать тебе.": "One last step: let the bot message you.",
 "Он предупредит о торгах, войне районов и наградах. Без этого игра не откроется.": "It will tell you about auctions, district wars and rewards. The game won't open without it.",
 "Разрешить": "Allow",
@@ -302,6 +304,7 @@ Object.assign(window.I18N_EN, {
 "Готово, выставляй её в музей": "Done, put it in the museum",
 });
 window.I18N_EN_P = Object.assign(window.I18N_EN_P || {}, {
+"🫧 Ультразвуковая ванна теперь стоит на складе б/у и работает из любого города. За лишнюю вернули {} ₽": "🫧 Your ultrasonic bath is now in the used parts storage and works from any city. {1} ₽ refunded for the extra one",
 "Онлайн-торги · лот {#} из 5": "Online auction · lot {1} of 5",
 "Онлайн-торги в {t} МСК": "Online auction at {1} Moscow",
 "Торги в {t} МСК · точно легенда": "Auction at {1} Moscow · sure legend",
