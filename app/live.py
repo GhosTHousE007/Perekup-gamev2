@@ -10,6 +10,7 @@
 import threading
 import time
 from contextvars import ContextVar
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 
 ONLINE_TTL = 45                     # игрок «в игре», пока отмечается; телефон делает это раз в 12 секунд
@@ -34,8 +35,33 @@ def seen(pid):
         _seen[pid] = _last_seen = now
         _unsaved[pid] = time.time()
     if fresh:
+        note_peak()                 # больше всего игроков бывает в момент, когда кто-то зашёл
         _wake.set()                 # фоновый поток мог спать: в игре никого не было
     return fresh
+
+
+_peak = {}                          # день по Москве → (сколько было сразу, во сколько): ещё не записано в базу
+
+
+def note_peak():
+    n, t = online_count(), datetime.now(timezone(timedelta(hours=3)))
+    with _lock:
+        if n > _peak.get(f"{t:%Y-%m-%d}", (0,))[0]:
+            _peak[f"{t:%Y-%m-%d}"] = (n, f"{t:%H:%M}")
+
+
+def take_peak():
+    with _lock:
+        got = dict(_peak)
+        _peak.clear()
+    return got
+
+
+def put_peak(got):
+    """Записать не вышло — вернуть до следующего раза."""
+    with _lock:
+        for day, was in got.items():
+            _peak[day] = max(was, _peak.get(day, was), key=lambda x: x[0])
 
 
 def is_online(pid):

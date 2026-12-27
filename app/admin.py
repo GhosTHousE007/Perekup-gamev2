@@ -48,7 +48,15 @@ def find_player(conn, query):
     return None, f"Нашлось несколько: {names}. Уточни ID"
 
 
+def peak(conn, days_ago=0):
+    """Максимум игроков сразу за день по Москве: «14 (в 22:05)»."""
+    day = datetime.now(_MSK) - timedelta(days=days_ago)
+    row = conn.execute("SELECT value FROM app_settings WHERE key=%s", (f"online_peak:{day:%Y-%m-%d}",)).fetchone()
+    return "{} (в {})".format(*row["value"].split()) if row else "нет данных"
+
+
 def stats():
+    M.save_presence()                     # максимум за сегодня — вместе с последней минутой
     with M.db() as conn:
         one = lambda sql, *a: conn.execute(sql, a).fetchone()["n"]
         day = datetime.now(timezone.utc) - timedelta(days=1)
@@ -57,6 +65,9 @@ def stats():
             "named": int(one("SELECT COUNT(*) AS n FROM players WHERE nickname IS NOT NULL")),
             "new_day": int(one("SELECT COUNT(*) AS n FROM players WHERE joined_at > %s", day)),
             "online": R.online_count(conn),
+            "peak": peak(conn), "peak_yesterday": peak(conn, 1),
+            "bot": int(one("""SELECT COUNT(*) AS n FROM players p LEFT JOIN bot_state b ON b.player_id=p.id
+                              WHERE p.banned IS NULL AND b.dead_at IS NULL AND b.muted IS NOT TRUE""")),
             "active_day": int(one("SELECT COUNT(*) AS n FROM player_activity WHERE processed_at > %s", day)),
             "buys_day": int(one("SELECT COUNT(*) AS n FROM transactions WHERE kind='buy' AND created_at > %s", day.isoformat())),
             "sells_day": int(one("SELECT COUNT(*) AS n FROM transactions WHERE kind='sell' AND created_at > %s", day.isoformat())),

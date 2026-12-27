@@ -2837,8 +2837,14 @@ def save_presence():
     items = live.take_unsaved()
     if not items:
         return 0
+    live.note_peak()                      # сидят с прошлого дня и никто не заходил — новый день тоже считаем
+    peaks = live.take_peak()
     try:
         with db(quiet=True) as conn:
+            for day, (n, at) in peaks.items():
+                conn.execute("""INSERT INTO app_settings (key, value) VALUES (%s, %s) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value
+                                WHERE split_part(app_settings.value, ' ', 1)::int < split_part(EXCLUDED.value, ' ', 1)::int""",
+                             (f"online_peak:{day}", f"{n} {at}"))
             conn.execute("""
                 INSERT INTO player_activity (player_id, processed_at, online_until)
                 SELECT p, to_timestamp(t), to_timestamp(t) FROM unnest(%s::bigint[], %s::float8[]) AS u(p, t) ORDER BY p
@@ -2847,6 +2853,7 @@ def save_presence():
             """, ([p for p, _ in items], [t for _, t in items]))
     except Exception:
         live.put_back(items)
+        live.put_peak(peaks)
         raise
     return len(items)
 
