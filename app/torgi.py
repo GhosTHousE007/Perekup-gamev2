@@ -17,6 +17,8 @@ import re
 import secrets
 import threading
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta
 
 import aiohttp
@@ -73,6 +75,7 @@ def init_tables(conn):
         CREATE TABLE IF NOT EXISTS bot_state (
             player_id BIGINT PRIMARY KEY, muted BOOLEAN NOT NULL DEFAULT FALSE, dead_at TIMESTAMPTZ
         )""")
+    M.add_column(conn, "bot_state", "ok_at", "TIMESTAMPTZ")       # когда последний раз убедились, что писать можно
     conn.execute("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     conn.execute("INSERT INTO app_settings (key, value) VALUES ('mp_secret', %s) ON CONFLICT DO NOTHING", (secrets.token_hex(16),))
     if conn.execute("INSERT INTO app_settings (key, value) VALUES ('mp_past', '1') ON CONFLICT DO NOTHING RETURNING key").fetchone():
@@ -804,6 +807,38 @@ def bot_alive(pid):
         conn.after.append(lambda: _mine.drop(pid))
 
 
+def ask_telegram(pid):
+    """Может ли бот написать игроку. Тихая проверка: «печатает…» вместо сообщения. None — Telegram не ответил по делу."""
+    request = urllib.request.Request(f"{TG_API}/bot{telegram_admin.BOT_TOKEN}/sendChatAction", method="POST",
+                                     data=json.dumps({"chat_id": pid, "action": "typing"}).encode(), headers={"content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as r:
+            return bool(json.loads(r.read()).get("ok")) or None
+    except urllib.error.HTTPError as error:
+        text = error.read().decode("utf-8", "replace").lower()
+        return False if error.code == 403 or "chat not found" in text else None
+    except Exception as error:  # noqa: BLE001 — сеть моргнула
+        print(f"[BOT ACCESS] {type(error).__name__}")
+        return None
+
+
+def can_write(pid):
+    """Для входа в игру: разрешил ли игрок боту писать. Сбой Telegram никого не запирает: не знаем — пускаем."""
+    if not telegram_admin.BOT_TOKEN:
+        return True
+    with M.db(quiet=True) as conn:
+        if conn.execute("SELECT 1 FROM bot_state WHERE player_id=%s AND dead_at IS NULL AND ok_at > NOW() - INTERVAL '1 day'", (pid,)).fetchone():
+            return True
+    ok = ask_telegram(pid)              # соединение с базой на это время не держим
+    if ok is None:
+        return True
+    with M.db(quiet=True) as conn:
+        conn.execute("""INSERT INTO bot_state (player_id, dead_at, ok_at) VALUES (%(p)s, CASE WHEN %(ok)s THEN NULL ELSE NOW() END, CASE WHEN %(ok)s THEN NOW() END)
+                        ON CONFLICT (player_id) DO UPDATE SET dead_at=EXCLUDED.dead_at, ok_at=EXCLUDED.ok_at""", {"p": pid, "ok": ok})
+        conn.after.append(lambda: _mine.drop(pid))
+    return ok
+
+
 def cast_due():
     """Зал, о котором пора рассказать: за 15 минут до начала — и до самого начала."""
     hour = E.mp_halls(n=1)[0]
@@ -863,8 +898,7 @@ def cast_text(hour, lots, ticket, minutes=E.MP_REMIND):
 
 def cast_markup():
     return {"inline_keyboard": [
-        [{"text": "🔨 Открыть торги", "web_app": {"url": f"{telegram_admin.WEBAPP_URL}/?go=mp"}, "style": "success"}],
-        [{"text": "🔕 Не напоминать", "callback_data": "mp_mute"}]]}
+        [{"text": "🔨 Открыть торги", "web_app": {"url": f"{telegram_admin.WEBAPP_URL}/?go=mp"}, "style": "success"}]]}
 
 
 def _cast_part(hour, stage, last_id):

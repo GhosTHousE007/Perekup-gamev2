@@ -135,3 +135,5 @@
 @media (max-height: 700px) { .menu-mp.st-calm { display: none; } }
 @media (max-height: 620px) { .menu-mp { min-height: 34px; padding: 3px 12px; } .menu-mp b { display: none; } .menu-mp small { margin: 0; color: #fff; font-size: 12.5px; } .menu-mp i { font-size: 18px; } }
 @media (prefers-reduced-motion: reduce) { .menu-mp.st-live { animation: none; } .mp-bar { transition: opacity .2s; transform: none; } }
+
+#splash-bot .splash-text b { display: block; margin-bottom: 6px; color: #fff; font-size: 17px; line-height: 1.3; } #splash-bot .hidden { display: none; }

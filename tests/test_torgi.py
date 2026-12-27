@@ -37,12 +37,12 @@ def test_lots_fit_the_theme_and_start_from_a_million():
     assert min(x["start"] for v in lots.values() for x in v) >= 1_000_000
     germans = next(v for h, v in lots.items() if E.mp_theme(h)["key"] == "germans")
     assert all(x["brand"] in E._DE for x in germans if not x["legend"])
-    # в 20:00 легенда всегда, в остальные часы — примерно в четырёх залах из десяти, в субботу в 20:00 — «Супра»
+    # в 20:00 легенда всегда, в остальные часы — примерно в каждом втором зале, в субботу в 20:00 — «Супра»
     prime = [h for h in month if E.mp_is_prime(h)]
     assert all(lots[h][-1]["legend"] for h in prime)
     assert all(lots[h][-1]["legend"] == "supra" for h in prime if E.mp_is_big(h))
     rest = [bool(lots[h][-1]["legend"]) for h in month if h not in prime]
-    assert .25 < sum(rest) / len(rest) < .55
+    assert .38 < sum(rest) / len(rest) < .62
     for day in {h[:8] for h in month}:                       # за день одна легенда дважды не выпадает
         got = Counter(lots[h][-1]["legend"] for h in month if h[:8] == day and lots[h][-1]["legend"])
         assert max(got.values()) == 1
@@ -331,7 +331,7 @@ def test_everyone_gets_one_reminder(client, M, bot, monkeypatch):
         assert "через 14 минут" in mine["text"] or "через 15 минут" in mine["text"]
         assert "Билет у тебя есть" in mine["text"] and "Первый билет бесплатно" in other["text"]
         rows = other["reply_markup"]["inline_keyboard"]
-        assert rows[0][0]["web_app"]["url"].endswith("/?go=mp") and rows[1][0]["callback_data"] == "mp_mute"
+        assert rows[0][0]["web_app"]["url"].endswith("/?go=mp") and len(rows) == 1
         with M.db() as conn:
             row = conn.execute("SELECT * FROM mp_cast WHERE hour=%s", (hour,)).fetchone()
             dead = conn.execute("SELECT dead_at FROM bot_state WHERE player_id=%s", (c,)).fetchone()
@@ -348,6 +348,24 @@ def test_everyone_gets_one_reminder(client, M, bot, monkeypatch):
     assert client.get("/api/mp", headers={"X-Telegram-Init-Data": f"dev:{b}"}).json()["notify"] is False
     assert client.post("/api/mp/notify", json={"on": True}, headers={"X-Telegram-Init-Data": f"dev:{b}"}).json()["on"] is True
     assert client.get("/api/mp", headers={"X-Telegram-Init-Data": f"dev:{b}"}).json()["notify"] is True
+
+
+@needs_db
+def test_entry_needs_the_right_to_write(client, M, monkeypatch):
+    """Бот не может написать — вход закрыт; разрешил — открыт и сутки не переспрашиваем; Telegram молчит — пускаем."""
+    from app import telegram_admin, torgi as T
+    (a, _), = _fresh(client, M, 1)
+    answers, asked = [False, True], []
+    monkeypatch.setattr(T, "ask_telegram", lambda pid: asked.append(pid) or answers.pop(0))
+    assert T.can_write(a) is True and not asked                    # без токена (локально) не проверяем
+    monkeypatch.setattr(telegram_admin, "BOT_TOKEN", "123456:TEST")
+    assert T.can_write(a) is False and T.can_write(a) is True and T.can_write(a) is True
+    assert len(asked) == 2
+    with M.db() as conn:                                           # рассылка узнала, что бота заблокировали
+        T._cast_save("нет", 0, 0, 0, [a])
+        assert conn.execute("SELECT dead_at FROM bot_state WHERE player_id=%s", (a,)).fetchone()["dead_at"]
+    answers += [None, False]
+    assert T.can_write(a) is True and T.can_write(a) is False
 
 
 @needs_db

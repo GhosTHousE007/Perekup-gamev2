@@ -4136,7 +4136,7 @@ def api_subscription(x_telegram_init_data: str | None = Header(default=None)):
         return {"subscribed": True, "channel_url": CHANNEL_URL}
 
     subscribed = check_subscription(player_id, force=True)
-    return {"subscribed": subscribed, "channel_url": CHANNEL_URL}
+    return {"subscribed": subscribed, "channel_url": CHANNEL_URL, "bot_ok": not subscribed or torgi.can_write(player_id)}
 
 
 # ---------------------------------------------------------

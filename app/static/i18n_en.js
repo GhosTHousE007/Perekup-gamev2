@@ -118,6 +118,14 @@ window.I18N_EN_P = Object.assign(window.I18N_EN_P || {}, {
 /*PARTS-END*/
 /*TORGI-BEGIN*/
 Object.assign(window.I18N_EN, {
+"Последний шаг: разреши боту писать тебе.": "One last step: let the bot message you.",
+"Он предупредит о торгах, войне районов и наградах. Без этого игра не откроется.": "It will tell you about auctions, district wars and rewards. The game won't open without it.",
+"Разрешить": "Allow",
+"Открыть бота и нажать «Старт»": "Open the bot and press Start",
+"Я нажал, проверить": "Done, check again",
+"Без разрешения игра не откроется. Нажми «Разрешить» ещё раз.": "The game won't open without permission. Tap Allow again.",
+"Открой чат с ботом, нажми «Старт» и вернись сюда.": "Open the chat with the bot, press Start and come back.",
+"Бот пока не может тебе написать. Нажми «Старт» в чате с ботом.": "The bot can't message you yet. Press Start in the bot chat.",
 "Японский вечер": "Japanese night",
 "JDM: правый руль, турбо и легенды дрифта": "JDM: right-hand drive, turbos and drift icons",
 "Лихие 90-е": "The wild 90s",

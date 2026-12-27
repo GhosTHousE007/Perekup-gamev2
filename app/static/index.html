@@ -7,7 +7,7 @@
     <title>ПЕРЕКУП</title>
     <link rel="stylesheet" href="/static/style.css?v=98">
     <link rel="stylesheet" href="/static/war.css?v=2">
-    <link rel="stylesheet" href="/static/torgi.css?v=1">
+    <link rel="stylesheet" href="/static/torgi.css?v=2">
     <link rel="stylesheet" href="/static/newyear.css?v=4">
     <script>window.__ASSETS = {};</script>
     <script src="/static/assets.js?v=1"></script>
@@ -37,6 +37,14 @@
         <a id="subscription-channel-button" class="subscription-button subscription-button-primary" href="https://t.me/perekupappgame">Подписаться на канал</a>
         <button id="subscription-check-button" class="subscription-button subscription-button-secondary" type="button">Проверить подписку</button>
         <div id="subscription-status" class="subscription-status">После подписки нажми кнопку проверки.</div>
+    </div>
+
+    <div id="splash-bot" class="splash-panel">
+        <p class="splash-text"><b>Последний шаг: разреши боту писать тебе.</b> Он предупредит о торгах, войне районов и наградах. Без этого игра не откроется.</p>
+        <button id="bot-allow" class="subscription-button subscription-button-primary" type="button">Разрешить</button>
+        <button id="bot-open" class="subscription-button subscription-button-secondary hidden" type="button">Открыть бота и нажать «Старт»</button>
+        <button id="bot-check" class="subscription-button subscription-button-secondary hidden" type="button">Я нажал, проверить</button>
+        <div id="bot-status" class="subscription-status"></div>
     </div>
 
     <div id="subscription-progress-wrap" class="splash-panel">
@@ -1004,7 +1012,7 @@
 <script src="/static/rating.js?v=3"></script>
 <script src="/static/empire.js?v=22"></script>
 <script src="/static/war.js?v=2"></script>
-<script src="/static/app.js?v=78"></script>
+<script src="/static/app.js?v=79"></script>
 <script src="/static/unlock.js?v=6"></script>
 <script src="/static/tips.js?v=7"></script>
 </body>

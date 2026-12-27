@@ -578,11 +578,11 @@ function prepareSplashTitle() {
 }
 
 function showPanel(id) {
-    ["splash-subscribe", "subscription-progress-wrap"].forEach(panelId => {
+    ["splash-subscribe", "splash-bot", "subscription-progress-wrap"].forEach(panelId => {
         document.getElementById(panelId)?.classList.toggle("visible", panelId === id);
     });
 
-    document.getElementById("subscription-gate")?.classList.toggle("subscribe", id === "splash-subscribe");
+    document.getElementById("subscription-gate")?.classList.toggle("subscribe", id === "splash-subscribe" || id === "splash-bot");
 }
 
 async function checkSubscription(silent = false) {
@@ -612,6 +612,7 @@ async function checkSubscription(silent = false) {
             return;
         }
 
+        if (result.bot_ok === false) { showPanel("splash-bot"); return; }
         await startGameLoading();
     } catch (error) {
         console.error("Ошибка проверки подписки:", error);
@@ -622,6 +623,45 @@ async function checkSubscription(silent = false) {
         subscriptionChecking = false;
     }
 }
+
+// Бот должен иметь право писать игроку — иначе напоминания не дойдут. Окно «Разрешить» показывает сам Telegram;
+// если бот заблокирован или приложение старое, окно не поможет — тогда игрок нажимает «Старт» в чате с ботом.
+let botAsking = false;
+async function allowBot(ask) {
+    if (botAsking || gameUnlocked) return;
+    botAsking = true;
+    const say = text => { document.getElementById("bot-status").textContent = text; };
+    say("");
+    try {
+        let asked = true;
+        if (ask) {
+            asked = await new Promise(done => {
+                if (!tg?.requestWriteAccess || (tg.isVersionAtLeast && !tg.isVersionAtLeast("6.9"))) return done(null);
+                setTimeout(() => done(null), 60000);
+                try { tg.requestWriteAccess(ok => done(!!ok)); } catch (e) { done(null); }
+            });
+            if (asked === false) return say("Без разрешения игра не откроется. Нажми «Разрешить» ещё раз.");
+        }
+        if (asked) {
+            say("Проверяем...");
+            const r = await api("/api/subscription");
+            if (!r.subscribed) return showPanel("splash-subscribe");
+            if (r.bot_ok !== false) return await startGameLoading();
+        }
+        say(ask ? "Открой чат с ботом, нажми «Старт» и вернись сюда." : "Бот пока не может тебе написать. Нажми «Старт» в чате с ботом.");
+        ["bot-open", "bot-check"].forEach(id => document.getElementById(id).classList.remove("hidden"));
+    } catch (error) {
+        say(error.message || "Не получилось, попробуй ещё раз");
+    } finally {
+        botAsking = false;
+    }
+}
+document.getElementById("bot-allow")?.addEventListener("click", () => allowBot(true));
+document.getElementById("bot-check")?.addEventListener("click", () => allowBot(false));
+document.getElementById("bot-open")?.addEventListener("click", () => {
+    const url = "https://t.me/perekupcargamebot?start=play";
+    if (tg?.openTelegramLink) tg.openTelegramLink(url); else window.open(url, "_blank");
+});
 
 async function startGameLoading() {
     const progressFill = document.getElementById("subscription-progress-fill");
@@ -2405,7 +2445,9 @@ document.getElementById("subscription-check-button")?.addEventListener("click", 
 
     await Promise.all([check, wait(1500)]);
 
-    if (result?.subscribed) {
+    if (result?.subscribed && result.bot_ok === false) {
+        showPanel("splash-bot");
+    } else if (result?.subscribed) {
         await startGameLoading();
     } else {
         if (failed) setSubscriptionStatus(failed.message || "Не удалось проверить подписку.");
