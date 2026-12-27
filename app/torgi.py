@@ -74,6 +74,27 @@ def init_tables(conn):
         )""")
     conn.execute("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     conn.execute("INSERT INTO app_settings (key, value) VALUES ('mp_secret', %s) ON CONFLICT DO NOTHING", (secrets.token_hex(16),))
+    if conn.execute("INSERT INTO app_settings (key, value) VALUES ('mp_past', '1') ON CONFLICT DO NOTHING RETURNING key").fetchone():
+        remember_past(conn)
+
+
+def remember_past(conn):
+    """Один раз: прошлые покупки — в ленту и в достижения, чтобы у тех, кто уже ходил на торги, ничего не обнулилось."""
+    for row in conn.execute("SELECT hour, lots, state FROM mp_sessions ORDER BY hour DESC LIMIT 60").fetchall():
+        lots, st = json.loads(row["lots"]), json.loads(row["state"])
+        for ls in st["lots"]:
+            res = ls.get("result") or {}
+            if ls["status"] == "sold" and res.get("winner"):
+                lot = lots[ls["i"]]
+                conn.execute("""INSERT INTO mp_sales (hour, i, player_id, name, price, legend, hidden, at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                                ON CONFLICT DO NOTHING""", (row["hour"], ls["i"], int(res["winner"]), lot["name"], int(res["price"]), lot.get("legend"),
+                                                            bool(lot.get("hidden")), E.mp_start(row["hour"]) + timedelta(seconds=30 * (ls["i"] + 1))))
+    for key, extra in (("mp_win", ""), ("mp_legend", "AND substr(title, 15) = ANY(%(names)s)")):
+        conn.execute(f"""
+            INSERT INTO player_counters (player_id, key, day, value)
+            SELECT player_id, %(key)s, '', COUNT(*) FROM transactions
+            WHERE kind='buy' AND title LIKE 'Онлайн-торги: %%' {extra} GROUP BY player_id
+            ON CONFLICT (player_id, key, day) DO NOTHING""", {"key": key, "names": [lg["name"] for lg in E.LEGENDS]})
 
 
 _settings = live.Keep(300)
@@ -703,6 +724,16 @@ def parked_view(conn, pid):
         FROM cars WHERE owner_id=%s AND status='parked' ORDER BY id""", (pid,)).fetchall()]
 
 
+_mine = live.personal(600)            # игрок → его машины на стоянке, есть ли место в гараже, напоминания
+
+
+def my_things(conn, pid):
+    def load():
+        bot = conn.execute("SELECT muted, dead_at FROM bot_state WHERE player_id=%s", (pid,)).fetchone() or {}
+        return {"parked": parked_view(conn, pid), "garage_full": garage_full(conn, pid), "notify": not bot.get("muted"), "bot_dead": bool(bot.get("dead_at"))}
+    return M.remember(conn, _mine, pid, load)
+
+
 @router.get("/api/mp")
 def api_mp(x_telegram_init_data: str | None = Header(default=None)):
     me = M.player_id_from_header(x_telegram_init_data)
@@ -713,12 +744,10 @@ def api_mp(x_telegram_init_data: str | None = Header(default=None)):
         # закончившийся зал показываем ещё час: посмотреть, кто что купил
         if cards[0]["phase"] == "done" and mp_t(hours[0]) > 3600:
             cards = cards[1:]
-        bot = conn.execute("SELECT muted, dead_at FROM bot_state WHERE player_id=%s", (me,)).fetchone() or {}
         return {"now": utcnow().isoformat(), "ticket": E.MP_TICKET, "price": ticket_price(conn, me), "sessions": cards,
                 "halls": [E.mp_view(h) for h in E.mp_halls(n=len(E.MP_HALLS))], "times": list(E.MP_HALLS),
                 "balance": int(M.player_seen(conn, me)["balance"]), "online": R.online_count(conn), "legend_chance": int(E.LEGEND_CHANCE * 100),
-                "parked": parked_view(conn, me), "garage_full": garage_full(conn, me), "park_max": PARK_MAX, "feed": feed(conn, me),
-                "notify": not bot.get("muted"), "bot_dead": bool(bot.get("dead_at")), "remind": E.MP_REMIND,
+                **my_things(conn, me), "park_max": PARK_MAX, "feed": feed(conn, me), "remind": E.MP_REMIND,
                 "timing": {"intro": E.MP_INTRO, "open": E.MP_OPEN, "count": E.MP_COUNT, "after": E.MP_AFTER}}
 
 
@@ -764,12 +793,14 @@ def set_notify(conn, pid, on):
     conn.execute("""INSERT INTO bot_state (player_id, muted, dead_at) VALUES (%s,%s,NULL)
                     ON CONFLICT (player_id) DO UPDATE SET muted=EXCLUDED.muted, dead_at=CASE WHEN EXCLUDED.muted THEN bot_state.dead_at END""",
                  (pid, not on))
+    conn.after.append(lambda: _mine.drop(pid))
 
 
 def bot_alive(pid):
     """Игрок написал боту /start — теперь ему снова можно писать."""
     with M.db(quiet=True) as conn:
         conn.execute("UPDATE bot_state SET dead_at=NULL WHERE player_id=%s AND dead_at IS NOT NULL", (pid,))
+        conn.after.append(lambda: _mine.drop(pid))
 
 
 def cast_due():
@@ -819,7 +850,8 @@ def _soon(minutes):
 def cast_text(hour, lots, ticket, minutes=E.MP_REMIND):
     v = E.mp_view(hour)
     names = " · ".join(html.escape(x["name"]) for x in lots if not x.get("hidden"))
-    top = ("🏛️ Под покрывалом сегодня точно легенда. Какая — секрет." if v["prime"] else
+    top = ("🏛️ Под покрывалом — «Супра», легенда музея. Так бывает раз в неделю." if v["big"] else
+           "🏛️ Под покрывалом сегодня точно легенда. Какая — секрет." if v["prime"] else
            f"❓ Последней выедет «тёмная лошадка»: с шансом {int(E.LEGEND_CHANCE * 100)}% под покрывалом легенда.")
     how = ("🎟️ <b>Билет у тебя есть</b> — заходи в зал." if ticket else
            f"🎟️ Первый билет бесплатно, дальше {rub(E.MP_TICKET)}: ничего не выиграл — деньги вернутся. Смотреть можно без билета.")
@@ -894,12 +926,15 @@ async def cast_run(hour, row, lots):
             if not part:
                 stage, last_id = stage + 1, 0
                 continue
-            sent, dead = 0, []
-            for i in range(0, len(part), CAST_RATE):
+            sent, dead, i = 0, [], 0
+            while i < len(part):
                 began, left = time.monotonic(), -int(mp_t(hour) // 60)
+                # в 19:45 бот пишет ещё и о войне районов: лимит Telegram один на всё
+                rate = max(1, CAST_RATE // 2) if M.war.outbox_due() else CAST_RATE
                 if left != minute:               # «через 15 минут», а последним — уже «через 11»
                     minute, tail = left, [_cast_body(hour, lots, ticket, left) for ticket in (False, True)]
-                some = part[i:i + CAST_RATE]
+                some = part[i:i + rate]
+                i += rate
                 for (pid, _), ok in zip(some, await asyncio.gather(*(send(session, *x) for x in some))):
                     sent += ok is True
                     if ok is False:

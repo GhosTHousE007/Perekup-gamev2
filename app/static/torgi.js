@@ -184,6 +184,7 @@ window.Torgi = (() => {
         const live = s.phase === "live", done = s.phase === "done", dark = s.lots[s.lots.length - 1];
         const tail = done ? (dark.hidden ? "❓ Тёмную лошадку никто не забрал, так и увезли под покрывалом."
                 : `${dark.legend ? "🏛️" : "❓"} Под покрывалом была <b>${esc(dark.name)}</b>, ушла за ${short(dark.price)} ₽.`)
+            : s.big ? "🏛️ Под покрывалом <b>«Супра»</b>, легенда музея. Забрать её здесь можно раз в неделю."
             : s.prime ? "🏛️ Под покрывалом <b>точно легенда музея</b>. Какая именно, узнаете после удара молотка."
             : `❓ Последняя машина под покрывалом: с шансом <b>${D.legend_chance}%</b> там легенда музея.`;
         return `<div class="tg-hero ${s.prime ? "prime" : ""} ${live ? "live" : ""}">

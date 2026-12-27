@@ -54,7 +54,6 @@ const STEPS = {
     mp2: [
         [".tg-hero", "🌐 Онлайн-торги пять раз в день, у каждого зала своя тема. Ставят только живые игроки, а смотреть можно и без билета.", "🌐 Live auctions five times a day, each with its own theme. Only real players bid, and you can watch without a ticket."],
         [".tg-two", "🎟️ Первый билет бесплатно. Потом это залог: ничего не выиграл — деньги вернутся.", "🎟️ The first ticket is free. After that it's a deposit: win nothing and you get the money back."],
-        ["#mp-lots .mp-hid", "❓ Последний лот — тёмная лошадка: что за машина, узнаешь только после удара молотка.", "❓ The last lot is a dark horse: you'll only see the car after the hammer falls."],
     ],
     home: [
         ["[data-app=\"market\"]", "🚘 Авторынок — здесь ищешь машины у продавцов-ИИ.", "🚘 Car market — find cars from AI sellers here."],

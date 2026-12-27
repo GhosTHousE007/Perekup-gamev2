@@ -156,6 +156,8 @@ Object.assign(window.I18N_EN, {
 "будь первым": "be the first",
 "🏛️ Под покрывалом": "🏛️ Under the cover there is",
 "точно легенда музея": "definitely a museum legend",
+"«Супра»": "the Supra",
+", легенда музея. Забрать её здесь можно раз в неделю.": ", a museum legend. You can win it here once a week.",
 ". Какая именно, узнаете после удара молотка.": ". You'll see which one after the hammer falls.",
 "❓ Последняя машина под покрывалом: с шансом": "❓ The last car is under a cover:",
 "там легенда музея.": "chance it's a museum legend.",

@@ -140,7 +140,8 @@ async def middleware(request, call_next):
     path = request.url.path
     if path == "/" or path.startswith(SKIP_PATHS) or not path.startswith("/api/"):
         return await call_next(request)
-    _count_request()
+    if path != "/api/mp/hall":           # зал торгов сам присылает новости: запросов много, но они почти ничего не стоят
+        _count_request()
     live.source.set(f"{request.method} {_NUM.sub('/N', path)}")
     live.db.count(came=1)
 
