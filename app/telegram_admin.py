@@ -372,6 +372,7 @@ def build_dispatcher(bot):
             f"🚗 Покупок за сутки: <b>{st['buys_day']}</b> · продаж: <b>{st['sells_day']}</b>\n"
             f"💰 Денег у всех: <b>{rub(st['money'])}</b>\n"
             f"⛔ В бане: {st['banned']}\n\n"
+            f"{st['torgi']}\n\n"
             f"🏆 <b>Самые богатые</b>\n{top}",
             parse_mode="HTML")
 

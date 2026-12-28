@@ -68,6 +68,7 @@ def stats():
             "peak": peak(conn), "peak_yesterday": peak(conn, 1),
             "bot": int(one("""SELECT COUNT(*) AS n FROM players p LEFT JOIN bot_state b ON b.player_id=p.id
                               WHERE p.banned IS NULL AND b.dead_at IS NULL AND b.muted IS NOT TRUE""")),
+            "torgi": M.torgi.day_text(M.torgi.day_people(conn), M.torgi.day_people(conn, 1)),
             "active_day": int(one("SELECT COUNT(*) AS n FROM player_activity WHERE processed_at > %s", day)),
             "buys_day": int(one("SELECT COUNT(*) AS n FROM transactions WHERE kind='buy' AND created_at > %s", day.isoformat())),
             "sells_day": int(one("SELECT COUNT(*) AS n FROM transactions WHERE kind='sell' AND created_at > %s", day.isoformat())),

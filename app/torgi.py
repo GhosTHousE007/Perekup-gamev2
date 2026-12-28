@@ -1101,6 +1101,27 @@ def admin_view():
     return text, cast, post
 
 
+def day_people(conn, back=0):
+    """Для /stats: кто был на торгах за день по Москве. Участник — взял билет в зал; ставил — поднял табличку хоть раз.
+    Зал ещё не начался — у него live=None и только проданные билеты."""
+    now = datetime.now(E.MSK)
+    keys = [f"{now - timedelta(days=back):%Y%m%d}{h:02d}" for h in E.MP_HALLS]
+    regs, bids = {k: set() for k in keys}, {k: set() for k in keys}
+    for r in conn.execute("SELECT hour, player_id FROM mp_regs WHERE hour = ANY(%s)", (keys,)).fetchall():
+        regs[r["hour"]].add(int(r["player_id"]))
+    for r in conn.execute("SELECT hour, state FROM mp_sessions WHERE hour = ANY(%s)", (keys,)).fetchall():
+        bids[r["hour"]] = {int(b[1]) for ls in json.loads(r["state"])["lots"] for b in ls["bids"]}
+    return {"halls": [{"label": f"{E.mp_start(k):%H:00}", "began": mp_t(k) >= 0, "tickets": len(regs[k]), "bid": len(bids[k])} for k in keys],
+            "tickets": len(set().union(*(v for k, v in regs.items() if mp_t(k) >= 0))), "bid": len(set().union(*bids.values()))}
+
+
+def day_text(today, yesterday):
+    rows = [f"{h['label']} — <b>{h['tickets']}</b>, ставили {h['bid']}" if h["began"] else f"{h['label']} — ещё не начались, билетов {h['tickets']}"
+            for h in today["halls"]]
+    return ("🔨 <b>Участвовали в торгах сегодня</b>\n" + "\n".join(rows) + f"\nВсего разных игроков: <b>{today['tickets']}</b>, ставили {today['bid']}\n"
+            f"Вчера: {yesterday['tickets']}, ставили {yesterday['bid']}")
+
+
 def admin_toggle(key):
     with M.db(quiet=True) as conn:
         name = {"cast": "mp_cast_off", "post": "mp_post_off"}[key]
