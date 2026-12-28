@@ -52,7 +52,7 @@ window.Nomera = (() => {
         let ticking = null;
         const chord = (list, d, v, at = 0, type = "triangle") => list.forEach((f, i) => tone(f, d, v, type, null, at + i * .012));
         return {
-            unlock: ac,
+            unlock: ac, ctx: () => on() ? ac() : null,
             feed() { noise(.3, 900, .12, 0, 1.2, "bandpass", 2600); tone(150, .09, .16, "triangle", 90, .27); noise(.05, 2400, .14, .28); },
             ticks(run) { clearInterval(ticking); if (run) ticking = setInterval(() => { noise(.014, 2300 + Math.random() * 900, .09, 0, 2.5); }, 46); },
             lock(i) { tone(210 + i * 16, .07, .2, "square", 90); noise(.045, 1900, .22, 0, 1.6); },
@@ -108,7 +108,7 @@ window.Nomera = (() => {
     }
     function leave() {
         clearInterval(timer); timer = null;
-        S.ticks(false); rolling(false); closeSheet();
+        S.ticks(false); rolling(false); closeSheet(); if (curtain) curtain.close(true);
         if (stage.ctl) { const c = stage.ctl; stage.ctl = null; stage.el = null; run.id++; run.on = false; setTimeout(() => c.dispose(), 450); }
     }
     async function load() {
@@ -223,10 +223,12 @@ window.Nomera = (() => {
         run.list = t.length > 1 ? t : []; seat();
         if (t.length) { run.item = best(t); run.cells = t.length === 1 ? H.cells : null; }
         sync(); button(); actions();
+        rehearse();
     }
     // 3D отвалилось на ходу — дальше работает обычная картинка, до следующего захода на экран
     function flatten() {
         const was = stage.ctl; if (!was || !stage.el) return;
+        if (curtain) curtain.finish();
         stage.el.classList.add("flat"); stage.ctl = flatPress($("nmr-flat")); seat();
         if (run.item) stage.ctl.present(run.item.num);
         setTimeout(() => was.dispose(), 300);
@@ -338,22 +340,25 @@ window.Nomera = (() => {
         balance(r.balance, r.sold - r.cost); H.free = r.free; H.pressed += n; H.case = r.case; badges();
         run.item = null; run.list = []; seat();
         if (n === 1) {
-            const it = r.tray[0];
-            await ctl.run(it.num, hooks(it, my));
+            const it = r.tray[0], big = it.tier >= BLAT && await staged(ctl);
+            await ctl.run(it.num, { ...hooks(it, my), grand: big });
             if (my !== run.id) return;
+            if (big) { await grand(it, ctl, r.serial, r.blat_all); if (my !== run.id) return; }
             run.item = it; run.cells = r.cells;
             if (stage.ctl !== ctl && stage.ctl) stage.ctl.present(it.num);
-            await judge(it, my);
+            if (big) showResult(it); else await judge(it, my);
         } else {
-            shelf();
+            shelf(); let no = (r.serial || 0) - r.tray.filter(x => x.tier >= BLAT).length;
             for (const it of r.tray) {
                 board(`${run.list.length + 1} ИЗ 5`, "", -1);
-                const p = ctl.run(it.num, { ...hooks(it, my), quick: true }); if (run.fast) ctl.skip();
+                const big = it.tier >= BLAT && await staged(ctl); if (it.tier >= BLAT) no++;
+                const p = ctl.run(it.num, { ...hooks(it, my), quick: true, grand: big }); if (run.fast) ctl.skip();
                 await p;
                 if (my !== run.id) return;
                 S.ticks(false);
+                if (big) { await grand(it, ctl, no, r.blat_all); if (my !== run.id) return; }
                 run.list.push(it); shelf(); ctl.setTier(it.tier); board(`${run.list.length} ИЗ 5`, `${short(it.value)} ₽`, it.tier);
-                if (it.tier >= 3) { ctl.win(it.tier); S.win(it.tier); } else S.stamp();
+                if (big) S.stamp(); else if (it.tier >= 3) { ctl.win(it.tier); S.win(it.tier); } else S.stamp();
                 hapt(it.tier >= 3 ? "heavy" : "light");
                 await (run.fast ? 0 : pause(it.tier >= 3 ? 700 : 190));
                 await ctl.away();
@@ -362,7 +367,7 @@ window.Nomera = (() => {
             // лучший из пяти идёт к оценщику
             run.item = best(run.list); run.cells = null;
             shelf(true); ctl.present(run.item.num, 0);
-            await judge(run.item, my);
+            if (run.item.shown) showResult(run.item); else await judge(run.item, my);
         }
         if (my !== run.id) return;
         run.on = false; H.tray = r.tray; if (n > 1) shelf(true);
@@ -411,8 +416,8 @@ window.Nomera = (() => {
         stop(); showResult(it, true);
     }
     // Строки чека. Места под номером мало — слабые приметы сходятся в одну строку, регион и самые сильные остаются
-    function lines(it) {
-        const m = it.marks, cap = stage.el && stage.el.clientHeight < 300 ? 3 : run.list.length > 1 ? 4 : 6;
+    function lines(it, most) {
+        const m = it.marks, cap = most || (stage.el && stage.el.clientHeight < 300 ? 3 : run.list.length > 1 ? 4 : 6);
         if (!m.length) return [{ t: "Особых примет нет", x: 0 }];
         if (m.length <= cap) return m;
         const top = m.slice(1 - cap), reg = m.find(q => q.t.startsWith("Регион "));
@@ -434,6 +439,63 @@ window.Nomera = (() => {
         if (stage.ctl) stage.ctl.win(t);
         if (t >= 4) { stage.el.classList.add("party"); setTimeout(() => stage.el && stage.el.classList.remove("party"), 3400); }
         if (t >= 3 && window.Empire && Empire.burst) { const r = stage.el.getBoundingClientRect(); Empire.burst(r.left + r.width / 2, r.top + r.height * .5, { n: 20 + t * 14 }); }
+    }
+    // =================================================================
+    // БЛАТНОЙ И ВЫШЕ: сцена на весь экран (blat3d.js). Нет её — остаётся обычный показ
+    // =================================================================
+    // Заранее, пока игрок смотрит на пресс: скачать сцену и собрать её программы по одной, чтобы потом ничего не запнулось
+    async function rehearse() {
+        const ctl = stage.ctl; if (!ctl || !ctl.lend) return;
+        await pause(1200);
+        try { await script("blat3d.js", () => window.BlatShow); } catch (e) { return; }
+        if (ctl !== stage.ctl || ctl.show) return;
+        ctl.show = BlatShow.create({ T: ctl.T, R: ctl.R, low: ctl.low });
+        for (const t of [4, 5, 6]) for (const _ of ctl.show.warm(t)) { do await pause(run.on ? 400 : 90); while (run.on && ctl === stage.ctl); if (ctl !== stage.ctl) return; }
+    }
+    async function staged(ctl) {
+        if (!ctl.lend) return false;
+        if (!ctl.show) { try { await Promise.race([script("blat3d.js", () => window.BlatShow), pause(1500)]); if (window.BlatShow && ctl === stage.ctl) ctl.show = ctl.show || BlatShow.create({ T: ctl.T, R: ctl.R, low: ctl.low }); } catch (e) {} }
+        return !!ctl.show && ctl === stage.ctl;
+    }
+    let curtain = null;                                                    // открытая сцена: { close(), finish() }
+    async function grand(it, ctl, serial, all) {
+        const cv = $("nmr-cv"), h = window.innerHeight, w = window.innerWidth, t = it.tier, say = s => en() ? I18N.t(s) : s, name = say(TNAME[t]).toUpperCase(), rows = lines(it, h < 620 ? 4 : h < 720 ? 5 : 7);
+        const el = document.createElement("div"); el.id = "nmr-cine"; el.className = `nmr-cine c${t}`;
+        const ph = Math.min(w, 560) * .215, py = Math.round(h * (h < 620 ? .345 : .385));
+        el.style.cssText = `--pt:${Math.round(py - ph / 2)}px;--pb:${Math.round(py + ph / 2)}px;--n:${name.length}`;
+        el.innerHTML = `<div class="nmr-cine-ui"><div class="nmr-cine-pl">${pl(it.num, "", 520)}</div><div class="nmr-cine-top">${serial ? `<small>Шанс ${pc(H.odds[t])}</small>` : ""}<h2 style="font-size:${Math.min(62, (Math.min(w, 560) - 34) / name.length / .74).toFixed(1)}px" aria-label="${esc(name)}">${[...name].map((c, i) => `<i style="--i:${i}">${esc(c)}</i>`).join("")}</h2></div>
+            <div class="nmr-cine-low"><b class="nmr-cine-price"></b><div class="nmr-cine-marks"></div><div class="nmr-cine-end">${serial ? `<p>🔥 <b>Это ${num(serial)}-й блатной</b> из ${num(all)}</p>` : ""}<button>${it.kept ? "Забрать" : "Дальше"}</button></div></div></div>`;
+        const price = el.querySelector(".nmr-cine-price"), list = el.querySelector(".nmr-cine-marks"), box = stage.el.getBoundingClientRect(), shot = ctl.grab();
+        let v = it.marks.reduce((a, m) => a / m.x, it.value), stop = () => {}, done, show = null, over = false; const end = new Promise(r => { done = r; });
+        it.shown = true; document.body.appendChild(el); el.prepend(cv); document.body.classList.add("nmr-cined");
+        const h2 = el.querySelector("h2"), wide = (Math.min(w, 560) - 40) / h2.offsetWidth; if (wide < 1) h2.style.fontSize = parseFloat(h2.style.fontSize) * wide + "px";
+        const close = fast => {
+            if (over) return; over = true; stop(); clearTimeout(late); run.until = Date.now() + 700; el.classList.add("bye"); curtain = null;
+            setTimeout(() => {
+                try { show && show.stop(); } catch (e) {}
+                if (stage.el) stage.el.prepend(cv);
+                try { ctl.lend(null); } catch (e) {}
+                if (stage.el && ctl === stage.ctl) ctl.present(it.num, t);
+                document.body.classList.remove("nmr-cined"); setTimeout(() => el.remove(), 30); done();
+            }, fast ? 0 : 230);
+        };
+        const ui = {
+            mark(m, i, quiet) {
+                if (list.children[i]) return; el.classList.add("on"); const p = document.createElement("p"); p.innerHTML = `<span>${esc(m.t)}</span><b>${m.x ? times(m.x) : ""}</b>`; if (quiet) p.style.animation = "none"; list.appendChild(p);
+                const a = v; v = i === rows.length - 1 ? it.value : m.x ? v * m.x : v; stop(); if (quiet) price.textContent = rub(v); else { stop = roll(a, v, 330, x => { price.textContent = rub(x); }); price.classList.remove("hit"); void price.offsetWidth; price.classList.add("hit"); }
+            },
+            title(quiet) { el.classList.add("named"); if (quiet) el.classList.add("quick"); price.textContent = rub(it.value); try { haptic("success"); } catch (e) {} },
+            card() { el.classList.add("done"); },
+        };
+        // сцена запнулась (телефон отобрал видеопамять, ошибка): сразу карточка с обычным номером и кнопкой, чтобы игрок не застрял
+        const finish = () => { el.classList.add("still"); if (el.classList.contains("done")) return; while (list.children.length < rows.length) ui.mark(rows[list.children.length], list.children.length, true); ui.title(true); ui.card(); };
+        const late = setTimeout(() => el.classList.contains("done") || finish(), 30000), born = Date.now(); curtain = { close, finish };
+        try {
+            show = ctl.show.play({ num: it.num, tier: t, marks: rows, shot, w, h, ui, ctx: S.ctx(), haptic: hapt, calm: matchMedia("(prefers-reduced-motion: reduce)").matches, rect: { x: box.left, y: box.top, w: box.width, h: box.height }, spot: { x: w / 2, y: py } });
+            ctl.lend(dt => { try { show.step(dt); } catch (e) { console.warn("сцена:", e); ctl.lend(() => {}); finish(); } });
+        } catch (e) { console.warn("сцена:", e); close(true); }
+        el.addEventListener("click", e => { if (e.target.closest("button")) { hapt("medium"); S.lock(4); close(); } else if (show && Date.now() - born > 900) show.skip(); });
+        await end;
     }
     // Полка ×5: пока печатаем — внизу, потом поднимается под табло; по нажатию номер выходит вперёд
     function shelf(up) {
@@ -559,12 +621,13 @@ window.Nomera = (() => {
         if (at < 0) run.list = [];
         clearResult(); run.item = null; run.note = ""; board("ПЕРЕБИВАЕМ", "", -1); if (at >= 0) shelf(true); button(); actions();
         S.unlock(); S.ticks(true);
-        if (stage.ctl) await stage.ctl.rehit(r.item.num, c.i, { onFeed: () => S.feed(), onLock: i => { S.ticks(false); S.lock(i); hapt("medium"); }, onHit: () => { S.slam(); hapt("heavy"); }, onShow: () => S.show() });
+        const ctl = stage.ctl, big = r.item.tier >= BLAT && r.up && !!ctl && await staged(ctl);
+        if (ctl) await ctl.rehit(r.item.num, c.i, { grand: big, onFeed: () => S.feed(), onLock: i => { S.ticks(false); S.lock(i); hapt("medium"); }, onHit: () => { S.slam(); hapt("heavy"); }, onShow: () => S.show() });
         if (my !== run.id) return;
         const item = { ...r.item, ref: back || String(r.item.id), kept: r.item.kept || (back ? null : r.item.id) };
         run.item = item; run.cells = r.cells;
         if (at >= 0) { run.list[at] = item; shelf(true); }
-        await judge(item, my);
+        if (big) { await grand(item, ctl); if (my !== run.id) return; showResult(item); } else await judge(item, my);
         if (my !== run.id) return;
         run.on = false; if (back) H.tray = at >= 0 ? run.list : [item];
         run.note = `${r.up ? "📈" : "📉"} Было ${short(r.was.value)} ₽, стало <b>${short(item.value)} ₽</b>`;

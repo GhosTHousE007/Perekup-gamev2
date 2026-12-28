@@ -41,6 +41,10 @@ def test_everything_the_game_asks_for_exists(client):
     text = "".join(open(p, encoding="utf-8").read() for p in glob.glob(STATIC + "/*.js"))
     for p in re.findall(r'Assets\.url\("([^"]+\.\w+)"\)', text):
         assert p in marks, p
+    scripts = re.findall(r'\bscript\("([^"]+\.js)"', text)
+    assert {"press3d.js", "blat3d.js"} <= set(scripts)
+    for p in scripts:
+        assert p in marks, p
     for f in re.findall(r'"(legends/\w+)\.bin', text) + [m[k].split(".")[0] for m in E.LEGEND_MODELS.values() for k in ("hd", "ld")] + ["e34", "people"]:
         assert f"models/{f}.pk" in marks, f
     names = re.findall(r'"(\w+)"', re.search(r"NAMES\s*=\s*\[(.*?)\]", open(STATIC + "/repair.js", encoding="utf-8").read(), re.S)[1])

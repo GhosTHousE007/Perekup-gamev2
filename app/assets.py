@@ -67,7 +67,7 @@ def dynamic():
                     out.append(rel[:-3])
                 elif rel.endswith((".js", ".mp3", ".jpg", ".json")):
                     out.append(rel)
-    return sorted(out) + [f for f in ("electric3d.js", "geo_ru.js", "i18n_en.js", "museum3d.js", "platespots.js", "press3d.js") if os.path.exists(os.path.join(ROOT, f))]
+    return sorted(out) + [f for f in ("blat3d.js", "electric3d.js", "geo_ru.js", "i18n_en.js", "museum3d.js", "platespots.js", "press3d.js") if os.path.exists(os.path.join(ROOT, f))]
 
 
 _LINK = re.compile(r'((?:src|href)=")/static/([^"?]+)(?:\?[^"]*)?"')

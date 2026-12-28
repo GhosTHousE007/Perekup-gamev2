@@ -332,6 +332,7 @@ window.Press3D = (() => {
             raf = 0;
             if (!alive) return;
             const dt = Math.min(.05, (now - last) / 1000 || .016); last = now; tNow += dt;
+            if (guest) { guest(dt); wake(); return; }         // на холсте идёт большая сцена (blat3d.js)
             size();
             for (const t of [...tw]) { t.t += dt * 1000; const k = Math.min(1, t.t / t.d); t.f(t.e(k), k); if (k >= 1) { tw.delete(t); t.res(); } }
             // искры
@@ -429,6 +430,7 @@ window.Press3D = (() => {
             await feeding; await rolling;
             await sleep(q ? 30 : 120);
             await slam({ onHit: () => { face(num, "raw"); wipe.constant = -9; if (o.onHit) o.onHit(); }, fast: q });
+            if (o.grand) { skipping = false; return; }        // дальше — сцена на весь экран
             const up = lift(q ? 170 : 260);
             await sleep(q ? 40 : 120);
             if (o.onPaint) o.onPaint();
@@ -451,6 +453,7 @@ window.Press3D = (() => {
             m.userData.blur.value = 0; if (o.onLock) o.onLock(cell, t[cell]);
             await sleep(260);
             await slam({ onHit: () => { face(num, "done"); if (o.onHit) o.onHit(); }, power: 1.15 });
+            if (o.grand) { skipping = false; return; }
             await lift(240); if (o.onShow) o.onShow(); await fly(360);
             skipping = false;
         }
@@ -465,6 +468,14 @@ window.Press3D = (() => {
         }
         const win = t => { siren = t >= 4 ? (t >= 6 ? 5 : 3.2) : 0; if (t >= 3) { const c = new T.Color(TIER[t]); burst(0, SHOW.p.y - .2, 3.2, low ? 24 : 70, 4.2, [c.r, c.g, c.b]); shake = Math.max(shake, .25 * (t - 2)); } wake(); };
         const skip = () => { skipping = true; for (const t of [...tw]) { t.f(t.e(1), 1); tw.delete(t); t.res(); } wake(); };
+        // Большой сцене нужны холст и рендер: пресс замирает и ждёт. f(dt) рисует кадр; пусто — вернуть всё прессу
+        let guest = null;
+        function lend(f) { guest = f; if (!f) { R.setRenderTarget(null); W = 0; size(); } wake(); }
+        function grab() {                                     // снимок того, что сейчас на прессе
+            R.render(scene, cam);
+            const g = R.getContext(), w = g.drawingBufferWidth, h = g.drawingBufferHeight, t = new T.DataTexture(new Uint8Array(w * h * 3), w, h, T.RGBFormat); t.minFilter = t.magFilter = T.LinearFilter; t.generateMipmaps = false;
+            R.copyFramebufferToTexture(new T.Vector2(0, 0), t); return t;
+        }
         const vis = () => { if (!document.hidden) wake(); };
         document.addEventListener("visibilitychange", vis);
         // телефон отобрал видеопамять: досматриваем печать без картинки, а экран поставит вместо сцены обычный номер. При выходе с экрана это не считается
@@ -476,7 +487,7 @@ window.Press3D = (() => {
             junk.forEach(o => { try { o.dispose(); } catch (e) {} }); puffTex.t = null; R.dispose(); try { R.forceContextLoss(); } catch (e) {}
         }
         idle(); size(); if (opts.reg) region(opts.reg);
-        return { run, rehit, present, showAt, idle, region, away, setTier, calm, win, skip, dispose, wake, resize: () => { W = 0; size(); }, get busy() { return tw.size > 0; }, _cam: cam, _scene: scene };
+        return { T, R, low, lend, grab, run, rehit, present, showAt, idle, region, away, setTier, calm, win, skip, dispose, wake, resize: () => { W = 0; size(); }, get busy() { return tw.size > 0; }, _cam: cam, _scene: scene };
     }
     const supported = () => { try { const c = document.createElement("canvas"); return !!(window.WebGLRenderingContext && (c.getContext("webgl") || c.getContext("experimental-webgl"))); } catch (e) { return false; } };
     return { create, supported, TIER };

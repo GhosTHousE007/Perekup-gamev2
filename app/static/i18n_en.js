@@ -1097,6 +1097,7 @@ Object.assign(window.I18N_EN, {
 "шт.": "pcs",
 });
 window.I18N_EN_P = Object.assign(window.I18N_EN_P || {}, {
+"Шанс {}%": "Chance {1}%",
 "Точный квадрат: {}": "Perfect square: {1}",
 "Пример сошёлся: {}": "The sum works: {1}",
 "Ровный шаг: {}": "Even steps: {1}",
