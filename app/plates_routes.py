@@ -2,7 +2,7 @@
 
 Где живёт номер:
 - только что напечатан — в лотке пресса (plate_players.tray). Печатаешь дальше, не забрав, — уходит скупщику;
-- забрал — строка в plates: own (в кейсе), sale (на рынке), car (на машине), me (личный, виден всем);
+- забрал — строка в plates: own (в гараже), sale (на рынке), car (на машине), me (личный, виден всем);
 - номера самих машин лежат прямо в cars.plate: у объявлений рынка там пусто, номер считается по номеру объявления
   (plates.of_car), а когда машину купили — записывается. Снял — появилась строка в plates, на машине пустая строка.
 Каждый номер в игре один: пока он у кого-то есть, второй такой не напечатать. А блатных вообще P.BLAT_ALL штук на всех.
@@ -10,8 +10,6 @@
 import html
 import json
 import random
-import threading
-import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Header, HTTPException, Query
@@ -19,7 +17,7 @@ from pydantic import BaseModel
 
 from . import empire as E
 from . import empire_routes as R
-from . import guard, haggle, live, progress, telegram_admin
+from . import guard, live, progress, telegram_admin
 from . import main as M
 from . import plates as P
 
@@ -32,7 +30,6 @@ SLOTS, SLOTS_STEP, SLOTS_MAX = 30, 10, 80
 SLOTS_PRICE = [50_000, 150_000, 350_000, 750_000, 1_500_000]
 LAST_MONEY = 30_000                      # с пустым гаражом пресс не даст потратить последнее
 PRICE_MIN, PRICE_MAX = .5, 2.0           # цена на рынке — от половины до двух оценок: иначе через номера гоняли бы деньги между аккаунтами
-NPC_ADS = 22                             # столько номеров держат на рынке обычные продавцы
 PRESS_XP = [1, 1, 3, 8, 20, 50, 120]     # опыт тут копеечный: уровни растут от машин
 rub, utcnow = R.rub, R.utcnow
 
@@ -63,13 +60,7 @@ def init_tables(conn):
         CREATE TABLE IF NOT EXISTS plate_marks (
             player_id BIGINT NOT NULL, mark TEXT NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (player_id, mark)
         )""")
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS plate_offers (
-            id BIGSERIAL PRIMARY KEY, plate_id BIGINT NOT NULL, player_id BIGINT NOT NULL, name TEXT NOT NULL, icon TEXT NOT NULL, text TEXT NOT NULL,
-            offer BIGINT NOT NULL, top BIGINT NOT NULL, asks INTEGER NOT NULL DEFAULT 0, until TIMESTAMPTZ NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )""")
-    conn.execute("CREATE INDEX IF NOT EXISTS plate_offers_plate ON plate_offers (plate_id)")
-    conn.execute("CREATE INDEX IF NOT EXISTS plate_offers_player ON plate_offers (player_id)")
+    conn.execute("DELETE FROM plates WHERE state='npc'")      # на рынке торгуют только игроки: объявления ботов больше не нужны
     # что случилось с хорошими номерами: лента, история владельцев
     conn.execute("""
         CREATE TABLE IF NOT EXISTS plate_log (
@@ -221,7 +212,7 @@ def case_count(conn, pid):
 def need_space(conn, pid, me=None):
     me = me or player_state(conn, pid)
     if case_count(conn, pid) >= int(me["slots"]):
-        raise HTTPException(400, f"🧰 Кейс полный: {me['slots']} номеров. Продай лишние или расширь его")
+        raise HTTPException(400, f"🅿️ Гараж полный: {me['slots']} номеров. Продай лишние или расширь его")
 
 
 def item_view(r, **extra):
@@ -352,9 +343,9 @@ def api_press(data: PressIn, x_telegram_init_data: str | None = Header(default=N
         return out
 
 
-# ---------------- найти номер: в лотке (t0…t4) или в кейсе ----------------
+# ---------------- найти номер: в лотке (t0…t4) или в гараже ----------------
 def by_ref(conn, pid, ref, me=None):
-    """(где лежит, запись). Лоток — запись из JSON, кейс — строка таблицы."""
+    """(где лежит, запись). Лоток — запись из JSON, гараж — строка таблицы."""
     ref = str(ref)
     if ref.startswith("t"):
         me = me or player_state(conn, pid, lock=True)
@@ -449,13 +440,13 @@ class RefIn(BaseModel):
 @router.post("/api/plates/keep")
 @M.retry_deadlock
 def api_keep(data: RefIn, x_telegram_init_data: str | None = Header(default=None)):
-    """Из лотка — в кейс."""
+    """Из лотка — в гараж."""
     pid = M.player_id_from_header(x_telegram_init_data)
     with M.db() as conn:
         me = player_state(conn, pid, lock=True)
         where, r = by_ref(conn, pid, data.ref, me)
         if where == "case":
-            return {"ok": True, "item": item_view(r), "message": "Номер уже в кейсе"}
+            return {"ok": True, "item": item_view(r), "message": "Номер уже в гараже"}
         need_space(conn, pid, me)
         _, tray, i = r
         row = add_plate(conn, pid, tray[i]["num"], paid=tray[i]["paid"], hits=tray[i]["hits"])
@@ -463,7 +454,7 @@ def api_keep(data: RefIn, x_telegram_init_data: str | None = Header(default=None
             raise HTTPException(409, "Такой номер только что появился у другого игрока")
         tray[i]["kept"] = int(row["id"])
         conn.execute("UPDATE plate_players SET tray=%s WHERE player_id=%s", (json.dumps(tray, ensure_ascii=False), pid))
-        return {"ok": True, "item": item_view(row), "case": case_count(conn, pid), "message": f"🧰 {row['num']} в кейсе"}
+        return {"ok": True, "item": item_view(row), "case": case_count(conn, pid), "message": f"🅿️ {row['num']} в гараже"}
 
 
 class SellIn(BaseModel):
@@ -517,7 +508,7 @@ class KeepLevelIn(BaseModel):
 
 @router.post("/api/plates/settings")
 def api_settings(data: KeepLevelIn, x_telegram_init_data: str | None = Header(default=None)):
-    """С какого уровня номер с пресса сам ложится в кейс."""
+    """С какого уровня номер с пресса сам ложится в гараж."""
     pid = M.player_id_from_header(x_telegram_init_data)
     with M.db() as conn:
         player_state(conn, pid)
@@ -533,11 +524,11 @@ def api_expand(x_telegram_init_data: str | None = Header(default=None)):
         me = player_state(conn, pid, lock=True)
         price = expand_price(me)
         if price is None:
-            raise HTTPException(400, "Кейс уже самый большой")
+            raise HTTPException(400, "Гараж уже самый большой")
         slots = int(me["slots"]) + SLOTS_STEP
-        balance = M.charge(conn, pid, price, f"Кейс для номеров на {slots} мест", kind="plates")
+        balance = M.charge(conn, pid, price, f"Гараж для номеров на {slots} мест", kind="plates")
         conn.execute("UPDATE plate_players SET slots=%s WHERE player_id=%s", (slots, pid))
-        return {"ok": True, "slots": slots, "expand": expand_price({"slots": slots}), "balance": balance, "message": f"🧰 Кейс теперь на {slots} номеров"}
+        return {"ok": True, "slots": slots, "expand": expand_price({"slots": slots}), "balance": balance, "message": f"🅿️ Гараж теперь на {slots} номеров"}
 
 
 def expand_price(me):
@@ -565,7 +556,7 @@ def plate_of(conn, car):
 
 
 def worth(r):
-    """Оценка номера из кейса. У купленных до номерного рынка — не выше того, что игрок когда-то заплатил."""
+    """Оценка номера из гаража. У купленных до номерного рынка — не выше того, что игрок когда-то заплатил."""
     return min(int(r["value"]), int(r["cap"])) if r["cap"] is not None else int(r["value"])
 
 
@@ -635,7 +626,7 @@ def my_car(conn, pid, car_id):
 
 
 def take_off(conn, pid, car, me=None, junk=True):
-    """Снять номер с машины. Хороший — в кейс, обычный — скупщику. Возвращает (что стало с номером, деньги)."""
+    """Снять номер с машины. Хороший — в гараж, обычный — скупщику. Возвращает (что стало с номером, деньги)."""
     num = car_plate(car)
     if not num:
         return None, 0
@@ -680,13 +671,13 @@ def api_unmount(data: CarIn, x_telegram_init_data: str | None = Header(default=N
             need_space(conn, pid, me)
         row, money = take_off(conn, pid, car, me)
         return {"ok": True, "item": item_view(row) if row else None, "money": money,
-                "message": f"🧰 {num} снят и лежит в кейсе" if row else f"💸 Обычный номер {num} забрал скупщик: +{rub(money)}"}
+                "message": f"🅿️ {num} снят и лежит в гараже" if row else f"💸 Обычный номер {num} забрал скупщик: +{rub(money)}"}
 
 
 @router.post("/api/plates/mount")
 @M.retry_deadlock
 def api_mount(data: MountIn, x_telegram_init_data: str | None = Header(default=None)):
-    """Поставить номер из кейса на машину: с ним её возьмут дороже."""
+    """Поставить номер из гаража на машину: с ним её возьмут дороже."""
     pid = M.player_id_from_header(x_telegram_init_data)
     with M.db() as conn:
         gate(conn, pid)
@@ -701,7 +692,7 @@ def api_mount(data: MountIn, x_telegram_init_data: str | None = Header(default=N
             progress.track(conn, pid, "plate_match")
         said = [f"🔩 {r['num']} на {car['name']}" + (f", цена выше на {rub(add)}" if add else "")]
         said += ["В масть"] if why else []
-        said += [f"Старый номер {'в кейсе' if old else 'забрал скупщик'}"] if old or money else []
+        said += [f"Старый номер {'в гараже' if old else 'забрал скупщик'}"] if old or money else []
         return {"ok": True, "add": add, "match": why, "capped": capped, "num": r["num"], "message": ". ".join(said)}
 
 
@@ -723,7 +714,7 @@ def api_personal(data: PersonalIn, x_telegram_init_data: str | None = Header(def
             conn.execute("UPDATE plates SET state='me' WHERE id=%s", (new["id"],))
         conn.execute("UPDATE player_empire SET plate=%s WHERE player_id=%s", (new["num"] if new else None, pid))
         extra = M.quests.on_status(conn, pid) if new else ""
-        return {"ok": True, "message": (f"⭐ {new['num']} теперь твой личный номер" if new else "Личный номер снят и лежит в кейсе") + (extra or "")}
+        return {"ok": True, "message": (f"⭐ {new['num']} теперь твой личный номер" if new else "Личный номер снят и лежит в гараже") + (extra or "")}
 
 
 # =====================================================================
@@ -737,59 +728,20 @@ def price_range(value):
     return max(300, P.nice(value * PRICE_MIN)), max(1000, P.nice(value * PRICE_MAX))
 
 
-SELL_TEXTS = ["Снял со своей ласточки: машину продал, номер остался", "Дедов номер, двадцать лет лежал в гараже", "Срочно нужны деньги на ремонт",
-              "Жена сказала продать", "Оставил себе при продаже машины, теперь не нужен", "Переезжаю, распродаю всё из гаража",
-              "Выиграл в споре, а сам езжу на автобусе", "Купил новую машину, на ней уже есть номер", "Коллекцию сокращаю, этот лишний",
-              "Номер чистый, оформление за один день", "Брат оставил, а мне зачем", "Хотел на свадьбу, а свадьбу отменили",
-              "Торг небольшой, цену знаю", "Гонял с ним пять лет, ни разу не тормозили", "Подарили на день рождения, не моё"]
-CHEAP_TEXTS = ["Срочно! Отдам дёшево тому, кто заберёт сегодня", "В номерах не разбираюсь, сколько дадите", "Нашёл в бардачке, продаю за сколько не жалко",
-               "Нужны деньги прямо сейчас"]
-
-
-def new_npc(conn):
-    """Обычный человек принёс номер на рынок. Иногда не знает, сколько он стоит, чаще — хочет лишнего."""
-    rng = random
-    tier = rng.choices([0, 1, 2, 3, 4, 5], [6, 36, 36, 17, 4.4, .6])[0]
-    num = fresh(conn, lambda: P.of_tier(rng, tier, rng.choices(list(P.REG_W), list(P.REG_W.values()))[0]))
-    v, cheap = P.value_of(num), rng.random() < .2
-    if cheap:
-        k = rng.uniform(.55, .78) if tier <= 2 else rng.uniform(.68, .82) if tier == 3 else rng.uniform(.80, .90)
-    else:
-        k = rng.uniform(.92, 1.08) if rng.random() < .45 else rng.uniform(1.08, 1.5)
-    price = P.nice(v * k)
-    low = P.nice(price * (rng.uniform(.93, .99) if cheap else rng.uniform(.82, .95)))
-    life = timedelta(minutes=rng.uniform(6, 35) if cheap else rng.uniform(30, 180))
-    who = {"name": haggle.random_name(), "text": rng.choice(CHEAP_TEXTS if cheap else SELL_TEXTS), "low": low}
-    a = P.appraise(num)
-    conn.execute("""INSERT INTO plates (num, value, tier, state, price, listed_at, expires_at, src, npc) VALUES (%s,%s,%s,'npc',%s,NOW(),%s,'npc',%s)
-                    ON CONFLICT (num) WHERE NOT dup DO NOTHING""",
-                 (num, a["value"], a["tier"], price, utcnow() + life, json.dumps(who, ensure_ascii=False)))
-
-
 _ads = live.Keep(20)                       # объявления рынка — одни на всех
-_haggle, _haggle_lock = {}, threading.Lock()      # (игрок, номер) → {"price", "until"} или {"no": True}
 
 
 def ads(conn):
     return M.remember(conn, _ads, "all", lambda: [dict(r) for r in conn.execute("""
-        SELECT id, num, value, cap, price, owner_id, npc, listed_at, expires_at FROM plates
-        WHERE state='sale' OR (state='npc' AND expires_at > NOW()) ORDER BY listed_at DESC LIMIT 400""").fetchall()])
+        SELECT id, num, value, cap, price, owner_id, listed_at FROM plates
+        WHERE state='sale' ORDER BY listed_at DESC LIMIT 400""").fetchall()])
 
 
 def ad_view(r, pid, nicks):
-    npc = json.loads(r["npc"]) if r["npc"] else None
-    own = int(r["owner_id"]) if r["owner_id"] else None
-    out = P.view(r["num"], id=r["id"], price=int(r["price"]), npc=bool(npc), seller=npc["name"] if npc else nicks.get(own, "Игрок"),
-                 text=npc["text"] if npc else None, mine=own == pid, player=own if own != pid else None,
-                 at=r["listed_at"].isoformat() if r["listed_at"] else None)
+    own = int(r["owner_id"])
+    out = P.view(r["num"], id=r["id"], price=int(r["price"]), seller=nicks.get(own, "Игрок"), player=own, at=r["listed_at"].isoformat() if r["listed_at"] else None)
     if worth(r) < out["value"]:
         out.update(value=worth(r), old=True)
-    h = _haggle.get((pid, r["id"]))
-    if h and npc:
-        if h.get("no"):
-            out["no_haggle"] = True
-        elif h["until"] > time.time():
-            out["deal"] = h["price"]
     return out
 
 
@@ -799,21 +751,16 @@ def api_market(x_telegram_init_data: str | None = Header(default=None)):
     with M.db(quiet=True) as conn:
         gate(conn, pid)
         rows = ads(conn)
-        people = R.player_rows(conn, [r["owner_id"] for r in rows if r["owner_id"]])
+        people = R.player_rows(conn, [r["owner_id"] for r in rows])
         nicks = {i: v["nick"] for i, v in people.items()}
         level = M.feature_level(conn, pid)
         mine = conn.execute("SELECT * FROM plates WHERE owner_id=%s AND state='sale' ORDER BY listed_at DESC", (pid,)).fetchall()
-        return {"items": [ad_view(r, pid, nicks) for r in rows if r["owner_id"] != pid], "mine": my_ads(conn, mine), "sales": last_sales(conn, pid), "ads_max": ads_max(level),
+        return {"items": [ad_view(r, pid, nicks) for r in rows if r["owner_id"] != pid], "mine": my_ads(mine), "sales": last_sales(conn, pid), "ads_max": ads_max(level),
                 "trade": level >= TRADE_LEVEL, "trade_level": TRADE_LEVEL, "fee": P.FEE, "lot": lot_view(conn, pid), "balance": int(M.player_seen(conn, pid)["balance"])}
 
 
-def my_ads(conn, rows):
-    offers = {}
-    if rows:
-        for o in conn.execute("SELECT * FROM plate_offers WHERE plate_id = ANY(%s) AND until > NOW() ORDER BY offer DESC", ([r["id"] for r in rows],)).fetchall():
-            offers.setdefault(o["plate_id"], []).append({"id": o["id"], "name": o["name"], "icon": o["icon"], "text": o["text"], "offer": int(o["offer"]),
-                                                         "final": int(o["offer"]) >= int(o["top"]) and int(o["asks"]) > 0, "until": o["until"].isoformat()})
-    return [item_view(r, offers=offers.get(r["id"], []), at=r["listed_at"].isoformat()) for r in rows]
+def my_ads(rows):
+    return [item_view(r, at=r["listed_at"].isoformat()) for r in rows]
 
 
 class ListIn(BaseModel):
@@ -824,7 +771,7 @@ class ListIn(BaseModel):
 @router.post("/api/plates/list")
 @M.retry_deadlock
 def api_list(data: ListIn, x_telegram_init_data: str | None = Header(default=None)):
-    """Выставить на рынок: купят игроки, а если цена не заоблачная — и обычные покупатели."""
+    """Выставить на рынок: купить может только другой игрок."""
     pid = M.player_id_from_header(x_telegram_init_data)
     with M.db() as conn:
         gate(conn, pid)
@@ -845,10 +792,9 @@ def api_list(data: ListIn, x_telegram_init_data: str | None = Header(default=Non
         lo, hi = price_range(worth(r))
         if not lo <= data.price <= hi:
             raise HTTPException(400, f"Цена должна быть от {rub(lo)} до {rub(hi)}")
-        r = conn.execute("UPDATE plates SET state='sale', price=%s, listed_at=NOW(), next_at=%s WHERE id=%s RETURNING *",
-                         (data.price, utcnow() + timedelta(seconds=random.uniform(40, 150)), r["id"])).fetchone()
+        r = conn.execute("UPDATE plates SET state='sale', price=%s, listed_at=NOW() WHERE id=%s RETURNING *", (data.price, r["id"])).fetchone()
         conn.after.append(_ads.drop)
-        return {"ok": True, "item": my_ads(conn, [r])[0], "message": f"📢 {r['num']} на рынке за {rub(data.price)}"}
+        return {"ok": True, "item": my_ads([r])[0], "message": f"📢 {r['num']} на рынке за {rub(data.price)}"}
 
 
 class IdIn(BaseModel):
@@ -861,10 +807,9 @@ def api_unlist(data: IdIn, x_telegram_init_data: str | None = Header(default=Non
     pid = M.player_id_from_header(x_telegram_init_data)
     with M.db() as conn:
         r = my_plate(conn, pid, data.id, ("sale",))
-        conn.execute("UPDATE plates SET state='own', price=NULL, listed_at=NULL, next_at=NULL WHERE id=%s", (r["id"],))
-        conn.execute("DELETE FROM plate_offers WHERE plate_id=%s", (r["id"],))
+        conn.execute("UPDATE plates SET state='own', price=NULL, listed_at=NULL WHERE id=%s", (r["id"],))
         conn.after.append(_ads.drop)
-        return {"ok": True, "message": f"🧰 {r['num']} снова в кейсе"}
+        return {"ok": True, "message": f"🅿️ {r['num']} снова в гараже"}
 
 
 class BuyIn(BaseModel):
@@ -879,36 +824,30 @@ def api_buy(data: BuyIn, x_telegram_init_data: str | None = Header(default=None)
     with M.db() as conn:
         gate(conn, pid)
         me = player_state(conn, pid)
-        r = conn.execute("SELECT * FROM plates WHERE id=%s AND state IN ('npc','sale') FOR UPDATE", (data.id,)).fetchone()
-        if not r or (r["state"] == "npc" and r["expires_at"] < utcnow()):
+        r = conn.execute("SELECT * FROM plates WHERE id=%s AND state='sale' FOR UPDATE", (data.id,)).fetchone()
+        if not r:
             conn.after.append(_ads.drop)
             raise HTTPException(404, "Опоздал: этот номер уже забрали")
         if r["owner_id"] == pid:
             raise HTTPException(400, "Это твой же номер")
         price = int(r["price"])
-        h = _haggle.get((pid, r["id"]))
-        if r["state"] == "npc" and h and not h.get("no") and h["until"] > time.time():
-            price = h["price"]
         if data.price != price:
             raise HTTPException(409, f"Цена изменилась: теперь {rub(price)}")
         need_space(conn, pid, me)
         a = P.appraise(r["num"])
-        if r["state"] == "sale":
-            gate(conn, pid, TRADE_LEVEL, "Покупка у игроков")
+        gate(conn, pid, TRADE_LEVEL, "Покупка у игроков")
         # счета меняем по порядку номеров игроков: так две сделки не заблокируют друг друга
-        seller = int(r["owner_id"]) if r["owner_id"] else None
+        seller = int(r["owner_id"])
         got = price - int(price * P.FEE)
-        for who, delta in sorted([(pid, -price)] + ([(seller, got)] if seller else [])):
+        for who, delta in sorted([(pid, -price), (seller, got)]):
             pay(conn, who, delta)
-        conn.execute("""UPDATE plates SET owner_id=%s, state='own', price=NULL, listed_at=NULL, next_at=NULL, expires_at=NULL, npc=NULL, paid=%s,
+        conn.execute("""UPDATE plates SET owner_id=%s, state='own', price=NULL, listed_at=NULL, paid=%s,
                                src='market', got_at=NOW() WHERE id=%s""", (pid, price, r["id"]))
-        conn.execute("DELETE FROM plate_offers WHERE plate_id=%s", (r["id"],))
         M.log_transaction(conn, pid, "plates", f"Купил номер {r['num']}", -price)
         mark(conn, pid, r["num"])
         note(conn, pid, r["num"], "buy", price)
         progress.track(conn, pid, "plate_buy")
-        if seller:
-            sold(conn, seller, r, price, got, R.player_rows(conn, [pid]).get(pid, {}).get("nick") or "Игрок")
+        sold(conn, seller, r, price, got, R.player_rows(conn, [pid]).get(pid, {}).get("nick") or "Игрок")
         conn.after.append(_ads.drop)
         row = conn.execute("SELECT * FROM plates WHERE id=%s", (r["id"],)).fetchone()
         return {"ok": True, "item": item_view(row), "balance": int(M.player_row(conn, pid)["balance"]), "tier": a["tier"],
@@ -927,134 +866,13 @@ def last_sales(conn, pid):
 def sold(conn, pid, r, price, got, who):
     """Продавцу: деньги уже на счету. Говорим в игре, а если его нет — и в боте."""
     M.log_transaction(conn, pid, "plates", f"{SOLD}{r['num']}", got, profit=got - int(r["paid"]))
-    if int(r["tier"]) >= 2:                               # мелочь уходит по нескольку штук в минуту: она видна в «Недавно продано»
+    if int(r["tier"]) >= 2:                               # о мелочи не звеним: она видна в «Недавно продано»
         M.add_notification(conn, pid, f"🔢 {who} купил твой номер {r['num']} за {rub(price)}. На счёт пришло {rub(got)}")
     progress.track(conn, pid, "plate_sell")
     M.xp_reward(conn, pid, 1 + 2 * int(r["tier"]))
     if int(r["tier"]) >= 3 and not live.is_online(pid):
         text = f"🔢 <b>{html.escape(r['num'])}</b> продан: {html.escape(who)} отдал {rub(price)}.\nДеньги уже на твоём счету в игре."
         conn.after.append(lambda: telegram_admin.notify_user_threadsafe(guard.LOOP, pid, text))
-
-
-class HaggleIn(BaseModel):
-    id: int
-    off: int                               # на сколько процентов просим скинуть
-
-
-HAGGLE_SAY = {"yes": ["Ладно, забирай за {p}", "Уговорил. {p}, и по рукам", "Так и быть, {p}"],
-              "mid": ["За столько не отдам. {p}, меньше никак", "Давай посередине: {p}", "Могу скинуть до {p}"],
-              "no": ["Смешно. Цена та же, больше не обсуждаем", "За такие деньги себе оставлю", "Нет, цена окончательная"]}
-
-
-@router.post("/api/plates/haggle")
-def api_haggle(data: HaggleIn, x_telegram_init_data: str | None = Header(default=None)):
-    """Поторговаться с обычным продавцом. Попытка одна: перегнул — разговор окончен."""
-    pid = M.player_id_from_header(x_telegram_init_data)
-    off = max(3, min(40, data.off))
-    with M.db(quiet=True) as conn:
-        gate(conn, pid)
-        r = conn.execute("SELECT * FROM plates WHERE id=%s AND state='npc' AND expires_at > NOW()", (data.id,)).fetchone()
-        if not r:
-            raise HTTPException(404, "Опоздал: этот номер уже забрали")
-        key = (pid, r["id"])
-        with _haggle_lock:
-            if key in _haggle:
-                raise HTTPException(400, "Вы уже торговались: второй раз он разговаривать не станет")
-            if len(_haggle) > 5000:
-                _haggle.clear()
-            price, low = int(r["price"]), int(json.loads(r["npc"])["low"])
-            want, rng = P.nice(price * (100 - off) / 100), random.random()
-            if want >= low:
-                got, say = want, "yes"
-            elif rng < max(.1, 1.15 - off / 25):         # чем наглее просьба, тем скорее обидится
-                got, say = P.nice(max(low, (want + price) / 2)), "mid"
-            else:
-                got, say = price, "no"
-            _haggle[key] = {"no": True} if say == "no" else {"price": got, "until": time.time() + 600}
-        return {"ok": True, "result": say, "price": got, "say": random.choice(HAGGLE_SAY[say]).format(p=rub(got))}
-
-
-# ---------------- покупатели, которых водит игра ----------------
-BUYERS = [("🕶️", "Артур на Гелике", "Мне под чёрный цвет, статусный нужен"), ("🧐", "Лев Маркович", "Собираю коллекцию, такого у меня ещё нет"),
-          ("💍", "Жених Слава", "Невесте обещал красивый номер к свадьбе"), ("📱", "Блогер Кирилл", "Для контента беру, скину в сторис"),
-          ("👷", "Прораб Михалыч", "Бригаде показать, пусть уважают"), ("💅", "Анжелика", "К розовой машинке подойдёт"),
-          ("🧔", "Ашот", "Дорогой, для брата беру, не обижай"), ("🏒", "Хоккеист Паша", "Цифры мои счастливые"),
-          ("🎩", "Помощник Одного Человека", "Имени не спрашивайте, деньги сразу"), ("🧑‍💼", "Директор автосалона", "На витринную машину повесим"),
-          ("🎤", "Рэпер MC Коробка", "Под клип, братан"), ("👴", "Дед Коля", "Внуку на первую машину"),
-          ("🏎️", "Стритрейсер Макс", "На тачку для заездов"), ("🧑‍⚖️", "Нотариус Инна", "Люблю, когда всё ровно")]
-WAIT = [(2, 5), (2, 6), (3, 9), (6, 18), (18, 50), (45, 130), (130, 420)]       # через сколько минут придёт следующий: дорогие берут редко
-
-
-def buyers_tick(conn):
-    """К выставленным номерам приходят покупатели: устроила цена — берут сразу, нет — предлагают свою."""
-    rows = conn.execute("""SELECT * FROM plates WHERE state='sale' AND next_at <= NOW() ORDER BY next_at LIMIT 40 FOR UPDATE SKIP LOCKED""").fetchall()
-    for r in rows:
-        pid, tier, v = int(r["owner_id"]), int(r["tier"]), worth(r)
-        lo, hi = WAIT[tier]
-        conn.execute("UPDATE plates SET next_at=%s WHERE id=%s", (utcnow() + timedelta(minutes=random.uniform(lo, hi)), r["id"]))
-        u = random.random()
-        top = v * (random.uniform(.70, .88) if u < .7 else random.uniform(.88, 1.0) if u < .96 else random.uniform(1.0, P.BUYER_MAX))
-        price = int(r["price"])
-        icon, name, text = random.choice(BUYERS)
-        if price <= top:
-            got = price - int(price * P.FEE)
-            pay(conn, pid, got)
-            conn.execute("DELETE FROM plates WHERE id=%s", (r["id"],))
-            conn.execute("DELETE FROM plate_offers WHERE plate_id=%s", (r["id"],))
-            sold(conn, pid, r, price, got, f"{icon} {name}")
-            note(conn, pid, r["num"], "npc", price)
-            conn.after.append(_ads.drop)
-            continue
-        have = conn.execute("SELECT name FROM plate_offers WHERE plate_id=%s AND until > NOW()", (r["id"],)).fetchall()
-        if top < price * .55 or len(have) >= 3 or name in {h["name"] for h in have}:
-            continue
-        offer = P.nice(top * random.uniform(.84, .95))
-        conn.execute("""INSERT INTO plate_offers (plate_id, player_id, name, icon, text, offer, top, until) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
-                     (r["id"], pid, name, icon, text, offer, P.nice(top), utcnow() + timedelta(hours=random.uniform(1.5, 5))))
-        if tier >= 3:                                     # о мелочи не звеним: счётчик предложений и так виден на рынке
-            M.add_notification(conn, pid, f"{icon} {name} предлагает {rub(offer)} за номер {r['num']}")
-        M.touch(conn, pid)
-
-
-class OfferIn(BaseModel):
-    id: int
-    act: str                               # yes | no | more
-
-
-@router.post("/api/plates/offer")
-@M.retry_deadlock
-def api_offer(data: OfferIn, x_telegram_init_data: str | None = Header(default=None)):
-    pid = M.player_id_from_header(x_telegram_init_data)
-    with M.db() as conn:
-        o = conn.execute("SELECT * FROM plate_offers WHERE id=%s AND player_id=%s AND until > NOW() FOR UPDATE", (data.id, pid)).fetchone()
-        r = o and conn.execute("SELECT * FROM plates WHERE id=%s AND owner_id=%s AND state='sale' FOR UPDATE", (o["plate_id"], pid)).fetchone()
-        if not o or not r:
-            raise HTTPException(404, "Покупатель уже ушёл")
-        who = f"{o['icon']} {o['name']}"
-        if data.act == "no":
-            conn.execute("DELETE FROM plate_offers WHERE id=%s", (o["id"],))
-            return {"ok": True, "result": "no"}
-        if data.act == "more":
-            offer, top, asks = int(o["offer"]), int(o["top"]), int(o["asks"])
-            if offer >= top and asks:
-                raise HTTPException(400, "Это его потолок, больше не даст")
-            if asks and random.random() < .12 + .16 * asks:
-                conn.execute("DELETE FROM plate_offers WHERE id=%s", (o["id"],))
-                return {"ok": True, "result": "left", "message": f"{who} махнул рукой и ушёл"}
-            new = top if top - offer < top * .02 or asks >= 2 else P.nice(offer + (top - offer) * random.uniform(.4, .8))
-            new = min(top, max(new, offer))
-            conn.execute("UPDATE plate_offers SET offer=%s, asks=asks+1 WHERE id=%s", (new, o["id"]))
-            say = f"{who}: ладно, {rub(new)}" if new > offer else f"{who}: {rub(new)}, это мой потолок"
-            return {"ok": True, "result": "more", "offer": new, "final": new >= top, "message": say}
-        price = int(o["offer"])
-        got = price - int(price * P.FEE)
-        balance = pay(conn, pid, got)
-        conn.execute("DELETE FROM plates WHERE id=%s", (r["id"],))
-        conn.execute("DELETE FROM plate_offers WHERE plate_id=%s", (r["id"],))
-        sold(conn, pid, r, price, got, who)
-        note(conn, pid, r["num"], "npc", price)
-        conn.after.append(_ads.drop)
-        return {"ok": True, "result": "yes", "money": got, "balance": balance, "message": f"🤝 {r['num']} продан за {rub(price)}, на счёт пришло {rub(got)}"}
 
 
 # =====================================================================
@@ -1253,7 +1071,7 @@ def api_bid(data: BidIn, x_telegram_init_data: str | None = Header(default=None)
 
 
 def lot_tick(conn):
-    """Время вышло — номер победителю, даже если кейс полный."""
+    """Время вышло — номер победителю, даже если гараж полный."""
     for r in conn.execute("SELECT * FROM plate_lots WHERE NOT done AND ends_at <= NOW() FOR UPDATE SKIP LOCKED").fetchall():
         conn.execute("UPDATE plate_lots SET done=TRUE WHERE day=%s", (r["day"],))
         conn.after.append(_lot.drop)
@@ -1267,9 +1085,9 @@ def lot_tick(conn):
         note(conn, pid, r["num"], "lot", price, least=0)
         progress.track(conn, pid, "plate_lot")
         M.xp_reward(conn, pid, 100)
-        M.add_notification(conn, pid, f"🏆 Лот дня твой! Номер {name} за {rub(price)} уже в кейсе")
+        M.add_notification(conn, pid, f"🏆 Лот дня твой! Номер {name} за {rub(price)} уже в гараже")
         if not live.is_online(pid):
-            text = f"🏆 <b>Лот дня твой!</b>\nНомер <b>{html.escape(name)}</b> за {rub(price)} уже в твоём кейсе."
+            text = f"🏆 <b>Лот дня твой!</b>\nНомер <b>{html.escape(name)}</b> за {rub(price)} уже в твоём гараже."
             conn.after.append(lambda p=pid, t=text: telegram_admin.notify_user_threadsafe(guard.LOOP, p, t))
 
 
@@ -1277,27 +1095,16 @@ def lot_tick(conn):
 # ФОНОВЫЙ ШАГ
 # =====================================================================
 def tick():
-    """Раз в четверть минуты: новые номера от обычных продавцов, покупатели, лот дня."""
+    """Раз в четверть минуты: лот дня."""
     with M.db(quiet=True) as conn:
-        r = conn.execute("""SELECT COUNT(*) FILTER (WHERE state='npc' AND expires_at > NOW()) AS npc, COUNT(*) FILTER (WHERE state='npc' AND expires_at <= NOW()) AS old,
-                                   COUNT(*) FILTER (WHERE state='sale' AND next_at <= NOW()) AS due FROM plates WHERE state IN ('npc','sale')""").fetchone()
-        if r["old"]:
-            conn.execute("DELETE FROM plates WHERE state='npc' AND expires_at <= NOW()")
-            conn.after.append(_ads.drop)
-        if int(r["npc"]) < NPC_ADS:
-            for _ in range(min(12, NPC_ADS - int(r["npc"])) if int(r["npc"]) < NPC_ADS // 2 else 1):
-                new_npc(conn)
-            conn.after.append(_ads.drop)
-        if r["due"]:
-            buyers_tick(conn)
         lot_tick(conn)
         lot_row(conn)
 
 
 def cleanup(conn):
-    """Раз в сутки: лента старше месяца и ушедшие предложения."""
+    """Раз в сутки: лента старше месяца."""
     conn.execute("DELETE FROM plate_log WHERE at < NOW() - INTERVAL '30 days' AND tier < 5")
-    conn.execute("DELETE FROM plate_offers WHERE until < NOW() - INTERVAL '1 day'")
+    conn.execute("DELETE FROM plates WHERE state='npc'")      # старая версия могла успеть добавить объявление, пока её сменяла новая
     conn.execute("DELETE FROM plate_orders WHERE at < NOW() - INTERVAL '7 days'")
 
 
@@ -1329,11 +1136,9 @@ def album_view(conn, pid):
 
 
 def brief(conn, pid):
-    """Для главного меню: сколько предложений ждёт и есть ли бесплатные заготовки."""
-    r = conn.execute("""SELECT (SELECT COUNT(*) FROM plate_offers WHERE player_id=%(p)s AND until > NOW()) AS offers,
-                               (SELECT row_to_json(x) FROM (SELECT free_day, free_used FROM plate_players WHERE player_id=%(p)s) x) AS me""", {"p": pid}).fetchone()
-    me = r["me"] or {"free_day": None, "free_used": 0}
-    return {"offers": int(r["offers"]), "free": free_left(me)}
+    """Для главного меню: есть ли бесплатные заготовки."""
+    me = conn.execute("SELECT free_day, free_used FROM plate_players WHERE player_id=%s", (pid,)).fetchone()
+    return {"free": free_left(me or {"free_day": None, "free_used": 0})}
 
 
 @router.get("/api/plates")
@@ -1352,7 +1157,7 @@ def api_home(x_telegram_init_data: str | None = Header(default=None)):
         return {**base, "cost": P.PRESS_COST, "odds": P.DROP, "from": P.FROM, "regs": P.REG_X, "blat": blat_view(conn), "combos": P.combos()["total"], "mean": P.nice(P.press_mean() * P.DEALER), "free": free_left(me), "free_max": FREE, "keep": int(me["keep"]), "tray": tray_view(tray),
                 "cells": P.hits(tray[0]["num"]) if len(tray) == 1 else None, "pressed": int(me["pressed"]),
                 "best": P.view(me["best"]) if me["best"] else None, "case": case_count(conn, pid), "slots": int(me["slots"]),
-                "offers": brief(conn, pid)["offers"], "orders": orders_view(conn, pid), "feed": feed(conn), "lot": lot_view(conn, pid),
+                "orders": orders_view(conn, pid), "feed": feed(conn), "lot": lot_view(conn, pid),
                 "album": {"ready": sum(s["ready"] for s in album), "done": sum(s["claimed"] for s in album), "of": len(album)},
                 "trade_level": TRADE_LEVEL, "link": M.ref_link(pid), "rub_last": LAST_MONEY, "resets_at": progress.daily_reset_at()}
 
@@ -1367,7 +1172,7 @@ def api_mine(x_telegram_init_data: str | None = Header(default=None)):
                                                  FROM cars WHERE owner_id=%s AND status IN ('owned','listed') ORDER BY id DESC""", (pid,)).fetchall()]
         settle_cars(conn, pid, cars)
         rows = conn.execute("SELECT * FROM plates WHERE owner_id=%s ORDER BY value DESC", (pid,)).fetchall()
-        sale = {x["id"]: x for x in my_ads(conn, [r for r in rows if r["state"] == "sale"])}
+        sale = {x["id"]: x for x in my_ads([r for r in rows if r["state"] == "sale"])}
         names = {c["id"]: c["name"] for c in cars}
         items = [sale.get(r["id"]) or item_view(r, car=names.get(r["car_id"])) for r in rows]
         for i in items:

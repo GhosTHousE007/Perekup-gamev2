@@ -306,7 +306,7 @@ window.Empire = (() => {
             </div>`).join("")}</div>
             <div class="tk-sec"><b>🔢 Личный номер</b><small>даёт очки статуса</small></div>
             <button class="em-mynum" onclick="Nomera.open('${s.plate ? "mine" : "press"}')">${plateHTML(s.plate)}
-                <span><b>${s.plate ? "Сменить номер" : "Номера пока нет"}</b><small>${s.plate ? "выбери другой в своём кейсе" : "напечатай на прессе или купи на рынке"}</small></span><em>›</em></button>
+                <span><b>${s.plate ? "Сменить номер" : "Номера пока нет"}</b><small>${s.plate ? "выбери другой в своём гараже" : "напечатай на прессе или купи на рынке"}</small></span><em>›</em></button>
             <div class="tk-sec"><b>🚘 Личная тачка</b><small>стоит в главном меню</small></div>
             ${L.cars.length ? `<div class="em-cars">${L.cars.map(c => `<button class="em-car ${c.id === L.car_id ? "on" : ""}" data-car="${c.id}" onclick="Empire.pickCar(${c.id === L.car_id ? "null" : c.id})">
                 <div class="em-car-ph">${window.marketCarPhoto ? marketCarPhoto(c) : ""}</div>

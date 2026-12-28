@@ -20,7 +20,7 @@ const STEPS = {
         ["#nmr-go", "🔨 Жми и смотри, что выйдет. Оценщик посчитает номер по приметам: цифры, буквы, регион.", "🔨 Press and see what comes out. The appraiser rates a plate by its digits, letters and region."],
         ["#nmr-drop", "🎲 Каким выйдет номер, решают проценты. Нажми на шкалу: там примеры, цены и все комбинации.", "🎲 Pure odds decide which plate comes out. Tap the scale for examples, prices and every combination."],
         ["#nmr-reg", "📍 Можно печатать номера своего региона. У каждого свой множитель к цене номера.", "📍 You can press plates of your own region. Each region multiplies the plate's price."],
-        [".nmr-tabs", "🧰 Хороший номер забирай в кейс. Потом его можно поставить на машину, продать на рынке или сделать личным.", "🧰 Keep a good plate in your case. Then put it on a car, sell it on the market or make it your own."],
+        [".nmr-tabs", "🅿️ Хороший номер забирай в гараж. Потом его можно поставить на машину, продать на рынке или сделать личным.", "🅿️ Keep a good plate in your garage. Then put it on a car, sell it on the market or make it your own."],
     ],
     // для тех, кто видел меню до обновления
     menu2: [
@@ -36,7 +36,7 @@ const STEPS = {
     life: [
         [".em-life-sum", "👔 Статус складывается из жилья, номера, бизнеса и музея. Чем выше — тем солиднее звание.", "👔 Status comes from your home, plate, business and museum. The higher it is, the better your title."],
         [".em-houses", "🏠 Переезжай повыше. Старое жильё продаётся за полцены.", "🏠 Move up. Your old home sells for half price."],
-        [".em-mynum", "🔢 Личный номер. Чем он дороже, тем больше очков статуса. Берётся из кейса в «Номерах».", "🔢 Your personal plate. The pricier it is, the more status points. Pick one from your case in Plates."],
+        [".em-mynum", "🔢 Личный номер. Чем он дороже, тем больше очков статуса. Берётся из гаража в «Номерах».", "🔢 Your personal plate. The pricier it is, the more status points. Pick one from your garage in Plates."],
         [".em-cars", "🚘 Выбери личную тачку — она будет стоять в главном меню с твоим номером.", "🚘 Pick a personal car — it will stand in the main menu with your plate."],
     ],
     museum: [

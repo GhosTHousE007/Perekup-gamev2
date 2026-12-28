@@ -336,26 +336,10 @@ body.on-plates::before { content: ""; position: fixed; inset: 0; z-index: -1; ba
 .nmr-price { margin-top: 12px; padding: 12px 14px; border-radius: 14px; background: #1d222b; display: flex; justify-content: space-between; align-items: center; }
 .nmr-price small { color: #929bac; }
 .nmr-price b { font-size: 18px; }
-.nmr-offers { display: grid; gap: 8px; margin-top: 10px; }
-.nmr-offers > div { display: grid; grid-template-columns: 38px 1fr auto; align-items: center; gap: 8px 10px; padding: 11px; border: 1px solid #333a47; border-radius: 15px; background: #1d222b; }
-.nmr-offers i { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px; background: #2b3240; font-style: normal; font-size: 20px; }
-.nmr-offers b { display: block; font-size: 14px; }
-.nmr-offers small { font-size: 12.5px; line-height: 1.3; color: #aab2c1; }
-.nmr-offers strong { font-size: 16.5px; font-weight: 900; color: #5fe3a3; white-space: nowrap; }
-.nmr-offers nav { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr 44px; gap: 7px; }
-.nmr-offers nav button { height: 40px; border: 1px solid #3f4858; border-radius: 11px; background: #272d39; color: #e6eaf1; font-size: 13.5px; font-weight: 700; }
-.nmr-offers nav button.yes { border: 0; background: #2bcf80; color: #052412; }
-.nmr-offers nav button:disabled { opacity: .5; }
-.nmr-offers .jump strong { animation: nmr-hit .35s cubic-bezier(.3, 1.6, .5, 1); }
 .nmr-seller { display: flex; align-items: center; gap: 11px; margin-top: 12px; }
 .nmr-seller i { font-style: normal; width: 40px; height: 40px; border-radius: 12px; background: #29303d; display: grid; place-items: center; font-size: 21px; }
 .nmr-seller b { display: block; font-size: 14.5px; }
 .nmr-seller small { font-size: 13px; color: #a5aebd; line-height: 1.35; }
-.nmr-seller small.say { color: #fff; font-weight: 600; }
-.nmr-seller small.say::before { content: "«"; } .nmr-seller small.say::after { content: "»"; }
-.nmr-hag small { font-size: 12.5px; color: #929bac; }
-.nmr-hag > div { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-top: 6px; }
-.nmr-hag button { height: 40px; border: 1px solid #3a4252; border-radius: 11px; background: #20252f; color: #fff; font-weight: 800; font-size: 14px; }
 
 /* ---------- рынок ---------- */
 .nmr-lot { position: relative; width: 100%; display: grid; gap: 14px; justify-items: center; padding: 13px 14px 14px; border: 1px solid rgba(var(--g), .5); border-radius: 19px; color: #fff; text-align: left; background: radial-gradient(75% 62% at 50% 44%, rgba(var(--g), .42), rgba(var(--g), .07) 72%), linear-gradient(#171b23, #0f1218); overflow: hidden; }

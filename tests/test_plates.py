@@ -1,4 +1,4 @@
-"""Номера: шансы пресса, кейс, перебить знак, рынок между игроками и с обычными людьми, машины, лот дня, заказы, альбом."""
+"""Номера: шансы пресса, гараж, перебить знак, рынок между игроками и с обычными людьми, машины, лот дня, заказы, альбом."""
 import base64
 import json
 import os
@@ -6,7 +6,6 @@ import random
 import re
 import shutil
 import subprocess
-from datetime import timedelta
 
 import pytest
 
@@ -145,7 +144,7 @@ def act(client, h, what, code=200, **body):
 
 
 def give(M, R, pid, num=None, tier=None, **kw):
-    """Положить номер в кейс: заданный или любой свободный нужной ступени."""
+    """Положить номер в гараж: заданный или любой свободный нужной ступени."""
     with M.db() as conn:
         num = num or R.fresh(conn, lambda: P.of_tier(random, tier))
         conn.execute("DELETE FROM plates WHERE num=%s", (num,))
@@ -262,7 +261,7 @@ def test_keep_sell_and_full_case(client, M, R, rich, monkeypatch):
     with M.db() as conn:
         conn.execute("UPDATE plate_players SET slots=2 WHERE player_id=%s", (pid,))
     act(client, h, "press", n=1)
-    assert "Кейс полный" in act(client, h, "keep", 400, ref="t0")["detail"]
+    assert "Гараж полный" in act(client, h, "keep", 400, ref="t0")["detail"]
     slots = act(client, h, "expand")["slots"]
     assert slots == 12
     act(client, h, "keep", ref="t0")
@@ -304,7 +303,7 @@ def test_deal_between_players(client, M, R, rich, player):
     act(client, ha, "list", ref=str(ref), price=price)
     act(client, ha, "sell", 404, refs=[str(ref)])                              # с рынка скупщику не сдать
     ad = next(x for x in get(client, hb, "/market")["items"] if x["id"] == ref)
-    assert ad["price"] == price and not ad["npc"]
+    assert ad["price"] == price and ad["player"] == a
     act(client, hb, "buy", 403, id=ref, price=price)                           # у игроков — с пятого уровня
     set_player(M, b, level=5)
     act(client, ha, "buy", 400, id=ref, price=price)
@@ -320,53 +319,23 @@ def test_deal_between_players(client, M, R, rich, player):
 
 
 @needs_db
-def test_npc_haggles_once(client, M, R, rich):
+def test_market_is_for_players_only(client, M, R, rich):
+    """Ботов на рынке нет: сам по себе никто ничего не выставляет и не покупает, старые объявления ботов исчезают."""
     pid, h = rich
+    ref, num = give(M, R, pid, tier=2)
+    act(client, h, "list", ref=str(ref), price=P.nice(P.value_of(num) * .6))
     with M.db() as conn:
-        R._ads.drop()
-        conn.execute("DELETE FROM plates WHERE state='npc'")
-        for _ in range(12):
-            R.new_npc(conn)
-    items = [x for x in get(client, h, "/market")["items"] if x["npc"]]
-    assert len(items) == 12 and all(x["seller"] and x["text"] for x in items)
-    x = items[0]
-    r = act(client, h, "haggle", id=x["id"], off=5)
-    assert r["result"] in ("yes", "mid", "no") and r["price"] <= x["price"]
-    act(client, h, "haggle", 400, id=x["id"], off=5)
+        conn.execute("INSERT INTO plates (num, value, tier, state, price, npc) VALUES (%s,1000,0,'npc',1000,'{}') ON CONFLICT DO NOTHING", (R.fresh(conn, lambda: P.of_tier(random, 0)),))
+        R.init_tables(conn)
+        assert not conn.execute("SELECT 1 FROM plates WHERE state='npc'").fetchone()
     was = balance(M, pid)
-    act(client, h, "buy", id=x["id"], price=r["price"])
-    assert balance(M, pid) == was - r["price"]
-    act(client, h, "buy", 404, id=x["id"], price=r["price"])
-
-
-@needs_db
-def test_buyers_come_and_bargain(client, M, R, rich, monkeypatch):
-    pid, h = rich
-    cheap, n1 = give(M, R, pid, tier=2)
-    dear, n2 = give(M, R, pid, tier=2)
-    act(client, h, "list", ref=str(cheap), price=P.nice(P.value_of(n1) * .6))
-    act(client, h, "list", ref=str(dear), price=P.nice(P.value_of(n2) * 1.1))
-    monkeypatch.setattr(R.random, "random", lambda: .5)
-    with M.db() as conn:
-        conn.execute("UPDATE plates SET next_at=NOW() - INTERVAL '1 minute' WHERE owner_id=%s", (pid,))
-    was = balance(M, pid)
-    R.tick()
-    price = P.nice(P.value_of(n1) * .6)
-    assert balance(M, pid) == was + price - int(price * P.FEE)                 # дешевле оценки — забрали сразу
+    for _ in range(5):
+        R.tick()
+    R._ads.drop()
     d = get(client, h, "/market")
-    assert [(s["num"], s["money"]) for s in d["sales"]] == [(n1, price - int(price * P.FEE))]
-    mine = d["mine"]
-    assert [x["id"] for x in mine] == [dear] and len(mine[0]["offers"]) == 1   # за дорогой — предложили свою цену
-    with M.db() as conn:                                                       # о проданной мелочи говорим, о каждом предложении на неё — нет
-        said = [r["message"] for r in conn.execute("SELECT message FROM notifications WHERE player_id=%s AND message LIKE %s", (pid, "%номер%")).fetchall()]
-    assert len(said) == 1 and "купил твой номер" in said[0]
-    o = mine[0]["offers"][0]
-    more = act(client, h, "offer", id=o["id"], act="more")
-    assert more["result"] == "more" and o["offer"] <= more["offer"] <= P.value_of(n2)
-    was = balance(M, pid)
-    got = act(client, h, "offer", id=o["id"], act="yes")
-    assert balance(M, pid) == was + got["money"] == was + more["offer"] - int(more["offer"] * P.FEE)
-    act(client, h, "offer", 404, id=o["id"], act="yes")
+    assert [x["id"] for x in d["mine"]] == [ref] and all(x["player"] for x in d["items"]) and balance(M, pid) == was
+    with M.db() as conn:
+        assert not conn.execute("SELECT 1 FROM plates WHERE owner_id IS NULL").fetchone()
 
 
 @needs_db
@@ -568,5 +537,5 @@ def test_screen_is_wired():
     shown = json.loads(re.search(r"const EXAMPLE = (\[.*?\]);", js)[1])         # примеры в таблице шансов — из своих рейтингов
     assert [P.appraise(n)["tier"] for n in shown] == list(range(len(P.TIERS)))
     used, have = set(re.findall(r'data-a="(\w+)"', js)), set(re.findall(r"(?:^|[\s,{])(\w+): (?:async )?(?:\(|\w+ =>|[a-zA-Z]+,)", js[js.index("const ACT = {"):js.index("function click(e)")]))
-    short = set(re.findall(r"\b(share|story|haggle|buy|offer)\b", js[js.index("const ACT = {"):js.index("function click(e)")]))
+    short = set(re.findall(r"\b(share|story|buy)\b", js[js.index("const ACT = {"):js.index("function click(e)")]))
     assert used <= have | short, used - have - short

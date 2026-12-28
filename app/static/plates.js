@@ -1,4 +1,4 @@
-// «Номера»: пресс, кейс, рынок, альбом и слава. Номера рисует plate.js, 3D-пресс — press3d.js, всё решает сервер (plates_routes.py).
+// «Номера»: пресс, гараж, рынок, альбом и слава. Номера рисует plate.js, 3D-пресс — press3d.js, всё решает сервер (plates_routes.py).
 window.Nomera = (() => {
     const $ = id => document.getElementById(id);
     const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -83,11 +83,11 @@ window.Nomera = (() => {
     // КАРКАС
     // =================================================================
     const ICON = {
-        press: `<path d="M5 3h14v5H5zM8 8v4h8V8M4 21h16M6 17h12v4H6zM12 12v2"/>`, mine: `<path d="M3 8h18v12H3zM8 8V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v3M3 13h18M11 12h2v3h-2z"/>`,
+        press: `<path d="M5 3h14v5H5zM8 8v4h8V8M4 21h16M6 17h12v4H6zM12 12v2"/>`, mine: `<path d="M3 21V9l9-6 9 6v12M7 21v-9h10v9M7 15h10M7 18h10"/>`,
         market: `<path d="M4 10v10h16V10M3 4h18l1 5a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0zM9 20v-6h6v6"/>`, album: `<path d="M4 4h16v16H4zM4 9.500h16M4 15h16M12 4v16"/>`,
         top: `<path d="M7 4h10v6a5 5 0 0 1-10 0zM7 6H3v1a4 4 0 0 0 4 4M17 6h4v1a4 4 0 0 1-4 4M12 15v4M8 21h8"/>`,
     };
-    const TABS = [["press", "Пресс"], ["mine", "Кейс"], ["market", "Рынок"], ["album", "Альбом"], ["top", "Слава"]];
+    const TABS = [["press", "Пресс"], ["mine", "Гараж"], ["market", "Рынок"], ["album", "Альбом"], ["top", "Слава"]];
     function shell() {
         const el = $("screen-plates");
         if (el.firstElementChild) return;
@@ -122,7 +122,7 @@ window.Nomera = (() => {
         } catch (e) { $("nmr-body").innerHTML = `<div class="nmr-wait">${esc(e.message)}<button class="nmr-btn" data-a="reload">Попробовать ещё раз</button></div>`; }
     }
     function locked() {
-        $("nmr-body").innerHTML = `<div class="nmr-lock">${pl("А777АА 77", "", 300)}<b>Номера откроются со 2 уровня</b><p>Пресс, свой кейс с номерами и рынок, где их перепродают. Пока купи и продай первую машину.</p>
+        $("nmr-body").innerHTML = `<div class="nmr-lock">${pl("А777АА 77", "", 300)}<b>Номера откроются со 2 уровня</b><p>Пресс, свой гараж с номерами и рынок, где их перепродают. Пока купи и продай первую машину.</p>
             <button class="nmr-btn main" data-a="car">На авторынок</button></div>`;
     }
     function go(t) {
@@ -135,7 +135,7 @@ window.Nomera = (() => {
     function badges() {
         const set = (k, v) => { const e = $("nmr-b-" + k); if (e) { e.textContent = v || ""; e.classList.toggle("on", !!v); } };
         if (!H) return;
-        set("press", H.free > 0 ? H.free : ""); set("market", H.offers || ""); set("album", H.album && H.album.ready ? "!" : "");
+        set("press", H.free > 0 ? H.free : ""); set("album", H.album && H.album.ready ? "!" : "");
     }
     let balNow = 0;
     function balance(v, delta) {
@@ -307,14 +307,14 @@ window.Nomera = (() => {
             return;
         }
         const can = it.hits < it.hits_max && !it.old;
-        el.innerHTML = `<div>${it.kept ? `<button class="done" data-a="tab" data-v="mine">🧰 В кейсе</button>` : `<button data-a="keep">🧰 В кейс</button>`}
+        el.innerHTML = `<div>${it.kept ? `<button class="done" data-a="tab" data-v="mine">🅿️ В гараже</button>` : `<button data-a="keep">🅿️ В гараж</button>`}
             <button data-a="hit" ${can ? "" : "disabled"}>🔨 Перебить знак</button><button class="nmr-ic" data-a="share" data-v="${esc(it.num)}" aria-label="Похвастаться">📣</button></div>
             <p>${run.note || sellNote(it)}</p>`;
     }
 
     function sellNote(it) {
-        if (run.list.length) { const rest = run.list.filter(x => !x.kept); return rest.length ? `Напечатаешь ещё — ${rest.length > 1 ? `эти ${rest.length} уйдут` : "этот уйдёт"} скупщику за <b>${rub(rest.reduce((a, x) => a + x.sell, 0))}</b>` : "Все пять уже в кейсе"; }
-        return it.kept ? "Лежит в кейсе, скупщик его не тронет" : `Напечатаешь ещё — этот уйдёт скупщику за <b>${rub(it.sell)}</b>`;
+        if (run.list.length) { const rest = run.list.filter(x => !x.kept); return rest.length ? `Напечатаешь ещё — ${rest.length > 1 ? `эти ${rest.length} уйдут` : "этот уйдёт"} скупщику за <b>${rub(rest.reduce((a, x) => a + x.sell, 0))}</b>` : "Все пять уже в гараже"; }
+        return it.kept ? "Лежит в гараже, скупщик его не тронет" : `Напечатаешь ещё — этот уйдёт скупщику за <b>${rub(it.sell)}</b>`;
     }
 
     async function press() {
@@ -548,7 +548,7 @@ window.Nomera = (() => {
         let r;
         try { r = await post("/api/plates/hit", { ref: it.ref, cell: c.i, cost: c.cost }); } catch (e) { run.on = false; toast(e.message, "error", 4500); button(); return; }
         balance(r.balance, -r.cost);
-        if (tab !== "press") {                                 // номер был в кейсе — везём его на пресс
+        if (tab !== "press") {                                 // номер был в гараже — везём его на пресс
             go("press");
             for (let i = 0; i < 300 && !stage.ctl; i++) await pause(50);
             if (!stage.ctl) { run.on = false; return; }
@@ -615,7 +615,7 @@ window.Nomera = (() => {
     let M = null, mineF = "all", mineS = "value";
     async function loadMine(quiet) {
         const b = $("nmr-body");
-        if (!quiet || !M) b.innerHTML = `<div class="nmr-wait">Открываем кейс…</div>`;
+        if (!quiet || !M) b.innerHTML = `<div class="nmr-wait">Открываем гараж…</div>`;
         try { M = await api("/api/plates/mine"); if (tab === "mine") renderMine(); } catch (e) { b.innerHTML = `<div class="nmr-wait">${esc(e.message)}</div>`; }
     }
     const STATE = { own: "", sale: "📢 на рынке", car: "🚗", me: "⭐ личный" };
@@ -625,14 +625,14 @@ window.Nomera = (() => {
         let list = all.filter(x => fits(x, mineF));
         list = [...list].sort(mineS === "value" ? (a, b) => b.value - a.value : mineS === "new" ? (a, b) => b.id - a.id : (a, b) => a.num.localeCompare(b.num, "ru"));
         const junk = all.filter(x => x.state === "own" && x.tier < 3);
-        $("nmr-body").innerHTML = `<div class="nmr-case"><div class="nmr-case-t"><span><small>В кейсе на</small><b>${rub(sum)}</b></span><span><small>Мест</small><b>${M.used} / ${M.slots}</b></span></div>
+        $("nmr-body").innerHTML = `<div class="nmr-case"><div class="nmr-case-t"><span><small>В гараже на</small><b>${rub(sum)}</b></span><span><small>Мест</small><b>${M.used} / ${M.slots}</b></span></div>
                 <u><s style="width:${Math.min(100, M.used / M.slots * 100)}%"></s></u>
                 <div class="nmr-case-b">${M.expand ? `<button data-a="expand">+10 мест · ${short(M.expand)} ₽</button>` : ""}${junk.length > 1 ? `<button data-a="junk">Сдать мелочь: ${junk.length}</button>` : ""}<button data-a="keepset">⚙️ Что оставлять</button></div></div>
             <div class="nmr-chips">${Object.entries(F).filter(([k]) => k === "all" || has(k)).map(([k, t]) => `<button class="${mineF === k ? "on" : ""}" data-a="minef" data-v="${k}">${t}${k === "all" ? "" : ` · ${all.filter(x => fits(x, k)).length}`}</button>`).join("")}</div>
             <div class="nmr-sorts">${[["value", "Дороже"], ["new", "Новые"], ["abc", "По буквам"]].map(([k, t]) => `<button class="${mineS === k ? "on" : ""}" data-a="mines" data-v="${k}">${t}</button>`).join("")}</div>
             ${list.length ? `<div class="nmr-grid">${list.map(x => `<button class="nmr-card nmr-b${x.tier}" data-a="item" data-v="${x.id}">${pl(x.num, "", 168)}<span><b>${short(x.value)} ₽</b>${tag(x.tier)}</span>
-                ${x.state === "own" ? "" : `<em>${x.state === "sale" ? `📢 ${short(x.price)} ₽${(x.offers || []).length ? ` · 💬 ${x.offers.length}` : ""}` : x.state === "car" ? `🚗 ${esc(x.car || "на машине")}` : STATE[x.state]}</em>`}</button>`).join("")}</div>`
-            : `<div class="nmr-empty">${all.length ? "Таких номеров нет" : "Кейс пустой. Напечатай номер на прессе, сними с машины или купи на рынке"}</div>`}
+                ${x.state === "own" ? "" : `<em>${x.state === "sale" ? `📢 ${short(x.price)} ₽` : x.state === "car" ? `🚗 ${esc(x.car || "на машине")}` : STATE[x.state]}</em>`}</button>`).join("")}</div>`
+            : `<div class="nmr-empty">${all.length ? "Таких номеров нет" : "Гараж пустой. Напечатай номер на прессе, сними с машины или купи на рынке"}</div>`}
             ${carsHTML()}`;
     }
     // номера, которые стоят на машинах в гараже
@@ -659,13 +659,7 @@ window.Nomera = (() => {
             <button class="nmr-link" data-a="share" data-v="${esc(x.num)}">📣 Похвастаться</button>`);
     }
     function saleHTML(x) {
-        return `<div class="nmr-price"><small>Стоит на рынке</small><b>${rub(x.price)}</b></div>${offersHTML(x)}<button class="nmr-btn" data-a="unlist" data-v="${x.id}">Снять с рынка</button>`;
-    }
-    function offersHTML(x) {
-        const o = x.offers || [];
-        return o.length ? `<div class="nmr-offers">${o.map(f => `<div data-o="${f.id}"><i>${f.icon}</i><span><b>${esc(f.name)}</b><small>${esc(f.text)}</small></span><strong>${short(f.offer)} ₽</strong>
-            <nav><button class="yes" data-a="offer" data-v="${f.id}" data-s="yes">Отдать</button><button data-a="offer" data-v="${f.id}" data-s="more" ${f.final ? "disabled" : ""}>${f.final ? "Больше не даст" : "Мало, накинь"}</button><button data-a="offer" data-v="${f.id}" data-s="no" aria-label="Отказать">✕</button></nav></div>`).join("")}</div>`
-            : `<p class="nmr-dim">Покупатели заходят сами, даже когда тебя нет в игре.</p>`;
+        return `<div class="nmr-price"><small>Стоит на рынке</small><b>${rub(x.price)}</b></div><p class="nmr-dim">Купит живой игрок, даже когда тебя нет в игре.</p><button class="nmr-btn" data-a="unlist" data-v="${x.id}">Снять с рынка</button>`;
     }
     async function act(url, body, done) {
         try { const r = await post(url, body); hapt("medium"); if (r.message) toast(r.message, "success", 4000); if (r.balance != null) balance(r.balance, r.money); if (done) done(r); later(); return r; }
@@ -679,7 +673,7 @@ window.Nomera = (() => {
         const lo = Math.max(300, Math.round(x.value * .5)), hi = Math.round(x.value * 2), steps = [.8, .9, 1, 1.1, 1.3, 1.6];
         const nice = v => { const p = Math.pow(10, Math.max(1, String(Math.round(v)).length - 2)); return Math.min(hi, Math.max(lo, Math.round(v / p) * p)); };
         let price = nice(x.value);
-        const hint = () => { const k = price / x.value; return k <= .85 ? "Заберут быстро: цена ниже оценки" : k <= 1 ? "Купит первый, кому приглянется" : k <= 1.1 ? "Придётся подождать своего покупателя" : "Такую цену даст только игрок"; };
+        const hint = () => { const k = price / x.value; return k <= .85 ? "Заберут быстро: цена ниже оценки" : k <= 1 ? "Купит первый, кому приглянется" : k <= 1.1 ? "Придётся подождать своего покупателя" : "Дорого: такую цену дают редко"; };
         const paint = () => {
             sheet(`<h3>Продать на рынке</h3><div class="nmr-big nmr-b${x.tier}">${pl(x.num, "", 300)}</div><div class="nmr-sum"><span><small>Твоя цена</small><b id="nmr-p">${rub(price)}</b></span><span><small>На руки</small><b id="nmr-g">${rub(price * .95)}</b></span></div>
                 <input type="range" class="nmr-range" id="nmr-r" min="50" max="200" value="${Math.round(price / x.value * 100)}"><p class="nmr-dim" id="nmr-hint"></p>
@@ -713,8 +707,8 @@ window.Nomera = (() => {
                 ${p ? `<div class="nmr-sum">${pl(p.num, "", 170)}<span><small>${p.tier ? "Оценка номера" : "Номер обычный"}</small><b class="nmr-t${p.tier || 0}">${short(p.value || 0)} ₽</b></span></div>
                     <p class="nmr-dim">${p.add ? `С этим номером машину возьмут на <b>${rub(p.add)}</b> дороже${p.match ? `. В масть: ${esc(p.match)}` : ""}.` : "К цене машины такой номер ничего не добавляет."}</p>` : `<p class="nmr-dim">Номер снят. Можно продавать и так.</p>`}
                 ${c.locked ? `<div class="nmr-empty">🏛️ У этой машины номер не меняют</div>` : c.status === "listed" ? `<div class="nmr-empty">Машина в продаже: сними объявление, чтобы поменять номер</div>`
-                : `${p ? `<button class="nmr-btn" data-a="offcar" data-v="${c.id}">${p.tier ? "Снять себе в кейс" : "Снять и сдать скупщику"}</button>` : ""}
-                    ${free.length ? `<div class="nmr-h">Поставить из кейса</div><div class="nmr-fits">${free.map(x => `<button data-a="mount" data-v="${x.id}" data-s="${c.id}">${pl(x.num, "", 150)}<span><b>${short(x.value)} ₽</b>${tag(x.tier)}</span></button>`).join("")}</div>` : `<button class="nmr-btn main" data-a="topress">Напечатать новый</button>`}`}`);
+                : `${p ? `<button class="nmr-btn" data-a="offcar" data-v="${c.id}">${p.tier ? "Снять себе в гараж" : "Снять и сдать скупщику"}</button>` : ""}
+                    ${free.length ? `<div class="nmr-h">Поставить из гаража</div><div class="nmr-fits">${free.map(x => `<button data-a="mount" data-v="${x.id}" data-s="${c.id}">${pl(x.num, "", 150)}<span><b>${short(x.value)} ₽</b>${tag(x.tier)}</span></button>`).join("")}</div>` : `<button class="nmr-btn main" data-a="topress">Напечатать новый</button>`}`}`);
         } catch (e) { toast(e.message, "error"); closeSheet(); }
     }
 
@@ -725,7 +719,7 @@ window.Nomera = (() => {
     async function loadMarket(quiet) {
         const b = $("nmr-body");
         if (!quiet || !K) b.innerHTML = `<div class="nmr-wait">Идём на рынок…</div>`;
-        try { K = await api("/api/plates/market"); H.offers = K.mine.reduce((a, x) => a + x.offers.length, 0); badges(); balance(K.balance); if (tab === "market") renderMarket(); }
+        try { K = await api("/api/plates/market"); balance(K.balance); if (tab === "market") renderMarket(); }
         catch (e) { if (!K) b.innerHTML = `<div class="nmr-wait">${esc(e.message)}</div>`; }
     }
     function lotHTML() {
@@ -735,58 +729,35 @@ window.Nomera = (() => {
     }
     const delta = x => { const k = Math.round((x.price / x.value - 1) * 100); return k <= -3 ? `<s class="good">−${-k}%</s>` : k >= 3 ? `<s class="bad">+${k}%</s>` : `<s>по оценке</s>`; };
     function renderMarket() {
-        const y = window.scrollY, list = K.items.filter(x => mkKind === "all" || (mkKind === "good" && x.price < x.value * .97) || (mkKind === "blat" && x.tier >= BLAT) || (mkKind === "men" && !x.npc))
+        const y = window.scrollY, list = K.items.filter(x => mkKind === "all" || (mkKind === "good" && x.price < x.value * .97) || (mkKind === "blat" && x.tier >= BLAT))
             .sort({ new: (a, b) => (b.at || "").localeCompare(a.at || ""), cheap: (a, b) => a.price - b.price, dear: (a, b) => b.price - a.price, deal: (a, b) => a.price / a.value - b.price / b.value }[mkSort]);
-        const F = { all: "Все", good: "Ниже оценки", blat: "Блатные", men: "От игроков" }, SO = { new: "Новые", deal: "Выгодные", cheap: "Дешевле", dear: "Дороже" };
-        const off = K.mine.reduce((a, x) => a + x.offers.length, 0);
-        $("nmr-body").innerHTML = `${lotHTML()}<div class="nmr-seg"><button class="${mkTab === "buy" ? "on" : ""}" data-a="mkt" data-v="buy">Купить · ${K.items.length}</button><button class="${mkTab === "mine" ? "on" : ""}" data-a="mkt" data-v="mine">Мои · ${K.mine.length}${off ? `<em>${off}</em>` : ""}</button></div>
+        const F = { all: "Все", good: "Ниже оценки", blat: "Блатные" }, SO = { new: "Новые", deal: "Выгодные", cheap: "Дешевле", dear: "Дороже" };
+        $("nmr-body").innerHTML = `${lotHTML()}<div class="nmr-seg"><button class="${mkTab === "buy" ? "on" : ""}" data-a="mkt" data-v="buy">Купить · ${K.items.length}</button><button class="${mkTab === "mine" ? "on" : ""}" data-a="mkt" data-v="mine">Мои · ${K.mine.length}</button></div>
             ${mkTab === "buy" ? `<div class="nmr-chips">${Object.entries(F).map(([k, t]) => `<button class="${mkKind === k ? "on" : ""}" data-a="mkk" data-v="${k}">${t}</button>`).join("")}</div>
                 <div class="nmr-sorts">${Object.entries(SO).map(([k, t]) => `<button class="${mkSort === k ? "on" : ""}" data-a="mks" data-v="${k}">${t}</button>`).join("")}</div>
-                ${list.length ? `<div class="nmr-ads">${list.map(x => `<button class="nmr-ad nmr-b${x.tier}" data-a="ad" data-v="${x.id}">${pl(x.num, "", 148)}<span><b>${short(x.deal || x.price)} ₽</b>${delta(x)}</span><small>${tag(x.tier)}${x.npc ? esc(x.seller) : `👤 ${esc(x.seller)}`}</small></button>`).join("")}</div>`
-                : `<div class="nmr-empty">Таких номеров сейчас не продают. Новые появляются каждые несколько минут</div>`}`
-            : `${K.mine.length ? K.mine.map(x => `<div class="nmr-my nmr-b${x.tier}"><div>${pl(x.num, "", 150)}<span><b>${short(x.price)} ₽</b><small>${ago(x.at)}</small></span><button data-a="unlist" data-v="${x.id}">Снять</button></div>${offersHTML(x)}</div>`).join("")
-                : `<div class="nmr-empty">Ты ничего не продаёшь. Открой кейс, выбери номер и нажми «На рынок»</div>`}
-                <button class="nmr-btn ${K.mine.length ? "" : "main"}" data-a="tab" data-v="mine">Выбрать номер из кейса</button><p class="nmr-dim">Одновременно можно выставить ${K.ads_max}.${K.ads_max < 10 ? " С уровнем мест на рынке больше." : ""}</p>
+                ${list.length ? `<div class="nmr-ads">${list.map(x => `<button class="nmr-ad nmr-b${x.tier}" data-a="ad" data-v="${x.id}">${pl(x.num, "", 148)}<span><b>${short(x.price)} ₽</b>${delta(x)}</span><small>${tag(x.tier)}👤 ${esc(x.seller)}</small></button>`).join("")}</div>`
+                : `<div class="nmr-empty">${K.items.length ? "Таких номеров сейчас не продают" : "Пока никто ничего не продаёт. Выставь свой номер первым"}</div>`}`
+            : `${K.mine.length ? K.mine.map(x => `<div class="nmr-my nmr-b${x.tier}"><div>${pl(x.num, "", 150)}<span><b>${short(x.price)} ₽</b><small>${ago(x.at)}</small></span><button data-a="unlist" data-v="${x.id}">Снять</button></div></div>`).join("")
+                : `<div class="nmr-empty">Ты ничего не продаёшь. Открой гараж, выбери номер и нажми «На рынок»</div>`}
+                <button class="nmr-btn ${K.mine.length ? "" : "main"}" data-a="tab" data-v="mine">Выбрать номер из гаража</button><p class="nmr-dim">Одновременно можно выставить ${K.ads_max}.${K.ads_max < 10 ? " С уровнем мест на рынке больше." : ""}</p>
                 ${(K.sales || []).length ? `<div class="nmr-h">Недавно продано</div><div class="nmr-feed">${K.sales.map(s => `<div>${pl(s.num, "", 92)}<span><small>${ago(s.at)}</small></span><em class="nmr-t1">+${short(s.money)} ₽</em></div>`).join("")}</div>` : ""}`}`;
         window.scrollTo(0, y);
     }
     function adSheet(x) {
-        const price = x.deal || x.price, locked = !x.npc && !K.trade;
-        sheet(`<div class="nmr-big nmr-b${x.tier}">${pl(x.num, "", 340)}</div><div class="nmr-sum"><span><small>${x.deal ? "Договорились" : "Цена"}</small><b>${rub(price)}</b></span><span><small>Оценка</small><b class="nmr-t${x.tier}">${rub(x.value)}</b></span></div>
-            <div class="nmr-seller"><i>${x.npc ? "🧑" : "👤"}</i><span><b>${esc(x.seller)}</b><small>${x.npc ? esc(x.text) : "Игрок. Цена без торга"}</small></span></div>${marksHTML(x)}
+        const price = x.price, locked = !K.trade;
+        sheet(`<div class="nmr-big nmr-b${x.tier}">${pl(x.num, "", 340)}</div><div class="nmr-sum"><span><small>Цена</small><b>${rub(price)}</b></span><span><small>Оценка</small><b class="nmr-t${x.tier}">${rub(x.value)}</b></span></div>
+            <div class="nmr-seller"><i>👤</i><span><b>${esc(x.seller)}</b><small>Игрок. Цена без торга</small></span></div>${marksHTML(x)}
             ${x.old ? `<p class="nmr-dim">Номер куплен ещё до рынка: скупщик даст за него не больше ${rub(x.sell)}.</p>` : ""}
-            ${x.npc && !x.deal && !x.no_haggle ? `<div class="nmr-hag"><small>Поторговаться. Попытка одна</small><div>${[5, 10, 15, 25].map(p => `<button data-a="haggle" data-v="${x.id}" data-s="${p}">−${p}%</button>`).join("")}</div></div>` : x.no_haggle ? `<p class="nmr-dim">Торговаться он больше не хочет.</p>` : ""}
             <button class="nmr-btn main" data-a="buy" data-v="${x.id}" ${locked ? "disabled" : ""}><b>${locked ? `Покупка у игроков с ${K.trade_level} уровня` : "Купить"}</b>${locked ? "" : `<span>${rub(price)}</span>`}</button>
             ${x.tier >= 3 ? `<button class="nmr-link" data-a="story" data-v="${esc(x.num)}">История номера</button>` : ""}`);
     }
-    async function haggle(id, off) {
-        const x = K.items.find(a => a.id === Number(id)); if (!x) return;
-        try {
-            const r = await post("/api/plates/haggle", { id: x.id, off: Number(off) });
-            if (r.result === "no") x.no_haggle = true; else x.deal = r.price;
-            hapt(r.result === "no" ? "heavy" : "medium"); if (r.result === "no") S.no(); else S.coins();
-            adSheet(x);
-            const s = document.querySelector("#nmr-sheet .nmr-seller small"); if (s) { s.textContent = r.say; s.classList.add("say"); }
-        } catch (e) { toast(e.message, "error"); }
-    }
     async function buy(id) {
         const x = K.items.find(a => a.id === Number(id)); if (!x) return;
-        const price = x.deal || x.price;
+        const price = x.price;
         if (price > 5e6 && !(await askConfirm(`Купить ${x.num} за ${rub(price)}?`))) return;
         const r = await act("/api/plates/buy", { id: x.id, price });
         if (r) { S.coins(); haptic("success"); closeSheet(); if (window.Empire && Empire.burst) Empire.burst(innerWidth / 2, innerHeight * .4, { n: 34 }); }
         loadMarket(true);
-    }
-    async function offer(id, what, btn) {
-        try {
-            const r = await post("/api/plates/offer", { id: Number(id), act: what });
-            const o = [...(K ? K.mine : []), ...(M ? M.items : [])].flatMap(x => x.offers || []).filter(f => f.id === Number(id));
-            if (r.message) toast(r.message, r.result === "left" ? "error" : "success", 3600);
-            hapt(what === "yes" ? "heavy" : "light");
-            if (r.result === "more") { o.forEach(f => { f.offer = r.offer; f.final = r.final; }); S.up(2); const row = btn.closest("[data-o]"); row.querySelector("strong").textContent = `${short(r.offer)} ₽`; row.classList.remove("jump"); void row.offsetWidth; row.classList.add("jump"); if (r.final) { btn.disabled = true; btn.textContent = "Больше не даст"; } return; }
-            if (r.result === "yes") { S.coins(); haptic("success"); balance(r.balance, r.money); later(); }
-            reload();
-        } catch (e) { toast(e.message, "error"); reload(); }
     }
     function lotSheet() {
         const l = K.lot, a = l.next, opts = [a, Math.round(a * 1.1 / 1e5) * 1e5, Math.round(a * 1.25 / 1e5) * 1e5].filter((v, i, m) => v >= a && m.indexOf(v) === i);
@@ -872,16 +843,16 @@ window.Nomera = (() => {
         cell: v => sheetCtx && sheetCtx.cell(Number(v)), besthit: () => sheetCtx && sheetCtx.best(), dohit: () => sheetCtx && sheetCtx.go(), share, story,
         order: v => orderSheet(Number(v)), give: (v, s) => giveOrder(v, s),
         minef: v => { mineF = v; hapt(); renderMine(); }, mines: v => { mineS = v; hapt(); renderMine(); }, item: v => itemSheet(itemById(v)), car1: v => carSheet(v),
-        expand: async () => { if (await askConfirm(`Расширить кейс на 10 мест за ${rub(M.expand)}?`)) act("/api/plates/expand", {}, () => loadMine(true)); },
+        expand: async () => { if (await askConfirm(`Расширить гараж на 10 мест за ${rub(M.expand)}?`)) act("/api/plates/expand", {}, () => loadMine(true)); },
         junk: async () => { const j = M.items.filter(x => x.state === "own" && x.tier < 3); if (await askConfirm(`Сдать скупщику всё ниже «Козырного»: ${j.length} ${plural(j.length, "номер", "номера", "номеров")} за ${rub(j.reduce((a, x) => a + x.sell, 0))}?`)) act("/api/plates/sell", { below: 3 }, () => { S.coins(); j.forEach(x => drop(String(x.id))); loadMine(true); }); },
-        keepset: () => sheet(`<h3>Что оставлять</h3><p class="nmr-dim">Напечатанный номер от этой ступени сам ляжет в кейс. Остальные скупщик забирает, когда печатаешь дальше.</p><div class="nmr-tickets">${[1, 2, 3, 4].map(t => `<button class="${(M ? M.keep : H.keep) === t ? "on" : ""}" data-a="keeplvl" data-v="${t}"><i class="nmr-t${t}">${t}</i><span><b class="nmr-t${t}">От «${TNAME[t]}»</b></span></button>`).join("")}</div>`),
+        keepset: () => sheet(`<h3>Что оставлять</h3><p class="nmr-dim">Напечатанный номер от этой ступени сам ляжет в гараж. Остальные скупщик забирает, когда печатаешь дальше.</p><div class="nmr-tickets">${[1, 2, 3, 4].map(t => `<button class="${(M ? M.keep : H.keep) === t ? "on" : ""}" data-a="keeplvl" data-v="${t}"><i class="nmr-t${t}">${t}</i><span><b class="nmr-t${t}">От «${TNAME[t]}»</b></span></button>`).join("")}</div>`),
         keeplvl: v => act("/api/plates/settings", { keep: Number(v) }, () => { H.keep = Number(v); reload(); }),
         tocar: v => toCar(itemById(v)), tosale: v => listSheet(itemById(v)), tohit: v => hitSheet(itemById(v), String(v)), tome: v => act("/api/plates/personal", { id: Number(v) || null }, reload),
         dealer: async v => { const x = itemById(v); if (x.tier >= 3 && !(await askConfirm(`Сдать ${x.num} скупщику за ${rub(x.sell)}? На рынке за него могут дать до ${rub(x.value)}.`))) return; act("/api/plates/sell", { refs: [String(v)] }, () => { S.coins(); drop(String(v)); reload(); }); },
         mount: (v, s) => act("/api/plates/mount", { id: Number(v), car_id: Number(s) }, r => { S.lock(2); if (r.match) haptic("success"); after(); }), offcar: v => act("/api/plates/unmount", { car_id: Number(v) }, after),
         pstep: v => sheetCtx && sheetCtx.step(Number(v)), dolist: () => sheetCtx && sheetCtx.go(), unlist: v => act("/api/plates/unlist", { id: Number(v) }, reload), topress: () => { closeSheet(); open("press"); },
         mkt: v => { mkTab = v; hapt(); renderMarket(); }, mkk: v => { mkKind = v; hapt(); renderMarket(); }, mks: v => { mkSort = v; hapt(); renderMarket(); }, ad: v => { const x = K.items.find(a => a.id === Number(v)); if (x) adSheet(x); },
-        haggle, buy, offer, lot: lotSheet, bid: async v => { if (Number(v) > 5e6 && !(await askConfirm(`Поставить ${rub(v)}? Деньги спишутся сейчас и вернутся, если тебя перебьют.`))) return; const l = K.lot; if (await act("/api/plates/bid", { price: Number(v), num: l.num }, () => { S.stamp(); closeSheet(); loadMarket(true); })) return; await loadMarket(true); if (!$("nmr-sheet")) return; if (K.lot.num === l.num) lotSheet(); else closeSheet(); },
+        buy, lot: lotSheet, bid: async v => { if (Number(v) > 5e6 && !(await askConfirm(`Поставить ${rub(v)}? Деньги спишутся сейчас и вернутся, если тебя перебьют.`))) return; const l = K.lot; if (await act("/api/plates/bid", { price: Number(v), num: l.num }, () => { S.stamp(); closeSheet(); loadMarket(true); })) return; await loadMarket(true); if (!$("nmr-sheet")) return; if (K.lot.num === l.num) lotSheet(); else closeSheet(); },
         claim: v => act("/api/plates/album/claim", { id: v }, () => { S.win(4); haptic("success"); if (window.Empire && Empire.burst) Empire.burst(innerWidth / 2, innerHeight * .45, { n: 50 }); loadAlbum(); }), player: v => window.Empire && Empire.player && Empire.player(Number(v)),
     };
     // панель номера открыта из гаража — там и перечитать
@@ -897,7 +868,7 @@ window.Nomera = (() => {
     // =================================================================
     function carRow(c, still) {
         if (c.legend || c.quest || (typeof featureLevel === "function" && featureLevel() < 2)) return "";
-        const p = c.plate, t = p && p.tier || 0, note = !p ? "поставь свой из кейса" : p.add ? `+${short(p.add)} ₽ к цене${p.match ? " · в масть" : ""}` : t ? "к цене не добавляет" : "обычный";
+        const p = c.plate, t = p && p.tier || 0, note = !p ? "поставь свой из гаража" : p.add ? `+${short(p.add)} ₽ к цене${p.match ? " · в масть" : ""}` : t ? "к цене не добавляет" : "обычный";
         return `<${still ? "div" : "button"} class="nmr-carrow" ${still ? "" : `onclick="event.stopPropagation();Nomera.carSheet(${Number(c.id)})"`}>${p ? pl(p.num, "", 128) : `<span class="nmr-nonum">без номера</span>`}
             <span><b class="${t ? `nmr-t${t}` : ""}">${p ? (t ? TNAME[t] : "Номер") : "Номера нет"}</b><small>${note}</small></span>${still ? "" : "<em>›</em>"}</${still ? "div" : "button"}>`;
     }
@@ -920,7 +891,7 @@ window.Nomera = (() => {
         sheet(`<div class="nmr-found nmr-b${p.tier}"><small>Находка</small><h3>На машине остался номер</h3><div class="nmr-carbig">${window.marketCarPhoto ? marketCarPhoto(c) : ""}</div><div class="nmr-found-pl">${pl(p.num, "", 330)}</div></div>
             <div class="nmr-sum"><span><small>Оценка</small><b class="nmr-t${p.tier}">${rub(p.value)}</b></span>${tag(p.tier)}</div>
             <p class="nmr-dim">${p.add ? `Можно оставить: ${esc(c.name)} возьмут с ним на <b>${rub(p.add)}</b> дороже${p.match ? `. В масть: ${esc(p.match)}` : ""}. А можно снять и продать отдельно.` : `${esc(c.name)} от него дороже не станет, лучше снять и продать отдельно.`}</p>
-            <button class="nmr-btn main" data-a="offcar" data-v="${c.id}"><b>Снять себе в кейс</b></button><button class="nmr-btn" data-a="close">Пусть остаётся</button>`);
+            <button class="nmr-btn main" data-a="offcar" data-v="${c.id}"><b>Снять себе в гараж</b></button><button class="nmr-btn" data-a="close">Пусть остаётся</button>`);
         S.unlock(); S.win(p.tier); haptic("success");
         if (window.Empire && Empire.burst) Empire.burst(innerWidth / 2, innerHeight * .45, { n: 30 + p.tier * 8 });
     }
@@ -929,7 +900,7 @@ window.Nomera = (() => {
     function applyState(st) {
         if (st && st.garage) lookAtCars(st.garage);
         const n = st && st.empire && st.empire.plates; if (!n) return;
-        const v = n.offers || n.free;
+        const v = n.free;
         const e = $("badge-plates"); if (e) { e.textContent = v ? String(v) : ""; e.classList.toggle("hidden", !v); }
     }
     return { open, back: () => ACT.back(), onScreen, applyState, carSheet, carRow, get busy() { return run.on; }, get reveal() { return run.on || Date.now() < run.until; }, get idle() { return !!stage.ctl && !run.on; }, _run: run, _stage: stage };
