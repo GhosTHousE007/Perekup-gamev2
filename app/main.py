@@ -2974,51 +2974,45 @@ def stop_market_worker():
 # TELEGRAM AUTH И ПОДПИСКА
 # ---------------------------------------------------------
 
+ON_SERVER = bool(os.getenv("RENDER"))       # настоящий сервер: без BOT_TOKEN никого не пускаем, а не включаем локальный режим
+
+
+def check_sign(init_data):
+    """Подпись Telegram: (id игрока, None) или (None, почему нет): empty — без данных, old — старше суток, forged — подделана."""
+    if not init_data:
+        return None, "empty"
+    try:
+        data = dict(parse_qsl(init_data, keep_blank_values=True))
+        received = data.pop("hash", None) or ""
+        text = "\n".join(f"{key}={value}" for key, value in sorted(data.items()))
+        secret = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
+        if not hmac.compare_digest(hmac.new(secret, text.encode(), hashlib.sha256).hexdigest().encode(), received.encode()):
+            return None, "forged"
+        if time.time() - int(data.get("auth_date", "0")) > 86400:
+            return None, "old"
+        return int(json.loads(data["user"])["id"]), None
+    except Exception:
+        return None, "forged"
+
+
+guard.check_sign = lambda init_data: check_sign(init_data) if BOT_TOKEN else None
+
+
 def get_player_id(init_data):
     # Без BOT_TOKEN — режим локальной разработки. «dev:N» — тестовый игрок N (проверка онлайна вдвоём-втроём).
     if not BOT_TOKEN:
+        if ON_SERVER:
+            raise HTTPException(503, "Игра настраивается, зайди чуть позже")
         if init_data and init_data.startswith("dev:") and init_data[4:].isdigit():
             return int(init_data[4:])
         return 1
 
-    if not init_data:
+    pid, why = check_sign(init_data)
+    if why == "empty":
         raise HTTPException(401, "Открой игру через Telegram")
-
-    try:
-        data = dict(parse_qsl(init_data, keep_blank_values=True))
-        received_hash = data.pop("hash", None)
-
-        if not received_hash:
-            raise ValueError("Нет hash")
-
-        check_string = "\n".join(
-            f"{key}={value}" for key, value in sorted(data.items())
-        )
-
-        secret_key = hmac.new(
-            b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256
-        ).digest()
-
-        calculated_hash = hmac.new(
-            secret_key, check_string.encode(), hashlib.sha256
-        ).hexdigest()
-
-        if not hmac.compare_digest(calculated_hash, received_hash):
-            raise ValueError("Неверная подпись")
-
-        auth_date = int(data.get("auth_date", "0"))
-
-        if time.time() - auth_date > 86400:
-            raise ValueError("Срок авторизации истёк")
-
-        user = json.loads(data["user"])
-        return int(user["id"])
-
-    except Exception:
-        raise HTTPException(
-            401,
-            "Не удалось проверить Telegram. Перезапусти игру."
-        )
+    if why:
+        raise HTTPException(401, "Не удалось проверить Telegram. Перезапусти игру.")
+    return pid
 
 
 class SubscriptionCheckError(RuntimeError):
@@ -3970,7 +3964,7 @@ async def lifespan(_app):
     print("[GAME STOPPED]")
 
 
-app = FastAPI(title="ПЕРЕКУП", lifespan=lifespan)
+app = FastAPI(title="ПЕРЕКУП", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)   # описание адресов наружу не показываем
 app.add_middleware(GZipMiddleware, minimum_size=800, compresslevel=5)  # ответы уходят сжатыми; скрипты — см. assets
 
 
@@ -4119,7 +4113,7 @@ def api_maintenance(x_telegram_init_data: str | None = Header(default=None)):
 @app.post("/api/maintenance/dev")
 def api_maintenance_dev(text: str | None = Query(default=None), off: bool = False):
     # Только для локальной проверки (без BOT_TOKEN). На проде — команда /tex у бота.
-    if BOT_TOKEN:
+    if BOT_TOKEN or ON_SERVER:
         raise HTTPException(404, "Not found")
     maintenance.set_manual(None if off else (text or ""))
     return maintenance.state()
@@ -9828,7 +9822,7 @@ _deep_at = 0.0
 
 
 @app.get("/api/health")
-def health(deep: bool = False, top: bool = False):
+def health(deep: bool = False, top: bool = False, x_telegram_init_data: str | None = Header(default=None)):
     """Живы ли сервер и база. Отвечаем по последнему настоящему обращению к базе: сюда каждые 10 минут стучится
     наш же пинг, и он не должен её будить. ?deep=1 — проверить базу прямо сейчас (не чаще раза в полминуты)."""
     global _deep_at
@@ -9840,6 +9834,12 @@ def health(deep: bool = False, top: bool = False):
         except Exception as error:
             print(f"[DATABASE HEALTH ERROR] {type(error).__name__}: {error}")
     database_ok = live.db.ok
+    try:
+        owner = (not BOT_TOKEN and not ON_SERVER) or telegram_admin.is_admin(get_player_id(x_telegram_init_data))
+    except HTTPException:
+        owner = False
+    if not owner:                     # чужим — только «жив ли»: внутренности сервера им знать незачем
+        return {"ok": database_ok, "build": maintenance.build_id(), "game": "ПЕРЕКУП"}
 
     return {
         "ok": database_ok,
@@ -9866,4 +9866,5 @@ app.include_router(war.router)
 app.include_router(torgi.router)
 app.include_router(quests.router)
 app.include_router(plates_routes.router)
+app.add_middleware(guard.Limits)
 app.add_middleware(assets.Traffic)           # последним — значит, снаружи всех: считает то, что правда уходит

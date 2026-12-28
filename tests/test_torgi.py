@@ -235,6 +235,8 @@ def test_hall_never_leaks_the_hidden_car(client, M):
     hour = T.mp_hours()[0]
     with M.db() as conn:
         lot = json.loads(T.mp_session(conn, hour)["lots"])[-1]
+        conn.execute("DELETE FROM mp_sales")                 # в прошлых тестах этот же лот покупали, и лента покупок честно его показывает
+        conn.after.append(T._feed.drop)
     text = client.get(f"/api/mp/hall?hour={hour}", headers=ha).text + client.get("/api/mp", headers=ha).text
     assert lot["name"] not in text and str(lot["value"]) not in text
     assert client.get(f"/api/mp/cover?hour={hour}&i=4").status_code == 404

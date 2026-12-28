@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import hmac
 import html
 import os
 import re
@@ -306,6 +307,7 @@ def build_dispatcher(bot):
     async def guard(message):
         if is_admin(message.from_user.id):
             return True
+        print(f"[AUTH] команда владельца от чужого: {message.from_user.id} {(message.text or '')[:40]!r}")
         await message.answer("⛔ Эта команда доступна только администратору.")
         return False
 
@@ -1039,8 +1041,9 @@ async def process_webhook(path_secret, header_secret, data):
         not _bot
         or not _dp
         or BOT_MODE != "webhook"
-        or path_secret != WEBHOOK_SECRET
-        or header_secret != WEBHOOK_SECRET
+        or not WEBHOOK_SECRET
+        or not hmac.compare_digest(path_secret.encode(), WEBHOOK_SECRET.encode())
+        or not hmac.compare_digest((header_secret or "").encode(), WEBHOOK_SECRET.encode())
     ):
         return False
 

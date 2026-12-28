@@ -1,7 +1,14 @@
-fastapi>=0.110
-uvicorn[standard]>=0.27
-psycopg[binary]>=3.1
-psycopg-pool>=3.2
-aiogram>=3.34
-pydantic>=2
-python-dotenv>=1.0
+# Версии закреплены: сервер ставит ровно то, на чём прошли тесты, а не самое свежее на момент сборки.
+fastapi==0.170.1
+starlette==1.11.2
+uvicorn==0.58.0
+httptools==0.9.0
+uvloop==0.24.0
+h11==0.16.0
+anyio==4.16.0
+idna==3.22
+pydantic==2.14.4
+psycopg[binary]==3.3.11
+psycopg-pool==3.3.4
+aiogram==3.34.0
+aiohttp==3.14.5

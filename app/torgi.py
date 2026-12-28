@@ -1135,7 +1135,7 @@ def admin_toggle(key):
 def api_mp_dev_restart(delay: float = Query(default=5), skip: int = Query(default=0)):
     """Только для локальной проверки (без BOT_TOKEN): последний начавшийся зал идёт заново через delay секунд
     (skip — сколько первых лотов пропустить, чтобы сразу посмотреть «тёмную лошадку»)."""
-    if M.BOT_TOKEN:
+    if M.BOT_TOKEN or M.ON_SERVER:
         raise HTTPException(404, "Not found")
     with M.db() as conn:
         hour = mp_hours()[0]
