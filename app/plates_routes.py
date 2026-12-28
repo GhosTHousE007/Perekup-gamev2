@@ -5,7 +5,7 @@
 - забрал — строка в plates: own (в кейсе), sale (на рынке), car (на машине), me (личный, виден всем);
 - номера самих машин лежат прямо в cars.plate: у объявлений рынка там пусто, номер считается по номеру объявления
   (plates.of_car), а когда машину купили — записывается. Снял — появилась строка в plates, на машине пустая строка.
-Каждый номер в игре один: пока он у кого-то есть, второй такой не напечатать.
+Каждый номер в игре один: пока он у кого-то есть, второй такой не напечатать. А блатных вообще P.BLAT_ALL штук на всех.
 """
 import html
 import json
@@ -43,7 +43,7 @@ rub, utcnow = R.rub, R.utcnow
 def init_tables(conn):
     conn.execute("""
         CREATE TABLE IF NOT EXISTS plates (
-            id BIGSERIAL PRIMARY KEY, num TEXT NOT NULL, kind TEXT NOT NULL, value BIGINT NOT NULL, tier INTEGER NOT NULL,
+            id BIGSERIAL PRIMARY KEY, num TEXT NOT NULL, value BIGINT NOT NULL, tier INTEGER NOT NULL,
             owner_id BIGINT, state TEXT NOT NULL DEFAULT 'own', car_id BIGINT, price BIGINT, listed_at TIMESTAMPTZ, next_at TIMESTAMPTZ,
             expires_at TIMESTAMPTZ, paid BIGINT NOT NULL DEFAULT 0, cap BIGINT, src TEXT NOT NULL DEFAULT 'press', hits INTEGER NOT NULL DEFAULT 0,
             dup BOOLEAN NOT NULL DEFAULT FALSE, npc TEXT, got_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -52,6 +52,7 @@ def init_tables(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS plates_owner ON plates (owner_id, state)")
     conn.execute("CREATE INDEX IF NOT EXISTS plates_market ON plates (state, next_at) WHERE state IN ('sale', 'npc')")
     conn.execute("CREATE INDEX IF NOT EXISTS plates_car ON plates (car_id) WHERE car_id IS NOT NULL")
+    conn.execute(f"CREATE INDEX IF NOT EXISTS plates_blat ON plates (owner_id, tier) WHERE tier >= {P.BLAT}")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS plate_players (
             player_id BIGINT PRIMARY KEY, tray TEXT NOT NULL DEFAULT '[]', keep INTEGER NOT NULL DEFAULT 3, slots INTEGER NOT NULL DEFAULT 30,
@@ -107,9 +108,9 @@ def move_old(conn):
         paid = int(paid["n"]) if paid else 0
         dup = num in seen or bool(conn.execute("SELECT 1 FROM plates WHERE num=%s AND NOT dup", (num,)).fetchone())
         seen.add(num)
-        conn.execute("""INSERT INTO plates (num, kind, value, tier, owner_id, state, paid, cap, src, hits, dup)
-                        VALUES (%s,%s,%s,%s,%s,'me',%s,%s,'old',%s,%s)""",
-                     (num, a["kind"], a["value"], a["tier"], pid, paid, paid, P.MAX_HITS, dup))
+        conn.execute("""INSERT INTO plates (num, value, tier, owner_id, state, paid, cap, src, hits, dup)
+                        VALUES (%s,%s,%s,%s,'me',%s,%s,'old',%s,%s)""",
+                     (num, a["value"], a["tier"], pid, paid, paid, P.MAX_HITS, dup))
 
 
 # =====================================================================
@@ -162,9 +163,9 @@ def fresh(conn, roll):
 
 def add_plate(conn, pid, num, state="own", paid=0, cap=None, src="press", hits=0):
     a = P.appraise(num)
-    r = conn.execute("""INSERT INTO plates (num, kind, value, tier, owner_id, state, paid, cap, src, hits) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+    r = conn.execute("""INSERT INTO plates (num, value, tier, owner_id, state, paid, cap, src, hits) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
                         ON CONFLICT (num) WHERE NOT dup DO NOTHING RETURNING *""",
-                     (num, a["kind"], a["value"], a["tier"], pid, state, paid, cap, src, hits)).fetchone()
+                     (num, a["value"], a["tier"], pid, state, paid, cap, src, hits)).fetchone()
     if r:
         mark(conn, pid, num)
     return r
@@ -249,8 +250,24 @@ def my_plate(conn, pid, plate_id, states=("own",), lock=True):
 # =====================================================================
 def warm():
     """Разложить все номера по рейтингам заранее: на слабом сервере это заметная пауза, игрок ждать не должен."""
-    for kind in P.KINDS:
-        P.table(kind)
+    P.table()
+    P.combos()
+
+
+_blat = live.Keep(20)
+
+
+def blat_used(conn):
+    """Сколько блатных номеров уже в игре, по рейтингам."""
+    got = {int(r["tier"]): int(r["n"]) for r in conn.execute("SELECT tier, COUNT(*) AS n FROM plates WHERE tier >= %s GROUP BY tier", (P.BLAT,)).fetchall()}
+    return {t: got.get(t, 0) for t in P.LIMIT}
+
+
+def blat_view(conn):
+    """Для телефона: сколько блатных на всю игру и сколько ещё не выбили."""
+    used = M.remember(conn, _blat, "all", lambda: blat_used(conn))
+    left = {t: max(0, n - used[t]) for t, n in P.LIMIT.items()}
+    return {"all": P.BLAT_ALL, "left": sum(left.values()), "tiers": [{"tier": t, "all": n, "left": left[t]} for t, n in P.LIMIT.items()]}
 
 
 def free_left(me):
@@ -264,6 +281,7 @@ def tray_view(tray):
 class PressIn(BaseModel):
     n: int = 1
     free: bool = False
+    reg: str | None = None               # свой регион: печать дороже во столько раз, во сколько он умножает цену
 
 
 @router.post("/api/plates/press")
@@ -274,12 +292,13 @@ def api_press(data: PressIn, x_telegram_init_data: str | None = Header(default=N
         gate(conn, pid)
         p = lock_player(conn, pid)
         me = player_state(conn, pid, lock=True)
-        if data.n not in (1, 5):
+        reg = data.reg or None
+        if data.n not in (1, 5) or (reg and reg not in P.REGION):
             raise HTTPException(400, "Так напечатать нельзя")
-        free = data.free and data.n == 1
+        free = data.free and data.n == 1 and not reg
         if free and free_left(me) <= 0:
             raise HTTPException(400, "Бесплатные заготовки на сегодня кончились: новые будут в полночь по Москве")
-        cost = 0 if free else P.PRESS_COST * data.n
+        cost = 0 if free else P.press_cost(reg) * data.n
 
         # что не забрал из лотка — уходит скупщику
         old = [t for t in json.loads(me["tray"]) if not t.get("kept")]
@@ -291,9 +310,14 @@ def api_press(data: PressIn, x_telegram_init_data: str | None = Header(default=N
             raise HTTPException(400, "🚘 Не спускай последнее: сначала купи машину. Бесплатные заготовки дают каждый день")
 
         rng, tray, space = random.SystemRandom(), [], int(me["slots"]) - case_count(conn, pid)
-        roll = lambda: P.press(rng, p["home_city"])
+        used, serial = None, None
         for i in range(data.n):
-            num = fresh(conn, roll)
+            tier = P.roll(rng)
+            if tier >= P.BLAT:
+                used = used or blat_used(conn)
+                if used[tier] >= P.LIMIT[tier]:          # тираж кончился: ждём, пока кто-нибудь сдаст такой скупщику
+                    tier = P.BLAT - 1
+            num = fresh(conn, lambda: P.of_tier(rng, tier, reg))
             t = {"num": num, "hits": 0, "paid": cost // data.n}
             if P.appraise(num)["tier"] >= int(me["keep"]) and space > 0:
                 row = add_plate(conn, pid, num, paid=t["paid"])
@@ -301,6 +325,10 @@ def api_press(data: PressIn, x_telegram_init_data: str | None = Header(default=N
                     t["kept"], space = int(row["id"]), space - 1
             if not t.get("kept"):
                 mark(conn, pid, num)
+            if tier >= P.BLAT:
+                used[tier] += 1
+                serial = sum(used.values())
+                conn.after.append(_blat.drop)
             tray.append(t)
         top = max(tray, key=lambda t: P.value_of(t["num"]))
         best = P.value_of(top["num"]) > int(me["best_value"])
@@ -318,7 +346,7 @@ def api_press(data: PressIn, x_telegram_init_data: str | None = Header(default=N
         progress.track(conn, pid, "plate_tier", max(tiers), mode="max")
         M.xp_reward(conn, pid, sum(PRESS_XP[t] for t in tiers))
         out = {"ok": True, "tray": tray_view(tray), "sold": sold, "sold_n": len(old), "cost": cost, "balance": balance, "best": best and int(me["pressed"]) > 0,
-               "free": free_left(me) - (1 if free else 0), "case": int(me["slots"]) - space, "xp": sum(PRESS_XP[t] for t in tiers)}
+               "free": free_left(me) - (1 if free else 0), "case": int(me["slots"]) - space, "xp": sum(PRESS_XP[t] for t in tiers), "serial": serial, "blat_all": P.BLAT_ALL}
         if data.n == 1:
             out["cells"] = P.hits(tray[0]["num"])
         return out
@@ -375,8 +403,9 @@ def api_hit(data: HitIn, x_telegram_init_data: str | None = Header(default=None)
         if data.cost != cell["cost"]:
             raise HTTPException(409, "Цена изменилась, посмотри ещё раз")
         res = P.outcomes(num, data.cell)
-        busy = taken(conn, res)
-        res = [x for x in res if x not in busy]
+        busy, used = taken(conn, res), blat_used(conn)
+        out_of = {t for t, n in P.LIMIT.items() if used[t] >= n and t != P.appraise(num)["tier"]}
+        res = [x for x in res if x not in busy and P.appraise(x)["tier"] not in out_of]
         if not res:
             raise HTTPException(400, "Все такие номера уже у кого-то есть")
         new = random.SystemRandom().choice(res)
@@ -434,11 +463,7 @@ def api_keep(data: RefIn, x_telegram_init_data: str | None = Header(default=None
             raise HTTPException(409, "Такой номер только что появился у другого игрока")
         tray[i]["kept"] = int(row["id"])
         conn.execute("UPDATE plate_players SET tray=%s WHERE player_id=%s", (json.dumps(tray, ensure_ascii=False), pid))
-        return {"ok": True, "item": item_view(row), "case": case_count(conn, pid), "message": f"🧰 {data_name(row['num'])} в кейсе"}
-
-
-def data_name(num):
-    return num.replace("DXB ", "Dubai ")
+        return {"ok": True, "item": item_view(row), "case": case_count(conn, pid), "message": f"🧰 {row['num']} в кейсе"}
 
 
 class SellIn(BaseModel):
@@ -479,7 +504,7 @@ def api_sell(data: SellIn, x_telegram_init_data: str | None = Header(default=Non
         conn.execute("UPDATE plate_players SET tray=%s WHERE player_id=%s", (json.dumps(tray, ensure_ascii=False), pid))
         balance = pay(conn, pid, money)
         if n == 1 and rows:
-            M.log_transaction(conn, pid, "plates", f"Скупщик: номер {data_name(rows[0]['num'])}", money)
+            M.log_transaction(conn, pid, "plates", f"Скупщик: номер {rows[0]['num']}", money)
         else:
             bank_line(conn, pid, me, money, 0)
         return {"ok": True, "money": money, "n": n, "balance": balance, "tray": tray_view(tray), "case": case_count(conn, pid),
@@ -529,7 +554,7 @@ def car_plate(car):
         return (E.LEGEND_BY_KEY.get(car["legend"]) or {}).get("plate") or None
     if car.get("plate") is not None:
         return car["plate"] or None
-    return P.of_car(int(car["id"]), car.get("city"), car.get("brand") or str(car.get("name") or "").split(" ")[0], car.get("year"))
+    return P.of_car(int(car["id"]), car.get("city"))
 
 
 def plate_of(conn, car):
@@ -551,7 +576,7 @@ def car_plate_view(car):
     if not a:
         return {"num": num} if num else None
     return {"num": num, "tier": a["tier"], "value": a["value"], "add": int(car.get("plate_add") or 0),
-            "match": P.match(num, car.get("brand"), car.get("model"), car.get("year"))}
+            "match": P.match(num, car.get("brand"), car.get("model"))}
 
 
 def settle_cars(conn, pid, cars):
@@ -566,8 +591,8 @@ def settle_cars(conn, pid, cars):
         num = nums[c["id"]]
         if num in busy:                                   # такой уже у кого-то есть: на этой машине — соседний регион
             p, rng = P.parse(num), random.Random(c["id"])
-            num = fresh(conn, lambda: P.make(p["kind"], p["l"], p["d"], rng.choice(list(P.REGION))) if p["kind"] == "ru" else P.press(rng, "ussr", 0))
-        add, why, _ = P.car_bonus(num, c.get("market_price") or c.get("price"), c.get("brand"), c.get("model"), c.get("year"))
+            num = fresh(conn, lambda: P.make(p["l"], p["d"], rng.choice(list(P.REGION))))
+        add, why, _ = P.car_bonus(num, c.get("market_price") or c.get("price"), c.get("brand"), c.get("model"))
         c["plate"], c["plate_add"] = num, add
         conn.execute("UPDATE cars SET plate=%s, plate_add=%s, plate_cost=0 WHERE id=%s AND plate IS NULL", (num, add, c["id"]))
         a = P.appraise(num)
@@ -655,7 +680,7 @@ def api_unmount(data: CarIn, x_telegram_init_data: str | None = Header(default=N
             need_space(conn, pid, me)
         row, money = take_off(conn, pid, car, me)
         return {"ok": True, "item": item_view(row) if row else None, "money": money,
-                "message": f"🧰 {data_name(num)} снят и лежит в кейсе" if row else f"💸 Обычный номер {num} забрал скупщик: +{rub(money)}"}
+                "message": f"🧰 {num} снят и лежит в кейсе" if row else f"💸 Обычный номер {num} забрал скупщик: +{rub(money)}"}
 
 
 @router.post("/api/plates/mount")
@@ -669,12 +694,12 @@ def api_mount(data: MountIn, x_telegram_init_data: str | None = Header(default=N
         car = my_car(conn, pid, data.car_id)
         r = my_plate(conn, pid, data.id)
         old, money = take_off(conn, pid, car)
-        add, why, capped = P.car_bonus(r["num"], M.car_base(car), car["brand"], car["model"], car["year"], r["cap"])
+        add, why, capped = P.car_bonus(r["num"], M.car_base(car), car["brand"], car["model"], r["cap"])
         conn.execute("UPDATE plates SET state='car', car_id=%s WHERE id=%s", (car["id"], r["id"]))
         conn.execute("UPDATE cars SET plate=%s, plate_add=%s, plate_cost=%s WHERE id=%s", (r["num"], add, int(r["paid"]), car["id"]))
         if why:
             progress.track(conn, pid, "plate_match")
-        said = [f"🔩 {data_name(r['num'])} на {car['name']}" + (f", цена выше на {rub(add)}" if add else "")]
+        said = [f"🔩 {r['num']} на {car['name']}" + (f", цена выше на {rub(add)}" if add else "")]
         said += ["В масть"] if why else []
         said += [f"Старый номер {'в кейсе' if old else 'забрал скупщик'}"] if old or money else []
         return {"ok": True, "add": add, "match": why, "capped": capped, "num": r["num"], "message": ". ".join(said)}
@@ -698,7 +723,7 @@ def api_personal(data: PersonalIn, x_telegram_init_data: str | None = Header(def
             conn.execute("UPDATE plates SET state='me' WHERE id=%s", (new["id"],))
         conn.execute("UPDATE player_empire SET plate=%s WHERE player_id=%s", (new["num"] if new else None, pid))
         extra = M.quests.on_status(conn, pid) if new else ""
-        return {"ok": True, "message": (f"⭐ {data_name(new['num'])} теперь твой личный номер" if new else "Личный номер снят и лежит в кейсе") + (extra or "")}
+        return {"ok": True, "message": (f"⭐ {new['num']} теперь твой личный номер" if new else "Личный номер снят и лежит в кейсе") + (extra or "")}
 
 
 # =====================================================================
@@ -725,8 +750,7 @@ def new_npc(conn):
     """Обычный человек принёс номер на рынок. Иногда не знает, сколько он стоит, чаще — хочет лишнего."""
     rng = random
     tier = rng.choices([0, 1, 2, 3, 4, 5], [6, 36, 36, 17, 4.4, .6])[0]
-    kind = rng.choices(list(P.KIND_MIX[tier]), list(P.KIND_MIX[tier].values()))[0]
-    num = fresh(conn, lambda: P.table(kind).pick(rng, tier, tier))
+    num = fresh(conn, lambda: P.of_tier(rng, tier, rng.choices(list(P.REG_W), list(P.REG_W.values()))[0]))
     v, cheap = P.value_of(num), rng.random() < .2
     if cheap:
         k = rng.uniform(.55, .78) if tier <= 2 else rng.uniform(.68, .82) if tier == 3 else rng.uniform(.80, .90)
@@ -737,9 +761,9 @@ def new_npc(conn):
     life = timedelta(minutes=rng.uniform(6, 35) if cheap else rng.uniform(30, 180))
     who = {"name": haggle.random_name(), "text": rng.choice(CHEAP_TEXTS if cheap else SELL_TEXTS), "low": low}
     a = P.appraise(num)
-    conn.execute("""INSERT INTO plates (num, kind, value, tier, state, price, listed_at, expires_at, src, npc) VALUES (%s,%s,%s,%s,'npc',%s,NOW(),%s,'npc',%s)
+    conn.execute("""INSERT INTO plates (num, value, tier, state, price, listed_at, expires_at, src, npc) VALUES (%s,%s,%s,'npc',%s,NOW(),%s,'npc',%s)
                     ON CONFLICT (num) WHERE NOT dup DO NOTHING""",
-                 (num, a["kind"], a["value"], a["tier"], price, utcnow() + life, json.dumps(who, ensure_ascii=False)))
+                 (num, a["value"], a["tier"], price, utcnow() + life, json.dumps(who, ensure_ascii=False)))
 
 
 _ads = live.Keep(20)                       # объявления рынка — одни на всех
@@ -824,7 +848,7 @@ def api_list(data: ListIn, x_telegram_init_data: str | None = Header(default=Non
         r = conn.execute("UPDATE plates SET state='sale', price=%s, listed_at=NOW(), next_at=%s WHERE id=%s RETURNING *",
                          (data.price, utcnow() + timedelta(seconds=random.uniform(40, 150)), r["id"])).fetchone()
         conn.after.append(_ads.drop)
-        return {"ok": True, "item": my_ads(conn, [r])[0], "message": f"📢 {data_name(r['num'])} на рынке за {rub(data.price)}"}
+        return {"ok": True, "item": my_ads(conn, [r])[0], "message": f"📢 {r['num']} на рынке за {rub(data.price)}"}
 
 
 class IdIn(BaseModel):
@@ -840,7 +864,7 @@ def api_unlist(data: IdIn, x_telegram_init_data: str | None = Header(default=Non
         conn.execute("UPDATE plates SET state='own', price=NULL, listed_at=NULL, next_at=NULL WHERE id=%s", (r["id"],))
         conn.execute("DELETE FROM plate_offers WHERE plate_id=%s", (r["id"],))
         conn.after.append(_ads.drop)
-        return {"ok": True, "message": f"🧰 {data_name(r['num'])} снова в кейсе"}
+        return {"ok": True, "message": f"🧰 {r['num']} снова в кейсе"}
 
 
 class BuyIn(BaseModel):
@@ -879,7 +903,7 @@ def api_buy(data: BuyIn, x_telegram_init_data: str | None = Header(default=None)
         conn.execute("""UPDATE plates SET owner_id=%s, state='own', price=NULL, listed_at=NULL, next_at=NULL, expires_at=NULL, npc=NULL, paid=%s,
                                src='market', got_at=NOW() WHERE id=%s""", (pid, price, r["id"]))
         conn.execute("DELETE FROM plate_offers WHERE plate_id=%s", (r["id"],))
-        M.log_transaction(conn, pid, "plates", f"Купил номер {data_name(r['num'])}", -price)
+        M.log_transaction(conn, pid, "plates", f"Купил номер {r['num']}", -price)
         mark(conn, pid, r["num"])
         note(conn, pid, r["num"], "buy", price)
         progress.track(conn, pid, "plate_buy")
@@ -888,7 +912,7 @@ def api_buy(data: BuyIn, x_telegram_init_data: str | None = Header(default=None)
         conn.after.append(_ads.drop)
         row = conn.execute("SELECT * FROM plates WHERE id=%s", (r["id"],)).fetchone()
         return {"ok": True, "item": item_view(row), "balance": int(M.player_row(conn, pid)["balance"]), "tier": a["tier"],
-                "message": f"🤝 {data_name(r['num'])} твой за {rub(price)}"}
+                "message": f"🤝 {r['num']} твой за {rub(price)}"}
 
 
 SOLD = "Продал номер "
@@ -897,18 +921,18 @@ SOLD = "Продал номер "
 def last_sales(conn, pid):
     rows = conn.execute("SELECT title, amount, created_at FROM transactions WHERE player_id=%s AND kind='plates' AND title LIKE %s ORDER BY id DESC LIMIT 6",
                         (pid, SOLD + "%")).fetchall()
-    return [{"num": r["title"][len(SOLD):].replace("Dubai ", "DXB "), "money": int(r["amount"]), "at": M.parse_datetime(r["created_at"]).isoformat()} for r in rows]
+    return [{"num": r["title"][len(SOLD):], "money": int(r["amount"]), "at": M.parse_datetime(r["created_at"]).isoformat()} for r in rows]
 
 
 def sold(conn, pid, r, price, got, who):
     """Продавцу: деньги уже на счету. Говорим в игре, а если его нет — и в боте."""
-    M.log_transaction(conn, pid, "plates", f"{SOLD}{data_name(r['num'])}", got, profit=got - int(r["paid"]))
+    M.log_transaction(conn, pid, "plates", f"{SOLD}{r['num']}", got, profit=got - int(r["paid"]))
     if int(r["tier"]) >= 2:                               # мелочь уходит по нескольку штук в минуту: она видна в «Недавно продано»
-        M.add_notification(conn, pid, f"🔢 {who} купил твой номер {data_name(r['num'])} за {rub(price)}. На счёт пришло {rub(got)}")
+        M.add_notification(conn, pid, f"🔢 {who} купил твой номер {r['num']} за {rub(price)}. На счёт пришло {rub(got)}")
     progress.track(conn, pid, "plate_sell")
     M.xp_reward(conn, pid, 1 + 2 * int(r["tier"]))
     if int(r["tier"]) >= 3 and not live.is_online(pid):
-        text = f"🔢 <b>{html.escape(data_name(r['num']))}</b> продан: {html.escape(who)} отдал {rub(price)}.\nДеньги уже на твоём счету в игре."
+        text = f"🔢 <b>{html.escape(r['num'])}</b> продан: {html.escape(who)} отдал {rub(price)}.\nДеньги уже на твоём счету в игре."
         conn.after.append(lambda: telegram_admin.notify_user_threadsafe(guard.LOOP, pid, text))
 
 
@@ -988,7 +1012,7 @@ def buyers_tick(conn):
         conn.execute("""INSERT INTO plate_offers (plate_id, player_id, name, icon, text, offer, top, until) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
                      (r["id"], pid, name, icon, text, offer, P.nice(top), utcnow() + timedelta(hours=random.uniform(1.5, 5))))
         if tier >= 3:                                     # о мелочи не звеним: счётчик предложений и так виден на рынке
-            M.add_notification(conn, pid, f"{icon} {name} предлагает {rub(offer)} за номер {data_name(r['num'])}")
+            M.add_notification(conn, pid, f"{icon} {name} предлагает {rub(offer)} за номер {r['num']}")
         M.touch(conn, pid)
 
 
@@ -1030,7 +1054,7 @@ def api_offer(data: OfferIn, x_telegram_init_data: str | None = Header(default=N
         sold(conn, pid, r, price, got, who)
         note(conn, pid, r["num"], "npc", price)
         conn.after.append(_ads.drop)
-        return {"ok": True, "result": "yes", "money": got, "balance": balance, "message": f"🤝 {data_name(r['num'])} продан за {rub(price)}, на счёт пришло {rub(got)}"}
+        return {"ok": True, "result": "yes", "money": got, "balance": balance, "message": f"🤝 {r['num']} продан за {rub(price)}, на счёт пришло {rub(got)}"}
 
 
 # =====================================================================
@@ -1065,14 +1089,14 @@ def orders_for(pid, day, city):
 
 def order_fits(o, num):
     p = P.parse(num)
-    if not p or p["kind"] != "ru":
+    if not p:
         return False
     d, l, k, arg = p["d"], p["l"], o["key"], o["arg"]
     return {"city": lambda: P.REGION.get(p["reg"]) == arg.get("reg"), "first": lambda: l[0] == arg.get("l"), "tail": lambda: l[1] == l[2],
             "dig": lambda: arg.get("d", "?") in d, "mirror": lambda: d[0] == d[2] and d[0] != d[1], "sum": lambda: sum(map(int, d)) == 21,
             "zero": lambda: d[0] == "0" and d[2] == "0" and d[1] != "0", "ladder": lambda: d in ("123", "234", "345", "456", "567", "678", "789",
                                                                                               "987", "876", "765", "654", "543", "432", "321", "210", "012"),
-            "word": lambda: l in P.SERIES, "same": lambda: len(set(d)) == 1, "ten": lambda: d[:2] == "00", "round": lambda: d[1:] == "00",
+            "word": lambda: l in P.WORDS, "same": lambda: len(set(d)) == 1, "ten": lambda: d[:2] == "00", "round": lambda: d[1:] == "00",
             "abc": lambda: len(set(l)) == 1}[k]()
 
 
@@ -1135,7 +1159,7 @@ def api_order(data: OrderIn, x_telegram_init_data: str | None = Header(default=N
             tray = [t for t in tray if t.get("kept") != int(r["id"])]
         conn.execute("UPDATE plate_players SET tray=%s WHERE player_id=%s", (json.dumps(tray, ensure_ascii=False), pid))
         balance = pay(conn, pid, money)
-        M.log_transaction(conn, pid, "plates", f"Заказ: номер {data_name(num)}", money)
+        M.log_transaction(conn, pid, "plates", f"Заказ: номер {num}", money)
         M.xp_reward(conn, pid, ORDER_XP[o["slot"]])
         progress.track(conn, pid, "plate_order")
         return {"ok": True, "money": money, "balance": balance, "message": f"{o['icon']} {o['name']} доволен: +{rub(money)} и {ORDER_XP[o['slot']]} XP"}
@@ -1146,6 +1170,7 @@ def api_order(data: OrderIn, x_telegram_init_data: str | None = Header(default=N
 # =====================================================================
 LOT_HOUR, LOT_STEP, LOT_EXTRA = 21, .05, 60
 LOT_START = .8                           # с какой доли оценки начинаются торги
+LOT_REGIONS = ["77", "777", "97", "99", "177", "197", "199", "78", "98", "95", "05", "23", "16", "61", "66", "50"]
 
 
 def lot_day(at=None):
@@ -1166,8 +1191,8 @@ def lot_row(conn, lock=False):
         return r
     day = lot_day()
     rng = random.SystemRandom()
-    kind, tier = rng.choices([("ru", 5), ("ru", 6), ("uae", 5), ("ussr", 5), ("uae", 6)], [48, 24, 12, 10, 6])[0]
-    num = fresh(conn, lambda: P.table(kind).pick(rng, tier, tier))
+    tier = rng.choices([5, 6], [65, 35])[0]
+    num = fresh(conn, lambda: P.of_tier(rng, tier, rng.choice(LOT_REGIONS)))
     conn.execute("INSERT INTO plate_lots (day, num, start, ends_at) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
                  (day, num, P.nice(P.value_of(num) * LOT_START), lot_end(day)))
     conn.after.append(_lot.drop)
@@ -1215,12 +1240,12 @@ def api_bid(data: BidIn, x_telegram_init_data: str | None = Header(default=None)
             pay(conn, who, delta)
         ends = max(r["ends_at"], utcnow() + timedelta(seconds=LOT_EXTRA))
         conn.execute("UPDATE plate_lots SET price=%s, leader=%s, bids=bids+1, ends_at=%s WHERE day=%s", (data.price, pid, ends, r["day"]))
-        M.log_transaction(conn, pid, "plates", f"Ставка на лот дня: {data_name(r['num'])}", -data.price)
+        M.log_transaction(conn, pid, "plates", f"Ставка на лот дня: {r['num']}", -data.price)
         if was:
-            M.log_transaction(conn, was, "plates", f"Ставку на {data_name(r['num'])} перебили", back)
-            M.add_notification(conn, was, f"⚔️ Твою ставку на {data_name(r['num'])} перебили: теперь {rub(data.price)}. Деньги вернулись")
+            M.log_transaction(conn, was, "plates", f"Ставку на {r['num']} перебили", back)
+            M.add_notification(conn, was, f"⚔️ Твою ставку на {r['num']} перебили: теперь {rub(data.price)}. Деньги вернулись")
             if not live.is_online(was):
-                text = f"⚔️ Твою ставку на номер <b>{html.escape(data_name(r['num']))}</b> перебили: теперь {rub(data.price)}.\nТорги до 21:00 по Москве."
+                text = f"⚔️ Твою ставку на номер <b>{html.escape(r['num'])}</b> перебили: теперь {rub(data.price)}.\nТорги до 21:00 по Москве."
                 conn.after.append(lambda: telegram_admin.notify_user_threadsafe(guard.LOOP, was, text))
         progress.track(conn, pid, "plate_bid")
         conn.after.append(_lot.drop)
@@ -1234,7 +1259,7 @@ def lot_tick(conn):
         conn.after.append(_lot.drop)
         if not r["leader"]:
             continue
-        pid, price, name = int(r["leader"]), int(r["price"]), data_name(r["num"])
+        pid, price, name = int(r["leader"]), int(r["price"]), r["num"]
         if not add_plate(conn, pid, r["num"], paid=price, src="lot"):
             pay(conn, pid, price)                         # такого не бывает: номер забронирован. Но деньги терять нельзя
             M.log_transaction(conn, pid, "plates", f"Лот дня {name} отменён", price)
@@ -1324,7 +1349,7 @@ def api_home(x_telegram_init_data: str | None = Header(default=None)):
         me = player_state(conn, pid)
         tray = json.loads(me["tray"])
         album = album_view(conn, pid)
-        return {**base, "cost": P.PRESS_COST, "odds": P.DROP, "from": P.FROM, "mean": P.nice(P.press_mean() * P.DEALER), "free": free_left(me), "free_max": FREE, "keep": int(me["keep"]), "tray": tray_view(tray),
+        return {**base, "cost": P.PRESS_COST, "odds": P.DROP, "from": P.FROM, "regs": P.REG_X, "blat": blat_view(conn), "combos": P.combos()["total"], "mean": P.nice(P.press_mean() * P.DEALER), "free": free_left(me), "free_max": FREE, "keep": int(me["keep"]), "tray": tray_view(tray),
                 "cells": P.hits(tray[0]["num"]) if len(tray) == 1 else None, "pressed": int(me["pressed"]),
                 "best": P.view(me["best"]) if me["best"] else None, "case": case_count(conn, pid), "slots": int(me["slots"]),
                 "offers": brief(conn, pid)["offers"], "orders": orders_view(conn, pid), "feed": feed(conn), "lot": lot_view(conn, pid),
@@ -1364,7 +1389,7 @@ def api_fit(id: int, x_telegram_init_data: str | None = Header(default=None)):
         settle_cars(conn, pid, cars)
         out = []
         for c in cars:
-            add, why, capped = P.car_bonus(r["num"], M.car_base(c), c["brand"], c["model"], c["year"], r["cap"])
+            add, why, capped = P.car_bonus(r["num"], M.car_base(c), c["brand"], c["model"], r["cap"])
             out.append({"id": c["id"], "name": c["name"], "brand": c["brand"], "model": c["model"], "year": c["year"], "color_hex": c["color_hex"], "body": c["body"],
                         "add": add, "match": why, "capped": capped, "listed": c["status"] == "listed", "plate": car_plate_view(c)})
         out.sort(key=lambda x: (x["listed"], -x["add"]))
@@ -1415,7 +1440,16 @@ def api_top(x_telegram_init_data: str | None = Header(default=None)):
             who = R.player_rows(conn, [r["owner_id"] for r in rows])
             return [{**P.view(r["num"]), "owner": int(r["owner_id"]), "nick": who.get(int(r["owner_id"]), {}).get("nick", "Игрок"), "state": r["state"], "id": r["id"]} for r in rows]
         rows = M.remember(conn, _top, "all", load)
-        return {"items": [{**r, "mine": r["owner"] == pid} for r in rows], "feed": feed(conn)}
+        return {"items": [{**r, "mine": r["owner"] == pid} for r in rows], "feed": feed(conn), "blat": blat_view(conn)}
+
+
+@router.get("/api/plates/combos")
+def api_combos(x_telegram_init_data: str | None = Header(default=None)):
+    """Все комбинации и множители регионов: и для списка, и для выбора региона."""
+    pid = M.player_id_from_header(x_telegram_init_data)
+    with M.db(quiet=True) as conn:
+        home = M.player_seen(conn, pid)["home_city"]
+    return {**P.combos(), "home": P.CITY_CODES.get(home or "Москва", []), "cost": P.PRESS_COST}
 
 
 @router.get("/api/plates/story")

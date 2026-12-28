@@ -11,14 +11,16 @@ window.Nomera = (() => {
     const store = (k, v) => { try { if (v === undefined) return localStorage.getItem("nmr-" + k); localStorage.setItem("nmr-" + k, v); } catch (e) {} return null; };
     const pause = ms => new Promise(r => setTimeout(r, ms));
     const pl = (n, cls, w) => Plate.html(n, cls, w);
-    const times = x => `×${String(Math.round(x * 100) / 100).replace(".", ",")}`;
+    const en = () => !!window.I18N && I18N.lang === "en", dot = n => String(n).replace(".", en() ? "." : ",");
+    const times = x => `×${dot(Math.round(x * 100) / 100)}`;
     const ago = iso => { const m = Math.max(0, Math.round((Date.now() + skew - new Date(iso)) / 60000)); return m < 1 ? "только что" : m < 60 ? `${m} мин назад` : m < 1440 ? `${Math.floor(m / 60)} ч назад` : `${Math.floor(m / 1440)} дн. назад`; };
     const left = iso => { const s = Math.max(0, Math.ceil((new Date(iso) - Date.now() - skew) / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h} ч ${String(m).padStart(2, "0")} мин` : `${m}:${String(s % 60).padStart(2, "0")}`; };
+    const BLAT = 4;                                                       // с этой ступени номер — блатной
     const TNAME = ["Рядовой", "Приметный", "Красивый", "Козырный", "Блатной", "Легендарный", "Неприкасаемый"];
     const tag = t => `<i class="nmr-tier nmr-t${t}">${TNAME[t]}</i>`;
 
     let H = null, tab = "press", from = "menu", skew = 0, timer = null;
-    let five = false;
+    let five = false, reg = store("reg") || "";                           // reg — свой регион или пусто: какой выпадет
 
     // =================================================================
     // ЗВУК: всё синтезом, без файлов
@@ -114,6 +116,7 @@ window.Nomera = (() => {
             const d = await api("/api/plates");
             H = d; if (d.lot) skew = new Date(d.lot.at) - Date.now();
             if (!d.open) return locked();
+            if (reg && !d.regs[reg]) reg = "";
             balance(d.balance); news(); badges(); go(tab);
             clearInterval(timer); timer = setInterval(second, 1000);
         } catch (e) { $("nmr-body").innerHTML = `<div class="nmr-wait">${esc(e.message)}<button class="nmr-btn" data-a="reload">Попробовать ещё раз</button></div>`; }
@@ -172,14 +175,15 @@ window.Nomera = (() => {
     // =================================================================
     const stage = { el: null, ctl: null, making: null };
     const run = { on: false, id: 0, item: null, list: [], cells: null, fast: false, note: "", until: 0 };
-    const isFree = () => H.free > 0 && !five;
+    const isFree = () => H.free > 0 && !five && !reg;
+    const cost = () => Math.round(H.cost * (reg ? H.regs[reg] : 1)) * (five ? 5 : 1);
 
     function renderPress() {
         const b = $("nmr-body");
         b.innerHTML = `<div class="nmr-stage" id="nmr-stage"></div>
             <div class="nmr-acts" id="nmr-acts"></div>
             <div class="nmr-drop" id="nmr-drop" data-a="odds"></div>
-            <div class="nmr-do"><button class="nmr-go" data-a="go" id="nmr-go"></button><button class="nmr-five" data-a="five" id="nmr-five" aria-label="Пять сразу">×5</button></div>
+            <div class="nmr-do"><button class="nmr-side" data-a="regions" id="nmr-reg"></button><button class="nmr-go" data-a="go" id="nmr-go"></button><button class="nmr-side" data-a="five" id="nmr-five" aria-label="Пять сразу"><b>×5</b></button></div>
             <div id="nmr-orders"></div>`;
         if (!stage.el) {
             stage.el = document.createElement("div"); stage.el.className = "nmr-st";
@@ -203,7 +207,7 @@ window.Nomera = (() => {
         try {
             await script("press3d.js", () => window.Press3D);
             if (!Press3D.supported() || store("flat") === "1") throw new Error("без 3D");
-            ctl = await Press3D.create($("nmr-cv"), { low: store("low") === "1", onLost: flatten });
+            ctl = await Press3D.create($("nmr-cv"), { reg, low: store("low") === "1", onLost: flatten });
             stage.el && stage.el.classList.remove("flat");
         } catch (e) {
             console.warn("Press3D:", e.message);
@@ -235,7 +239,7 @@ window.Nomera = (() => {
         stage.ctl.showAt(y); stage.el.style.setProperty("--pb", `${Math.round(y + ph / 2)}px`); stage.el.style.setProperty("--pt", `${Math.round(y - ph / 2)}px`);
     }
     const best = list => list.reduce((a, x) => x.value > a.value ? x : a);
-    const ready = () => board("ПРЕСС ГОТОВ", H.free ? `ДАРОМ ${H.free}` : "", -1);
+    const ready = () => board("ПРЕСС ГОТОВ", isFree() ? `ДАРОМ ${H.free}` : reg && H.regs[reg] > 1 ? times(H.regs[reg]) : "", -1);
     const scripts = {};
     function script(name, ready) {
         if (ready()) return Promise.resolve();
@@ -249,14 +253,14 @@ window.Nomera = (() => {
         let live = true, fast = false, now = "";
         const put = n => { now = n; box.innerHTML = n ? pl(n, "", 360) : ""; };
         const w = ms => fast ? Promise.resolve() : pause(ms);
-        const rnd = n => { const p = Plate.parse(n), d = c => String(Math.floor(Math.random() * 10)), l = () => "АВЕКМНОРСТУХ"[Math.floor(Math.random() * 12)];
-            return p.kind === "ru" ? `${l()}${d()}${d()}${d()}${l()}${l()} ${p.reg}` : p.kind === "ussr" ? `${d()}${d()}-${d()}${d()} ${l()}${l()}${l()}` : `DXB ${p.l} ${p.d.replace(/./g, () => 1 + Math.floor(Math.random() * 9))}`; };
+        const rnd = n => { const d = () => Math.floor(Math.random() * 10), l = () => "АВЕКМНОРСТУХ"[Math.floor(Math.random() * 12)];
+            return `${l()}${d()}${d()}${d()}${l()}${l()} ${Plate.parse(n).reg}`; };
         async function go(n, o) {
             fast = false; box.className = "nmr-flat spin"; if (o.onFeed) o.onFeed();
             for (let i = 0; i < 12 && live; i++) { put(rnd(n)); if (o.onLock && i > 5) o.onLock(i - 6); await w(80); }
             box.className = "nmr-flat hit"; put(n); if (o.onHit) o.onHit(); await w(260); if (o.onShow) o.onShow(); await w(200); fast = false;
         }
-        return { run: go, rehit: (n, c, o = {}) => go(n, o), present: n => { box.className = "nmr-flat"; put(n); }, showAt() {}, idle: () => put(""), away: async () => {}, setTier() {}, calm() {}, win() {}, skip() { fast = true; }, dispose() { live = false; }, resize() {}, wake() {} };
+        return { run: go, rehit: (n, c, o = {}) => go(n, o), present: n => { box.className = "nmr-flat"; put(n); }, showAt() {}, region() {}, idle: () => put(""), away: async () => {}, setTier() {}, calm() {}, win() {}, skip() { fast = true; }, dispose() { live = false; }, resize() {}, wake() {} };
     }
 
     let flick = null;
@@ -274,13 +278,16 @@ window.Nomera = (() => {
         el.querySelectorAll(".nmr-lamps i").forEach((l, i) => l.classList.toggle("on", i <= tier));
     }
     // Шкала рейтинга под прессом: что и с каким шансом выпадает. Выпавшая ступень горит
-    const pc = x => `${String(Math.round(x * 1e4) / 100).replace(".", window.I18N && I18N.lang === "en" ? "." : ",")}%`;
+    const pc = x => `${dot(Math.round(x * 1e4) / 100)}%`;
     function controls() {
         const cell = t => `<i class="nmr-t${t}" data-t="${t}"><small>${TNAME[t]}</small><b>${pc(H.odds[t])}</b></i>`;
         $("nmr-drop").innerHTML = `<div>${[0, 1, 2].map(cell).join("")}</div><div>${[3, 4, 5, 6].map(cell).join("")}</div>`;
         $("nmr-five").classList.toggle("on", five);
+        $("nmr-reg").classList.toggle("on", !!reg);
+        $("nmr-reg").innerHTML = reg ? `<small>Регион</small><b>${esc(reg)}</b><em>${times(H.regs[reg])}</em>` : `<small>Регион</small><b>любой</b>`;
         lit(run.item && !run.on ? run.item.tier : -1);
         button();
+        if (!run.item && !run.on && stage.ctl) ready();
     }
     const lit = t => document.querySelectorAll("#nmr-drop i").forEach(e => e.classList.toggle("on", Number(e.dataset.t) === t));
     function button() {
@@ -288,14 +295,15 @@ window.Nomera = (() => {
         b.className = "nmr-go";
         if (run.on) { b.classList.add("skip"); b.innerHTML = `<b>${run.fast ? "…" : "Пропустить"}</b>`; return; }
         if (isFree()) { b.classList.add("free"); b.innerHTML = `<b>Штамповать</b><span>бесплатно · ${H.free}</span>`; return; }
-        b.innerHTML = `<b>${run.item ? "Ещё раз" : "Штамповать"}</b><span>${rub(H.cost * (five ? 5 : 1))}</span>`;
+        b.innerHTML = `<b>${run.item ? "Ещё раз" : "Штамповать"}</b><span>${rub(cost())}</span>`;
     }
     // Что можно сделать с напечатанным номером
     function actions() {
         const el = $("nmr-acts"); if (!el) return;
         const it = run.item;
         if (run.on || !it) {
-            el.innerHTML = run.on ? "" : `<p>${H.pressed ? `Напечатано ${num(H.pressed)} · лучший ${H.best ? `<u data-a="story" data-v="${esc(H.best.num)}">${esc(Plate.name(H.best.num))}</u>, ${short(H.best.value)} ₽` : "ещё впереди"}` : "Жми и лови удачу: рейтинг решают проценты"}</p>`;
+            el.innerHTML = run.on ? "" : `<p class="nmr-left">Блатных осталось <b>${num(H.blat.left)}</b> из ${num(H.blat.all)}</p>
+                <p>${H.pressed ? `Напечатано ${num(H.pressed)} · лучший ${H.best ? `<u data-a="story" data-v="${esc(H.best.num)}">${esc(H.best.num)}</u>, ${short(H.best.value)} ₽` : "ещё впереди"}` : "Жми и лови удачу: рейтинг решают проценты"}</p>`;
             return;
         }
         const can = it.hits < it.hits_max && !it.old;
@@ -317,7 +325,7 @@ window.Nomera = (() => {
         run.on = true; run.fast = false; run.note = ""; button(); clearResult();
         board("ПЕЧАТАЕМ", "", -1); rolling(true); seat(); if (five) { const was = run.list; run.list = []; shelf(); run.list = was; }
         hapt("medium");
-        const asked = post("/api/plates/press", { n, free });
+        const asked = post("/api/plates/press", { n, free, reg: reg || null });
         asked.catch(() => {});
         const gone = run.item || run.list.length ? ctl.away() : null;
         let r;
@@ -330,8 +338,7 @@ window.Nomera = (() => {
         balance(r.balance, r.sold - r.cost); H.free = r.free; H.pressed += n; H.case = r.case; badges();
         run.item = null; run.list = []; seat();
         if (n === 1) {
-            const it = r.tray[0], far = { ussr: "СОВЕТСКИЙ!", uae: "ДУБАЙСКИЙ!" }[it.kind];
-            if (far) { board(far, "", -1); rolling(true); }                // чужой бланк виден сразу, а что на нём — ещё нет
+            const it = r.tray[0];
             await ctl.run(it.num, hooks(it, my));
             if (my !== run.id) return;
             run.item = it; run.cells = r.cells;
@@ -359,7 +366,9 @@ window.Nomera = (() => {
         }
         if (my !== run.id) return;
         run.on = false; H.tray = r.tray; if (n > 1) shelf(true);
+        H.blat.left -= r.tray.filter(x => x.tier >= BLAT).length;
         if (r.best) { H.best = best(r.tray); run.note = `🏆 <b>Новый рекорд!</b> Дороже у тебя ещё не выходило`; }
+        if (r.serial) run.note = `🔥 <b>Это ${num(r.serial)}-й блатной</b> из ${num(r.blat_all)}`;
         button(); actions(); orders(); note(r);
     }
     const hooks = (it, my) => ({
@@ -368,8 +377,7 @@ window.Nomera = (() => {
         onLock: i => { S.lock(i); hapt("light"); }, onHit: () => { S.ticks(false); rolling(false, true); S.slam(); hapt("heavy"); }, onPaint: () => S.roll(), onShow: () => S.show(),
     });
     function slowOn(it) {
-        const p = Plate.parse(it.num); if (!p || p.kind !== "ru") return [];
-        const d = p.d, l = p.l, near = d[0] === d[1] || (d[0] === "0" && d[1] === "0"), out = [];
+        const p = Plate.parse(it.num), d = p.d, l = p.l, near = d[0] === d[1] || (d[0] === "0" && d[1] === "0"), out = [];
         if (near && it.tier < 6) out.push(3);
         if (l[0] === l[1]) out.push(5);
         return out;
@@ -389,7 +397,7 @@ window.Nomera = (() => {
         board("ОЦЕНИВАЕМ", rub(v), 0); ctl.setTier(0); lit(0);
         slip.innerHTML = ""; slip.className = `nmr-slip on${dense(it)}`;
         await wait(140);
-        for (const m of (it.marks.length ? it.marks : [{ t: "Особых примет нет", x: 0 }])) {
+        for (const m of lines(it)) {
             if (my !== run.id) return;
             S.print(); hapt("light");
             slip.insertAdjacentHTML("beforeend", `<p><span>${esc(m.t)}</span><b>${m.x ? times(m.x) : "—"}</b></p>`);
@@ -402,11 +410,20 @@ window.Nomera = (() => {
         if (my !== run.id) return;
         stop(); showResult(it, true);
     }
-    const dense = it => it.marks.length > (stage.el && stage.el.clientHeight < 300 ? 2 : run.list.length > 1 ? 3 : 4) ? " dense" : "";      // место под номером кончилось — строки чека мельче
+    // Строки чека. Места под номером мало — слабые приметы сходятся в одну строку, регион и самые сильные остаются
+    function lines(it) {
+        const m = it.marks, cap = stage.el && stage.el.clientHeight < 300 ? 3 : run.list.length > 1 ? 4 : 6;
+        if (!m.length) return [{ t: "Особых примет нет", x: 0 }];
+        if (m.length <= cap) return m;
+        const top = m.slice(1 - cap), reg = m.find(q => q.t.startsWith("Регион "));
+        if (reg && !top.includes(reg)) top[0] = reg;
+        return [{ t: "Остальные приметы", x: m.filter(q => !top.includes(q)).reduce((a, q) => a * q.x, 1) }, ...top];
+    }
+    const dense = it => lines(it).length > (stage.el && stage.el.clientHeight < 300 ? 2 : run.list.length > 1 ? 3 : 4) ? " dense" : "";      // строк много — они мельче
     function showResult(it, party) {
         const slip = $("nmr-slip"), ink = $("nmr-ink"), t = it.tier; if (!slip) return;
         slip.className = `nmr-slip on${dense(it)}`;
-        if (!party) slip.innerHTML = (it.marks.length ? it.marks : [{ t: "Особых примет нет", x: 0 }]).map(m => `<p><span>${esc(m.t)}</span><b>${m.x ? times(m.x) : "—"}</b></p>`).join("");      // при печати строки уже на чеке
+        if (!party) slip.innerHTML = lines(it).map(m => `<p><span>${esc(m.t)}</span><b>${m.x ? times(m.x) : "—"}</b></p>`).join("");      // при печати строки уже на чеке
         ink.className = `nmr-ink on nmr-t${t}${party ? " bam" : ""}`; ink.textContent = TNAME[t];
         board(TNAME[t].toUpperCase(), rub(it.value), t); lit(t);
         if (stage.ctl) stage.ctl.setTier(t);
@@ -451,13 +468,55 @@ window.Nomera = (() => {
     function note(r) { if (r.xp >= 30) fly($("nmr-board"), `+${r.xp} XP`, "plus"); }
 
     // ---------- что может выпасть ----------
-    const EXAMPLE = ["Н852УТ 45", "К252ОС 61", "Р911СВ 77", "С777УН 54", "Т555ТТ 23", "О001ОО 78", "А777АА 777"];
+    const EXAMPLE = ["М583ЕТ 45", "Т646ЕВ 52", "Е404НУ 61", "С777УН 54", "О555КО 36", "Х555ХХ 35", "А777АА 42"];
     function oddsSheet() {
         const f = H.from, span = i => i === 6 ? `от ${short(f[6])} ₽` : i ? `от ${short(f[i])} до ${short(f[i + 1])} ₽` : `до ${short(f[1])} ₽`;
-        sheet(`<h3>Что может выпасть</h3><p class="nmr-dim">Заготовка одна, печать стоит ${rub(H.cost)}. Рейтинг решают проценты: они одинаковые для всех и не меняются от того, сколько ты напечатал.</p>
-            <div class="nmr-table">${H.odds.map((x, i) => `<div>${pl(EXAMPLE[i], "", 112)}<span>${tag(i)}<small>${span(i)}</small></span><b class="nmr-t${i}">${pc(x)}</b></div>`).join("")}</div>
-            <p class="nmr-dim">Чаще выходит Россия, изредка СССР и Дубай. Скупщик в среднем вернёт ${rub(H.mean)} из ${rub(H.cost)}: на печати не разбогатеешь, номера берут ради удачи, коллекции и красивой машины.</p>`);
+        const run10 = Object.fromEntries(H.blat.tiers.map(x => [x.tier, x]));
+        sheet(`<h3>Что может выпасть</h3><p class="nmr-dim">Рейтинг решают проценты, они одинаковые для всех. Цены ниже — для обычного региона, дорогой регион умножает их.</p>
+            <div class="nmr-table">${H.odds.map((x, i) => `<div>${pl(EXAMPLE[i], "", 112)}<span>${tag(i)}<small>${span(i)}</small>${run10[i] ? `<small class="nmr-run">осталось ${num(run10[i].left)} из ${num(run10[i].all)}</small>` : ""}</span><b class="nmr-t${i}">${pc(x)}</b></div>`).join("")}</div>
+            <button class="nmr-btn" data-a="combos" data-v="digits">Все комбинации · ${num(H.combos)}</button>
+            <p class="nmr-dim">Блатных номеров на всю игру ровно ${num(H.blat.all)}. Сдал такой скупщику — он вернулся в пресс, и его выбьет кто-то другой.</p>
+            <p class="nmr-dim">Скупщик в среднем вернёт ${rub(H.mean)} из ${rub(H.cost)}: на печати не разбогатеешь, номера берут ради удачи, коллекции и красивой машины.</p>`);
     }
+    // ---------- все комбинации и регионы ----------
+    let C = null, cTab = "digits", cFind = "";
+    async function catalog(title) {
+        if (C) return C;
+        sheet(`<h3>${title}</h3><div class="nmr-wait">Листаем справочник…</div>`);
+        try { return C = await api("/api/plates/combos"); } catch (e) { toast(e.message, "error"); closeSheet(); return null; }
+    }
+    async function combosSheet(t) {
+        if (!await catalog("Комбинации")) return;
+        if (t) { if (t !== cTab) cFind = ""; cTab = t; }
+        const T = { digits: "Цифры", letters: "Буквы", mix: "Связки", regions: "Регионы" }, all = C[cTab];
+        const face = { digits: r => `<i>${esc(r.ex)}</i>`, letters: r => `<i>${esc(Plate.lat(r.ex))}</i>`, mix: r => pl(r.ex.includes(" ") ? r.ex : `${r.ex} 45`, "", 96), regions: r => `<i>${esc(r.reg)}</i>` }[cTab];
+        const row = r => `<div>${face(r)}<span>${esc(r.t || r.name)}</span><b>${times(r.x)}</b></div>`;
+        sheet(`<h3>Комбинации · ${num(C.total)}</h3><p class="nmr-dim">Каждая умножает цену номера. Нашлось несколько — множители перемножаются.</p>
+            <div class="nmr-four">${Object.entries(T).map(([k, n]) => `<button class="${k === cTab ? "on" : ""}" data-a="combos" data-v="${k}"><b>${n}</b><small>${C[k].length}</small></button>`).join("")}</div>
+            <input class="nmr-find" id="nmr-find" placeholder="Найти: 777, КОТ, Москва" autocomplete="off" value="${esc(cFind)}"><div class="nmr-combos${cTab === "mix" ? " wide" : ""}" id="nmr-combos"></div>`);
+        const text = r => r.q || (r.q = `${r.ex || r.reg} ${r.t || r.name} ${en() ? `${I18N.look(r.ex || "")} ${I18N.t(r.t || r.name)}` : ""}`.toLowerCase());
+        const paint = () => { const q = cFind.trim().toLowerCase(), l = q ? all.filter(r => text(r).includes(q)) : all; $("nmr-combos").innerHTML = l.map(row).join("") || `<p class="nmr-dim">Такой комбинации нет</p>`; };
+        paint(); $("nmr-find").oninput = e => { cFind = e.target.value; paint(); };
+    }
+    async function regionsSheet() {
+        if (!await catalog("Регион на номере")) return;
+        const chip = (r, x) => `<button class="${r.reg === reg ? "on" : ""}" data-a="reg" data-v="${r.reg}">${r.reg}${x === true ? `<em>${times(r.x)}</em>` : ""}</button>`, mine = C.regions.filter(r => C.home.includes(r.reg));
+        const by = {}; C.regions.forEach(r => { const g = by[r.x] = by[r.x] || {}; (g[r.name] = g[r.name] || []).push(r); });
+        const list = q => Object.entries(by).sort((a, b) => b[0] - a[0]).map(([x, g]) => {
+            const rows = Object.entries(g).map(([n, l]) => [n, l.filter(r => !q || r.reg.includes(q) || n.toLowerCase().includes(q))]).filter(([, l]) => l.length);
+            return rows.length ? `<section><header><b>${times(Number(x))}</b><span>печать ${rub(C.cost * x)}</span></header>${rows.map(([n, l]) => `<div class="nmr-regs"><small>${esc(n)}</small><div>${l.map(r => chip(r)).join("")}</div></div>`).join("")}</section>` : "";
+        }).join("") || `<p class="nmr-dim">Такого региона нет</p>`;
+        sheet(`<h3>Регион на номере</h3><p class="nmr-dim">Регион умножает цену номера. Во столько же раз дороже и печать.</p>
+            <button class="nmr-row ${reg ? "" : "on"}" data-a="reg" data-v=""><i>🎲</i><span><b>Любой</b><small>какой выпадет, сразу со своим множителем</small></span><em>${rub(C.cost)}</em></button>
+            ${mine.length ? `<div class="nmr-regs mine"><small>Твой город</small><div>${mine.map(r => chip(r, true)).join("")}</div></div>` : ""}
+            <input class="nmr-find" id="nmr-find" placeholder="Код или название" autocomplete="off"><div class="nmr-reglist" id="nmr-reglist">${list("")}</div>`);
+        $("nmr-find").oninput = e => { $("nmr-reglist").innerHTML = list(e.target.value.trim().toLowerCase()); };
+    }
+    function setReg(v) {
+        reg = v; store("reg", v); hapt("medium"); S.lock(v ? 6 : 2); closeSheet(); controls();
+        if (stage.ctl && !run.on) stage.ctl.region(reg);
+    }
+
     // ---------- перебить знак ----------
     let hitAt = null;
     async function hitSheet(it, ref) {
@@ -466,7 +525,7 @@ window.Nomera = (() => {
         sheet(`<h3>Перебить знак</h3><div class="nmr-wait">Готовим штамп…</div>`);
         try { if (!cells) { const d = await api(`/api/plates/cells?ref=${encodeURIComponent(own.ref)}`); cells = d.cells; hits = d.hits; } } catch (e) { toast(e.message, "error"); closeSheet(); return; }
         hitAt = null;
-        const L = Plate.layout(it.num), boxes = cells.map((c, i) => { const k = it.kind === "uae" && !i ? { cx: 70, w: 74, h: 52, base: 98 } : L.cells[it.kind === "uae" ? i + L.p.l.length - 1 : i]; return { ...c, l: (k.cx - Math.max(46, k.w + 8) / 2) / 5.2, w: Math.max(46, k.w + 8) / 5.2 }; });
+        const L = Plate.layout(it.num), boxes = cells.map((c, i) => { const k = L.cells[i]; return { ...c, l: (k.cx - Math.max(46, k.w + 8) / 2) / 5.2, w: Math.max(46, k.w + 8) / 5.2 }; });
         const paint = () => {
             const c = hitAt == null ? null : cells.find(x => x.i === hitAt);
             sheet(`<h3>Перебить знак</h3><div class="nmr-hitpl">${pl(it.num, "", 350)}${boxes.map(b => `<button class="${b.i === hitAt ? "on" : ""}" style="left:${b.l}%;width:${b.w}%" data-a="cell" data-v="${b.i}" aria-label="${esc(b.ch)}"></button>`).join("")}</div>
@@ -545,7 +604,7 @@ window.Nomera = (() => {
         run.item = run.list.length ? best(run.list) : null; clearResult();
         if (!stage.ctl) return;
         await stage.ctl.away();
-        if (run.item) { stage.ctl.present(run.item.num, run.item.tier); showResult(run.item); shelf(true); } else { stage.ctl.idle("ru"); ready(); }
+        if (run.item) { stage.ctl.present(run.item.num, run.item.tier); showResult(run.item); shelf(true); } else { stage.ctl.idle(); ready(); }
         button(); actions();
     }
     async function refreshHome() { try { const d = await api("/api/plates"), t = H.tray; H = { ...d, tray: run.item ? t : d.tray }; badges(); if (tab === "press") { controls(); orders(); actions(); } } catch (e) {} }
@@ -561,15 +620,15 @@ window.Nomera = (() => {
     }
     const STATE = { own: "", sale: "📢 на рынке", car: "🚗", me: "⭐ личный" };
     function renderMine() {
-        const all = M.items, sum = all.reduce((a, x) => a + x.value, 0), F = { all: "Все", ru: "Россия", ussr: "СССР", uae: "Дубай", sale: "На рынке", car: "На машинах" };
-        const has = k => k === "all" || all.some(x => x.kind === k || x.state === k);
-        let list = all.filter(x => mineF === "all" || x.kind === mineF || x.state === mineF);
+        const all = M.items, sum = all.reduce((a, x) => a + x.value, 0), F = { all: "Все", blat: "Блатные", sale: "На рынке", car: "На машинах" };
+        const fits = (x, k) => k === "all" || (k === "blat" ? x.tier >= BLAT : x.state === k), has = k => all.some(x => fits(x, k));
+        let list = all.filter(x => fits(x, mineF));
         list = [...list].sort(mineS === "value" ? (a, b) => b.value - a.value : mineS === "new" ? (a, b) => b.id - a.id : (a, b) => a.num.localeCompare(b.num, "ru"));
         const junk = all.filter(x => x.state === "own" && x.tier < 3);
         $("nmr-body").innerHTML = `<div class="nmr-case"><div class="nmr-case-t"><span><small>В кейсе на</small><b>${rub(sum)}</b></span><span><small>Мест</small><b>${M.used} / ${M.slots}</b></span></div>
                 <u><s style="width:${Math.min(100, M.used / M.slots * 100)}%"></s></u>
                 <div class="nmr-case-b">${M.expand ? `<button data-a="expand">+10 мест · ${short(M.expand)} ₽</button>` : ""}${junk.length > 1 ? `<button data-a="junk">Сдать мелочь: ${junk.length}</button>` : ""}<button data-a="keepset">⚙️ Что оставлять</button></div></div>
-            <div class="nmr-chips">${Object.entries(F).filter(([k]) => has(k)).map(([k, t]) => `<button class="${mineF === k ? "on" : ""}" data-a="minef" data-v="${k}">${t}</button>`).join("")}</div>
+            <div class="nmr-chips">${Object.entries(F).filter(([k]) => k === "all" || has(k)).map(([k, t]) => `<button class="${mineF === k ? "on" : ""}" data-a="minef" data-v="${k}">${t}${k === "all" ? "" : ` · ${all.filter(x => fits(x, k)).length}`}</button>`).join("")}</div>
             <div class="nmr-sorts">${[["value", "Дороже"], ["new", "Новые"], ["abc", "По буквам"]].map(([k, t]) => `<button class="${mineS === k ? "on" : ""}" data-a="mines" data-v="${k}">${t}</button>`).join("")}</div>
             ${list.length ? `<div class="nmr-grid">${list.map(x => `<button class="nmr-card nmr-b${x.tier}" data-a="item" data-v="${x.id}">${pl(x.num, "", 168)}<span><b>${short(x.value)} ₽</b>${tag(x.tier)}</span>
                 ${x.state === "own" ? "" : `<em>${x.state === "sale" ? `📢 ${short(x.price)} ₽${(x.offers || []).length ? ` · 💬 ${x.offers.length}` : ""}` : x.state === "car" ? `🚗 ${esc(x.car || "на машине")}` : STATE[x.state]}</em>`}</button>`).join("")}</div>`
@@ -676,9 +735,9 @@ window.Nomera = (() => {
     }
     const delta = x => { const k = Math.round((x.price / x.value - 1) * 100); return k <= -3 ? `<s class="good">−${-k}%</s>` : k >= 3 ? `<s class="bad">+${k}%</s>` : `<s>по оценке</s>`; };
     function renderMarket() {
-        const y = window.scrollY, list = K.items.filter(x => mkKind === "all" || x.kind === mkKind || (mkKind === "good" && x.price < x.value * .97) || (mkKind === "men" && !x.npc))
+        const y = window.scrollY, list = K.items.filter(x => mkKind === "all" || (mkKind === "good" && x.price < x.value * .97) || (mkKind === "blat" && x.tier >= BLAT) || (mkKind === "men" && !x.npc))
             .sort({ new: (a, b) => (b.at || "").localeCompare(a.at || ""), cheap: (a, b) => a.price - b.price, dear: (a, b) => b.price - a.price, deal: (a, b) => a.price / a.value - b.price / b.value }[mkSort]);
-        const F = { all: "Все", good: "Ниже оценки", men: "От игроков", ru: "Россия", ussr: "СССР", uae: "Дубай" }, SO = { new: "Новые", deal: "Выгодные", cheap: "Дешевле", dear: "Дороже" };
+        const F = { all: "Все", good: "Ниже оценки", blat: "Блатные", men: "От игроков" }, SO = { new: "Новые", deal: "Выгодные", cheap: "Дешевле", dear: "Дороже" };
         const off = K.mine.reduce((a, x) => a + x.offers.length, 0);
         $("nmr-body").innerHTML = `${lotHTML()}<div class="nmr-seg"><button class="${mkTab === "buy" ? "on" : ""}" data-a="mkt" data-v="buy">Купить · ${K.items.length}</button><button class="${mkTab === "mine" ? "on" : ""}" data-a="mkt" data-v="mine">Мои · ${K.mine.length}${off ? `<em>${off}</em>` : ""}</button></div>
             ${mkTab === "buy" ? `<div class="nmr-chips">${Object.entries(F).map(([k, t]) => `<button class="${mkKind === k ? "on" : ""}" data-a="mkk" data-v="${k}">${t}</button>`).join("")}</div>
@@ -713,7 +772,7 @@ window.Nomera = (() => {
     async function buy(id) {
         const x = K.items.find(a => a.id === Number(id)); if (!x) return;
         const price = x.deal || x.price;
-        if (price > 5e6 && !(await askConfirm(`Купить ${Plate.name(x.num)} за ${rub(price)}?`))) return;
+        if (price > 5e6 && !(await askConfirm(`Купить ${x.num} за ${rub(price)}?`))) return;
         const r = await act("/api/plates/buy", { id: x.id, price });
         if (r) { S.coins(); haptic("success"); closeSheet(); if (window.Empire && Empire.burst) Empire.burst(innerWidth / 2, innerHeight * .4, { n: 34 }); }
         loadMarket(true);
@@ -745,10 +804,9 @@ window.Nomera = (() => {
             const d = await api("/api/plates/album"); if (tab !== "album") return;
             const done = d.sets.filter(s => s.claimed).length;
             H.album = { ready: d.sets.filter(s => s.ready).length, done, of: d.sets.length }; badges();
-            const ex = (s, i) => s.id === "dubai" ? `DXB A ${i.t}` : null;
             b.innerHTML = `<div class="nmr-alb-t"><b>Альбом</b><span>${done} из ${d.sets.length} серий</span><p>Клетка закрывается, если такой номер хоть раз был у тебя: с пресса, с машины или с рынка. Потом его можно продать.</p></div>
                 ${[...d.sets].sort((a, c) => c.ready - a.ready || a.claimed - c.claimed).map(s => `<section class="nmr-set ${s.ready ? "ready" : ""} ${s.claimed ? "claimed" : ""}"><header><i>${s.icon}</i><span><b>${esc(s.title)}</b><small>${esc(s.sub)}</small></span><em>${s.claimed ? "✓" : `${s.n}/${s.of}`}</em></header>
-                    <div class="${s.id === "cities" ? "wide" : ""}">${s.items.map(i => `<i class="${i.got ? "got" : ""}">${esc(s.id === "dubai" ? "•".repeat(Number(i.k.slice(2))) : ["words", "abc"].includes(s.id) ? Plate.lat(i.t) : i.t)}</i>`).join("")}</div>
+                    <div class="${s.id === "cities" ? "wide" : ""}">${s.items.map(i => `<i class="${i.got ? "got" : ""}">${esc(i.k[0] === "l" ? Plate.lat(i.t) : i.t)}</i>`).join("")}</div>
                     <footer><span>${short(s.money)} ₽ и ${num(s.xp)} XP</span>${s.ready ? `<button data-a="claim" data-v="${s.id}">Забрать</button>` : `<u><s style="width:${s.n / s.of * 100}%"></s></u>`}</footer></section>`).join("")}`;
         } catch (e) { b.innerHTML = `<div class="nmr-wait">${esc(e.message)}</div>`; }
     }
@@ -759,6 +817,7 @@ window.Nomera = (() => {
             H.feed = d.feed;
             const T = d.items, who = x => `<button class="nmr-nick" data-a="player" data-v="${x.owner}">${x.mine ? "Ты" : esc(x.nick)}</button>`;
             b.innerHTML = `<div class="nmr-alb-t"><b>Слава</b><p>Самые дорогие номера игры и у кого они. Каждый номер здесь один.</p></div>
+                <div class="nmr-blat"><span>Блатных у игроков и на рынке</span><b>${num(d.blat.all - d.blat.left)} <small>из ${num(d.blat.all)}</small></b><u><s style="width:${Math.max(1.5, (1 - d.blat.left / d.blat.all) * 100)}%"></s></u><button data-a="leaders">У кого больше всех ›</button></div>
                 ${T.length ? `<div class="nmr-pod">${T.slice(0, 3).map((x, i) => `<div class="p${i} nmr-b${x.tier}"><em>${["🥇", "🥈", "🥉"][i]}</em><span data-a="story" data-v="${esc(x.num)}">${pl(x.num, "", i ? 150 : 300)}</span><b>${short(x.value)} ₽</b>${who(x)}</div>`).join("")}</div>
                     <div class="nmr-rank">${T.slice(3).map((x, i) => `<div class="${x.mine ? "me" : ""}"><em>${i + 4}</em><span data-a="story" data-v="${esc(x.num)}">${pl(x.num, "", 118)}</span><b>${short(x.value)} ₽</b>${who(x)}</div>`).join("")}</div>` : `<div class="nmr-empty">Пока ни у кого нет дорогих номеров. Будь первым</div>`}
                 ${d.feed.length ? `<div class="nmr-h">Что происходит</div><div class="nmr-feed">${d.feed.map(r => `<div data-a="story" data-v="${esc(r.num)}">${pl(r.num, "", 92)}<span><b>${esc(r.nick)}</b> ${esc(r.say)}<small>${ago(r.at)}</small></span><em class="nmr-t${r.tier}">${short(r.price || r.value)} ₽</em></div>`).join("")}</div>` : ""}`;
@@ -775,8 +834,8 @@ window.Nomera = (() => {
     }
     function share(n) {
         const a = [run.item, ...(run.list || []), ...(M ? M.items : [])].find(x => x && x.num === n) || {}, link = H.link || "https://t.me/perekupcargamebot";
-        const text = `🔢 ${Plate.name(n)}${a.tier != null ? ` — ${TNAME[a.tier].toLowerCase()} номер, оценка ${short(a.value)} ₽` : ""}. Попробуй выбить дороже в «Перекупе»`;
-        const say = window.I18N && I18N.lang === "en" ? I18N.t(text) : text;
+        const text = `🔢 ${n}${a.tier != null ? ` — ${TNAME[a.tier].toLowerCase()} номер, оценка ${short(a.value)} ₽` : ""}. Попробуй выбить дороже в «Перекупе»`;
+        const say = en() ? I18N.t(text) : text;
         const url = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(say)}`;
         try { Telegram.WebApp.openTelegramLink(url); } catch (e) { window.open(url, "_blank"); }
     }
@@ -808,7 +867,7 @@ window.Nomera = (() => {
 
     const ACT = {
         close: () => closeSheet(), back: () => { closeSheet(); showScreen(from); }, bank: () => showScreen("bank"), reload: load, car: () => { showScreen("market"); }, tab: v => { closeSheet(); hapt(); go(v); },
-        go: press, five: () => { if (run.on) return; five = !five; hapt(); controls(); }, odds: () => run.on || oddsSheet(),
+        go: press, five: () => { if (run.on) return; five = !five; hapt(); controls(); }, odds: () => run.on || oddsSheet(), combos: v => combosSheet(v), regions: () => run.on || regionsSheet(), reg: setReg, leaders: () => Empire.leaders("plates"),
         keep: () => keep(), pick5: v => pick5(Number(v)), hit: () => run.item && hitSheet(run.item),
         cell: v => sheetCtx && sheetCtx.cell(Number(v)), besthit: () => sheetCtx && sheetCtx.best(), dohit: () => sheetCtx && sheetCtx.go(), share, story,
         order: v => orderSheet(Number(v)), give: (v, s) => giveOrder(v, s),
@@ -818,7 +877,7 @@ window.Nomera = (() => {
         keepset: () => sheet(`<h3>Что оставлять</h3><p class="nmr-dim">Напечатанный номер от этой ступени сам ляжет в кейс. Остальные скупщик забирает, когда печатаешь дальше.</p><div class="nmr-tickets">${[1, 2, 3, 4].map(t => `<button class="${(M ? M.keep : H.keep) === t ? "on" : ""}" data-a="keeplvl" data-v="${t}"><i class="nmr-t${t}">${t}</i><span><b class="nmr-t${t}">От «${TNAME[t]}»</b></span></button>`).join("")}</div>`),
         keeplvl: v => act("/api/plates/settings", { keep: Number(v) }, () => { H.keep = Number(v); reload(); }),
         tocar: v => toCar(itemById(v)), tosale: v => listSheet(itemById(v)), tohit: v => hitSheet(itemById(v), String(v)), tome: v => act("/api/plates/personal", { id: Number(v) || null }, reload),
-        dealer: async v => { const x = itemById(v); if (x.tier >= 3 && !(await askConfirm(`Сдать ${Plate.name(x.num)} скупщику за ${rub(x.sell)}? На рынке за него могут дать до ${rub(x.value)}.`))) return; act("/api/plates/sell", { refs: [String(v)] }, () => { S.coins(); drop(String(v)); reload(); }); },
+        dealer: async v => { const x = itemById(v); if (x.tier >= 3 && !(await askConfirm(`Сдать ${x.num} скупщику за ${rub(x.sell)}? На рынке за него могут дать до ${rub(x.value)}.`))) return; act("/api/plates/sell", { refs: [String(v)] }, () => { S.coins(); drop(String(v)); reload(); }); },
         mount: (v, s) => act("/api/plates/mount", { id: Number(v), car_id: Number(s) }, r => { S.lock(2); if (r.match) haptic("success"); after(); }), offcar: v => act("/api/plates/unmount", { car_id: Number(v) }, after),
         pstep: v => sheetCtx && sheetCtx.step(Number(v)), dolist: () => sheetCtx && sheetCtx.go(), unlist: v => act("/api/plates/unlist", { id: Number(v) }, reload), topress: () => { closeSheet(); open("press"); },
         mkt: v => { mkTab = v; hapt(); renderMarket(); }, mkk: v => { mkKind = v; hapt(); renderMarket(); }, mks: v => { mkSort = v; hapt(); renderMarket(); }, ad: v => { const x = K.items.find(a => a.id === Number(v)); if (x) adSheet(x); },

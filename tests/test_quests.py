@@ -146,7 +146,7 @@ def test_engine_is_built_from_parts_of_wrecks(client, M, me):
 def test_w140_for_penthouse_and_plate(client, M, me):
     pid, h = me
     from app import empire as E
-    assert [E.plate_tier(p) for p in ("К274ТУ 36", "К274КК 36", "К001КА 36", "А123МР 77", "А001АА 77")] == [0, 2, 2, 3, 4]
+    assert [E.plate_tier(p) for p in ("К274ТУ 36", "К274КК 36", "С777УН 54", "А123МР 77", "А001АА 77")] == [0, 2, 2, 3, 4]
     with M.db() as conn:
         conn.execute("UPDATE player_empire SET house='penthouse', plate='К274КК 36' WHERE player_id=%s", (pid,))
     act(client, h, "claim", 400, key="w140")

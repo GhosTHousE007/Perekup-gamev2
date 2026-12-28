@@ -515,6 +515,7 @@ window.Empire = (() => {
         ach: { icon: "🏆", title: "Достижения", fmt: "num", unit: "очк.", sub: r => r.v2 ? `🔥 ${r.v2} ${plural(r.v2, "сложное", "сложных", "сложных")}` : "",
                note: "Обычное достижение — 1 очко, очень сложное — 5, легендарное — 25" },
         museum: { icon: "🏛️", title: "Музей", fmt: "num", unit: "/10", sub: r => `❤️ ${r.v2}`, note: "Сколько легенд из 10 собрано в музее" },
+        plates: { icon: "🔢", title: "Номера", fmt: "num", unit: "шт.", sub: r => `на ${short(r.v2)} ₽`, note: "Сколько блатных номеров у игрока: блатные, легендарные и неприкасаемые" },
         balance: { icon: "💰", title: "Баланс", fmt: "short", unit: "₽", sub: () => "", note: "Сколько денег на счету прямо сейчас" },
         profit: { icon: "📈", title: "Прибыль", fmt: "short", unit: "₽", sub: r => r.v2 > 0 ? `рекорд +${short(r.v2)}` : "", note: "Чистая прибыль со всех продаж" },
         season: { icon: "⚔️", title: "Сезон", fmt: "num", unit: "очк.", sub: r => `${r.v2} ${plural(r.v2, "продажа", "продажи", "продаж")}${r.districts ? ` · 🏳️ ${r.districts}` : ""}`, note: "Очки сезона за продажи — «Топ перекуп города»" },
@@ -535,7 +536,7 @@ window.Empire = (() => {
         const top = d.rows.slice(0, 3), rest = d.rows.slice(3);
         const podium = [top[1], top[0], top[2]].map((r, k) => r ? `<button class="em-pod p${[2, 1, 3][k]} ${r.me ? "me" : ""}" onclick="Empire.card(${r.pid})">
             ${ava(r.nick, r.pid, "lg", r.online)}<span class="em-medal">${["🥈", "🥇", "🥉"][k]}</span>
-            <b>${esc(r.nick)}${crown(r)}</b><em>${val(B, r, anim)}</em><div class="em-pod-col"><span>${[2, 1, 3][k]}</span></div></button>` : `<div class="em-pod empty"></div>`).join("");
+            <b>${esc(r.nick)}${crown(r)}</b>${r.plate ? `<span class="em-lb-pl">${Plate.html(r.plate, "", 92)}</span>` : ""}<em>${val(B, r, anim)}</em><div class="em-pod-col"><span>${[2, 1, 3][k]}</span></div></button>` : `<div class="em-pod empty"></div>`).join("");
         const y = window.scrollY;
         box.innerHTML = `
             <div class="em-seg">
@@ -555,10 +556,11 @@ window.Empire = (() => {
     function rowHTML(r, B, i) {
         return `<button class="em-row ${r.me ? "me" : ""}" style="--r:${i}" onclick="Empire.card(${r.pid})">
             <span class="em-rank">${r.rank}</span>${ava(r.nick, r.pid, "", r.online)}
-            <div><b>${esc(r.nick)}${crown(r)}${r.me ? " <i>· ты</i>" : ""}</b><small>${r.level} ур. · ${r.house_icon || "🏚️"} ${esc(cityName(r.city || ""))}</small></div>
+            <div><b>${esc(r.nick)}${crown(r)}${r.me ? " <i>· ты</i>" : ""}</b>${r.plate ? `<span class="em-lb-pl">${Plate.html(r.plate, "", 92)}</span>` : `<small>${r.level} ур. · ${r.house_icon || "🏚️"} ${esc(cityName(r.city || ""))}</small>`}</div>
             <em>${val(B, r, false)}${B.sub(r) ? `<span class="em-sub">${B.sub(r)}</span>` : ""}</em></button>`;
     }
     function lb(key, v) { page.leaders[key] = v; hapt(); loadLeaders(); }
+    function leaders(board) { page.leaders.board = board; page.leaders.scope = "all"; $("leaders-body").innerHTML = ""; showScreen("leaders"); }      // открыть сразу на нужной вкладке
 
     // ---------- карточка игрока ----------
     async function card(pid) {
@@ -574,7 +576,7 @@ window.Empire = (() => {
             <div class="em-card-h">${ava(p.nick, p.pid, "xl", p.online)}<div><b>${esc(p.nick)}${crown(p)}</b><small>${p.level} ур. · ${esc(p.level_title)} · ${p.online ? `<span class="em-live-on">в игре</span>` : "не в сети"}</small>
                 <span>${esc(p.prestige_title)}${p.title ? ` · 👑 ${esc(p.title)}` : ""}${p.crown ? ` · Топ перекуп ${esc(cityName(p.crown))}` : ""}</span></div></div>
             <div class="em-card-life"><div><i>${p.house_icon}</i><small>${esc(p.house_title)}</small></div>
-                <div>${plateHTML(p.plate, "sm")}</div><div><i>🚘</i><small>${p.car ? esc(p.car.name) : "без личной"}</small></div></div>
+                <div>${plateHTML(p.plate, "sm")}${p.blat ? `<small>${num(p.blat)} ${plural(p.blat, "блатной", "блатных", "блатных")}</small>` : ""}</div><div><i>🚘</i><small>${p.car ? esc(p.car.name) : "без личной"}</small></div></div>
             <div class="pf-stats">
                 <div><span>Прибыль</span><b>${short(p.profit)} ₽</b></div>
                 <div><span>Сделок</span><b>${num(p.deals)}</b></div>
@@ -751,7 +753,7 @@ window.Empire = (() => {
     return {
         applyState, profileHTML, onScreen, plateHTML, burst,
         claim, repay, buyBiz, collect, house, pickCar,
-        openMuseum, legend, preloadMuseum, like, museumMode, closePanel, lb, card, closeCard, pickDistrict, seasonCity, focus, oldSeason, oldStop,
+        openMuseum, legend, preloadMuseum, like, museumMode, closePanel, lb, leaders, card, closeCard, pickDistrict, seasonCity, focus, oldSeason, oldStop,
         online: renderOnline, stagger, sil: SIL,
     };
 })();

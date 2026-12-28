@@ -204,24 +204,19 @@ window.Press3D = (() => {
             };
             m.userData.blur = u; return m;
         }
-        const ABC = { ru: "АВЕКМНОРСТУХ", ussr: "АБВГДЕЖЗИКЛМНОПРСТУФХЦЧШЭЮЯ", uae: "ABCDEFGHJKLMNPRSTUVWXYZ" };
+        const ABC = "АВЕКМНОРСТУХ", REGS = ["77", "99", "177", "78", "16", "23", "66", "52", "61", "26", "39", "93", "01", "95", "50", "116"];
+        const REG = 6;                                        // барабан региона — последний
         const pick = s => s[Math.floor(Math.random() * s.length)];
-        let kindNow = null;
-        // Барабаны под вид номера. slots — [{x, w, set, h}]
-        function setDrums(kind) {
-            if (kindNow === kind) return;
-            kindNow = kind;
-            drums.splice(0).forEach(d => { cage.remove(d.mesh); d.mesh.geometry.dispose(); d.mesh.material.map.dispose(); d.mesh.material.dispose(); });
-            while (cage.children.length) { const o = cage.children[0]; cage.remove(o); if (o.geometry) o.geometry.dispose(); }
-            const L = Plate.layout(kind === "ru" ? "А000АА 77" : kind === "ussr" ? "00-00 ААА" : "DXB A 11111");
-            const at = L.cells.map(c => ({ x: (c.cx - 260) / 100, set: c.set, h: c.h }));
-            if (kind === "ru") at.push({ x: 1.99, set: "r", h: 56 });
-            if (kind === "uae") at.forEach((c, i) => { if (i) c.x = -.62 + (i - 1) * .74; });
-            at.forEach((c, i) => {
-                const wide = c.set === "r" ? .94 : kind === "ru" ? (c.set === "d" ? .52 : .56) : kind === "ussr" ? (c.set === "d" ? .44 : .68) : (i ? .68 : 1.0);
-                const n = c.set === "d" ? (kind === "uae" ? 11 : 10) : c.set === "r" ? 8 : kind === "ru" ? 12 : 10;
+        let own = "";                                         // свой регион: барабан стоит на нём и не крутится
+        const sym = (d, k) => d.set === "d" ? { ch: String(k), set: "d", h: 78 } : d.set === "r" ? { ch: pick(REGS), set: "d", h: 52 } : { ch: ABC[k], set: "l", h: 64 };
+        // Барабаны: буква, три цифры, две буквы и регион
+        {
+            const at = Plate.layout("А000АА 77").cells.map(c => ({ x: (c.cx - 260) / 100, set: c.set, h: c.h }));
+            at.push({ x: 1.99, set: "r", h: 56 });
+            at.forEach(c => {
+                const wide = c.set === "r" ? .94 : c.set === "d" ? .52 : .56, n = c.set === "d" ? 10 : c.set === "r" ? 8 : 12;
                 const d = { ...c, wide, n, off: Math.random(), list: [] };
-                d.list = Array.from({ length: n }, (_, k) => sym(d, kind, k));
+                d.list = Array.from({ length: n }, (_, k) => sym(d, k));
                 const t = new T.CanvasTexture(strip(d.list, wide)); t.encoding = T.sRGBEncoding; t.wrapS = T.RepeatWrapping; t.anisotropy = maxA;
                 d.mesh = new T.Mesh(drumGeo(wide - .02, n), drumMat(t)); d.mesh.position.set(c.x, 0, 0); d.mesh.receiveShadow = !low; cage.add(d.mesh);
                 d.off = (Math.floor(Math.random() * n) + .5) / n; t.offset.x = d.off;
@@ -231,16 +226,13 @@ window.Press3D = (() => {
             const edge = new Set(); drums.forEach(d => { edge.add((d.x - d.wide / 2).toFixed(2)); edge.add((d.x + d.wide / 2).toFixed(2)); });
             [...edge].forEach(x => { const m = new T.Mesh(new T.BoxGeometry(.05, 1.0, .22), M.steel); m.position.set(Number(x), 0, .02); cage.add(m); });
         }
-        const sym = (d, kind, k) => d.set === "d" ? (kind === "uae" && k === 10 ? null : { ch: String(k % 10), set: "d", h: 78 }) : d.set === "r"
-            ? { ch: pick(["77", "99", "177", "78", "16", "23", "66", "52", "61", "26", "39", "93", "01", "95", "50", "116"]), set: "d", h: 52 }
-            : { ch: kind === "ru" ? ABC.ru[k % 12] : pick(ABC[kind]), set: "l", h: 64 };
         // На каком месте ленты нужный знак; если его там нет — подменяем самый дальний от окна
         function find(d, want) {
-            let i = d.list.findIndex(s => want === "" ? s === null : s && s.ch === want);
+            let i = d.list.findIndex(s => s.ch === want);
             if (i < 0) {
                 const now = Math.floor(((d.off % 1) + 1) % 1 * d.n);
                 i = (now + Math.floor(d.n / 2)) % d.n;
-                d.list[i] = { ch: want, set: d.set === "l" ? "l" : "d", h: d.set === "r" ? 52 : d.set === "l" ? (want.length > 1 ? 50 : 64) : 78 };
+                d.list[i] = { ch: want, set: "d", h: 52 };            // такое бывает только с регионом: их полторы сотни
                 const old = d.mesh.material.map, t = new T.CanvasTexture(strip(d.list, d.wide));
                 t.encoding = T.sRGBEncoding; t.wrapS = T.RepeatWrapping; t.anisotropy = maxA; t.offset.copy(old.offset);
                 d.mesh.material.map = t; old.dispose();
@@ -270,7 +262,7 @@ window.Press3D = (() => {
             const w = low ? 520 : 780, h = Math.round(w * 112 / 520), c = cv(w, h), x = c.getContext("2d"), L = Plate.layout(num);
             x.fillStyle = "#000"; x.fillRect(0, 0, w, h); x.scale(w / 520, w / 520);
             const all = [...L.cells.filter((_, i) => !(hide && hide.includes(i))), ...(hide && hide.includes("r") ? [] : L.reg)];
-            [[5.2, .3], [3.4, .42], [1.8, .6], [.4, 1]].forEach(([e, a]) => { x.strokeStyle = `rgba(255,255,255,${a})`; all.forEach(k => Plate.glyph(x, k, e)); if (L.kind === "ussr") Plate.glyph(x, { ch: "-", cx: 124, base: 92, h: 74, set: "d" }, e); });
+            [[5.2, .3], [3.4, .42], [1.8, .6], [.4, 1]].forEach(([e, a]) => { x.strokeStyle = `rgba(255,255,255,${a})`; all.forEach(k => Plate.glyph(x, k, e)); });
             const src = x.getImageData(0, 0, w, h), a = src.data, out = x.createImageData(w, h), b = out.data;
             for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
                 const q = (j * w + i) * 4, L1 = a[(j * w + Math.max(0, i - 1)) * 4], R1 = a[(j * w + Math.min(w - 1, i + 1)) * 4], U = a[(Math.max(0, j - 1) * w + i) * 4], D = a[(Math.min(h - 1, j + 1) * w + i) * 4];
@@ -283,11 +275,11 @@ window.Press3D = (() => {
         const mk = (c, srgb) => { const t = new T.CanvasTexture(c); if (srgb) t.encoding = T.sRGBEncoding; t.anisotropy = maxA; return t; };
         // stage: "blank" — чистая заготовка, "raw" — отбит, но не окрашен, "done"
         function face(num, stage, hide) {
-            const kind = Plate.parse(num).kind, key = `${num}|${stage}|${hide || ""}`;
+            const key = `${num}|${stage}|${hide || ""}`;
             if (key === faceKey) return;
             faceKey = key;
-            const none = [0, 1, 2, 3, 4, 5, 6];
-            if (stage === "blank") { swap(matRaw, "map", mk(flat(num, { hide: none, noReg: true, bare: kind === "uae" }), true)); swap(matRaw, "normalMap", null); ink.visible = false; }
+            const none = [0, 1, 2, 3, 4, 5];
+            if (stage === "blank") { swap(matRaw, "map", mk(flat(num, { hide: none, noReg: true }), true)); swap(matRaw, "normalMap", null); ink.visible = false; }
             else {
                 const N = mk(relief(num, hide), false);
                 swap(matRaw, "map", mk(flat(num, { paint: false, hide, noReg: hide && hide.includes("r") }), true)); swap(matRaw, "normalMap", N); matRaw.normalScale.set(1.5, 1.5);
@@ -376,14 +368,15 @@ window.Press3D = (() => {
             moodTo = [.2, .5, .65, .8, .95, 1.1, 1.2][t] * k; glowTo = [.1, .24, .34, .44, .56, .66, .74][t] * k; wake();
         }
         function calm() { moodTo = 0; glowTo = 0; siren = Math.min(siren, .3); wake(); }
-        async function feed(kind, num) {                      // чистая заготовка заезжает слева
-            showing = false; setDrums(kind); face(num, "blank"); place(-7);
+        async function feed(num) {                            // чистая заготовка заезжает слева
+            showing = false; face(num, "blank"); place(-7);
             await tween(330, k => place(lerp(-7, 0, k)), E.out);
             shake = Math.max(shake, .12);
         }
         async function spin(targets, o = {}) {                // targets — знаки по барабанам; встают слева направо
             const slow = o.slow || [];
             return Promise.all(drums.map((d, i) => {
+                if (i === REG && own && own === targets[i]) { if (o.onLock) o.onLock(i, own); return null; }
                 const to = find(d, targets[i]), from = ((d.off % 1) + 1) % 1, turns = 2 + i * .55 + (slow.includes(i) ? 2 : 0);
                 const end = Math.ceil(from + turns) + to, dur = 520 + i * (o.gap || 130) + (slow.includes(i) ? 900 : 0), t = d.mesh.material, u = t.userData.blur;
                 let was = from;
@@ -417,20 +410,22 @@ window.Press3D = (() => {
             await tween(d, k => { pl.position.lerpVectors(p0, SHOW.p, k); pl.position.y += Math.sin(k * Math.PI) * .25; pl.rotation.x = lerp(r0, SHOW.r, k); }, E.io);
             showing = true; quiet = 0; wake();
         }
-        const targets = num => {
-            const p = Plate.parse(num);
-            if (p.kind === "ru") return [p.l[0], ...p.d, p.l[1], p.l[2], p.reg];
-            if (p.kind === "ussr") return [...p.d, ...p.l];
-            return [p.l, ...Array.from({ length: 5 - p.d.length }, () => ""), ...p.d];
-        };
+        const targets = num => { const p = Plate.parse(num); return [p.l[0], ...p.d, p.l[1], p.l[2], p.reg]; };
+        // Свой регион встаёт на барабан заранее; пусто — регион выпадет сам
+        function region(code) {
+            own = code || ""; if (!own) return;
+            const d = drums[REG], to = find(d, own), from = ((d.off % 1) + 1) % 1, end = Math.ceil(from + 1) + to, t = d.mesh.material;
+            tween(620, k => { d.off = from + (end - from) * k; t.map.offset.x = d.off; }, E.spin).then(() => { d.off = end % 1; t.map.offset.x = d.off; shake = Math.max(shake, .07); wake(); });
+            wake();
+        }
 
         // Напечатать номер от начала до конца. o: {onLock(i, знак), onHit, onPaint, onShow, slow: [барабаны, которым покрутиться дольше], quick}
         async function run(num, o = {}) {
             skipping = false; calm();
-            const kind = Plate.parse(num).kind, q = !!o.quick;
+            const q = !!o.quick;
             ram.position.y = UP;
             if (o.onFeed) o.onFeed();
-            const feeding = feed(kind, num), rolling = spin(targets(num), { onLock: o.onLock, slow: o.slow, gap: q ? 45 : 130 });
+            const feeding = feed(num), rolling = spin(targets(num), { onLock: o.onLock, slow: o.slow, gap: q ? 45 : 130 });
             await feeding; await rolling;
             await sleep(q ? 30 : 120);
             await slam({ onHit: () => { face(num, "raw"); wipe.constant = -9; if (o.onHit) o.onHit(); }, fast: q });
@@ -446,24 +441,23 @@ window.Press3D = (() => {
         // Перебить один знак: номер ложится обратно, крутится один барабан, удар — и снова к игроку
         async function rehit(num, cell, o = {}) {
             skipping = false; showing = false; calm();
-            const t = targets(num), p0 = pl.position.clone(), r = [pl.rotation.x, pl.rotation.y]; setDrums(Plate.parse(num).kind);
-            const di = Plate.parse(num).kind === "uae" && cell ? 5 - Plate.parse(num).d.length + cell : cell;
-            drums.forEach((d, i) => { if (i !== di) { d.off = find(d, t[i]); d.mesh.material.map.offset.x = d.off; } });
+            const t = targets(num), p0 = pl.position.clone(), r = [pl.rotation.x, pl.rotation.y];
+            drums.forEach((d, i) => { if (i !== cell) { d.off = find(d, t[i]); d.mesh.material.map.offset.x = d.off; } });
             place(); const p1 = pl.position.clone(); pl.position.copy(p0);
             if (o.onFeed) o.onFeed();
             await tween(300, k => { pl.position.lerpVectors(p0, p1, k); pl.rotation.set(lerp(r[0], HOME.r, k), lerp(r[1], 0, k), 0); }, E.io);
-            const d = drums[di], to = find(d, t[di]), from = ((d.off % 1) + 1) % 1, end = Math.ceil(from + 5) + to, m = d.mesh.material; let was = from;
+            const d = drums[cell], to = find(d, t[cell]), from = ((d.off % 1) + 1) % 1, end = Math.ceil(from + 5) + to, m = d.mesh.material; let was = from;
             await tween(1500, k => { d.off = from + (end - from) * k; m.map.offset.x = d.off; m.userData.blur.value = clamp(Math.abs(d.off - was) * .16, 0, .035); was = d.off; if (o.onTick) o.onTick(k); }, E.spin);
-            m.userData.blur.value = 0; if (o.onLock) o.onLock(di, t[di]);
+            m.userData.blur.value = 0; if (o.onLock) o.onLock(cell, t[cell]);
             await sleep(260);
             await slam({ onHit: () => { face(num, "done"); if (o.onHit) o.onHit(); }, power: 1.15 });
             await lift(240); if (o.onShow) o.onShow(); await fly(360);
             skipping = false;
         }
         function present(num, tier) {                         // сразу показать готовый номер (вернулись на экран, номер ждал в лотке)
-            setDrums(Plate.parse(num).kind); face(num, "done"); showing = true; quiet = 0; ram.position.y = UP; pl.position.copy(SHOW.p); pl.rotation.set(SHOW.r, 0, 0); if (tier != null) setTier(tier); wake();
+            face(num, "done"); showing = true; quiet = 0; ram.position.y = UP; pl.position.copy(SHOW.p); pl.rotation.set(SHOW.r, 0, 0); if (tier != null) setTier(tier); wake();
         }
-        function idle(kind) { showing = false; setDrums(kind); face(kind === "ru" ? "А000АА 77" : kind === "ussr" ? "00-00 ААА" : "DXB A 1", "blank"); place(0); ram.position.y = UP; calm(); wake(); }
+        function idle() { showing = false; face("А000АА 77", "blank"); place(0); ram.position.y = UP; calm(); wake(); }
         async function away() {                               // номер забрали: улетает вниз
             if (!showing) return;
             showing = false; const p0 = pl.position.clone();
@@ -477,12 +471,12 @@ window.Press3D = (() => {
         canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); if (alive) { skip(); if (opts.onLost) opts.onLost(); } });
         function dispose() {
             alive = false; cancelAnimationFrame(raf); document.removeEventListener("visibilitychange", vis); skip();
-            kindNow = null; drums.forEach(d => { d.mesh.geometry.dispose(); d.mesh.material.map.dispose(); d.mesh.material.dispose(); });
+            drums.forEach(d => { d.mesh.geometry.dispose(); d.mesh.material.map.dispose(); d.mesh.material.dispose(); });
             [matRaw, matInk].forEach(m => ["map", "normalMap"].forEach(k => m[k] && m[k].dispose()));
             junk.forEach(o => { try { o.dispose(); } catch (e) {} }); puffTex.t = null; R.dispose(); try { R.forceContextLoss(); } catch (e) {}
         }
-        idle(opts.kind || "ru"); size();
-        return { run, rehit, present, showAt, idle, away, setTier, calm, win, skip, dispose, wake, resize: () => { W = 0; size(); }, get busy() { return tw.size > 0; }, _cam: cam, _scene: scene };
+        idle(); size(); if (opts.reg) region(opts.reg);
+        return { run, rehit, present, showAt, idle, region, away, setTier, calm, win, skip, dispose, wake, resize: () => { W = 0; size(); }, get busy() { return tw.size > 0; }, _cam: cam, _scene: scene };
     }
     const supported = () => { try { const c = document.createElement("canvas"); return !!(window.WebGLRenderingContext && (c.getContext("webgl") || c.getContext("experimental-webgl"))); } catch (e) { return false; } };
     return { create, supported, TIER };

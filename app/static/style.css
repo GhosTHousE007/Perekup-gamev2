@@ -4938,13 +4938,16 @@ em.ok { font-style: normal; color: var(--green); font-weight: 900; font-size: 13
 .em-chips button { flex: none; border: 1px solid #2c313a; background: #1b1e26; color: #c9ccd3; border-radius: 11px; padding: 7px 11px; font-size: 12.5px; font-weight: 800; }
 .em-chips button.on { border-color: var(--accent); color: var(--accent); background: rgba(var(--glow-rgb), .1); }
 .em-chips button i { font-style: normal; }
-.em-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-bottom: 8px; }
+.em-tabs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; margin-bottom: 8px; }
+@media (max-width: 367px) { .em-tabs { grid-template-columns: repeat(3, 1fr); } }
+.em-lb-pl { display: block; width: 92px; margin: 3px 0 1px; }
+.em-pod .em-lb-pl { width: 84px; margin: 3px auto 2px; }
 .em-tabs button { display: flex; flex-direction: column; align-items: center; gap: 3px; border: 1px solid #2c313a; background: #1b1e26; color: #9299a8; border-radius: 13px; padding: 8px 2px; font-size: 10.5px; font-weight: 800; }
 .em-tabs button i { font-style: normal; font-size: 19px; }
 .em-tabs button.on { border-color: var(--accent); color: #fff; background: linear-gradient(180deg, rgba(var(--glow-rgb), .22), #1b1e26); }
 .em-lb-note { color: var(--muted); font-size: 12px; margin: 2px 2px 14px; }
 .em-podium { display: grid; grid-template-columns: 1fr 1.15fr 1fr; align-items: end; gap: 8px; margin-bottom: 12px; }
-.em-pod { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; border: 0; background: none; color: inherit; padding: 0; min-width: 0; }
+.em-pod { position: relative; z-index: auto; display: flex; flex-direction: column; align-items: center; gap: 3px; border: 0; background: none; color: inherit; padding: 0; min-width: 0; }
 .em-pod b { font-size: 13px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 4px; }
 .em-pod em { font-style: normal; font-weight: 900; font-size: 13.5px; color: var(--accent); }
 .em-pod em small { font-size: 10px; color: var(--muted); }

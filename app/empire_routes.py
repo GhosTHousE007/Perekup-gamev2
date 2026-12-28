@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel
 
-from . import live, progress
+from . import live, plates, progress
 from . import empire as E
 from . import main as M
 from .live import per_tx
@@ -768,7 +768,7 @@ def api_museums(x_telegram_init_data: str | None = Header(default=None)):
 # =====================================================================
 # ТАБЛИЦА ЛИДЕРОВ
 # =====================================================================
-BOARDS = {"ach": "Достижения", "museum": "Музей", "balance": "Баланс", "profit": "Прибыль", "season": "Сезон"}
+BOARDS = {"ach": "Достижения", "museum": "Музей", "plates": "Номера", "balance": "Баланс", "profit": "Прибыль", "season": "Сезон"}
 
 
 def ach_points_sql():
@@ -809,6 +809,9 @@ def api_leaders(board: str = Query(default="profit"), scope: str = Query(default
                        LEFT JOIN (SELECT player_id, COUNT(*) AS n FROM museum GROUP BY player_id) m ON m.player_id=p.id
                        LEFT JOIN (SELECT owner_id, COUNT(*) AS n FROM museum_likes GROUP BY owner_id) l ON l.owner_id=p.id
                        WHERE {active} {cw}"""
+        elif board == "plates":                              # сколько блатных номеров; при равенстве выше тот, у кого они дороже
+            base = f"""SELECT p.id, COUNT(*) AS v, SUM(x.value) AS v2 FROM players p JOIN plates x ON x.owner_id=p.id AND x.tier >= {plates.BLAT}
+                       WHERE true {cw} GROUP BY p.id"""
         else:   # сезон
             sc = "AND s.city=%(city)s" if scope == "city" else ""
             base = f"""SELECT s.player_id AS id, SUM(s.points) AS v, SUM(s.sales) AS v2 FROM season_points s
@@ -834,6 +837,11 @@ def api_leaders(board: str = Query(default="profit"), scope: str = Query(default
                 mine = row
             if row["rank"] <= 50:
                 out.append(row)
+        if board == "plates":                                # рядом с ником — самый дорогой номер
+            best = {int(r["owner_id"]): r["num"] for r in conn.execute("""SELECT DISTINCT ON (owner_id) owner_id, num FROM plates
+                    WHERE owner_id = ANY(%s) AND tier >= %s ORDER BY owner_id, value DESC""", ([r[0] for r in rows], plates.BLAT)).fetchall()}
+            for row in out + ([mine] if mine else []):
+                row["plate"] = best.get(row["pid"])
         cities = [c for c in M.world.CITIES]
         return {"board": board, "scope": scope, "city": city, "rows": out, "me": mine, "boards": BOARDS,
                 "cities": cities, "season": season, "ach_total": len(progress.ALL_ACHIEVEMENTS),
@@ -861,6 +869,7 @@ def api_player_card(other: int, x_telegram_init_data: str | None = Header(defaul
         sp = conn.execute("SELECT COALESCE(SUM(points),0) AS p FROM season_points WHERE season=%s AND player_id=%s",
                           (season, other)).fetchone()["p"]
         likes = int(conn.execute("SELECT COUNT(*) AS n FROM museum_likes WHERE owner_id=%s", (other,)).fetchone()["n"])
+        blat = int(conn.execute("SELECT COUNT(*) AS n FROM plates WHERE owner_id=%s AND tier >= %s", (other, plates.BLAT)).fetchone()["n"])
         pr = player_rows(conn, [other]).get(other, {})
         return {"pid": other, "me": other == me, "nick": nick_of(p), "level": int(p["level"] or 1),
                 "online": bool(pr.get("online")), "crown": pr.get("crown"),
@@ -869,7 +878,7 @@ def api_player_card(other: int, x_telegram_init_data: str | None = Header(defaul
                 "profit": int(prof["total"]), "deals": int(prof["deals"]), "best_deal": int(life.get("best_profit", 0)),
                 "ach": len(ach), "ach_hard": sum(1 for a in ach if a.get("tier", 1) > 1), "ach_total": len(progress.ALL_ACHIEVEMENTS),
                 "ach_icons": [a["icon"] for a in ach if a.get("tier", 1) > 1][:8],
-                "districts": [{"city": c, "name": d} for c, d in owned], "season_points": int(sp), "likes": likes,
+                "districts": [{"city": c, "name": d} for c, d in owned], "season_points": int(sp), "likes": likes, "blat": blat,
                 "team": {"city": team["city"], "name": team["district"], "color": M.war.color_of(team["city"], team["district"])} if team else None}
 
 

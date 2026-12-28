@@ -46,7 +46,7 @@ def plain_plates(request, monkeypatch):
     """Номер на чужой машине случайный, а хороший ещё и делает её дороже. Там, где проверяют другие цены, на всех машинах номера обычные."""
     if request.node.path.name != "test_plates.py":
         from app import plates
-        monkeypatch.setattr(plates, "of_car", lambda *a, **k: "Н852УТ 45")
+        monkeypatch.setattr(plates, "of_car", lambda *a, **k: "М583ЕТ 45")
 
 
 @pytest.fixture

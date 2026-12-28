@@ -18,7 +18,8 @@ const STEPS = {
     ],
     plates: [
         ["#nmr-go", "🔨 Жми и смотри, что выйдет. Оценщик посчитает номер по приметам: цифры, буквы, регион.", "🔨 Press and see what comes out. The appraiser rates a plate by its digits, letters and region."],
-        ["#nmr-drop", "🎲 Каким выйдет номер, решают проценты. Нажми на шкалу: там примеры и цены.", "🎲 Pure odds decide which plate comes out. Tap the scale for examples and prices."],
+        ["#nmr-drop", "🎲 Каким выйдет номер, решают проценты. Нажми на шкалу: там примеры, цены и все комбинации.", "🎲 Pure odds decide which plate comes out. Tap the scale for examples, prices and every combination."],
+        ["#nmr-reg", "📍 Можно печатать номера своего региона. У каждого свой множитель к цене номера.", "📍 You can press plates of your own region. Each region multiplies the plate's price."],
         [".nmr-tabs", "🧰 Хороший номер забирай в кейс. Потом его можно поставить на машину, продать на рынке или сделать личным.", "🧰 Keep a good plate in your case. Then put it on a car, sell it on the market or make it your own."],
     ],
     // для тех, кто видел меню до обновления
@@ -44,7 +45,7 @@ const STEPS = {
     ],
     leaders: [
         [".em-seg", "🌍 Вся игра или 🏙️ по городам — таблицы обновляются сами, игроки живые.", "🌍 Whole game or 🏙️ by city — tables update live, the players are real."],
-        [".em-tabs", "Разделы: достижения, музей, баланс, прибыль и сезон. Нажми на игрока — откроется его карточка и музей.", "Sections: achievements, museum, balance, profit and season. Tap a player to see their card and museum."],
+        [".em-tabs", "Разделы: достижения, музей, номера, баланс, прибыль и сезон. Нажми на игрока — откроется его карточка и музей.", "Sections: achievements, museum, plates, balance, profit and season. Tap a player to see their card and museum."],
     ],
     season: [
         [".em-mapbox", "🗺️ Карта районов: оранжевые — твои, цветные — чужие, со штриховкой — ничьи. Нажми на район.", "🗺️ District map: orange ones are yours, colored ones belong to others, hatched ones are free. Tap a district."],

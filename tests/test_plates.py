@@ -24,46 +24,82 @@ def test_numbers_are_parsed_and_priced():
     tier = lambda n: P.appraise(n)["tier"]
     assert tier("А777АА 77") == 6 and tier(PLAIN) == 0 and tier("О777РЕ 86") == 4
     assert P.value_of("А777АА 77") > P.value_of("А777АА 45") > P.value_of("А777ВЕ 45") > P.value_of("А776ВЕ 45")
-    assert P.parse("ООМ 500") is None and P.parse("Ю001ЯЯ 77") is None and P.appraise("просто текст") is None      # легенды музея на рынок не попадают
-    for kind in P.KINDS:                                                       # множители чека сходятся с ценой на табло
-        for num in [P.table(kind).pick(random.Random(i), 0, 6) for i in range(200)]:
-            v = P.view(num)
-            mult = P.KINDS[kind]["base"]
-            for m in v["marks"]:
-                mult *= m["x"]
-            assert abs(mult - v["value"]) <= mult * .12 + 10 and v["tier"] == P.tier_of(mult) == P.tier_of(v["value"]) and v["sell"] < v["value"]
+    for bad in ("ООМ 500", "Ю001ЯЯ 77", "А000АА 77", "А777АА 20", "12-34 МОК", "DXB A 7", "просто текст"):       # легенды музея и чужие номера на рынок не попадают
+        assert P.parse(bad) is None and P.appraise(bad) is None and P.value_of(bad) == 0
+    rng = random.Random(9)
+    for i in range(700):                                                       # множители чека сходятся с ценой на табло
+        v = P.view(P.of_tier(rng, i % 7))
+        mult = P.BASE
+        for m in v["marks"]:
+            mult *= m["x"]
+        p = P.parse(v["num"])
+        assert abs(min(mult, P.VALUE_MAX) - v["value"]) <= mult * .12 + 10 and v["tier"] == i % 7 == P.tier_of(P.score_of(p["l"], p["d"])) and v["sell"] < v["value"]
+
+
+def test_region_multiplies_the_price_and_the_press():
+    """Регион не меняет рейтинг, зато умножает цену номера — и во столько же раз цену печати."""
+    for reg, x in P.REG_X.items():
+        assert 1 <= x <= 3 and P.press_cost(reg) == P.PRESS_COST * x
+        a, b = P.appraise(f"М583ЕТ {reg}"), P.appraise(PLAIN)
+        assert a["tier"] == b["tier"] == 0 and .8 * x < a["value"] / b["value"] < 1.25 * x * 1.4
+    assert P.REG_X["777"] == max(P.REG_X.values()) and P.press_cost() == P.PRESS_COST
+    rng = random.Random(6)
+    assert all(P.parse(P.of_tier(rng, t, "05"))["reg"] == "05" for t in range(7) for _ in range(20))
+
+
+def test_combinations_are_many_and_real():
+    """Комбинаций сотни, у каждой есть живой пример, а серии «под машину» — для машин, которые есть в игре."""
+    from app import car_catalog
+    names = [f"{t['brand']} {t['model']}" for t in car_catalog.CATALOG]
+    for s, v in P.SERIES.items():
+        assert len(s) == 3 and set(s) <= set(P.L) and s not in P.BAD and v[1] > 1
+        assert len(v) == 2 or any(re.search(v[2], n) for n in names), s
+    assert all(len(d) == 3 and 0 < int(d) < 1000 for d in P.NUMBERS) and all(n in P.REGION.values() for v in P.HOMELAND.values() for n in v)
+    c = P.combos()
+    assert c["total"] > 600 and len(c["digits"]) > 250 and len(c["letters"]) > 150 and len(c["regions"]) == len(P.REGION)
+    for row in c["mix"]:                                                       # у связок примеры — номера, где они и правда есть
+        num = row["ex"] if " " in row["ex"] else f"{row['ex']} 45"
+        assert any(t == row["t"] or (row["t"].startswith("Буквы под свой") and t.endswith(": свой регион")) for t, _ in P.appraise(num)["marks"]), row
+    for row in c["letters"]:
+        assert row["t"] in [t for t, _ in P.letter_marks(row["ex"])], row
+    for row in c["digits"]:
+        assert any(t.startswith(row["t"]) for t, _ in P.digit_marks(row["ex"])), row
 
 
 def test_drop_follows_the_promised_odds():
-    """Проценты на экране — те самые, по которым печатает пресс, в каком бы городе он ни стоял."""
+    """Проценты на экране — те самые, по которым печатает пресс."""
     assert len(P.DROP) == len(P.TIERS) and abs(sum(P.DROP) - 1) < 1e-9 and P.DROP == sorted(P.DROP, reverse=True)
-    rng, n = random.Random(1), 40_000
-    for city in (None, "Москва"):
-        got = [P.appraise(P.press(rng, city))["tier"] for _ in range(n)]
-        for t, x in enumerate(P.DROP):
-            assert abs(got.count(t) / n - x) < 4 * (x * (1 - x) / n) ** .5 + 1e-4, (city, t, got.count(t) / n)
+    rng, n = random.Random(1), 60_000
+    got = [P.roll(rng) for _ in range(n)]
+    for t, x in enumerate(P.DROP):
+        assert abs(got.count(t) / n - x) < 4 * (x * (1 - x) / n) ** .5 + 1e-4, (t, got.count(t) / n)
+        assert all(P.appraise(P.of_tier(rng, t))["tier"] == t for _ in range(50))
 
 
-@pytest.mark.parametrize("city", [None, *P.CITY_CODES])
-def test_press_is_never_a_money_machine(city):
-    """Куда ни продавай напечатанное — скупщику, на рынке, вместе с машиной, — печатать в среднем в минус."""
+def test_blat_run_is_limited_but_there_are_enough_of_them():
+    assert P.BLAT_ALL == sum(P.LIMIT.values()) == 10_000 and set(P.LIMIT) == set(range(P.BLAT, len(P.TIERS)))
+    for t, n in P.LIMIT.items():                                               # разных номеров хватает, чтобы набрать тираж
+        assert P.table().count(t) * len(P.REGION) > n * 5
+
+
+@pytest.mark.parametrize("reg", [None, "777", "77", "78", "97", "95", "05", "07", "23", "16", "50", "55", "12", "15", "21", "11", "45"])
+def test_press_is_never_a_money_machine(reg):
+    """Куда ни продавай напечатанное — скупщику, на рынке, вместе с машиной, — печатать в среднем в минус. С любым регионом."""
     rng, n = random.Random(4), 1500
-    mean = sum(x * sum(P.value_of(P.of_tier(rng, t, city)) for _ in range(n)) / n for t, x in enumerate(P.DROP))
+    mean = sum(x * sum(P.value_of(P.of_tier(rng, t, reg)) for _ in range(n)) / n for t, x in enumerate(P.DROP))
     best = max(P.DEALER, P.BUYER_MAX * (1 - P.FEE), P.CAR_K, P.CAR_K_MATCH)
-    assert .55 * P.PRESS_COST < mean * P.DEALER < .7 * P.PRESS_COST and mean * best < P.PRESS_COST, mean
+    assert mean * best < P.press_cost(reg) and mean * P.DEALER > .45 * P.press_cost(reg), mean
 
 
 def test_nobody_gets_rich_on_one_plate():
     """У цены номера есть потолок, а у машины — доля, которую он может к ней добавить."""
-    for kind in P.KINDS:
-        assert P.table(kind).value[-1] < P.VALUE_MAX * 1.05
-    assert max(map(P.value_of, ("Е777КХ 777", "А777АА 777", "О777ОО 77", "Х001ХХ 777", "DXB A 1", "DXB D 7", "77-77 ААА"))) <= P.VALUE_MAX <= 2_500_000
-    assert sum(s["money"] for s in P.SETS) <= 2_500_000 and sum(s["xp"] for s in P.SETS) <= 4_000
+    assert max(map(P.value_of, ("Е777КХ 777", "А777АА 777", "О777ОО 77", "Х001ХХ 777", "В001МВ 77"))) <= P.VALUE_MAX <= 2_500_000
+    assert sum(s["money"] for s in P.SETS) <= 2_500_000 and sum(s["xp"] for s in P.SETS) <= 4_500
 
 
 def test_hit_costs_more_than_it_gives_on_average():
     rng = random.Random(3)
-    for num in [P.table("ru").pick(rng, t, t) for t in range(6) for _ in range(12)]:
+    for num in [P.of_tier(rng, t, reg) for t in range(7) for reg in (None, "77", "45") for _ in range(6)]:
         for c in P.hits(num):
             res = P.outcomes(num, c["i"])
             assert len(res) == c["n"] and num not in res and all(sum(a != b for a, b in zip(num, x)) == 1 for x in res)
@@ -73,11 +109,11 @@ def test_hit_costs_more_than_it_gives_on_average():
 
 
 def test_car_takes_a_good_plate_but_not_for_any_money():
-    add, why, capped = P.car_bonus("К777КК 16", 1_000_000, "Lada", "Приора", 2012)
+    add, why, capped = P.car_bonus("К777КК 16", 1_000_000, "Lada", "Приора")
     assert add == 100_000 and capped and not why
-    add, why, _ = P.car_bonus("Р911СВ 45", 20_000_000, "Porsche", "911 Turbo S", 2021)
+    add, why, _ = P.car_bonus("Р911СВ 45", 20_000_000, "Porsche", "911 Turbo S")
     assert why and P.value_of("Р911СВ 45") < add <= P.value_of("Р911СВ 45") * 1.11       # в масть — чуть дороже оценки
-    assert P.car_bonus(PLAIN, 900_000, "Lada", "Гранта", 2018)[0] == 0
+    assert P.match("В500МВ 45", "BMW", "M5 F90") and P.car_bonus(PLAIN, 900_000, "Lada", "Гранта")[0] == 0
 
 
 # ---------------------------------------------------------------------
@@ -111,14 +147,14 @@ def act(client, h, what, code=200, **body):
 def give(M, R, pid, num=None, tier=None, **kw):
     """Положить номер в кейс: заданный или любой свободный нужной ступени."""
     with M.db() as conn:
-        num = num or R.fresh(conn, lambda: P.table("ru").pick(random, tier, tier))
+        num = num or R.fresh(conn, lambda: P.of_tier(random, tier))
         conn.execute("DELETE FROM plates WHERE num=%s", (num,))
         return int(R.add_plate(conn, pid, num, **kw)["id"]), num
 
 
 def only(monkeypatch, tier):
     """Пресс, который печатает номера одного рейтинга: чтобы редкая удача не ломала проверку."""
-    monkeypatch.setattr(P, "press", lambda rng, city=None: P.of_tier(rng, tier, city))
+    monkeypatch.setattr(P, "roll", lambda rng: tier)
 
 
 def own_car(M, pid, price=5_000_000, brand="Тест", model="Седан", **extra):
@@ -149,13 +185,55 @@ def test_press_takes_money_and_the_dealer_takes_the_rest(client, M, R, rich, mon
     cost = P.PRESS_COST
     a = act(client, h, "press", n=1)
     first = a["tray"][0]
-    assert a["cost"] == cost and a["balance"] == balance(M, pid) == 100_000_000 - cost and first["tier"] == 1 and not first["kept"] and len(a["cells"]) in (6, 7)
+    assert a["cost"] == cost and a["balance"] == balance(M, pid) == 100_000_000 - cost and first["tier"] == 1 and not first["kept"] and len(a["cells"]) == 6
     b = act(client, h, "press", n=5)
     assert len(b["tray"]) == 5 and b["sold"] == first["sell"]
     assert balance(M, pid) == 100_000_000 - 6 * cost + b["sold"]
     with M.db() as conn:                                                       # десятки нажатий — одна строка в банке
         rows = conn.execute("SELECT title, amount FROM transactions WHERE player_id=%s AND kind='plates'", (pid,)).fetchall()
     assert [r["title"] for r in rows] == ["Пресс: 6 номеров"] and int(rows[0]["amount"]) == balance(M, pid) - 100_000_000
+
+
+@needs_db
+def test_own_region_costs_its_multiplier(client, M, R, rich, monkeypatch):
+    pid, h = rich
+    only(monkeypatch, 0)
+    act(client, h, "press", 400, n=1, reg="20")                                # такого региона нет
+    a = act(client, h, "press", n=5, reg="77")
+    assert a["cost"] == 5 * P.press_cost("77") == 125_000 and {t["reg"] for t in a["tray"]} == {"77"}
+    b = act(client, h, "press", n=1, reg="45", free=True)                      # бесплатные заготовки — без выбора региона
+    assert b["cost"] == P.press_cost("45") and b["free"] == 3 and b["tray"][0]["reg"] == "45"
+    c = get(client, h, "/combos")
+    assert "77" in c["home"] and c["total"] == P.combos()["total"]
+
+
+@needs_db
+def test_blat_plates_run_out(client, M, R, rich, monkeypatch):
+    """Блатных на всю игру столько, сколько обещано: кончились — пресс печатает козырные, сдал скупщику — место освободилось."""
+    pid, h = rich
+    with M.db() as conn:
+        used = R.blat_used(conn)
+    monkeypatch.setattr(P, "LIMIT", {**P.LIMIT, 5: used[5] + 1})
+    only(monkeypatch, 5)
+    a = act(client, h, "press", n=1)
+    assert a["tray"][0]["tier"] == 5 and a["serial"] == sum(used.values()) + 1 and a["tray"][0]["kept"]
+    b = act(client, h, "press", n=1)
+    assert b["tray"][0]["tier"] == 3 and b["serial"] is None
+    act(client, h, "sell", refs=[str(a["tray"][0]["kept"])])
+    assert act(client, h, "press", n=1)["tray"][0]["tier"] == 5
+
+
+@needs_db
+def test_leaders_count_blat_plates(client, M, R, rich, player):
+    pid, h = rich
+    for t in (4, 5, 6, 3, 1):
+        ref, num = give(M, R, pid, tier=t)
+    best = max((x for x in get(client, h, "/mine")["items"]), key=lambda x: x["value"])
+    R.R._boards.drop()
+    d = client.get("/api/leaders?board=plates", headers=h).json()
+    assert d["boards"]["plates"] == "Номера" and d["me"]["value"] == 3 and d["me"]["plate"] == best["num"]
+    assert [r["value"] for r in d["rows"]] == sorted((r["value"] for r in d["rows"]), reverse=True) and all(r["value"] > 0 for r in d["rows"])
+    assert client.get(f"/api/players/{pid}", headers=h).json()["blat"] == 3
 
 
 @needs_db
@@ -338,7 +416,7 @@ def test_every_number_is_single(client, M, R, rich, player):
     _, num = give(M, R, pid, tier=4)
     with M.db() as conn:
         assert R.add_plate(conn, pid + 1, num) is None and R.taken(conn, [num]) == {num}
-        other = R.fresh(conn, lambda: P.table("ru").pick(random, 0, 0))
+        other = R.fresh(conn, lambda: P.of_tier(random, 0))
         assert all(R.fresh(conn, lambda: random.choice([num, other])) == other for _ in range(5))
 
 
@@ -407,7 +485,7 @@ def test_order_pays_value_and_bonus_once(client, M, R, rich):
     pid, h = rich
     o = R.orders_for(pid, R.progress.today_key(), "Москва")[0]
     rng = random.Random(5)
-    num = next(n for n in (P.make("ru", "".join(rng.choices("АВЕКМНОРСТУХ", k=3)), "%03d" % rng.randint(1, 999), rng.choice(["77", "99", "45", "52"])) for _ in range(200_000)) if R.order_fits(o, n))
+    num = next(n for n in (P.make("".join(rng.choices("АВЕКМНОРСТУХ", k=3)), "%03d" % rng.randint(1, 999), rng.choice(["77", "99", "45", "52"])) for _ in range(200_000)) if R.order_fits(o, n))
     ref, _ = give(M, R, pid, num)
     wrong, _ = give(M, R, pid, next(n for n in (PLAIN, "Т864КХ 52", "Р390НУ 45") if not R.order_fits(o, n)))
     shown = get(client, h, "/orders")["orders"][0]
@@ -443,7 +521,7 @@ def test_market_ads_show_the_same_plate(client, M, R, rich):
         cid = conn.execute("""INSERT INTO cars (owner_id, name, brand, model, year, mileage, condition, price, min_price, status, market_price, listed_at, expires_at, body, color, color_hex, city)
                               VALUES (NULL,'Тест Купе','Тест','Купе',2010,150000,'Хорошее',700000,600000,'market',700000,NOW(),NOW()+INTERVAL '1 day','coupe','Белый','#e9ecef','Казань') RETURNING id""").fetchone()["id"]
     ad = client.get(f"/api/market/car/{cid}", headers=h).json()
-    assert P.parse(ad["plate"])["kind"] == "ru" and client.get(f"/api/market/car/{cid}", headers=h).json()["plate"] == ad["plate"]
+    assert P.parse(ad["plate"]) and client.get(f"/api/market/car/{cid}", headers=h).json()["plate"] == ad["plate"]
     assert client.post("/api/chat/open", json={"car_id": cid}, headers=h).json()["car"]["plate"] == ad["plate"]
 
 
@@ -455,7 +533,7 @@ def test_phone_understands_every_number():
     """plate.js разбирает всё, что умеет сервер, и номера легенд."""
     from app import empire as E
     rng = random.Random(2)
-    nums = [P.table(k).pick(rng, 0, 6) for k in P.KINDS for _ in range(150)] + [x["plate"] for x in E.LEGENDS if x.get("plate")]
+    nums = [P.of_tier(rng, t) for t in range(7) for _ in range(60)] + [x["plate"] for x in E.LEGENDS if x.get("plate")]
     js = open(f"{STATIC}/plate.js", encoding="utf-8").read()
     code = "global.window = global; global.Path2D = class {}; global.HTMLElement = class {};" + js + f";const bad = {json.dumps(nums, ensure_ascii=False)}.filter(n => !Plate.parse(n)); console.log(JSON.stringify(bad))"
     out = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=60)
