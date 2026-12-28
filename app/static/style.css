@@ -2484,8 +2484,7 @@ body.with-tabbar .app {
     transform: translate(-50%, 20px);
 }
 
-#splash-subscribe,
-#splash-bot {
+#splash-subscribe {
     padding: 22px 20px;
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 22px;

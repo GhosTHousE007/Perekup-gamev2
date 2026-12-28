@@ -823,7 +823,7 @@ def ask_telegram(pid):
 
 
 def can_write(pid):
-    """Для входа в игру: разрешил ли игрок боту писать. Сбой Telegram никого не запирает: не знаем — пускаем."""
+    """Разрешил ли игрок боту писать: для колокольчика и /stats, вход в игру от этого не зависит. Telegram молчит — считаем, что да."""
     if not telegram_admin.BOT_TOKEN:
         return True
     with M.db(quiet=True) as conn:

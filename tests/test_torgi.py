@@ -351,8 +351,24 @@ def test_everyone_gets_one_reminder(client, M, bot, monkeypatch):
 
 
 @needs_db
-def test_entry_needs_the_right_to_write(client, M, monkeypatch):
-    """Бот не может написать — вход закрыт; разрешил — открыт и сутки не переспрашиваем; Telegram молчит — пускаем."""
+def test_entry_does_not_need_the_right_to_write(client, M, monkeypatch):
+    """Подписан на канал — вход открыт, даже если боту писать нельзя: ответ об этом телефону и не приходит."""
+    from app import torgi as T
+    (a, _), = _fresh(client, M, 1)
+    asked = []
+    monkeypatch.setattr(M, "BOT_TOKEN", "123456:TEST")
+    monkeypatch.setattr(M, "get_player_id", lambda data: a)
+    monkeypatch.setattr(M, "check_subscription", lambda pid, force=False: True)
+    monkeypatch.setattr(T, "can_write", lambda pid: asked.append(pid) and False)
+    r = client.get("/api/subscription")
+    assert r.status_code == 200 and r.json() == {"subscribed": True, "channel_url": M.CHANNEL_URL} and asked == [a]
+    monkeypatch.setattr(M, "check_subscription", lambda pid, force=False: False)
+    assert client.get("/api/subscription").json()["subscribed"] is False and asked == [a]
+
+
+@needs_db
+def test_we_know_whom_the_bot_can_write(client, M, monkeypatch):
+    """Спросили Telegram — сутки не переспрашиваем; заблокировали бота — узнали; Telegram молчит — считаем, что можно."""
     from app import telegram_admin, torgi as T
     (a, _), = _fresh(client, M, 1)
     answers, asked = [False, True], []

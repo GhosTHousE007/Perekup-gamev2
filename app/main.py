@@ -26,7 +26,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool, PoolTimeout
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
 
@@ -4137,7 +4137,7 @@ app.mount(
 # ---------------------------------------------------------
 
 @app.get("/api/subscription")
-def api_subscription(x_telegram_init_data: str | None = Header(default=None)):
+def api_subscription(background: BackgroundTasks, x_telegram_init_data: str | None = Header(default=None)):
     player_id = get_player_id(x_telegram_init_data)
     _me.set(player_id)
     code = start_param_of(x_telegram_init_data)
@@ -4151,7 +4151,9 @@ def api_subscription(x_telegram_init_data: str | None = Header(default=None)):
         return {"subscribed": True, "channel_url": CHANNEL_URL}
 
     subscribed = check_subscription(player_id, force=True)
-    return {"subscribed": subscribed, "channel_url": CHANNEL_URL, "bot_ok": not subscribed or torgi.can_write(player_id)}
+    if subscribed:
+        background.add_task(torgi.can_write, player_id)        # уже после ответа: вход от этого не зависит и не ждёт
+    return {"subscribed": subscribed, "channel_url": CHANNEL_URL}
 
 
 # ---------------------------------------------------------
