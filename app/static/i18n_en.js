@@ -118,6 +118,16 @@ window.I18N_EN_P = Object.assign(window.I18N_EN_P || {}, {
 /*PARTS-END*/
 /*TORGI-BEGIN*/
 Object.assign(window.I18N_EN, {
+"Включи уведомления": "Turn on notifications",
+"Подарок за уведомления": "Notification gift",
+"Нажми «Старт» в боте": "Press Start in the bot",
+"Они у тебя включены, забирай": "They're already on, claim it",
+"И вернись сюда за подарком": "Then come back for the gift",
+"Торги и война районов": "Auctions and district wars",
+"Не разрешил, и ладно. Включить можно в любой момент": "No problem. You can turn them on any time",
+"Бот пока не может тебе написать. Нажми в чате «Старт»": "The bot can't message you yet. Press Start in its chat",
+"🔔 Уведомления включены": "🔔 Notifications are on",
+"Telegram не ответил, попробуй ещё раз": "Telegram didn't respond, try again",
 "🫧 Ультразвуковая ванна теперь стоит на складе б/у и работает из любого города": "🫧 Your ultrasonic bath is now in the used parts storage and works from any city",
 "Возврат за лишнюю ультразвуковую ванну": "Refund for the extra ultrasonic bath",
 "Японский вечер": "Japanese night",

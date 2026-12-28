@@ -331,7 +331,7 @@ def test_everyone_gets_one_reminder(client, M, bot, monkeypatch):
         assert "через 14 минут" in mine["text"] or "через 15 минут" in mine["text"]
         assert "Билет у тебя есть" in mine["text"] and "Первый билет бесплатно" in other["text"]
         rows = other["reply_markup"]["inline_keyboard"]
-        assert rows[0][0]["web_app"]["url"].endswith("/?go=mp") and len(rows) == 1
+        assert rows[0][0]["web_app"]["url"].endswith("/?go=mp") and rows[1][0]["callback_data"] == "mp_mute"
         with M.db() as conn:
             row = conn.execute("SELECT * FROM mp_cast WHERE hour=%s", (hour,)).fetchone()
             dead = conn.execute("SELECT dead_at FROM bot_state WHERE player_id=%s", (c,)).fetchone()
@@ -364,6 +364,40 @@ def test_entry_does_not_need_the_right_to_write(client, M, monkeypatch):
     assert r.status_code == 200 and r.json() == {"subscribed": True, "channel_url": M.CHANNEL_URL} and asked == [a]
     monkeypatch.setattr(M, "check_subscription", lambda pid, force=False: False)
     assert client.get("/api/subscription").json()["subscribed"] is False and asked == [a]
+
+
+@needs_db
+def test_gift_for_notifications(client, M, monkeypatch):
+    """Подарок один раз и только когда бот правда может писать; владельцу пишем, когда уведомления именно включились."""
+    from app import telegram_admin, torgi as T
+    (a, _), (b, _) = _fresh(client, M, 2)
+    told, can = [], {"ok": False}
+    monkeypatch.setattr(M, "_notify_admin", lambda text, team=False: told.append(text))
+    monkeypatch.setattr(telegram_admin, "BOT_TOKEN", "123456:TEST")
+    monkeypatch.setattr(T, "ask_telegram", lambda pid: can["ok"])
+    H = lambda pid: {"X-Telegram-Init-Data": f"dev:{pid}"}
+    state = lambda pid: client.get("/api/state", headers=H(pid)).json()
+    money = state(a)["balance"]
+    assert T.can_write(a) is False and state(a)["bell"] == {"on": False, "gift": T.BELL_GIFT}
+    assert client.post("/api/bell", headers=H(a)).json() == {"ok": False} and state(a)["balance"] == money
+    can["ok"] = None
+    assert client.post("/api/bell", headers=H(a)).status_code == 503 and not told
+    can["ok"] = True
+    assert client.post("/api/bell", headers=H(a)).json() == {"ok": True, "paid": T.BELL_GIFT}
+    assert client.post("/api/bell", headers=H(a)).json() == {"ok": True, "paid": 0}
+    now = state(a)
+    assert now["balance"] == money + T.BELL_GIFT and now["bell"] == {"on": True, "gift": 0}
+    assert len(told) == 1 and str(a) in told[0] and "Всего подключено" in told[0]
+    assert client.post("/api/bell", headers=H(b)).json()["paid"] and len(told) == 1       # и так были включены
+    client.post("/api/mp/notify", json={"on": False}, headers=H(b))
+    assert state(b)["bell"]["on"] is False
+    client.post("/api/mp/notify", json={"on": True}, headers=H(b))
+    assert len(told) == 2
+    with M.db() as conn:
+        T._cast_save("нет", 0, 0, 0, [b])
+    T.bot_alive(b)
+    T.bot_alive(b)
+    assert len(told) == 3 and "Старт" in told[2]
 
 
 @needs_db

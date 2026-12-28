@@ -76,6 +76,7 @@ def init_tables(conn):
             player_id BIGINT PRIMARY KEY, muted BOOLEAN NOT NULL DEFAULT FALSE, dead_at TIMESTAMPTZ
         )""")
     M.add_column(conn, "bot_state", "ok_at", "TIMESTAMPTZ")       # когда последний раз убедились, что писать можно
+    M.add_column(conn, "bot_state", "gift_at", "TIMESTAMPTZ")     # когда забрал подарок за уведомления: он один на игрока
     conn.execute("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     conn.execute("INSERT INTO app_settings (key, value) VALUES ('mp_secret', %s) ON CONFLICT DO NOTHING", (secrets.token_hex(16),))
     if conn.execute("INSERT INTO app_settings (key, value) VALUES ('mp_past', '1') ON CONFLICT DO NOTHING RETURNING key").fetchone():
@@ -683,8 +684,31 @@ def api_mp_unpark(data: MpCarInput, x_telegram_init_data: str | None = Header(de
 def api_mp_notify(data: MpNotifyInput, x_telegram_init_data: str | None = Header(default=None)):
     me = M.player_id_from_header(x_telegram_init_data)
     with M.db(quiet=True) as conn:
-        set_notify(conn, me, data.on)
+        turned = set_notify(conn, me, data.on)
+    if turned:
+        tell_owner(me, "в торгах", M.tg_user_of(x_telegram_init_data))
     return {"ok": True, "on": data.on}
+
+
+@router.post("/api/bell")
+@M.retry_deadlock
+def api_bell(x_telegram_init_data: str | None = Header(default=None)):
+    """Карточка «Включи уведомления» в меню: проверяем у Telegram, что бот правда может писать, включаем и даём подарок."""
+    me = M.player_id_from_header(x_telegram_init_data)
+    ok = ask_telegram(me) if telegram_admin.BOT_TOKEN else True      # соединение с базой на это время не держим
+    if ok is None:
+        raise HTTPException(503, "Telegram не ответил, попробуй ещё раз")
+    if not ok:
+        return {"ok": False}                                         # бот заблокирован или разрешения нет: поможет «Старт»
+    with M.db() as conn:
+        turned = set_notify(conn, me, True)
+        paid = bool(conn.execute("UPDATE bot_state SET gift_at=NOW(), ok_at=NOW() WHERE player_id=%s AND gift_at IS NULL RETURNING player_id", (me,)).fetchone())
+        if paid:
+            conn.execute("UPDATE players SET balance = balance + %s WHERE id=%s", (BELL_GIFT, me))
+            M.log_transaction(conn, me, "bonus", "Подарок за уведомления", BELL_GIFT)
+    if turned:
+        tell_owner(me, "карточка в меню", M.tg_user_of(x_telegram_init_data), paid)
+    return {"ok": True, "paid": BELL_GIFT if paid else 0}
 
 
 # =====================================================================
@@ -726,6 +750,34 @@ def parked_view(conn, pid):
     return [dict(r) for r in conn.execute("""
         SELECT id, name, year, mileage, condition, brand, model, body, color, color_hex, market_price, purchase_price, city
         FROM cars WHERE owner_id=%s AND status='parked' ORDER BY id""", (pid,)).fetchall()]
+
+
+BELL_GIFT = 100_000                   # подарок за включённые уведомления
+
+
+@live.per_tx("bot_state")
+def bell_row(conn, pid):
+    return conn.execute("SELECT muted, dead_at, gift_at FROM bot_state WHERE player_id=%s", (pid,)).fetchone() or {}
+
+
+def bell_view(conn, pid):
+    """Для карточки в меню: включены ли уведомления и сколько за них дадут (0 — подарок уже забрал)."""
+    row = bell_row(conn, pid)
+    return {"on": not row.get("muted") and not row.get("dead_at"), "gift": 0 if row.get("gift_at") else BELL_GIFT}
+
+
+def tell_owner(pid, how, user=None, paid=False):
+    """Владельцу в бот: игрок включил уведомления. Только если до этого они у него были выключены."""
+    try:
+        with M.db(quiet=True) as conn:
+            nick = (conn.execute("SELECT nickname FROM players WHERE id=%s", (pid,)).fetchone() or {}).get("nickname")
+            total = conn.execute("""SELECT COUNT(*) AS n FROM players p LEFT JOIN bot_state b ON b.player_id=p.id
+                                    WHERE p.banned IS NULL AND b.dead_at IS NULL AND b.muted IS NOT TRUE""").fetchone()["n"]
+        u = user or {}
+        M._notify_admin(f"🔔 <b>Включил уведомления</b>\n\n👤 {M._who_html(pid, u.get('first_name'), u.get('last_name'), u.get('username'), nick)}\n"
+                        f"📍 Где: {how}{f' · подарок {M.money_text(BELL_GIFT)} ₽' if paid else ''}\n📊 Всего подключено: <b>{total}</b>")
+    except Exception as error:  # noqa: BLE001 — сообщение владельцу не повод ломать игроку кнопку
+        print(f"[BELL NOTIFY ERROR] {type(error).__name__}: {error}")
 
 
 _mine = live.personal(600)            # игрок → его машины на стоянке, есть ли место в гараже, напоминания
@@ -793,18 +845,23 @@ _cast = {"hour": None, "done": set()}
 
 
 def set_notify(conn, pid, on):
-    """Включить или выключить напоминания. Включил — значит, и боту писать можно: снова пробуем."""
+    """Включить или выключить напоминания. Включил — значит, и боту писать можно: снова пробуем.
+    True — были выключены или не доходили, а теперь включены."""
+    was = conn.execute("SELECT muted, dead_at FROM bot_state WHERE player_id=%s FOR UPDATE", (pid,)).fetchone() or {}
     conn.execute("""INSERT INTO bot_state (player_id, muted, dead_at) VALUES (%s,%s,NULL)
                     ON CONFLICT (player_id) DO UPDATE SET muted=EXCLUDED.muted, dead_at=CASE WHEN EXCLUDED.muted THEN bot_state.dead_at END""",
                  (pid, not on))
-    conn.after.append(lambda: _mine.drop(pid))
+    conn.after.append(lambda: live.changed(pid))
+    return bool(on and (was.get("muted") or was.get("dead_at")))
 
 
 def bot_alive(pid):
     """Игрок написал боту /start — теперь ему снова можно писать."""
     with M.db(quiet=True) as conn:
-        conn.execute("UPDATE bot_state SET dead_at=NULL WHERE player_id=%s AND dead_at IS NOT NULL", (pid,))
-        conn.after.append(lambda: _mine.drop(pid))
+        back = conn.execute("UPDATE bot_state SET dead_at=NULL WHERE player_id=%s AND dead_at IS NOT NULL RETURNING muted", (pid,)).fetchone()
+        conn.after.append(lambda: live.changed(pid))
+    if back and not back["muted"]:
+        tell_owner(pid, "нажал «Старт» в боте")
 
 
 def ask_telegram(pid):
@@ -833,9 +890,13 @@ def can_write(pid):
     if ok is None:
         return True
     with M.db(quiet=True) as conn:
+        was = conn.execute("SELECT muted, dead_at FROM bot_state WHERE player_id=%s FOR UPDATE", (pid,)).fetchone() or {}
         conn.execute("""INSERT INTO bot_state (player_id, dead_at, ok_at) VALUES (%(p)s, CASE WHEN %(ok)s THEN NULL ELSE NOW() END, CASE WHEN %(ok)s THEN NOW() END)
                         ON CONFLICT (player_id) DO UPDATE SET dead_at=EXCLUDED.dead_at, ok_at=EXCLUDED.ok_at""", {"p": pid, "ok": ok})
-        conn.after.append(lambda: _mine.drop(pid))
+        if bool(was.get("dead_at")) == ok:                         # стало иначе, чем телефон думает
+            conn.after.append(lambda: live.changed(pid))
+    if ok and was.get("dead_at") and not was.get("muted"):
+        tell_owner(pid, "разрешил при входе в игру")
     return ok
 
 
@@ -898,7 +959,8 @@ def cast_text(hour, lots, ticket, minutes=E.MP_REMIND):
 
 def cast_markup():
     return {"inline_keyboard": [
-        [{"text": "🔨 Открыть торги", "web_app": {"url": f"{telegram_admin.WEBAPP_URL}/?go=mp"}, "style": "success"}]]}
+        [{"text": "🔨 Открыть торги", "web_app": {"url": f"{telegram_admin.WEBAPP_URL}/?go=mp"}, "style": "success"}],
+        [{"text": "🔕 Не напоминать", "callback_data": "mp_mute"}]]}
 
 
 def _cast_part(hour, stage, last_id):

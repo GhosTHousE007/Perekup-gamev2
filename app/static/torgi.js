@@ -38,6 +38,7 @@ window.Torgi = (() => {
 
     function applyState(st) {
         const e = st && st.empire;
+        bell(st && st.bell);
         if (!e || !e.mp) return;
         B = e.mp;
         NOW = B.now;
@@ -85,6 +86,55 @@ window.Torgi = (() => {
             el.innerHTML = `<i>${h.icon}</i><span><b>${esc(h.title)}</b><small>${sub}</small></span><em></em>`;
         }
         el.lastElementChild.textContent = right;
+    }
+
+    // ---------- карточка «Включи уведомления»: по желанию, с подарком. Закрыл — неделю не показываем ----------
+    let bellBusy = false, bellStart = false, bellGift = 0;
+    function bell(b) {
+        const el = $("menu-bell");
+        if (!el || !b || bellBusy) return;
+        bellGift = b.gift;
+        const off = Date.now() < Number(store("bell-off") || 0);
+        if (!b.gift || off || !gameState?.nickname || locked()) { el.classList.add("hidden"); return; }
+        el.classList.remove("hidden");
+        const key = [b.on, b.gift, bellStart].join();
+        if (el.dataset.k === key) return;
+        el.dataset.k = key;
+        el.innerHTML = `<button class="mbl-go" onclick="Torgi.bellOn()"><i>🔔</i><span><b>${b.on ? "Подарок за уведомления" : bellStart ? "Нажми «Старт» в боте" : "Включи уведомления"}</b>
+            <small>${b.on ? "Они у тебя включены, забирай" : bellStart ? "И вернись сюда за подарком" : "Торги и война районов"}</small></span><em>+${num(b.gift)} ₽</em></button>
+            <button class="mbl-x" aria-label="Закрыть" onclick="Torgi.bellOff()">✕</button>`;
+    }
+    function bellOff() { hapt(); store("bell-off", String(Date.now() + 7 * 864e5)); $("menu-bell").classList.add("hidden"); }
+    // Окно «Разрешить» показывает сам Telegram. null — окна нет (старое приложение) или ответа не дождались
+    const askWrite = () => new Promise(res => {
+        const W = window.Telegram && Telegram.WebApp;
+        if (!W || !W.requestWriteAccess || (W.isVersionAtLeast && !W.isVersionAtLeast("6.9"))) return res(null);
+        setTimeout(() => res(null), 60e3);
+        try { W.requestWriteAccess(ok => res(!!ok)); } catch (e) { res(null); }
+    });
+    async function bellOn() {
+        if (bellBusy) return;
+        bellBusy = true; hapt();
+        const el = $("menu-bell"); el.classList.add("busy");
+        try {
+            if (!gameState.bell.on && !bellStart && await askWrite() === false) { toast("Не разрешил, и ладно. Включить можно в любой момент", "info"); return; }
+            const r = await post("/api/bell");
+            if (!r.ok) {                                         // бота заблокировали или не запускали: окно не помогло
+                const again = bellStart;
+                bellStart = true; gameState.bell.on = false;
+                if (again) toast("Бот пока не может тебе написать. Нажми в чате «Старт»", "info", 5000);
+                const url = "https://t.me/perekupcargamebot?start=play", W = window.Telegram && Telegram.WebApp;
+                if (W && W.openTelegramLink) W.openTelegramLink(url); else window.open(url, "_blank");
+                return;
+            }
+            bellStart = false; gameState.bell = { on: true, gift: 0 };
+            if (D) { D.notify = true; D.bot_dead = false; }
+            haptic("success");
+            if (r.paid && window.Empire && Empire.burst) { const q = el.getBoundingClientRect(); Empire.burst(q.left + q.width / 2, q.top + q.height / 2, { emoji: ["🔔", "💵", "✨"], n: 18 }); }
+            toast(r.paid ? `🔔 Уведомления включены. Подарок: +${num(r.paid)} ₽` : "🔔 Уведомления включены", "success", 4500);
+            if (window.loadState) loadState().catch(() => {});
+        } catch (e) { toast(e.message, "error"); }
+        finally { bellBusy = false; el.classList.remove("busy"); bell(gameState.bell); }
     }
 
     // Плашка: за 15 минут, за минуту и когда торги начались. Закрыл — про этот зал больше не напомним
@@ -327,8 +377,7 @@ window.Torgi = (() => {
         const on = !(D.notify && !D.bot_dead);
         try {
             if (on && D.bot_dead) {
-                const W = window.Telegram && Telegram.WebApp;
-                const ok = await new Promise(res => { try { W.requestWriteAccess(res); setTimeout(() => res(null), 30e3); } catch (e) { res(null); } });
+                const ok = await askWrite();
                 if (ok === false) { toast("Без разрешения бот не сможет написать", "info"); return; }
                 if (ok === null) { toast("Открой чат с ботом и нажми «Старт», тогда он сможет написать", "info", 5000); return; }
             }
@@ -339,5 +388,5 @@ window.Torgi = (() => {
         } catch (e) { toast(e.message, "error"); }
     }
 
-    return { applyState, beat, open, tab: setTab, backToMenu, onScreen, refresh, pick, more, buy, enter, unpark, notify, fromLink, clock, msTo };
+    return { applyState, bellOn, bellOff, beat, open, tab: setTab, backToMenu, onScreen, refresh, pick, more, buy, enter, unpark, notify, fromLink, clock, msTo };
 })();

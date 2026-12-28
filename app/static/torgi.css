@@ -135,3 +135,17 @@
 @media (max-height: 700px) { .menu-mp.st-calm { display: none; } }
 @media (max-height: 620px) { .menu-mp { min-height: 34px; padding: 3px 12px; } .menu-mp b { display: none; } .menu-mp small { margin: 0; color: #fff; font-size: 12.5px; } .menu-mp i { font-size: 18px; } }
 @media (prefers-reduced-motion: reduce) { .menu-mp.st-live { animation: none; } .mp-bar { transition: opacity .2s; transform: none; } }
+
+/* «Включи уведомления»: на месте спокойной карточки торгов, чтобы меню не выросло */
+.menu-bell { display: flex; align-items: stretch; width: 100%; min-width: 0; min-height: 46px; border-radius: 16px; border: 1px solid rgba(57, 201, 138, .55); background: linear-gradient(100deg, rgba(57, 201, 138, .3), #171a22 72%); color: #fff; }
+.menu-bell.hidden { display: none; } .menu-bell.busy { filter: saturate(.4) brightness(.8); }
+.menu-bell:not(.hidden) + .menu-mp.st-calm { display: none; }
+.menu-bell button { border: 0; background: none; color: inherit; font: inherit; }
+.mbl-go { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 6px 0 6px 12px; text-align: left; }
+.mbl-go i { flex: none; font-style: normal; font-size: 21px; line-height: 1; }
+.mbl-go span { flex: 1; min-width: 0; }
+.mbl-go b { display: block; font-size: 14px; font-weight: 900; line-height: 1.2; }
+.mbl-go small { display: block; margin-top: 1px; color: #a9c9ba; font-size: 11.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mbl-go em { flex: none; font-style: normal; font-size: 13.5px; font-weight: 900; color: #5fe0ab; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mbl-x { flex: none; width: 40px; color: #8d94a3; font-size: 14px; }
+@media (max-height: 700px) { .menu-bell { min-height: 36px; } .mbl-go { padding-top: 3px; padding-bottom: 3px; } .mbl-go small { display: none; } .mbl-go i { font-size: 18px; } }

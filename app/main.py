@@ -4388,6 +4388,7 @@ def gather(conn, pid):
                (SELECT json_agg(json_build_object('city', city, 'day', day, 'paddle', paddle, 'reminded', reminded, 'state', state)
                                 ORDER BY day, city)
                 FROM auction_regs WHERE player_id=%(p)s AND day>=%(day)s) AS auction,
+               (SELECT row_to_json(b) FROM bot_state b WHERE b.player_id=%(p)s) AS bell,
                (SELECT row_to_json(x) FROM ({reviews.RATING_SQL}) x) AS rating
     """, {"p": pid, "today": progress.today_key(), "day": day}).fetchone()
     museum = r["museum"] or []
@@ -4399,6 +4400,7 @@ def gather(conn, pid):
     profit_totals.put(conn, (int(r["profit"][0]), int(r["profit"][1])), pid)
     auc_regs.put(conn, r["auction"] or [], pid, day)
     reviews.player_rating.put(conn, reviews.rating_view(r["rating"]), pid)
+    torgi.bell_row.put(conn, r["bell"] or {}, pid)
 
 
 @app.get("/api/state")
@@ -4480,6 +4482,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
             "world": world_brief(conn, pid),
             "auction": auction_brief(conn, pid),
             "empire": empire_info,
+            "bell": torgi.bell_view(conn, pid),
             "parked": parked,
             "garage": cars
         }
