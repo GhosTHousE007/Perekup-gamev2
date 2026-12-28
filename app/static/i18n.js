@@ -76,11 +76,15 @@ function translit(s) {
         return out;
     });
 }
+// Буквы на номерах машин похожи на латинские: «О777РЕ 86» пишем как O777PE 86, а не транслитом
+const LOOK = { А: "A", В: "B", Е: "E", К: "K", М: "M", Н: "H", О: "O", Р: "P", С: "C", Т: "T", У: "Y", Х: "X" };
+const look = s => s.replace(/[АВЕКМНОРСТУХ]/g, c => LOOK[c]);
+const PLATE = /(?<![А-Яа-яЁё])[АВЕКМНОРСТУХ]\d{3}[АВЕКМНОРСТУХ]{2}(?= ?\d{2,3}(?!\d))|(?<=(?:Серия|Буквы|буквы|Три|букву) «)[АВЕКМНОРСТУХ]{1,3}(?=»)/g;
 function t(s) {
     if (lang !== "en" || !s || !CY.test(s) || !prepare()) return s;
     const hit = cache.get(s);
     if (hit !== undefined) return hit;
-    const n = norm(s);
+    const n = norm(s).replace(PLATE, look);
     let out = exact.get(n);
     if (out === undefined) out = byPattern(n) ?? undefined;
     if (out === undefined && depth < 4) out = bySentences(n);
@@ -90,7 +94,7 @@ function t(s) {
         out = lead + out + tail;
     } else {
         (window.__i18nFrag = window.__i18nFrag || new Set()).add(n);
-        out = s.replace(re, m => exact.get(m) ?? m);
+        out = s.replace(PLATE, look).replace(re, m => exact.get(m) ?? m);
         if (CY.test(out)) { (window.__i18nMiss = window.__i18nMiss || new Set()).add(n); out = translit(out); }
     }
     out = numFix(out);
@@ -162,5 +166,5 @@ function render() {
 }
 start();
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", render); else render();
-return { t, set, render, get lang() { return lang; } };
+return { t, look, set, render, get lang() { return lang; } };
 })();

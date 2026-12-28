@@ -107,11 +107,9 @@ def put_car(C, M, prefix='car', at=(0, 0), yaw=0, paint=None):
 PLATES = {}
 
 
-def plate_tex(text, region='77'):
+def plate_img(text, region='77'):
     """Номер: белый, российский."""
     from PIL import Image, ImageDraw, ImageFont
-    key = f'pl_{text}_{region}'
-    if key in PLATES: return PLATES[key]
     W, H = 520, 112; im = Image.new('RGB', (W, H), (246, 246, 242)); d = ImageDraw.Draw(im); F = '/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf'
     d.rounded_rectangle([3, 3, W - 4, H - 4], 9, outline=(20, 20, 20), width=4); d.line([404, 4, 404, H - 4], fill=(20, 20, 20), width=3)
     def put(ch, x, size, base):
@@ -119,7 +117,13 @@ def plate_tex(text, region='77'):
     for ch, x, z in zip(text, (46, 112, 170, 228, 290, 350), (74, 96, 96, 96, 74, 74)): put(ch, x, z, 94)
     for i, ch in enumerate(region): put(ch, 404 + 58 + (i - (len(region) - 1) / 2) * 34, 58, 66)
     put('RUS', 440, 20, 96); d.rectangle([466, 80, 496, 87], fill=(250, 250, 250)); d.rectangle([466, 87, 496, 93], fill=(28, 71, 184)); d.rectangle([466, 93, 496, 99], fill=(213, 43, 30))
-    fn = f'{conf.WORK}/_pl{os.getpid()}.png'; im.save(fn); img = D.images.load(fn, check_existing=False); img.pack(); img.name = key
+    return im
+
+
+def plate_tex(text, region='77'):
+    key = f'pl_{text}_{region}'
+    if key in PLATES: return PLATES[key]
+    im = plate_img(text, region); fn = f'{conf.WORK}/_pl{os.getpid()}.png'; im.save(fn); img = D.images.load(fn, check_existing=False); img.pack(); img.name = key
     m = D.materials.new(key); m.use_nodes = True; nt = m.node_tree; t = nt.nodes.new('ShaderNodeTexImage'); t.image = img; nt.links.new(t.outputs[0], nt.nodes['Principled BSDF'].inputs['Base Color']); nt.nodes['Principled BSDF'].inputs['Roughness'].default_value = .45
     PLATES[key] = m; return m
 

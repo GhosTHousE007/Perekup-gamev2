@@ -832,6 +832,7 @@ function setChrome(name) {
     document.getElementById("home-bar")?.classList.toggle("hidden", name === "home" || name === "menu");
     document.body.classList.toggle("on-home", name === "home");
     document.body.classList.toggle("on-menu", name === "menu");
+    document.body.classList.toggle("on-plates", name === "plates");
 
     if (name === "menu") window.MenuCar?.start();
     else window.MenuCar?.stop();
@@ -1012,6 +1013,7 @@ function showScreen(name) {
     if (name === "auction" && window.Auction) Auction.open();
     if (window.Empire) Empire.onScreen(name);
     if (window.Torgi) Torgi.onScreen(name);
+    if (window.Nomera) Nomera.onScreen(name);
     if (name === "menu") {
         loadAppointments();
         loadStateIfOld().catch(() => {});
@@ -1029,6 +1031,7 @@ function goHome() {
         showScreen("menu");
         return;
     }
+    if (currentScreen === "plates") { Nomera.back(); return; }
     if (currentScreen === "home" || MENU_SCREENS.includes(currentScreen)) {
         showScreen(currentScreen === "createListing" ? "garage" : "menu");
         return;
@@ -1241,6 +1244,7 @@ async function loadState() {
         if (window.Empire) Empire.applyState(gameState);
         if (window.War) War.applyState(gameState);
         if (window.Torgi) Torgi.applyState(gameState);
+        if (window.Nomera) Nomera.applyState(gameState);
         if (window.LegendFX) LegendFX.offer(gameState.empire?.new_legends);   // выбил легенду — праздник
         renderHomeAppointments();
         const aucBadge = document.getElementById("badge-auction");
@@ -1459,6 +1463,7 @@ async function loadGarage() {
                 ${car.legend ? "" : ownAvgHTML(car)}
                 ${car.is_listed ? `<p class="muted small">Цена в объявлении: ${money(car.listing_price)}</p>` : ""}
                 ${defectsHTML(car.defects)}
+                ${window.Nomera ? Nomera.carRow(car) : ""}
 
                 <div class="car-card-actions">
                     ${car.legend
@@ -1499,6 +1504,7 @@ async function prepareListing(carId) {
             <h3>${safe(car.name)}</h3>
             <p>${safe(car.year)} год · ${km(car.mileage)} · ${safe(car.condition || "")}</p>
             ${car.purchase_price ? `<p>Куплено за <strong>${money(car.purchase_price)}</strong></p>` : ""}
+            ${window.Nomera ? Nomera.carRow(car, true) : ""}
             ${defectsHTML(car.defects)}
         `;
         listingCar = { ...car, newbie: Number(state.newbie_sales || 0) };
@@ -4906,6 +4912,7 @@ let levelUpShowing = false;
 async function showLevelUp(levels) {
     if (levelUpShowing || !levels.length) return;
     levelUpShowing = true;
+    while (window.Nomera && Nomera.reveal) await wait(400);      // номер ещё печатается: окно закрыло бы самый интересный момент
     let data;
     try { data = await api("/api/progress"); } catch (e) { levelUpShowing = false; return; }
     const top = Math.max(...levels);

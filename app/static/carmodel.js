@@ -235,66 +235,10 @@ const VS = `
     gl_Position = projectionMatrix * viewMatrix * wp;
   }`;
 
-// ---------- номерной знак: белый российский номер (520×112 мм) ----------
-// «А001АА 77», «П000ЕР», «ООМ 500» (буквы подряд — как говорят вслух: О 500 ОМ). Без региона справа только RUS и флаг.
+// ---------- номерной знак 520×112 мм, рисует plate.js ----------
 const PLATE = [.52, .112];
 const E34_PLATES = [[2.352, .335, 0, 1], [-2.262, .722, 0, -1, "trunk"]];   // у e34.bin мест в файле нет
-function plateParts(text) {
-  const s = String(text || "").toUpperCase().replace(/[^0-9A-ZА-ЯЁ]/g, "");
-  let m = /^([A-ZА-ЯЁ])(\d{3})([A-ZА-ЯЁ]{2})(\d{2,3})?$/.exec(s);
-  if (m) return {a: m[1], d: m[2], b: m[3], reg: m[4] || ""};
-  m = /^([A-ZА-ЯЁ])([A-ZА-ЯЁ]{2})(\d{3})(\d{2,3})?$/.exec(s);
-  if (m) return {a: m[1], d: m[3], b: m[2], reg: m[4] || ""};
-  return s ? {raw: s.slice(0, 9), reg: ""} : null;
-}
-const plateCache = {};
-function plateCanvas(text) {
-  const P = plateParts(text);
-  if (!P) return null;
-  const key = JSON.stringify(P);
-  if (plateCache[key]) return plateCache[key];
-  const W = 1040, H = 224, c = document.createElement("canvas"); c.width = W; c.height = H;
-  const x = c.getContext("2d");
-  const rr = (l, t, w, h, r) => { x.beginPath(); x.moveTo(l + r, t); x.arcTo(l + w, t, l + w, t + h, r); x.arcTo(l + w, t + h, l, t + h, r); x.arcTo(l, t + h, l, t, r); x.arcTo(l, t, l + w, t, r); x.closePath(); };
-  x.fillStyle = "#1a1a1a"; rr(0, 0, W, H, 22); x.fill();
-  x.fillStyle = "#f4f4f0"; rr(5, 5, W - 10, H - 10, 18); x.fill();
-  x.strokeStyle = "#141414"; x.lineWidth = 7; rr(14, 14, W - 28, H - 28, 14); x.stroke();
-  const FONT = (h) => `bold ${h}px "Roboto Condensed", "Arial Narrow", Arial, sans-serif`;
-  // знак в своей клетке: узкий шрифт сжимаем по ширине, как на настоящем номере
-  const glyph = (ch, cx, base, h, box) => {
-    x.font = FONT(h);
-    const w = x.measureText(ch).width || 1, k = Math.min(1.05, box / w);
-    x.save(); x.translate(cx, base); x.scale(k, 1); x.textAlign = "center"; x.textBaseline = "alphabetic"; x.fillText(ch, 0, 0); x.restore();
-  };
-  x.fillStyle = "#111";
-  const split = 808;                                      // граница поля региона
-  if (P.raw) {
-    const n = P.raw.length, box = Math.min(98, (split - 60) / n);
-    [...P.raw].forEach((ch, i) => glyph(ch, 40 + box * (i + .5), 178, 150, box * .92));
-  } else {
-    const base = 186;
-    glyph(P.a, 92, base, 128, 84);
-    [...P.d].forEach((ch, i) => glyph(ch, 206 + i * 104, base, 168, 92));
-    [...P.b].forEach((ch, i) => glyph(ch, 556 + i * 100, base, 128, 84));
-  }
-  x.fillRect(split, 14, 6, H - 28);
-  const rx = (split + W - 14) / 2;
-  const flag = (cx, top, w, h) => {
-    x.fillStyle = "#f4f4f0"; x.fillRect(cx - w / 2, top, w, h / 3); x.fillStyle = "#1c47b8"; x.fillRect(cx - w / 2, top + h / 3, w, h / 3);
-    x.fillStyle = "#d52b1e"; x.fillRect(cx - w / 2, top + h * 2 / 3, w, h / 3);
-    x.strokeStyle = "#141414"; x.lineWidth = 2; x.strokeRect(cx - w / 2, top, w, h);
-  };
-  x.fillStyle = "#111";
-  if (P.reg) {
-    [...P.reg].forEach((ch, i, a) => glyph(ch, rx + (i - (a.length - 1) / 2) * (a.length > 2 ? 62 : 74), 140, 124, a.length > 2 ? 58 : 70));
-    x.font = FONT(38); x.textAlign = "left"; x.textBaseline = "alphabetic"; x.fillText("RUS", rx - 78, 194);
-    flag(rx + 52, 166, 48, 30);
-  } else {
-    x.font = FONT(60); x.textAlign = "center"; x.textBaseline = "alphabetic"; x.fillText("RUS", rx, 118);
-    flag(rx, 138, 86, 52);
-  }
-  return (plateCache[key] = c);
-}
+const plateCanvas = text => window.Plate ? Plate.canvas(String(text || ""), 1040) : null;
 // Где на модели номера: [x, y, z, 1 — спереди / -1 — сзади, деталь, на которой висит]
 const platesOf = d => (d && d.meta && d.meta.plates) || (d && d.head && d.head.v === 1 ? E34_PLATES : []);
 // Простой номер для сцен с обычными материалами (меню, аукцион): плоскость с текстурой, повёрнутая наружу
@@ -303,13 +247,19 @@ function plateMesh(T, text, spec, tint = 0xd8d8d8) {
   if (!cv) return null;
   const tex = new T.CanvasTexture(cv);
   tex.anisotropy = 4;
-  const m = new T.Mesh(new T.PlaneGeometry(PLATE[0], PLATE[1]), new T.MeshBasicMaterial({map: tex, color: tint}));
+  const m = new T.Mesh(new T.PlaneGeometry(PLATE[0], PLATE[1]), new T.MeshBasicMaterial({map: tex, color: tint, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1200}));   // чуть ближе кузова: у некоторых моделей место номера утоплено
   m.position.set(spec[0], spec[1], spec[2]); m.rotation.y = spec[3] > 0 ? Math.PI / 2 : -Math.PI / 2;
   m.userData.plate = true;
   return m;
 }
+// Повесить номер на машину сцены: car — группа в координатах модели, d — её данные. Прежний снимается
+function putPlate(T, car, d, text, tint) {
+  (car.userData.plates || []).forEach(m => { car.remove(m); m.material.map.dispose(); m.material.dispose(); m.geometry.dispose(); });
+  car.userData.plates = text ? platesOf(d).map(sp => plateMesh(T, text, sp, tint)).filter(Boolean) : [];
+  car.userData.plates.forEach(m => car.add(m));
+}
 
-return {load, use, urlFor, keyFor, bodyOf, geometry, center, corners, VS, fetchModel, geometryOf, forget, URL, PLATE, plateCanvas, plateParts, platesOf, plateMesh,
+return {load, use, urlFor, keyFor, bodyOf, geometry, center, corners, VS, fetchModel, geometryOf, forget, URL, PLATE, plateCanvas, platesOf, plateMesh, putPlate,
         get meta() { return data ? data.meta : null; }, get ready() { return !!data; }, get data() { return data; },
         get version() { return ver; }, get active() { return activeUrl; }, get own() { return activeUrl !== URL; }};
 })();

@@ -1364,9 +1364,10 @@ def nice_price(value):
 
 def market_avg(car, mine=False):
     """Средний рынок: сколько стоит такая машина без скрытых поломок. Это та же цена, от которой считают покупатели.
-    У чужого объявления — по городу продавца, у своей машины (mine) — по городу, где она сейчас."""
+    У чужого объявления — по городу продавца, у своей машины (mine) — по городу, где она сейчас, и вместе с её номером:
+    красивый номер на чужой машине продавец не замечает, это находка для внимательных."""
     if mine:
-        return nice_price(car_base(car) * city_factor(car))
+        return nice_price(car_base(car) * city_factor(car) + int(car.get("plate_add") or 0))
     w = parse_wreck(car.get("wreck"))
     return nice_price(w["full"] if w else car.get("market_price") or car.get("price") or 0)
 
@@ -1487,9 +1488,9 @@ def car_value(car, assume_repaired=False):
         left = sum(part_price(j["part"], cls) for j in mine if not j["done"])
         loss += full * left / max(1, total)
     value = max(base * floor, base - loss) + bodywork.bonus(car)
-    # Цена задана в одном городе, а продаётся машина там, где стоит сейчас.
+    # Цена задана в одном городе, а продаётся машина там, где стоит сейчас. Хороший номер стоит одинаково везде.
     value *= city_factor(car)
-    return int(value)
+    return int(value) + int(car.get("plate_add") or 0)
 
 
 def city_factor(car):
@@ -1838,6 +1839,7 @@ def daily_cleanup(conn):
         return
     _cleanup_day = today
     r = cleanup_db(conn)
+    plates_routes.cleanup(conn)
     print(f"[CLEANUP] удалено старых объявлений: {r['cars']}, уведомлений: {r['notifications']}")
 
 
@@ -2468,6 +2470,7 @@ def init_db():
         war.init_tables(conn)
         torgi.init_tables(conn)
         quests.init_tables(conn)
+        plates_routes.init_tables(conn)
         ensure_indexes(conn)
 
 
@@ -2712,7 +2715,7 @@ def live_activity(conn, pids):
     listings, again, updates, seen_change = {}, {}, [], []
     for row in conn.execute("""
         SELECT sl.*, c.name, c.year, c.mileage, c.condition,
-               c.price AS car_price, c.hidden_defects, c.repairs_done, c.body_work, c.wreck, c.city, c.price_city
+               c.price AS car_price, c.hidden_defects, c.repairs_done, c.body_work, c.wreck, c.city, c.price_city, c.plate, c.plate_add
         FROM sale_listings sl
         JOIN cars c ON c.id=sl.car_id
         WHERE sl.player_id = ANY(%s) AND sl.active=1
@@ -2736,7 +2739,7 @@ def live_activity(conn, pids):
 
             # Реальная стоимость машины против цены в объявлении.
             car = {"id": listing["car_id"], "price": listing["car_price"],
-                   **{k: listing[k] for k in ("hidden_defects", "repairs_done", "body_work", "wreck", "city", "price_city")}}
+                   **{k: listing[k] for k in ("hidden_defects", "repairs_done", "body_work", "wreck", "city", "price_city", "plate_add")}}
             value = max(1, car_value(car))
             # бонус района: битые и дорогие машины там берут охотнее
             perk_k = war.buyer_k(district_perk, value, bool(active_wreck(listing))) * newbie_k(help_, value)
@@ -2913,6 +2916,7 @@ def worker_step(last):
     if torgi.cast_due():
         job("mp_remind", 10, torgi.remind_tick)
     job("sales", 0, sales_tick)
+    job("plates", 15, plates_routes.tick)
     job("presence", PRESENCE_SAVE, save_presence)
 
 
@@ -3612,6 +3616,8 @@ def buyer_args(chat):
         args["condition"] = "машина без скрытых проблем, в хорошем состоянии"
     if int(chat["mileage"]) < age * 13_000:
         args["mileage"] = f"небольшой для своих лет пробег ({chat['mileage']} км)"
+    if int(chat.get("plate_add") or 0):
+        args["plate"] = f"на машине остаётся красивый номер {chat['plate']}"
     args["market"] = "сравнение с ценами похожих машин на рынке"
     return args
 
@@ -3945,6 +3951,7 @@ async def lifespan(_app):
     guard.db_reason = db_reason
     keepalive = asyncio.create_task(keepalive_loop())
     threading.Thread(target=assets.warm, args=(maintenance.build_id(),), name="assets-warm", daemon=True).start()
+    threading.Thread(target=plates_routes.warm, name="plates-warm", daemon=True).start()
     db_move.finish()
 
     yield
@@ -4409,7 +4416,7 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
                    c.description, c.status, c.purchase_price,
                    c.hidden_defects, c.known_defects, c.city, c.arrive_at, COALESCE(c.spot, 'garage') AS spot, c.legend, c.quest,
                    c.brand, c.model, c.body, c.color, c.color_hex, c.market_price,
-                   c.price, c.price_city, c.wreck, c.repairs_done, c.body_work,
+                   c.price, c.price_city, c.wreck, c.repairs_done, c.body_work, c.plate, c.plate_add,
                    CASE WHEN sl.id IS NULL THEN 0 ELSE 1 END AS is_listed,
                    sl.price AS listing_price
             FROM cars c
@@ -4419,6 +4426,8 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
         """, (pid,)).fetchall()
 
         cars, parked = [], 0
+        garage = [dict(car) for car in garage]
+        plates_routes.settle_cars(conn, pid, garage)       # только что купленной машине — записать её номер
 
         for car in garage:
             if car["status"] == "parked":          # выиграл на торгах, а гараж полный: ждёт на стоянке
@@ -4426,7 +4435,8 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
                 continue
             item = dict(car)
             item.update(own_worth(item))
-            for secret in ("price", "price_city", "wreck", "repairs_done", "body_work"):
+            item["plate"] = plates_routes.car_plate_view(item)
+            for secret in ("price", "price_city", "wreck", "repairs_done", "body_work", "plate_add"):
                 item.pop(secret)
             # Игрок осматривал машину перед покупкой, поэтому знает дефекты.
             hidden = item.pop("hidden_defects")
@@ -4481,7 +4491,7 @@ PUBLIC_CAR_FIELDS = """
     id, id AS car_id, name, year, mileage, condition,
     price, description, seller_name, seller_id, status,
     brand, model, body, gearbox, color, color_hex, city, owners, photos,
-    tag, views, listed_at, wreck, exchange, market_price
+    tag, views, listed_at, wreck, exchange, market_price, plate, legend
 """
 
 def market_car_json(row):
@@ -4497,6 +4507,9 @@ def market_car_json(row):
         item.pop("market_price")
     if "wreck" in item:
         item["wreck"] = wreck_public(parse_wreck(item["wreck"]))
+    if "plate" in item:
+        item["plate"] = plates_routes.car_plate(item)
+        item.pop("legend", None)
     return item
 
 
@@ -4967,6 +4980,7 @@ def api_my_listings(x_telegram_init_data: str | None = Header(default=None)):
                    c.name, c.year, c.mileage, c.condition, COALESCE(sl.ad_text, '') AS description, sl.ad_custom,
                    c.purchase_price, c.body, c.color_hex, sl.disclosed, c.known_defects, c.hidden_defects,
                    c.price AS car_price, c.city, c.price_city, c.wreck, c.repairs_done, c.body_work,
+                   c.plate, c.plate_add, c.brand, c.model, c.legend,
                    (SELECT COUNT(*) FROM buyer_chats bc
                     WHERE bc.listing_id=sl.id) AS contacts
             FROM sale_listings sl
@@ -4981,7 +4995,8 @@ def api_my_listings(x_telegram_init_data: str | None = Header(default=None)):
             item["car_defects"] = car_known_defects(item)
             item["disclosed"] = parse_defects(item["disclosed"])
             item.update(own_worth({**item, "id": item["car_id"], "price": item["car_price"]}))
-            for secret in ("hidden_defects", "known_defects", "car_price", "price_city", "wreck", "repairs_done", "body_work"):
+            item["plate"] = plates_routes.car_plate_view({**item, "id": item["car_id"]})
+            for secret in ("hidden_defects", "known_defects", "car_price", "price_city", "wreck", "repairs_done", "body_work", "plate_add", "legend"):
                 item.pop(secret, None)
             out.append(item)
         return out
@@ -5426,7 +5441,7 @@ def api_buyer_chat_send(
         with db(quiet=True) as conn:
             pre = conn.execute("""
                 SELECT bc.id, bc.character, bc.buyer_name, c.name AS car_name, c.year, c.mileage,
-                       c.condition, c.hidden_defects, c.repairs_done, c.body_work, c.wreck
+                       c.condition, c.hidden_defects, c.repairs_done, c.body_work, c.wreck, c.plate, c.plate_add
                 FROM buyer_chats bc
                 JOIN sale_listings sl ON sl.id=bc.listing_id
                 JOIN cars c ON c.id=sl.car_id
@@ -5838,7 +5853,7 @@ def api_workshop_car(car_id: int, x_telegram_init_data: str | None = Header(defa
     with db() as conn:
         car = conn.execute("""
             SELECT id, name, year, mileage, condition, price, hidden_defects, repairs_done, repairs_removed, body_work, wreck, elec_diag,
-                   brand, model, legend, body, color, color_hex
+                   brand, model, legend, body, color, color_hex, plate
             FROM cars WHERE id=%s AND owner_id=%s AND status IN ('owned', 'listed')
         """, (car_id, pid)).fetchone()
 
@@ -5919,6 +5934,7 @@ def workshop_view(conn, pid, car):
         "id": car["id"],
         "name": car["name"],
         "brand": car.get("brand"), "model": car.get("model"), "legend": car.get("legend"),   # своя 3D-модель в мастерской
+        "plate": plates_routes.plate_of(conn, car),
         "body_type": car.get("body"),                          # "body" ниже — состояние кузова по деталям
         "year": car["year"],
         "mileage": car["mileage"],
@@ -6883,7 +6899,7 @@ def get_active_buyer_chat(conn, pid, chat_id, lock=False):
     return conn.execute(f"""
         SELECT bc.*, sl.car_id, sl.id AS listing_id, sl.price AS listing_price,
                c.name AS car_name, c.price AS car_price, c.hidden_defects, c.repairs_done, c.body_work, c.wreck,
-               c.purchase_price, c.year, c.mileage
+               c.purchase_price, c.year, c.mileage, c.plate, c.plate_add
         FROM buyer_chats bc
         JOIN sale_listings sl ON sl.id=bc.listing_id
         JOIN cars c ON c.id=sl.car_id
@@ -6922,7 +6938,7 @@ def do_buyer_inspection(conn, pid, chat_id):
     # Покупатель оценивает машину только по тому, что сам нашёл (или о чём ему сказали).
     value = car_value({"id": chat["car_id"], "price": chat["car_price"],
                        "hidden_defects": json.dumps(defects, ensure_ascii=False), "repairs_done": chat["repairs_done"],
-                       "body_work": chat.get("body_work"), "wreck": chat.get("wreck")})
+                       "body_work": chat.get("body_work"), "wreck": chat.get("wreck"), "plate_add": chat.get("plate_add")})
     help_ = newbie_help(conn, pid)
     value = int(value * newbie_k(help_, value))
     progress.track(conn, pid, "buyer_inspect")
@@ -6991,7 +7007,7 @@ def do_deal(conn, pid, chat_id):
     require_presence(conn, pid, chat_car_city(conn, chat_id), "Сделка")
     chat = conn.execute("""
         SELECT bc.*, sl.car_id, sl.id AS listing_id,
-               c.name AS car_name, c.purchase_price
+               c.name AS car_name, c.purchase_price + COALESCE(c.plate_cost, 0) AS purchase_price
         FROM buyer_chats bc
         JOIN sale_listings sl ON sl.id=bc.listing_id
         JOIN cars c ON c.id=sl.car_id
@@ -7023,6 +7039,7 @@ def do_deal(conn, pid, chat_id):
     if not updated:
         raise HTTPException(409, "Автомобиль уже продан или недоступен")
 
+    plates_routes.on_sold(conn, pid, chat["car_id"])       # номер уезжает с машиной
     conn.execute("UPDATE players SET balance=balance+%s WHERE id=%s", (final_price, pid))
     bought_for = chat["purchase_price"]
     log_transaction(
@@ -7056,7 +7073,7 @@ def do_deal(conn, pid, chat_id):
     )
 
     # Покупатель оставит отзыв через какое-то время — когда поездит на машине.
-    car_row = conn.execute("SELECT id, price, hidden_defects, repairs_done, body_work, wreck FROM cars WHERE id=%s",
+    car_row = conn.execute("SELECT id, price, hidden_defects, repairs_done, body_work, wreck, plate_add FROM cars WHERE id=%s",
                            (chat["car_id"],)).fetchone()
     still = set(parse_defects(car_row["hidden_defects"])) if car_row else set()
     missed = [d for d in parse_defects(chat.get("missed")) if d in still]
@@ -7144,6 +7161,7 @@ def public_car(car):
            for key in ("id", "name", "year", "mileage", "condition",
                        "price", "description", "seller_name", "status",
                        "brand", "model", "body", "color", "color_hex", "city", "gearbox")},
+        "plate": plates_routes.car_plate(car),
         "avg": market_avg(car, mine=car.get("owner_id") is not None),
     }
 
@@ -8036,13 +8054,14 @@ def do_exchange(conn, pid, car_id):
     for r, v in zip(rows, values):
         share = round_price(appraisal * v / total_v)
         conn.execute("UPDATE cars SET owner_id=NULL, status='sold', spot=NULL WHERE id=%s", (r["id"],))
+        plates_routes.on_sold(conn, pid, r["id"])
         listing = conn.execute("SELECT id FROM sale_listings WHERE car_id=%s AND active=1", (r["id"],)).fetchone()
         if listing:
             conn.execute("UPDATE sale_listings SET active=0 WHERE id=%s", (listing["id"],))
             conn.execute("UPDATE buyer_chats SET status='closed', pending_offer=NULL WHERE listing_id=%s", (listing["id"],))
             conn.execute("""UPDATE appointments SET status='cancelled' WHERE kind='sell' AND status IN ('scheduled','arrived','inspecting')
                             AND chat_id IN (SELECT id FROM buyer_chats WHERE listing_id=%s)""", (listing["id"],))
-        profit = share - int(r["purchase_price"]) if r.get("purchase_price") is not None else None
+        profit = share - int(r["purchase_price"]) - int(r["plate_cost"] or 0) if r.get("purchase_price") is not None else None
         log_transaction(conn, pid, "sell", f"Обмен: отдал {r['name']}", share, car_id=r["id"], profit=profit)
         progress.track(conn, pid, "sell")
         if profit and profit > 0:
@@ -8179,7 +8198,7 @@ def _buyer_meet(conn, chat_id):
     return conn.execute("""
         SELECT bc.buyer_name, bc.offer, bc.status AS chat_status,
                bc.buyer_accepted, c.id AS car_id, c.name, c.year, c.mileage,
-               c.city, c.body, c.color, c.color_hex, c.brand, c.model
+               c.city, c.body, c.color, c.color_hex, c.brand, c.model, c.plate, c.legend
         FROM buyer_chats bc
         JOIN sale_listings sl ON sl.id=bc.listing_id
         JOIN cars c ON c.id=sl.car_id
@@ -8236,7 +8255,8 @@ def appointment_view(conn, row, where=None):
             item.update({
                 "person": chat["buyer_name"],
                 "car": {"id": chat["car_id"], "name": chat["name"], "year": chat["year"], "mileage": chat["mileage"],
-                        **{k: chat[k] for k in ("city", "body", "color", "color_hex", "brand", "model")}},
+                        **{k: chat[k] for k in ("city", "body", "color", "color_hex", "brand", "model")},
+                        "plate": plates_routes.car_plate({**chat, "id": chat["car_id"]})},
                 "price": int(chat["offer"]),
                 "accepted": bool(chat["buyer_accepted"]),
                 "chat_status": chat["chat_status"],
@@ -8249,7 +8269,8 @@ def appointment_view(conn, row, where=None):
             item.update({
                 "person": car["seller_name"],
                 "car": {"id": car["id"], "name": car["name"], "year": car["year"], "mileage": car["mileage"],
-                        **{k: car.get(k) for k in ("city", "body", "color", "color_hex", "brand", "model", "legend")}},
+                        **{k: car.get(k) for k in ("city", "body", "color", "color_hex", "brand", "model", "legend")},
+                        "plate": plates_routes.car_plate(car)},
                 "price": price if price is not None else int(car["price"]),
             })
 
@@ -9833,10 +9854,11 @@ def health(deep: bool = False, top: bool = False):
 # ---------------------------------------------------------
 # «С НУЛЯ ДО ИМПЕРИИ»: сюжет, статус, музей, лидеры, сезон, онлайн-аукцион
 # ---------------------------------------------------------
-from . import empire_routes, war, torgi, quests  # noqa: E402
+from . import empire_routes, war, torgi, quests, plates_routes  # noqa: E402
 
 app.include_router(empire_routes.router)
 app.include_router(war.router)
 app.include_router(torgi.router)
 app.include_router(quests.router)
+app.include_router(plates_routes.router)
 app.add_middleware(assets.Traffic)           # последним — значит, снаружи всех: считает то, что правда уходит

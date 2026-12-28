@@ -9,6 +9,8 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from . import plates
+
 MSK = timezone(timedelta(hours=3))
 
 # ---------------- сюжет ----------------
@@ -75,64 +77,10 @@ HOUSES = [
 ]
 HOUSE_IDX = {h["key"]: i for i, h in enumerate(HOUSES)}
 
-PLATE_LETTERS = "АВЕКМНОРСТУХ"
-REGIONS = {"Москва": ["77", "97", "177", "777", "197"], "Санкт-Петербург": ["78", "98", "178"], "Нижний Новгород": ["52", "152"],
-           "Казань": ["16", "116"], "Екатеринбург": ["66", "96"], "Воронеж": ["36", "136"], "Ростов-на-Дону": ["61", "161"],
-           "Краснодар": ["23", "93", "123"], "Ставрополь": ["26", "126"], "Сочи": ["23", "93", "193"], "Калининград": ["39", "139"]}
-PLATE_TIERS = [
-    {"tier": 0, "name": "Обычный", "price": (15_000, 40_000)},
-    {"tier": 1, "name": "Красивый", "price": (250_000, 900_000)},
-    {"tier": 2, "name": "Зеркальный", "price": (1_500_000, 4_000_000)},
-    {"tier": 3, "name": "Блатной", "price": (6_000_000, 15_000_000)},
-    {"tier": 4, "name": "Легендарный", "price": (30_000_000, 60_000_000)},
-]
-
-
-def _rp(rng, lo, hi, step):
-    return int(round(rng.uniform(lo, hi) / step) * step)
-
-
-def plate_offers(pid, day, city):
-    """Номера в продаже сегодня (у каждого игрока свой набор, меняется раз в день)."""
-    rng = random.Random(f"plates:{pid}:{day}")
-    regions = REGIONS.get(city or "Москва", REGIONS["Москва"])
-    L = lambda: rng.choice(PLATE_LETTERS)
-    out = []
-    for _ in range(4):           # обычные
-        out.append((f"{L()}{rng.randint(1, 999):03d}{L()}{L()}", rng.choice(regions), 0))
-    d = rng.choice("123456789")
-    out.append((f"{L()}{d * 3}{L()}{L()}", rng.choice(regions), 1))                       # три одинаковые цифры
-    a = rng.choice(PLATE_LETTERS)
-    out.append((f"{a}{rng.choice(['001', '007', '100', '555', '888'])}{a}{a}", rng.choice(regions), 2))   # одинаковые буквы
-    s = rng.choice(["АМР", "ЕКХ", "ООО", "ВОР", "ННН", "ХХХ"])
-    out.append((f"{s[0]}{rng.choice(['001', '777', '077', '700'])}{s[1:]}", rng.choice(regions), 3))      # «блатные» серии
-    top = rng.choice(["А", "О", "Е", "М"])
-    out.append((f"{top}001{top}{top}", regions[0], 4))              # легендарный
-    res = []
-    for num, reg, tier in out:
-        lo, hi = PLATE_TIERS[tier]["price"]
-        res.append({"plate": f"{num} {reg}", "tier": tier, "tier_name": PLATE_TIERS[tier]["name"],
-                    "price": _rp(rng, lo, hi, 5_000 if tier == 0 else 50_000)})
-    return res
-
-
 def plate_tier(plate):
-    """Насколько номер «красивый» (для статуса), по самому номеру."""
-    if not plate:
-        return 0
-    body = plate.split(" ")[0]
-    if len(body) != 6:
-        return 0
-    letters, digits = body[0] + body[4:], body[1:4]
-    if digits == "001" and len(set(letters)) == 1:
-        return 4
-    if letters in ("АМР", "ЕКХ", "ООО", "ВОР", "ННН", "ХХХ"):
-        return 3
-    if len(set(letters)) == 1:
-        return 2
-    if len(set(digits)) == 1:
-        return 1
-    return 0
+    """Ступень личного номера по старому счёту: 0 обычный, 1 красивый, 2 козырный, 3 блатной, 4 легендарный.
+    По ней считаются статус, путь к «Шестисотому» и достижение. Сами номера — в plates.py."""
+    return plates.old_tier(plate)
 
 
 def prestige(house_key, plate, biz_count, museum):
@@ -665,12 +613,15 @@ HARD_ACHIEVEMENTS = [
     {"id": "h_profit100m", "icon": "💰", "title": "Заработай 100 000 000 ₽ прибыли", "key": "profit", "goal": 100_000_000, "xp": 6000, "money": 5_000_000, "tier": 2},
     {"id": "h_districts5", "icon": "🏳️", "title": "Держи с командой 3 района сразу", "sub": "Война районов: свой район и два чужих", "key": "@districts", "goal": 3, "xp": 5000, "money": 2_000_000, "tier": 2},
     {"id": "h_penthouse", "icon": "🌆", "title": "Живи в пентхаусе", "sub": "Шесть ступеней жилья: от общаги до пентхауса", "key": "@house", "goal": 5, "xp": 4000, "money": 0, "tier": 2},
-    {"id": "h_plate", "icon": "🔢", "title": "Получи легендарный номер", "sub": "Номер вида А001АА: обычный → красивый → зеркальный → блатной → легендарный", "key": "@plate", "goal": 4, "xp": 3000, "money": 0, "tier": 2},
+    {"id": "h_plate", "icon": "🔢", "title": "Сделай личным легендарный номер", "sub": "Номера → Кейс → «Сделать личным». Подойдёт и неприкасаемый", "key": "@plate", "goal": 4, "xp": 1500, "money": 0, "tier": 2},
+    {"id": "h_press3000", "icon": "🔨", "title": "Напечатай 3000 номеров", "key": "plate_press", "goal": 3000, "xp": 4000, "money": 1_000_000, "tier": 2},
+    {"id": "h_plsets", "icon": "📒", "title": "Собери 5 серий в альбоме номеров", "key": "plate_sets", "goal": 5, "xp": 3000, "money": 1_000_000, "tier": 2},
     {"id": "h_sell1000", "icon": "🏭", "title": "Продай 1000 машин", "key": "sell", "goal": 1000, "xp": 20000, "money": 10_000_000, "tier": 3},
     {"id": "h_profit1b", "icon": "🏦", "title": "Заработай 1 000 000 000 ₽ прибыли", "key": "profit", "goal": 1_000_000_000, "xp": 30000, "money": 0, "tier": 3},
     {"id": "h_balance500m", "icon": "🪙", "title": "Накопи 500 000 000 ₽ на счету", "key": "@balance", "goal": 500_000_000, "xp": 20000, "money": 0, "tier": 3},
     {"id": "h_city", "icon": "👑", "title": "Хозяева города: все районы у твоей команды", "sub": "Удержать все открытые районы города к концу сезона", "key": "@city_full", "goal": 1, "xp": 25000, "money": 10_000_000, "tier": 3},
     {"id": "h_season", "icon": "🥇", "title": "Стань «Топ перекуп города» по итогам сезона", "sub": "1-е место в своём городе в конце сезона", "key": "season_wins", "goal": 1, "xp": 15000, "money": 0, "tier": 3},
+    {"id": "h_pluntouch", "icon": "💎", "title": "Выбей неприкасаемый номер", "sub": "Самая высокая ступень: таких на всю игру единицы", "key": "plate_tier", "goal": 6, "xp": 5000, "money": 0, "tier": 3},
     {"id": "h_museum", "icon": "🏛️", "title": "Собери все 10 легенд музея", "sub": "Титул «Легенда рынка»", "key": "@museum", "goal": 10, "xp": 50000, "money": 0, "tier": 3},
 ]
 TIER_POINTS = {1: 1, 2: 5, 3: 25}

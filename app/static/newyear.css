@@ -61,12 +61,13 @@ body.locked .ny-snow { z-index: 1000000; }
 .ny-happy { display: block; padding: 6px 8px 3px; color: #ffe2a0; font-size: 17px; }
 
 /* ---------- снежные шапки ---------- */
-.ny-on .app-icon-tile::after, .ny-on .menu-phone::before, .ny-on .menu-tile::before, .ny-on .menu-story::before, .ny-on .menu-online::before,
+.ny-on .app-icon-tile::after, .ny-on .menu-phone::before, .ny-on .menu-nmr::before, .ny-on .menu-tile::before, .ny-on .menu-story::before, .ny-on .menu-online::before,
 .ny-on .bank-card::before, .ny-on #ny-set::before { content: ""; position: absolute; left: 3px; right: 3px; top: -6px; height: 14px; background: var(--ny-cap-m) 0 0 / 100% 100% no-repeat; pointer-events: none; filter: drop-shadow(0 1.5px 1px rgba(20, 35, 90, .28)); }
 .ny-on .app-icon-tile::after { left: 0; right: 0; top: -5px; height: 17px; background-image: var(--ny-cap-i); }
 .ny-on .app-icon:nth-child(even) .app-icon-tile::after { background-image: var(--ny-cap-i2); }
 .ny-on .app-icon-tile .badge { z-index: 2; }
 .ny-on .menu-phone { position: relative; }
+.ny-on .menu-nmr::before { top: -6px; height: 15px; background-image: var(--ny-cap-m2); }
 .ny-on .menu-phone::before { top: -7px; height: 17px; background-image: var(--ny-cap-xl); }
 .ny-on .menu-story::before { top: -6px; height: 13px; background-image: var(--ny-cap-xl); }
 .ny-on .menu-online { position: relative; }
@@ -116,7 +117,7 @@ body.locked .ny-snow { z-index: 1000000; }
 .ny-swing { animation: nySwing 3.6s ease-in-out infinite alternate; }
 .ny-swing + .ny-swing { animation-duration: 4.4s; animation-delay: -1.7s; }
 @keyframes nySwing { from { transform: rotate(-5deg) } to { transform: rotate(5deg) } }
-body.on-home .ny-corner, body.on-menu .ny-corner, body.locked .ny-corner, body.with-tabbar .ny-corner, body.ny-nocorner .ny-corner, body.ny-scrolled .ny-corner { opacity: 0; }
+body.on-home .ny-corner, body.on-menu .ny-corner, body.locked .ny-corner, body.with-tabbar .ny-corner, body.on-plates .ny-corner, body.ny-nocorner .ny-corner, body.ny-scrolled .ny-corner { opacity: 0; }
 @media (min-width: 651px) { .ny-corner { right: calc(50vw - 325px); } }
 @media (prefers-reduced-motion: reduce) { .ny-bl, .ny-pulse, .ny-drive, .ny-wh, .ny-smoke, .ny-swing { animation: none; } .ny-drive { transform: translate(190px, 2px); } }
 .ny-on .app-header { position: relative; z-index: 4; }

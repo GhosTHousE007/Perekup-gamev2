@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Форма машины для фото: база из моделей игры → пропорции нужной машины. x — вперёд, y — вверх, z — вправо, метры."""
-import json, struct
+import json, os, struct
 import numpy as np
 import conf
 from embreex import rtcore_scene as rtcs

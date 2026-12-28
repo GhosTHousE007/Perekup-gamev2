@@ -157,14 +157,15 @@ def view_oom500(conn, pid, me, row):
 
 def w140_lines(er):
     top = E.HOUSE_IDX["penthouse"]
-    return [line("Живи в пентхаусе", E.HOUSE_IDX.get(er["house"], 0), top), line("Поставь блатной номер", min(3, E.plate_tier(er["plate"])), 3)]
+    return [line("Живи в пентхаусе", E.HOUSE_IDX.get(er["house"], 0), top), line("Сделай личным блатной номер", min(3, E.plate_tier(er["plate"])), 3)]
 
 
 def view_w140(conn, pid, me, row):
     lines = w140_lines(R.er_row(conn, pid))
     ready = all(x["ok"] for x in lines)
-    return {"lines": lines, "note": "Номера: обычный, красивый, зеркальный, блатной. Легендарный тоже подойдёт",
-            "button": {"act": "claim", "label": "🏛️ Забрать «Шестисотый»"} if ready else {"act": "life", "label": "🏠 Жильё и номера"}}
+    return {"lines": lines, "note": "Номер можно выбить на прессе, найти на машине или купить на рынке, а потом сделать личным",
+            "button": {"act": "claim", "label": "🏛️ Забрать «Шестисотый»"} if ready else
+                      {"act": "life", "label": "🏠 К жилью"} if not lines[0]["ok"] else {"act": "plates", "label": "🔢 К номерам"}}
 
 
 def friends(conn, pid):

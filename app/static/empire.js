@@ -86,25 +86,10 @@ window.Empire = (() => {
         `<span class="em-ava ${cls}" style="--c:${AVA[Math.abs(Number(pid) || 0) % AVA.length]}">${esc(String(nick || "?").trim().charAt(0).toUpperCase())}${online ? `<i class="em-on" title="в игре"></i>` : ""}</span>`;
     const crown = r => r && r.crown ? `<span class="em-crown" title="Топ перекуп прошлого сезона · ${esc(r.crown)}">👑</span>` : "";
 
-    // ---------- автомобильный номер ----------
-    // На номерах буквы, похожие на латинские: в английской версии показываем их латиницей, а не транслитом
-    const PL_RU = "АВЕКМНОРСТУХ", PL_EN = "ABEKMHOPCTYX";
-    const plLetters = s => window.I18N && I18N.lang === "en" ? s.replace(/[АВЕКМНОРСТУХ]/g, c => PL_EN[PL_RU.indexOf(c)]) : s;
+    // ---------- автомобильный номер (рисует plate.js) ----------
     function plateHTML(plate, size = "") {
         if (!plate) return `<span class="em-plate none ${size}"><span class="pl-main">— — —</span></span>`;
-        const [raw, reg] = String(plate).split(" ");
-        const body = plLetters(raw);
-        const tier = plateTier(raw);
-        return `<span class="em-plate ${size} ${tier >= 3 ? "shine" : ""}"><span class="pl-main"><i>${esc(body[0])}</i>${esc(body.slice(1, 4))}<i>${esc(body.slice(4))}</i></span>`
-            + `<span class="pl-reg"><b>${esc(reg)}</b><small>RUS<em></em></small></span></span>`;
-    }
-    function plateTier(body) {
-        if (!body || body.length !== 6) return 0;
-        const L = body[0] + body.slice(4), D = body.slice(1, 4);
-        if (D === "001" && new Set(L).size === 1) return 4;
-        if (["АМР", "ЕКХ", "ООО", "ВОР", "ННН", "ХХХ"].includes(L)) return 3;
-        if (new Set(L).size === 1) return 2;
-        return new Set(D).size === 1 ? 1 : 0;
+        return Plate.html(plate, `em-num ${size}`, size === "sm" ? 106 : 150);
     }
 
     // =================================================================
@@ -132,7 +117,9 @@ window.Empire = (() => {
         }
         if (window.MenuCar && MenuCar.setColor) MenuCar.setColor(e.car ? e.car.color_hex : null);
         if (window.MenuCar && MenuCar.setCar) MenuCar.setCar(e.car || null);     // своя 3D-модель, если она есть
-        if (window.MenuCar && MenuCar.setPlate) MenuCar.setPlate(e.car ? (e.car.plate || e.plate) : null);   // у легенды — её номер
+        // у легенды — её номер, у остальных — личный, а пока его нет — тот, что стоит на машине
+        const own = e.car && (st.garage || []).find(c => c.id === e.car.id);
+        if (window.MenuCar && MenuCar.setPlate) MenuCar.setPlate(e.car ? e.car.plate || e.plate || (own && own.plate && own.plate.num) : null);
         const badge = $("badge-story");
         if (badge) badge.classList.toggle("hidden", !(e.ready || e.biz_ready >= 1000));
         const sd = $("mo-season");
@@ -296,7 +283,7 @@ window.Empire = (() => {
         try { L = await api("/api/status/shop"); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
         const s = L.status;
         const nextT = L.prestige_titles.find(t => t.points > s.prestige);
-        const lock = L.locked ? `<div class="em-lockline">🔒 Пока висит долг Ашоту (${rub(L.debt)}), покупать жильё и номера нельзя</div>` : "";
+        const lock = L.locked ? `<div class="em-lockline">🔒 Пока висит долг Ашоту (${rub(L.debt)}), переезжать нельзя</div>` : "";
         box.innerHTML = `
             <div class="em-hero life">
                 <small class="em-kicker">СТАТУС</small>
@@ -317,11 +304,9 @@ window.Empire = (() => {
                 ${h.state === "own" ? `<em class="ok">живу тут</em>` : h.state === "past" ? `<em>✓</em>`
                     : `<button class="em-buy" ${L.locked ? "disabled" : ""} onclick="Empire.house('${h.key}')"><small>${h.pay < h.price ? "доплата" : "цена"}</small>${short(h.pay)} ₽</button>`}
             </div>`).join("")}</div>
-            <div class="tk-sec"><b>🔢 Номера</b><small>новые предложения каждый день</small></div>
-            <div class="em-plates">${L.plates.map(p => `<div class="em-pl t${p.tier} ${p.mine ? "mine" : ""}" data-plate="${esc(p.plate)}">
-                ${plateHTML(p.plate)}<div class="em-pl-i"><small>${esc(p.tier_name)}</small><b>${short(p.price)} ₽</b></div>
-                ${p.mine ? `<em class="ok">твой</em>` : `<button class="em-buy sm" ${L.locked ? "disabled" : ""} onclick="Empire.plate('${esc(p.plate)}', ${p.price})">Купить</button>`}
-            </div>`).join("")}</div>
+            <div class="tk-sec"><b>🔢 Личный номер</b><small>даёт очки статуса</small></div>
+            <button class="em-mynum" onclick="Nomera.open('${s.plate ? "mine" : "press"}')">${plateHTML(s.plate)}
+                <span><b>${s.plate ? "Сменить номер" : "Номера пока нет"}</b><small>${s.plate ? "выбери другой в своём кейсе" : "напечатай на прессе или купи на рынке"}</small></span><em>›</em></button>
             <div class="tk-sec"><b>🚘 Личная тачка</b><small>стоит в главном меню</small></div>
             ${L.cars.length ? `<div class="em-cars">${L.cars.map(c => `<button class="em-car ${c.id === L.car_id ? "on" : ""}" data-car="${c.id}" onclick="Empire.pickCar(${c.id === L.car_id ? "null" : c.id})">
                 <div class="em-car-ph">${window.marketCarPhoto ? marketCarPhoto(c) : ""}</div>
@@ -340,16 +325,6 @@ window.Empire = (() => {
             await refresh(); await loadLife(false);
             const el = document.querySelector(`.em-house[data-key="${key}"]`);
             if (el) { el.classList.add("em-new"); const [x, y] = center(el); burst(x, y, { n: 48 }); }
-        } catch (e) { toast(e.message, "error"); }
-    }
-    async function plate(p, price) {
-        if (!(await askConfirm(`Купить номер ${p} за ${rub(price)}? Старый номер сдаётся.`))) return;
-        try {
-            const r = await post("/api/status/plate", { plate: p });
-            haptic("success"); toast(r.message, "success");
-            await refresh(); await loadLife(false);
-            const el = document.querySelector(`.em-pl[data-plate="${CSS.escape(p)}"] .em-plate`);
-            if (el) { el.classList.add("em-flip"); const [x, y] = center(el); burst(x, y, { n: 40 }); }
         } catch (e) { toast(e.message, "error"); }
     }
     async function pickCar(id) {
@@ -775,7 +750,7 @@ window.Empire = (() => {
 
     return {
         applyState, profileHTML, onScreen, plateHTML, burst,
-        claim, repay, buyBiz, collect, house, plate, pickCar,
+        claim, repay, buyBiz, collect, house, pickCar,
         openMuseum, legend, preloadMuseum, like, museumMode, closePanel, lb, card, closeCard, pickDistrict, seasonCity, focus, oldSeason, oldStop,
         online: renderOnline, stagger, sil: SIL,
     };

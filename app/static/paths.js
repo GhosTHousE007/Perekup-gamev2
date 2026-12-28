@@ -89,6 +89,7 @@ window.Paths = (() => {
     const GO = { garage: "garage", life: "life", war: "season", invite: "invite" };
     async function act(key, what, btn) {
         if (what === "mp") { close(); Torgi.open(); return; }
+        if (what === "plates") { close(); Nomera.open(); return; }
         if (GO[what]) { close(); showScreen(GO[what]); return; }
         const p = D.paths.find(x => x.key === key);
         if (p.button.cost && !(await askConfirm(`${p.button.label}. Согласен?`))) return;

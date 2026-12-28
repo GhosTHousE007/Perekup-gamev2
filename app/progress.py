@@ -46,14 +46,15 @@ def level_title(level):
 # Что открывается на уровне (текст для игрока).
 UNLOCKS = {
     1: ["🚘 Авторынок: машины до 1 млн", "🅿️ 2 места в гараже", "🛒 Магазин запчастей и инструмента"],
-    2: ["🔧 Мастерская: колёса, тормоза, подвеска", "📟 Мультиметр и ремонт электрики"],
+    2: ["🔧 Мастерская: колёса, тормоза, подвеска", "📟 Мультиметр и ремонт электрики", "🔢 Номера: пресс, рынок и альбом"],
     3: ["📏 Толщиномер в магазине", "🚗 Ремонт кузова: двери, крылья, бампера, фары, капот"],
-    4: ["🩺 Диагностический сканер в магазине", "⚙️ Ремонт под капотом: свечи, катушки, прокладки, сальник, кондиционер"],
-    5: ["🚙 Авторынок: машины 1–3 млн", "🅿️ 3-е место в гараже"],
+    4: ["🩺 Диагностический сканер в магазине", "⚙️ Ремонт под капотом: свечи, катушки, прокладки, сальник, кондиционер",
+        "🔢 Чёрные советские номера"],
+    5: ["🚙 Авторынок: машины 1–3 млн", "🅿️ 3-е место в гараже", "🤝 Сделки с номерами между игроками и лот дня"],
     6: ["📦 Склад б/у: снимать детали, восстанавливать и продавать", "🫧 Ультразвуковая ванна"],
     8: ["💎 Авторынок: машины 3–10 млн", "🏗️ Пороги, крыша, багажник, лобовое стекло, коробка", "🅿️ 4-е место в гараже"],
     10: ["🅿️ 5-е место в гараже"],
-    12: ["👑 Авторынок: машины 10–30 млн", "🅿️ 6-е место в гараже"],
+    12: ["👑 Авторынок: машины 10–30 млн", "🅿️ 6-е место в гараже", "🏝️ Дубайские номера"],
     15: ["🏎️ Авторынок: суперкары 30–100 млн", "🅿️ 8 мест в гараже"],
 }
 
@@ -207,6 +208,9 @@ DAILY_POOL = [
 # Ещё одно задание дня, каждый день — у тех, кому уже открыты онлайн-торги (как в unlock.js).
 MP_DAILY = {"id": "d_mp", "icon": "🔨", "title": "Сделай ставку на онлайн-торгах", "key": "mp_bid", "goal": 1, "xp": 80, "money": 25_000}
 MP_LEVEL, MP_CHAPTER = 5, 3
+# …и про номера: бесплатных заготовок в день как раз хватает.
+PLATE_DAILY = {"id": "d_plate", "icon": "🔢", "title": "Напечатай 3 номера", "key": "plate_press", "goal": 3, "xp": 40, "money": 0}
+PLATE_LEVEL = 2
 
 ACHIEVEMENTS = [
     {"id": "a_sell10", "icon": "🚗", "title": "Продай 10 машин", "key": "sell", "goal": 10, "xp": 300, "money": 50_000},
@@ -226,6 +230,10 @@ ACHIEVEMENTS = [
     {"id": "a_mpwin10", "icon": "🎟️", "title": "Выиграй 10 машин на онлайн-торгах", "key": "mp_win", "goal": 10,
      "xp": 1500, "money": 500_000},
     {"id": "a_mplegend", "icon": "❓", "title": "Забери легенду из-под покрывала", "key": "mp_legend", "goal": 1, "xp": 2000, "money": 0},
+    {"id": "a_press100", "icon": "🔨", "title": "Напечатай 100 номеров", "key": "plate_press", "goal": 100, "xp": 300, "money": 50_000},
+    {"id": "a_plblat", "icon": "🔢", "title": "Выбей блатной номер", "key": "plate_tier", "goal": 4, "xp": 500, "money": 0},
+    {"id": "a_plmatch", "icon": "🎯", "title": "Поставь на машину номер в масть", "key": "plate_match", "goal": 1, "xp": 150, "money": 0},
+    {"id": "a_plsell", "icon": "🤝", "title": "Продай 10 номеров на рынке", "key": "plate_sell", "goal": 10, "xp": 200, "money": 50_000},
 ]
 
 
@@ -243,7 +251,7 @@ def daily_for(pid):
     while len(picked) < 3 and pool:
         picked.append(pool.pop(seed % len(pool)))
         seed //= 7
-    return picked + [MP_DAILY]
+    return picked + [MP_DAILY, PLATE_DAILY]
 
 
 @per_tx("player_task_claims")
@@ -285,7 +293,8 @@ def tasks_state(conn, pid, level, extra=None):
         story.append(view)
 
     mp = level >= MP_LEVEL or life.get("@chapter", 1) >= MP_CHAPTER
-    daily = [task_view(t, today.get(t["key"], 0), (t["id"], today_key()) in got) for t in daily_for(pid) if mp or t is not MP_DAILY]
+    daily = [task_view(t, today.get(t["key"], 0), (t["id"], today_key()) in got) for t in daily_for(pid)
+             if (mp or t is not MP_DAILY) and (level >= PLATE_LEVEL or t is not PLATE_DAILY)]
     achievements = [task_view(t, life.get(t["key"], 0), (t["id"], "") in got) for t in ALL_ACHIEVEMENTS]
     ready = sum(1 for t in story + daily if t["ready"])
     ach_ready = sum(1 for t in achievements if t["ready"])

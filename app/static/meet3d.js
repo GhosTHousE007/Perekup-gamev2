@@ -447,6 +447,7 @@ window.Meet3D = (() => {
     body.add(new T.Mesh(g.body, mat));
     const glassM = new T.Mesh(g.glass, gmat); glassM.renderOrder = 2; body.add(glassM);
     if (!rig.cabin) body.add(makeInterior(T));       // у своей модели салон свой
+    if (opts.plate) CarModel.putPlate(T, body, d, opts.plate, P.lamps ? 0xa9a6b4 : 0xd2d2d0);
     const hinge = new T.Group(); hinge.position.set(rig.hood[0], rig.hood[1], 0); body.add(hinge);
     const hood = new T.Mesh(g.hood, mat); hood.position.set(-rig.hood[0], -rig.hood[1], 0); hinge.add(hood);
     const doorH = new T.Group(); doorH.position.set(rig.doorR[0], 0, rig.doorR[1]); body.add(doorH);
@@ -1492,6 +1493,13 @@ window.Meet3D = (() => {
     };
   }
 
+  // номер машины: строка (рынок, осмотр) или запись из гаража. У машины гостя — случайный, но всегда один и тот же
+  const plateOf = c => c && c.plate ? c.plate.num || c.plate : null;
+  function strayPlate(who) {
+    const h = hash("номер" + who), L = "АВЕКМНОРСТУХ", l = i => L[(h >>> i * 5) % 12];
+    return `${l(0)}${String(1 + (h >>> 3) % 998).padStart(3, "0")}${l(1)}${l(2)} ${["77", "99", "197", "78", "98", "50", "150", "116", "61", "36"][(h >>> 9) % 10]}`;
+  }
+
   // ---------------- сцена встречи ----------------
   async function setup(item, opts) {
     await preload();
@@ -1515,8 +1523,8 @@ window.Meet3D = (() => {
     try { S = build(T, host, P); } catch (e) { close(); throw e; }
     state = {item, buy, person, car, done: null, quick: !!opts.quick};
     // кто есть кто: «гость» приехал (ты к продавцу или покупатель к тебе), он же и осматривает машину
-    const A = makeCar(T, S, car.color_hex || "#c43a31", {engine: true, data: dA}); S.scene.add(A.root); S.cars.main = A;
-    const B = makeCar(T, S, buy ? (mine?.color_hex || "#f2c230") : BUYER_COLORS[hash(person) % BUYER_COLORS.length], {taxi, data: dB});
+    const A = makeCar(T, S, car.color_hex || "#c43a31", {engine: true, data: dA, plate: plateOf(car)}); S.scene.add(A.root); S.cars.main = A;
+    const B = makeCar(T, S, buy ? (mine?.color_hex || "#f2c230") : BUYER_COLORS[hash(person) % BUYER_COLORS.length], {taxi, data: dB, plate: buy && mine ? plateOf((gs?.garage || []).find(c => c.id === mine.id) || mine) : strayPlate(person)});
     S.scene.add(B.root); S.cars.other = B;
     const L = looks(person);
     const mk = human ? makeHuman : makePerson;

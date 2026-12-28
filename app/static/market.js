@@ -101,7 +101,7 @@
     const colorOf = c => c.color_hex || LEGACY_COLORS[(Number(c.id || 0) * 7) % LEGACY_COLORS.length];
     function ph(c, extra = "", shift = 0) {
         const k = window.CarPhoto && CarPhoto.key(c);                      // есть настоящее фото этой модели
-        if (k) return `<span class="mk-ph mk-photo" style="${CarPhoto.css(k, colorOf(c))}">${extra}</span>`;
+        if (k) return `<span class="mk-ph mk-photo" style="${CarPhoto.css(k, colorOf(c))}">${CarPhoto.plate(k, "s", c)}${extra}</span>`;
         const bg = BG[(hash(c.id) + shift) % BG.length];
         const art = window.CarArt ? CarArt.svg({ ...c, color_hex: colorOf(c) }) : carSVG(colorOf(c), c.body);
         return `<span class="mk-ph" style="background:radial-gradient(120% 80% at 50% 110%,${bg[1]},${bg[0]})">${art}${extra}</span>`;
@@ -460,7 +460,7 @@
         const rating = (4 + (hash("r" + c.id) % 10) / 10).toFixed(1).replace(".", ",");
         const reviews = hash("v" + c.id) % 140;
         const n = Math.min(Number(c.photos) || 1, 5), shots = window.CarPhoto && CarPhoto.slides(c, colorOf(c));
-        const gal = shots ? shots.map((s, i) => `<span class="mk-ph mk-photo" style="${s.css}"${s.big ? ` data-big="${s.big}"` : ""}>${i ? "" : `<span class="mk-cnt">1 из ${shots.length}</span>`}</span>`).join("") : Array.from({ length: n }, (_, i) => ph(c, i ? "" : `<span class="mk-cnt">1 из ${Number(c.photos) || 1}</span>`, i)).join("");
+        const gal = shots ? shots.map((s, i) => `<span class="mk-ph mk-photo" style="${s.css}"${s.big ? ` data-big="${s.big}"` : ""}>${s.plate}${i ? "" : `<span class="mk-cnt">1 из ${shots.length}</span>`}</span>`).join("") : Array.from({ length: n }, (_, i) => ph(c, i ? "" : `<span class="mk-cnt">1 из ${Number(c.photos) || 1}</span>`, i)).join("");
         const b = BADGE[c.tag];
         const sold = c.status !== "market" && !c.mine;
         box.innerHTML = `
@@ -478,6 +478,7 @@
                 <div class="mk-params">
                     <div><span>Марка:</span>${esc(c.brand)}</div><div><span>Модель:</span>${esc(clean(c.model))}</div><div><span>Год выпуска:</span>${c.year}</div>
                     <div><span>Пробег:</span>${kms(c.mileage)}</div>${c.body ? `<div><span>Кузов:</span>${BODY_RU[c.body] || ""}</div>` : ""}
+                    ${c.plate ? `<div class="mk-num"><span>Номер:</span>${Plate.html(c.plate, "", 116)}</div>` : ""}
                     ${c.color ? `<div><span>Цвет:</span>${esc(c.color)}</div>` : ""}${c.gearbox ? `<div><span>Коробка:</span>${esc(c.gearbox)}</div>` : ""}
                     ${c.owners ? `<div><span>Владельцев по ПТС:</span>${c.owners}</div>` : ""}<div><span>Состояние:</span>${esc(c.condition)}</div>
                     ${!c.mine && window.Exchange ? `<div><span>Обмен:</span>${Exchange.flagText(c.exchange)}</div>` : ""}

@@ -733,7 +733,13 @@ function build3D(T) {
       poke(30);
     },
     bodyDefects(panels, wreck) { this.decals(defectDecals(wreckPanels(wreck).concat(panels || []))); },
-    missing(keys) { const m = new Array(14).fill(0); for (const k of keys || []) if (PID[k]) m[PID[k]] = 1; shared.uMiss.value = m; poke(30); },
+    missing(keys) {
+      const m = new Array(14).fill(0); for (const k of keys || []) if (PID[k]) m[PID[k]] = 1; shared.uMiss.value = m;
+      (car.userData.plates || []).forEach(p => { p.visible = p.position.x > 0 ? !m[PID.fbumper] : !m[PID.rbumper] && !m[PID.trunk]; });     // нет бампера — нет и номера
+      poke(30);
+    },
+    // номер машины: рисуется только в цветном проходе, контуров у него нет
+    plate(text) { CarModel.putPlate(T, car, D, text, 0xe4e4e0); car.userData.plates.forEach(m => m.layers.set(1)); poke(); },
     breaks(v) { shared.uBreak.value.set(v[0], v[1], v[2], v[3]); poke(30); },
     extra(list) { shared.uExtra.value.forEach((v, i) => { const e = list[i]; if (e) v.set(e[0], e[1], e[2], 0); else v.set(0, 0, 0, 0); }); poke(); },
     remark() { shared.uTint.value.forEach(v => v.set(0, 0, 0, 0)); for (const key of Object.keys(measured)) this.mark(key); poke(5); },
@@ -881,7 +887,7 @@ async function open(opts) {
     await Promise.all([loadThree(), CarModel.load()]);
     const d = await modelFor(opts.car);
     if (!api) api = build3D(window.THREE);
-    api.setModel(d);
+    api.setModel(d); api.plate(opts.car && opts.car.plate);
     api.body(opts.color || [.7, .7, .72]);
     api.start();
     applyExtra();

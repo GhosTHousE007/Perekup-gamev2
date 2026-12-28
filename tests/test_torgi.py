@@ -458,7 +458,7 @@ def test_daily_bid_task_only_when_the_auction_is_open(client, M):
     (a, ha), (b, hb) = _fresh(client, M, 2)
     set_player(M, a, level=2)
     ids = lambda h: [t["id"] for t in client.get("/api/tasks", headers=h).json()["daily"]]
-    assert "d_mp" not in ids(ha) and len(ids(ha)) == 3 and "d_mp" in ids(hb) and len(ids(hb)) == 4
+    assert "d_mp" not in ids(ha) and len(ids(ha)) == 4 and "d_mp" in ids(hb) and len(ids(hb)) == 5
     assert client.post("/api/mp/dev/restart?delay=-8").status_code == 200
     hour = T.mp_hours()[0]
     assert client.post("/api/tasks/claim", json={"id": "d_mp"}, headers=hb).status_code == 400

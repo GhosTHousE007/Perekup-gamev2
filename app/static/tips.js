@@ -8,12 +8,18 @@ const STEPS = {
     menu: [
         ["#menu-story", "📖 Сюжет «С нуля до империи»: у тебя 50 000 ₽ и долг 200 000 ₽ Ашоту. Здесь текущая глава и цель.", "📖 Story «From zero to empire»: you have 50,000 ₽ and a 200,000 ₽ debt to Ashot. Here are your chapter and goal."],
         [".menu-phone", "📱 Телефон — главное в игре: авторынок, банк и уведомления. Новые приложения и разделы будут открываться по мере роста.", "📱 The phone is the heart of the game: car market, bank and notifications. New apps and sections unlock as you grow."],
+        ["#menu-nmr", "🔢 Номера: печатай на прессе, лови блатные и продавай. Три раза в день бесплатно.", "🔢 Plates: press them, catch rare ones and sell. Three free tries a day."],
         [".menu-tasks", "🎯 Задания дают опыт и деньги. Новичку проще всего расти через них.", "🎯 Tasks give XP and money. The easiest way for a newbie to level up."],
         ["#screen-menu [onclick*=\"'garage'\"]", "🚗 Гараж — твои машины. Отсюда их выставляют на продажу.", "🚗 Garage — your cars. List them for sale from here."],
         ["#screen-menu [onclick*=\"'workshop'\"]", "🔧 Мастерская: чинишь и красишь машины своими руками — так они дорожают.", "🔧 Workshop: repair and paint cars yourself — that's how they gain value."],
         ["#screen-menu [onclick*=\"'map'\"]", "🗺️ Карта: места в городе и поездки по России за выгодными машинами.", "🗺️ Map: places in your city and trips across Russia for good deals."],
         ["#menu-online", "🟢 Онлайн: лидеры, война районов, музеи игроков и онлайн-торги — всё с живыми игроками.", "🟢 Online: leaderboards, district war, players' museums and live auctions — all with real players."],
         [null, "💡 Суть игры: купи дешевле → почини → продай дороже. Начни с телефона → Авторынок.", "💡 The idea: buy cheaper → fix → sell higher. Start with Phone → Car market."],
+    ],
+    plates: [
+        ["#nmr-go", "🔨 Жми и смотри, что выйдет. Оценщик посчитает номер по приметам: цифры, буквы, регион.", "🔨 Press and see what comes out. The appraiser rates a plate by its digits, letters and region."],
+        ["#nmr-drop", "🎲 Каким выйдет номер, решают проценты. Нажми на шкалу: там примеры и цены.", "🎲 Pure odds decide which plate comes out. Tap the scale for examples and prices."],
+        [".nmr-tabs", "🧰 Хороший номер забирай в кейс. Потом его можно поставить на машину, продать на рынке или сделать личным.", "🧰 Keep a good plate in your case. Then put it on a car, sell it on the market or make it your own."],
     ],
     // для тех, кто видел меню до обновления
     menu2: [
@@ -23,13 +29,13 @@ const STEPS = {
     ],
     story: [
         [".em-chapter", "📖 Текущая глава: выполни цели — заберёшь награду и откроешь следующую.", "📖 Current chapter: complete the goals to get the reward and unlock the next one."],
-        [".em-debt", "💸 Долг Ашоту. Отдавай частями, когда есть свободные деньги. Пока долг висит, жильё и номера закрыты.", "💸 Your debt to Ashot. Pay it in parts when you have spare money. Until it's paid, homes and plates are locked."],
+        [".em-debt", "💸 Долг Ашоту. Отдавай частями, когда есть свободные деньги. Пока долг висит, жильё закрыто.", "💸 Your debt to Ashot. Pay it in parts when you have spare money. Until it's paid, homes are locked."],
         [".em-bizbox", "💼 СТО и автосалон приносят деньги каждые игровые сутки — откроются в главах 3 и 4.", "💼 The service station and car dealership earn money every game day — they unlock in chapters 3 and 4."],
     ],
     life: [
         [".em-life-sum", "👔 Статус складывается из жилья, номера, бизнеса и музея. Чем выше — тем солиднее звание.", "👔 Status comes from your home, plate, business and museum. The higher it is, the better your title."],
         [".em-houses", "🏠 Переезжай повыше. Старое жильё продаётся за полцены.", "🏠 Move up. Your old home sells for half price."],
-        [".em-plates", "🔢 Каждый день новые номера. Блатные и легендарные — большая редкость.", "🔢 New plates every day. VIP and legendary ones are very rare."],
+        [".em-mynum", "🔢 Личный номер. Чем он дороже, тем больше очков статуса. Берётся из кейса в «Номерах».", "🔢 Your personal plate. The pricier it is, the more status points. Pick one from your case in Plates."],
         [".em-cars", "🚘 Выбери личную тачку — она будет стоять в главном меню с твоим номером.", "🚘 Pick a personal car — it will stand in the main menu with your plate."],
     ],
     museum: [
@@ -172,6 +178,7 @@ function current() {
         if (document.querySelector("#season-body .wr")) return War.on() ? "war" : null;      // до старта карта войны без подсказок
         if (War.on()) return null;
     }
+    if (k === "plates") return document.getElementById("nmr-go") && window.Nomera && Nomera.idle ? k : null;       // пресс собрался и ждёт
     if (k === "auction" && document.getElementById("mp-body") && !document.getElementById("mp-body").classList.contains("hidden")) return "mp2";
     return k;
 }

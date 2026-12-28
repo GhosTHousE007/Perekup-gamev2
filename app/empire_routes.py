@@ -383,7 +383,7 @@ def brief_and_extra(conn, pid):
             "biz_ready": biz_view(er)["ready"], "online": online_count(conn),
             "season": season["n"], "season_days": days_left(season["end"]),
             "districts": len(owned), "war": M.war.brief(conn, pid),
-            "mp": mp, "mp_ticket": mp["ticket"], "new_legends": new_legends(conn, pid)}
+            "mp": mp, "mp_ticket": mp["ticket"], "new_legends": new_legends(conn, pid), "plates": M.plates_routes.brief(conn, pid)}
     extra = {"@balance": bal, "@chapter": st["chapter"], "@districts": len(owned),
              "@city_full": city_full(conn, season["n"], pid, owned),
              "@house": E.HOUSE_IDX.get(er["house"], 0), "@plate": E.plate_tier(er["plate"]), "@museum": mus}
@@ -468,10 +468,6 @@ class RepayInput(BaseModel):
 
 class KeyInput(BaseModel):
     key: str
-
-
-class PlateInput(BaseModel):
-    plate: str
 
 
 class CarPickInput(BaseModel):
@@ -586,7 +582,7 @@ def api_biz_collect(x_telegram_init_data: str | None = Header(default=None)):
 
 
 # =====================================================================
-# СТАТУС И ЖИЗНЬ: жильё, номера, личная машина
+# СТАТУС И ЖИЗНЬ: жильё и личная машина (личный номер — в plates_routes.py)
 # =====================================================================
 @router.get("/api/status/shop")
 def api_status_shop(x_telegram_init_data: str | None = Header(default=None)):
@@ -600,10 +596,9 @@ def api_status_shop(x_telegram_init_data: str | None = Header(default=None)):
         for i, h in enumerate(E.HOUSES):
             houses.append({**h, "n": i, "state": "own" if i == cur else "past" if i < cur else "buy",
                            "pay": max(0, h["price"] - old_back) if i > cur else 0})
-        plates = [{**pl, "mine": pl["plate"] == er["plate"]} for pl in E.plate_offers(pid, progress.today_key(), p["home_city"] or p["city"])]
         cars = conn.execute("""SELECT id, name, year, color, color_hex, body FROM cars WHERE owner_id=%s AND status IN ('owned','listed')
                                ORDER BY id DESC""", (pid,)).fetchall()
-        return {"status": status_view(conn, pid, er), "houses": houses, "old_back": old_back, "plates": plates,
+        return {"status": status_view(conn, pid, er), "houses": houses, "old_back": old_back,
                 "cars": [dict(c) for c in cars], "car_id": er["car_id"], "balance": int(p["balance"]),
                 "locked": int(er["debt"]) > 0, "debt": int(er["debt"]),
                 "prestige_titles": [{"points": a, "title": b} for a, b in E.PRESTIGE_TITLES]}
@@ -625,23 +620,6 @@ def api_status_house(data: KeyInput, x_telegram_init_data: str | None = Header(d
         M.charge(conn, pid, pay, f"Переезд: {h['title']}", kind="empire")
         conn.execute("UPDATE player_empire SET house=%s WHERE player_id=%s", (h["key"], pid))
         return {"ok": True, "message": f"{h['icon']} Новоселье! Теперь ты живёшь: {h['title']}" + M.quests.on_status(conn, pid)}
-
-
-@router.post("/api/status/plate")
-def api_status_plate(data: PlateInput, x_telegram_init_data: str | None = Header(default=None)):
-    pid = M.player_id_from_header(x_telegram_init_data)
-    with M.db() as conn:
-        er = er_row(conn, pid, lock=True)
-        need_free(er)
-        p = M.player_row(conn, pid)
-        offer = next((o for o in E.plate_offers(pid, progress.today_key(), p["home_city"] or p["city"]) if o["plate"] == data.plate), None)
-        if not offer:
-            raise HTTPException(400, "Этот номер уже ушёл — загляни в новые предложения")
-        if er["plate"] == offer["plate"]:
-            raise HTTPException(400, "Этот номер уже твой")
-        M.charge(conn, pid, offer["price"], f"Номер {offer['plate']}", kind="empire")
-        conn.execute("UPDATE player_empire SET plate=%s WHERE player_id=%s", (offer["plate"], pid))
-        return {"ok": True, "message": f"🔢 Номер {offer['plate']} твой!" + M.quests.on_status(conn, pid)}
 
 
 @router.post("/api/status/car")
