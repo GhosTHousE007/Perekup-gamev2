@@ -346,6 +346,38 @@ def test_first_car_sells(client, M, player):
 
 
 @needs_db
+def test_car_dearer_than_a_billion_sells(client, M, player):
+    """Жалоба игрока: машина дороже миллиарда не выставляется на продажу."""
+    pid, h = player
+    car = own_car(M, pid, 1_500_000_000)
+    ask = lambda price, how="create": client.post(f"/api/listings/{how}", json={"car_id": car, "price": price}, headers=h)
+    for bad in (0, -5, 100_000_000_001):
+        assert ask(bad).status_code == 400, bad
+    r = ask(1_650_000_000)
+    assert r.status_code == 200, r.text
+    assert ask(1_600_000_000, "edit").json()["price"] == 1_600_000_000 and ask(10 ** 12, "edit").status_code == 400
+    mine = client.get("/api/my-listings", headers=h).json()
+    assert [x["price"] for x in mine] == [1_600_000_000]
+    for _ in range(40):
+        with M.db() as conn:
+            conn.execute("UPDATE sale_listings SET next_buyer_at=NOW() - INTERVAL '1 second' WHERE car_id=%s", (car,))
+            M.process_live_activity(conn, pid)
+    with M.db() as conn:
+        chats = conn.execute("""SELECT bc.id, bc.offer FROM buyer_chats bc JOIN sale_listings sl ON sl.id=bc.listing_id
+                                WHERE sl.car_id=%s ORDER BY bc.offer DESC""", (car,)).fetchall()
+    assert chats and chats[0]["offer"] > 1_000_000_000
+    chat, price = chats[0]["id"], 1_550_000_000
+    was = balance(M, pid)
+    with M.db() as conn:
+        conn.execute("UPDATE buyer_chats SET inspected=1, buyer_accepted=1, offer=%s, budget=%s WHERE id=%s", (price, price, chat))
+    r = client.post("/api/buyer/deal", json={"chat_id": chat}, headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["price"] == price and balance(M, pid) >= was + price       # сверху может лечь награда за первую продажу
+    with M.db() as conn:
+        assert [t["amount"] for t in conn.execute("SELECT amount FROM transactions WHERE player_id=%s AND kind='sell'", (pid,)).fetchall()] == [price]
+
+
+@needs_db
 def test_base_part_from_old_stock_fits_a_bucket(client, M, player):
     pid, h = player
     ready(M, pid)
