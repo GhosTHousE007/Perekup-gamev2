@@ -2915,6 +2915,8 @@ def worker_step(last):
         job("outbox", 0, war.send_outbox)
     if torgi.cast_due():
         job("mp_remind", 10, torgi.remind_tick)
+    if torgi.day_due():
+        job("mp_day", 30, torgi.day_tick)
     job("sales", 0, sales_tick)
     job("plates", 15, plates_routes.tick)
     job("presence", PRESENCE_SAVE, save_presence)

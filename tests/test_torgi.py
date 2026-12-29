@@ -440,26 +440,77 @@ def test_reminder_goes_on_after_a_restart(client, M, bot, monkeypatch):
 
 
 # ---------------- канал ----------------
+def test_day_summary_time():
+    from app import empire as E, torgi as T
+    at = lambda d, h, m=0: T.day_due(datetime(2026, 12, d, h, m, tzinfo=E.MSK))
+    T._day["done"] = None
+    assert [at(29, 12), at(29, 20, 30), at(29, 22, 19)] == [None] * 3              # между залами молчим
+    assert at(29, 22, 20) == at(29, 23, 59) == at(30, 0) == at(30, 11, 59) == "20261229" and at(30, 12) is None
+    T._day["done"] = "20261229"
+    assert at(29, 23) is None and at(30, 23) == "20261230"
+    T._day["done"] = None
+
+
 @needs_db
-def test_channel_post_only_about_big_sales(client, M):
-    from app import torgi as T
+def test_one_channel_post_per_day(client, M, monkeypatch):
+    """После каждого зала в канал ничего не пишем; за день — один пост, когда закрыты все залы."""
+    from app import empire as E, guard, telegram_admin, torgi as T
     (a, _), = _fresh(client, M, 1)
     set_player(M, a, nickname="t.me/реклама")
-    hour = "2026122918"
-    lots = [{"i": i, "name": f"Машина {i}", "legend": None, "hidden": i == 4} for i in range(5)]
-    sold = [{"i": 0, "leader": a, "price": 3_000_000}]
+    day, posts = "20240105", []
+    monkeypatch.setattr(telegram_admin, "notify_channel_threadsafe", lambda loop, text: posts.append(text))
+    monkeypatch.setattr(telegram_admin, "_bot", object())
+    monkeypatch.setattr(guard, "LOOP", object())
+    monkeypatch.setattr(T, "day_due", lambda now=None: day)
+
+    def state(done):
+        st = E.mp_new_state()
+        for ls in st["lots"]:
+            if done:
+                ls["status"], ls["leader"], ls["price"] = "sold", a, 3_000_000
+        st["lots"][0]["bids"] = [[1, a, 3_000_000]]
+        return json.dumps(st)
+
+    def clean(conn):
+        for t in ("mp_sessions", "mp_regs", "mp_sales"):
+            conn.execute(f"DELETE FROM {t} WHERE left(hour, 8)=%s", (day,))
+        conn.execute("DELETE FROM app_settings WHERE key='mp_day_post'")
     with M.db() as conn:
-        assert T.channel_text(conn, hour, lots, sold) is None                    # мелочь — молчим
-        lots[4]["legend"], lots[4]["name"] = "supra", "Toyota <Supra>"
-        text = T.channel_text(conn, hour, lots, sold + [{"i": 4, "leader": a, "price": 12_000_000}])
-        assert "Toyota &lt;Supra&gt;" in text and "12 000 000" in text.replace("\u202f", " ").replace("\xa0", " ") and "t.me" not in text and "Машина 0" not in text
+        clean(conn)
+        for h, done in (("12", True), ("22", False)):
+            conn.execute("INSERT INTO mp_sessions (hour, lots, state) VALUES (%s,'[]',%s)", (day + h, state(done)))
+            conn.execute("INSERT INTO mp_regs (hour, player_id, paddle) VALUES (%s,%s,1)", (day + h, a))
+        for h, i, name, price, legend in (("12", 0, "Обычная", 90_000_000, None), ("12", 4, "Toyota <Supra>", 12_000_000, "supra"), ("22", 4, "Лошадка", 3_000_000, None)):
+            conn.execute("INSERT INTO mp_sales (hour, i, player_id, name, price, legend, hidden) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                         (day + h, i, a, name, price, legend, i == 4))
+        T.mp_finish(conn, day + "12", json.loads(state(True)))
+    assert not posts                                                              # зал закрылся — в канале тихо
+    T.day_tick()
+    assert not posts                                                              # вечерний зал ещё идёт
+    with M.db() as conn:
+        conn.execute("UPDATE mp_sessions SET state=%s WHERE hour=%s", (state(True), day + "22"))
+    T.day_tick()
+    T.day_tick()                                                                  # и второй сервер рядом тоже промолчит
+    assert len(posts) == 1
+    text = posts[0].replace("\u202f", " ").replace("\xa0", " ")
+    assert "05.01" in text and "На сумму: <b>15 000 000" in text and "Toyota &lt;Supra&gt;" in text and "Лошадка" in text
+    assert not any(w in text for w in ("Обычная", "Продано", "ставки", "t.me"))     # только «тёмные лошадки»
+    with M.db() as conn:                                                          # выключено в /torgi — молчим
+        conn.execute("DELETE FROM app_settings WHERE key='mp_day_post'")
         T.set_setting(conn, "mp_post_off", "1")
+    T.day_tick()
     with M.db() as conn:
-        assert T.channel_text(conn, hour, lots, [{"i": 4, "leader": a, "price": 12_000_000}]) is None
         T.set_setting(conn, "mp_post_off", None)
+        conn.execute("DELETE FROM mp_sales WHERE left(hour, 8)=%s AND hidden", (day,))
+    T.day_tick()                                                                  # ни одной «лошадки» не купили — тоже
+    assert len(posts) == 1
+    with M.db() as conn:
+        clean(conn)
+    T._day["done"] = None
     assert T.safe_nick("Вася <b>") == "Вася &lt;b&gt;" and T.safe_nick("@spam") == "Игрок" and T.safe_nick(None) == "Игрок"
     text, cast, post = T.admin_view()
-    assert cast and post and "Онлайн-торги" in text
+    assert cast and post and "Итог дня в канал" in text
+    print(posts[0])
 
 
 @needs_db

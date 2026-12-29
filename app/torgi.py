@@ -2,7 +2,7 @@
 
 Зал общий для всех: лоты и ход торгов лежат в mp_sessions, каждый запрос «докручивает» их до текущей секунды.
 Смотреть может любой, ставить — с билетом. Билет — это залог: ничего не выиграл, деньги вернутся.
-За 15 минут до начала бот пишет всем игрокам, а крупные покупки попадают в канал.
+За 15 минут до начала бот пишет всем игрокам, а после последнего зала в канал уходит один пост — итог дня.
 
 Телефоны в зале не спрашивают сервер по кругу: запрос ждёт, пока что-нибудь поменяется, и все получают одну и ту же
 заготовленную страницу (своё — баланс и табличка — едет в заголовке). Иначе слабый сервер не выдержал бы полный зал.
@@ -35,7 +35,7 @@ router = APIRouter()
 
 PARK_MAX = 5                    # столько выигранных машин подождут на стоянке, если гараж полный
 XP_WIN, XP_TRY = 80, 50         # опыт за выигранный лот и за участие (была хоть одна ставка)
-BIG_SALE = 20_000_000           # с такой цены покупка попадает в канал (легенда — с любой)
+DAY_FROM, DAY_TO = (22, 20), 12  # итог дня: не раньше 22:20 и пока не начались торги следующего дня (сервер мог спать)
 FEED = 12                       # последних покупок в ленте
 PADDLE_COLORS = ["#5b8def", "#3ccf7a", "#e04b6b", "#a66cf0", "#2bb6b0", "#d4a72c", "#e0703d", "#8a96a8"]
 rub, utcnow = R.rub, R.utcnow
@@ -199,7 +199,7 @@ def _roll(conn, hour, lots, st, t):
     """Докрутить торги под блокировкой: удары молотка, а после последнего — расчёт."""
     closed = E.mp_advance(st, t, lambda ls: mp_close(conn, hour, lots[ls["i"]], ls))
     if closed and E.mp_current(st) is None:
-        mp_finish(conn, hour, lots, st)
+        mp_finish(conn, hour, st)
     return closed
 
 
@@ -279,8 +279,8 @@ def mp_close(conn, hour, lot, ls):
         M.add_notification(conn, int(other), f"🌐 Онлайн-торги {mp_label(hour)}: {what} ушёл другому игроку за {rub(price)}")
 
 
-def mp_finish(conn, hour, lots, st):
-    """Зал закончился: залог — тем, кто ничего не выиграл, опыт — всем, кто ставил, крупные покупки — в канал."""
+def mp_finish(conn, hour, st):
+    """Зал закончился: залог — тем, кто ничего не выиграл, опыт — всем, кто ставил."""
     sold = [ls for ls in st["lots"] if ls["status"] == "sold"]
     winners = {int(ls["leader"]) for ls in sold}
     bidders = {int(b[1]) for ls in st["lots"] for b in ls["bids"]}
@@ -299,9 +299,6 @@ def mp_finish(conn, hour, lots, st):
             M.add_notification(conn, pid, f"🎟️ Онлайн-торги {label}: в этот раз без покупки."
                                           + (f" Залог {rub(money)} снова на счету." if money else "")
                                           + (f" +{xp} XP за участие" if xp else ""))
-    text = channel_text(conn, hour, lots, sold)
-    if text:
-        conn.after.append(lambda: telegram_admin.notify_channel_threadsafe(guard.LOOP, text))
 
 
 def drop_old_hours(conn):
@@ -907,8 +904,8 @@ def cast_due():
 
 
 def alarm():
-    """Есть ли дело, ради которого стоит разбудить базу, даже если в игре никого: напомнить о торгах или закрыть зал."""
-    return bool(telegram_admin._bot is not None and cast_due()) or any(mp_t(h) >= 0 for h in _open["hours"] or ())
+    """Есть ли дело, ради которого стоит разбудить базу, даже если в игре никого: напомнить о торгах, подвести итог дня или закрыть зал."""
+    return bool(telegram_admin._bot is not None and (cast_due() or day_due())) or any(mp_t(h) >= 0 for h in _open["hours"] or ())
 
 
 def remind_tick():
@@ -1062,20 +1059,58 @@ def safe_nick(nick):
     return html.escape(re.sub(r"\s+", " ", nick or "").strip()[:24]) or "Игрок"
 
 
-def channel_text(conn, hour, lots, sold):
-    """Пост о крупных покупках. Нечем хвастаться — молчим."""
-    big = [ls for ls in sold if lots[ls["i"]].get("legend") or int(ls["price"]) >= BIG_SALE]
-    if not big or setting(conn, "mp_post_off"):
+_day = {"done": None}           # за какой день итог уже в канале
+
+
+def day_due(now=None):
+    """За какой день пора подвести итог торгов (20261229) или None."""
+    now = now or datetime.now(E.MSK)
+    if (now.hour, now.minute) >= DAY_FROM:
+        day = f"{now:%Y%m%d}"
+    elif now.hour < DAY_TO:
+        day = f"{now - timedelta(days=1):%Y%m%d}"
+    else:
         return None
-    who = R.player_rows(conn, {int(ls["leader"]) for ls in big})
-    lines = []
-    for ls in big:
-        lot = lots[ls["i"]]
-        nick = safe_nick(who.get(int(ls["leader"]), {}).get("nick"))
-        lines.append(f"{'🏛️' if lot.get('legend') else '🚗'} <b>{html.escape(lot['name'])}</b>\n{rub(ls['price'])} · забрал {nick}")
+    return None if _day["done"] == day else day
+
+
+def day_tick():
+    """Фоновый поток: все залы дня закрыты — один пост с итогом в канал."""
+    day = day_due()
+    if not day or telegram_admin._bot is None or guard.LOOP is None:
+        return
+    with M.db(quiet=True) as conn:
+        text = day_claim(conn, day)
+        if text:
+            conn.after.append(lambda: telegram_admin.notify_channel_threadsafe(guard.LOOP, text))
+
+
+def day_claim(conn, day):
+    """Итог дня — ровно один раз, даже если рядом работают два сервера. Зал ещё идёт — подождём."""
+    rows = conn.execute("""SELECT state FROM mp_sessions s WHERE left(hour, 8)=%s
+                           AND EXISTS (SELECT 1 FROM mp_regs r WHERE r.hour=s.hour)""", (day,)).fetchall()
+    if any(E.mp_current(json.loads(r["state"])) is not None for r in rows):
+        return None
+    mine = not setting(conn, "mp_post_off") and conn.execute("""
+        INSERT INTO app_settings (key, value) VALUES ('mp_day_post', %s)
+        ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value WHERE app_settings.value < EXCLUDED.value RETURNING key""", (day,)).fetchone()
+    conn.after.append(lambda: _day.update(done=day))
+    return channel_text(conn, day) if mine else None
+
+
+def channel_text(conn, day):
+    """Итог дня: только «тёмные лошадки» — кто что вытянул и на сколько всего. Ни одну не купили — молчим."""
+    sales = conn.execute("""SELECT hour, player_id, name, price, legend FROM mp_sales WHERE left(hour, 8)=%s AND hidden
+                            ORDER BY hour, i""", (day,)).fetchall()
+    if not sales:
+        return None
+    who = R.player_rows(conn, {int(r["player_id"]) for r in sales})
+    lines = [f"{'🏛️' if r['legend'] else '🚗'} <b>{html.escape(r['name'])}</b>\n{rub(r['price'])} · забрал "
+             f"{safe_nick(who.get(int(r['player_id']), {}).get('nick'))}" for r in sales]
     nxt = E.mp_view(E.mp_halls(n=1)[0])
-    return (f"🔨 <b>Онлайн-торги {mp_label(hour)}: главные покупки</b>\n\n<blockquote>" + "\n\n".join(lines) + "</blockquote>\n\n"
-            f"Следующие в {nxt['label']} по Москве: {nxt['icon']} «{nxt['title']}»" + (". Под покрывалом точно легенда" if nxt["prime"] else ""))
+    return (f"🔨 <b>Тёмные лошадки за {day[6:]}.{day[4:6]}</b>\n\n<blockquote>" + "\n\n".join(lines) + "</blockquote>\n\n"
+            f"На сумму: <b>{rub(sum(int(r['price']) for r in sales))}</b>\n\n"
+            f"Следующие торги в {nxt['label']} по Москве: {nxt['icon']} «{nxt['title']}»")
 
 
 def admin_view():
@@ -1097,7 +1132,7 @@ def admin_view():
         cast, post = not setting(conn, "mp_cast_off"), not setting(conn, "mp_post_off")
     text = ("🔨 <b>Онлайн-торги</b>\n\n" + ("\n".join(lines) or "Пока ни одного зала") + f"\n\nИгроков {reach['n']}, бот не может написать: {reach['dead']}, "
             f"выключили напоминания: {reach['muted']}\n\nНапоминания всем: <b>{'включены' if cast else 'выключены'}</b>\n"
-            f"Посты о покупках в канал: <b>{'включены' if post else 'выключены'}</b>")
+            f"Итог дня в канал: <b>{'включены' if post else 'выключены'}</b>")
     return text, cast, post
 
 

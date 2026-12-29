@@ -345,7 +345,7 @@ def build_dispatcher(bot):
             "/src — рекламные ссылки: кто сколько привёл · /src <code>имя [цена]</code> — новая ссылка\n"
             "/refs <code>[с даты 24.12]</code> — топ пригласивших друзей\n"
             "/war — война районов: кто что выбрал и держит\n"
-            "/torgi — онлайн-торги: сколько пришло, напоминания и посты в канал\n"
+            "/torgi — онлайн-торги: сколько пришло, напоминания и итог дня в канал\n"
             "/promo <code>[код сумма активации]</code> — промокоды на деньги\n"
             "/del <code>номер или ссылка</code> — удалить служебную надпись из канала\n"
             "/team <code>[ID]</code> — кому ещё приходят уведомления о рефералах и подписках\n"
@@ -573,7 +573,7 @@ def build_dispatcher(bot):
     def mp_keyboard(cast, post):
         return InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🔕 Выключить напоминания всем" if cast else "🔔 Включить напоминания всем", callback_data="mp_adm:cast")],
-            [InlineKeyboardButton(text="📢 Выключить посты в канал" if post else "📢 Включить посты в канал", callback_data="mp_adm:post")]])
+            [InlineKeyboardButton(text="📢 Выключить итог дня в канал" if post else "📢 Включить итог дня в канал", callback_data="mp_adm:post")]])
 
     @dp.message(Command("torgi"))
     async def admin_torgi(message: Message):
@@ -911,17 +911,20 @@ def notify_user_threadsafe(loop, chat_id, text, play=True):
 
 
 def notify_channel_threadsafe(loop, text):
-    """Пост в канал из любого потока: крупные покупки на онлайн-торгах."""
+    """Пост в канал из любого потока: итог онлайн-торгов за день."""
     if _bot is None or loop is None:
         return
 
     async def send():
-        try:
-            await _bot.send_message(CHANNEL_ID, text, parse_mode="HTML", link_preview_options=LinkPreviewOptions(is_disabled=True),
-                                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                                        [InlineKeyboardButton(text="🔨 На торги", url=MP_URL, style="success")]]))
-        except Exception as error:
-            print(f"[CHANNEL AUTO POST ERROR] {type(error).__name__}: {error}")
+        for wait in (20, 60, 0):                 # пост один за день: Telegram моргнул — попробуем ещё
+            try:
+                await _bot.send_message(CHANNEL_ID, text, parse_mode="HTML", link_preview_options=LinkPreviewOptions(is_disabled=True),
+                                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                                            [InlineKeyboardButton(text="🔨 На торги", url=MP_URL, style="success")]]))
+                return
+            except Exception as error:
+                print(f"[CHANNEL AUTO POST ERROR] {type(error).__name__}: {error}")
+                await asyncio.sleep(wait)
 
     asyncio.run_coroutine_threadsafe(send(), loop)
 
