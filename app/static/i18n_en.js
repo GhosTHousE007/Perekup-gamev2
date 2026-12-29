@@ -1279,3 +1279,15 @@ Object.assign(window.I18N_EN_P, {
 "Глава {#} из {#} · {}": "Chapter {1} of {2} · {3}"
 });
 /*MENU-END*/
+/*IMPACT-START*/
+Object.assign(window.I18N_EN, {
+"Пневмогайковёрт 1/2″": "Air impact wrench 1/2″",
+"Срывает и закручивает болт почти в три раза быстрее трещотки. Можно не отрывать палец: веди по болтам.": "Breaks loose and tightens a bolt almost three times faster than the ratchet. Keep your finger down and slide across the bolts.",
+"гайковёрт": "impact",
+"трещотка": "ratchet",
+"Гайковёрт + головка — выбери размер": "Impact wrench + socket — pick a size",
+"Пневмогайковёрта нет — купи в магазине, раздел «Инструменты»": "No impact wrench — buy one in the shop, “Tools” section",
+"Сменить инструмент": "Switch tool",
+"Пневмогайковёрт 1/2″ куплен!": "Air impact wrench 1/2″ bought!"
+});
+/*IMPACT-END*/

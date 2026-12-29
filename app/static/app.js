@@ -3454,6 +3454,7 @@ function toolsShopHTML(items) {
     return TOOL_ART.defs + need + `
         <div class="tl-sec">Ключи и головки</div>
         ${hero(by.ratchet, TOOL_ART.ratchet)}
+        ${hero(by.impact, `<img class="tl-gun" src="${Assets.url("tools/impact.webp")}" alt="">`)}
         <div class="tl-socks">${socks.map(s => `
             <div class="tl-sock ${f === s.id ? "tl-focus" : ""}" id="tl-${safe(s.id)}">
                 ${TOOL_ART.socket(s.size)}<b>${s.size} мм</b><small>${safe(s.description)}</small>${btn(s)}

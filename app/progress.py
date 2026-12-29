@@ -68,7 +68,7 @@ def level_reward(level):
 
 PRICE_CAPS = [(15, None), (12, 30_000_000), (8, 10_000_000), (5, 3_000_000), (1, 1_000_000)]
 GARAGE_SLOTS = [(15, 8), (12, 6), (10, 5), (8, 4), (5, 3), (1, 2)]
-TOOL_LEVEL = {"thickness": 3, "scanner": 4, "us_bath": 6, "multimeter": 2}
+TOOL_LEVEL = {"thickness": 3, "scanner": 4, "us_bath": 6, "multimeter": 2, "impact": 3}
 WORKSHOP_LEVEL = 2
 STORAGE_LEVEL = 6
 

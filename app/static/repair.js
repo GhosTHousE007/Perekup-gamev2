@@ -48,7 +48,7 @@ const SFX = (() => {
   try { on = localStorage.getItem("rp-sound") !== "0"; } catch (e) {}
   const NAMES = ["rat1", "rat2", "rat3", "rat4", "bolt_loose", "bolt_drop", "torque", "socket", "slip", "door_open", "door_close",
     "door_lift", "connector", "hood_open", "hood_close", "jack_roll", "jack_pump", "jack_release", "wheel_off", "wheel_on",
-    "tire_roll", "metal_lift", "rubber_pop", "gasket_peel", "wipe", "part_place", "glass_cut", "success", "coins"];
+    "tire_roll", "metal_lift", "rubber_pop", "gasket_peel", "wipe", "part_place", "glass_cut", "success", "coins", "impact_hit", "impact_run", "impact_end"];
   const ac = () => {
     try { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state !== "running") ctx.resume()?.catch(() => {}); } catch (e) { return null; }
     return ctx;
@@ -68,6 +68,16 @@ const SFX = (() => {
     s.buffer = bufs[n]; s.playbackRate.value = rate; g.gain.value = vol;
     s.connect(g); g.connect(c.destination); s.start();
     return true;
+  }
+  // Длинный звук, который обрывают, когда отпустили курок. Возвращает «выключить».
+  function hum(n, vol, synth) {
+    const c = on && ac();
+    if (!c) return () => {};
+    if (!bufs[n]) { synth(); const t = setInterval(synth, 48); return () => clearInterval(t); }
+    const s = c.createBufferSource(), g = c.createGain();
+    s.buffer = bufs[n]; s.loop = true; s.playbackRate.value = .97 + Math.random() * .06; g.gain.value = vol;
+    s.connect(g); g.connect(c.destination); s.start();
+    return () => { const t = c.currentTime; g.gain.setValueAtTime(vol, t); g.gain.linearRampToValueAtTime(0, t + .035); s.stop(t + .05); };
   }
   function noise(dur, freq, q, vol, type = "bandpass") {
     const c = ac(); if (!c || !on) return;
@@ -91,6 +101,9 @@ const SFX = (() => {
     toggle() { on = !on; try { localStorage.setItem("rp-sound", on ? "1" : "0"); } catch (e) {} return on; },
     get on() { return on; },
     rat() { if (!play("rat" + (1 + Math.floor(Math.random() * 4)), .6, vary())) noise(.028, 3400, 5, .5); },
+    gunHit: () => hum("impact_hit", .62, () => { noise(.03, 2800, 3, .5); tone(150, .03, .2); }),
+    gunRun: () => hum("impact_run", .4, () => noise(.05, 3200, 1, .18)),
+    gunEnd: fx("impact_end", .5, () => noise(.25, 3600, .7, .15)),
     loose: fx("bolt_loose", .8, () => noise(.08, 1800, 3, .3)),
     drop: fx("bolt_drop", .75, () => { tone(2300, .28, .07); tone(3480, .2, .03); }),
     torque: fx("torque", .9, () => { noise(.02, 5200, 6, .6); tone(1900, .05, .06, "square"); }),
@@ -169,7 +182,7 @@ function fit() {
   cur.rig && cur.rig.onResize && cur.rig.onResize();
 }
 function close(r) {
-  if (cur.rig) cur.rig.dead = true;
+  if (cur.rig) { cur.rig.dead = true; cur.rig.gun && cur.rig.gun.hide(); }
   $("#rp").classList.add("rp-hidden");
   $("#rp-stage").innerHTML = "";
   document.body.classList.remove("rp-open");
@@ -218,17 +231,68 @@ const RAG = `<g transform="translate(-2 -4)"><path d="M-24,-8 Q-15,-28 6,-23 Q26
 <path class="dirt" d="M-12,-2 Q0,9 12,-3 Q6,14 -9,11 Z" fill="#3a2a10" fill-opacity="0"/></g>`;
 const sockTop = size => { const r = 13 + size * .45; return `<svg viewBox="-24 -24 48 48"><circle r="${f1(r)}" fill="url(#rp-stop)" stroke="#5c636b"/><circle r="${f1(r * .72)}" fill="#202327"/><polygon points="${hexPts(r * .5)}" fill="#0b0c0e"/></svg>`; };
 
+// Пневмогайковёрт (impact3d.js) качаем, только если он у игрока есть
+let gunP = null;
+function gunFile() {
+  return gunP || (gunP = new Promise((res, rej) => {
+    if (window.ImpactGun) return res();
+    const s = document.createElement("script");
+    s.src = Assets.url("impact3d.js"); s.onload = res; s.onerror = () => { gunP = null; rej(new Error("гайковёрт не загрузился")); };
+    document.head.appendChild(s);
+  }).then(() => ImpactGun.three()).catch(e => { gunP = null; throw e; }));
+}
+
 class Rig {
   constructor(job, car, ui) {
     Object.assign(this, {job, car, ui, dead: false, sel: null, n: 0, total: 0, wrong: 0, boltsN: 0, order: [], dy: 0, t0: performance.now(), bonus: null, _sub: ""});
     this.colors = bodyColors(car && car.color);
+    this.gunOwned = !!car?.tools?.impact?.owned; this.useGun = this.gunOwned; this.gun = null;
+    try { if (localStorage.getItem("rp-gun") === "0") this.useGun = false; } catch (e) {}
+    if (this.gunOwned) gunFile().catch(() => {});
+  }
+  // Гайковёрт на сцене. Не загрузился или телефон без 3D — вернёт null, и крутим трещоткой.
+  async readyGun() {
+    if (this.gun && !this.gun.dead && this.gun.cv.isConnected) return this.gun;
+    try {
+      const g = await Promise.race([gunFile().then(() => ImpactGun.open(this.ui.stage)), sleep(6000).then(() => null)]);
+      if (this.dead) { g && g.hide(); return null; }
+      return this.gun = g;
+    } catch (e) { console.warn(e); return this.gun = null; }
+  }
+  // Кнопка в лотке: трещотка ↔ гайковёрт
+  async swapTool() {
+    if (!this.gunOwned) { note("Пневмогайковёрта нет — купи в магазине, раздел «Инструменты»"); hap("error"); return; }
+    this.useGun = !this.useGun;
+    try { localStorage.setItem("rp-gun", this.useGun ? "1" : "0"); } catch (e) {}
+    this.drawTool(); hap("light");
+    if (!this.useGun) { this.gun && this.gun.hide(); SFX.rat(); return; }
+    const g = await this.readyGun();
+    if (!g || !this.useGun || this.dead || this.holding) return;
+    g.size(this.sel || 17); g.show();
+    await sleep(330);
+    for (const ms of [110, 190]) {                 // вжик-вжик
+      if (this.holding || this.dead || !this.useGun) return;
+      g.work("run", -1); const off = SFX.gunRun(); hap("medium"); await sleep(ms); off(); if (this.holding) return; g.work("idle"); await sleep(90);
+    }
+    SFX.gunEnd(); g.off(420);
+  }
+  drawTool() {
+    const b = this.ui.tray.querySelector(".rp-tool");
+    b.classList.toggle("rp-on", this.useGun);
+    b.querySelector("span").textContent = this.useGun || !this.gunOwned ? "гайковёрт" : "трещотка";
+    b.querySelector(".rp-rat").style.display = this.useGun || !this.gunOwned ? "none" : "";
+    b.querySelector("img").style.display = this.useGun || !this.gunOwned ? "" : "none";
+    this.ui.tray.querySelector(".rp-cap").textContent = this.useGun ? "Гайковёрт + головка — выбери размер" : "Трещотка + головка — выбери размер";
   }
   renderTray() {
     const tray = this.ui.tray, tools = (this.car && this.car.tools) || {};
     tray.innerHTML = `<svg width="0" height="0" style="position:absolute"><defs><radialGradient id="rp-stop" cx=".4" cy=".35" r=".7"><stop offset="0" stop-color="#f7f8fa"/><stop offset=".7" stop-color="#aab1b9"/><stop offset="1" stop-color="#737b84"/></radialGradient></defs></svg>
-      <div class="rp-cap">Трещотка + головка — выбери размер</div>` + SOCKETS.map(s =>
+      <div class="rp-cap">Трещотка + головка — выбери размер</div>
+      <button class="rp-tool ${this.gunOwned ? "" : "rp-miss"}" aria-label="Сменить инструмент"><img src="${Assets.url("tools/impact.webp")}" alt=""><svg class="rp-rat" viewBox="0 0 60 60"><g transform="rotate(-42 30 30)"><rect x="18" y="26.5" width="36" height="7" rx="3.5" fill="#cfd4da"/><rect x="33" y="25" width="23" height="10" rx="5" fill="#3a3f48"/><rect x="36" y="25" width="3" height="10" fill="#ff9f32"/><circle cx="14" cy="30" r="10" fill="url(#rp-stop)" stroke="#5c636b"/><circle cx="14" cy="30" r="5.4" fill="none" stroke="rgba(0,0,0,.3)" stroke-width="1.6"/></g></svg><span></span></button>` + SOCKETS.map(s =>
       `<button class="rp-sk ${tools["s" + s] && tools["s" + s].owned ? "" : "rp-miss"}" data-s="${s}">${sockTop(s)}<span>${s}</span></button>`).join("");
+    this.drawTool();
     tray.onclick = e => {
+      if (e.target.closest(".rp-tool")) { SFX.unlock(); this.swapTool(); return; }
       const b = e.target.closest(".rp-sk"); if (!b) return;
       SFX.unlock();
       const size = +b.dataset.s;
@@ -299,7 +363,7 @@ class Rig {
     if (cls === "err") this._sayT = setTimeout(() => { if (s.textContent === text) { s.textContent = this._sub; s.className = ""; } }, 2300);
     else if (!cls) this._sub = text;
   }
-  tools(on) { this.ui.tray.classList.toggle("rp-idle", !on); }
+  tools(on) { if (on && this.useGun) this.readyGun(); this.ui.tray.classList.toggle("rp-idle", !on); }
   shakeTray() { const t = this.ui.tray; t.classList.remove("rp-shake"); void t.offsetWidth; t.classList.add("rp-shake"); }
   shake(px = 4) {
     const st = this.ui.stage;
@@ -370,11 +434,11 @@ class Rig {
     T(g, {x, y, s, r: Math.random() * 60});
     return g;
   }
-  async toBowl(b) {
+  async toBowl(b, ms = 430) {
     const x0 = b.x, y0 = b.y + this.dy, [x1, y1] = this.bowlSlot(this.bowl.length);
     const fly = this.mini(this.ovFx, x0, y0, 1.2), cx = (x0 + x1) / 2, cy = Math.min(y0, y1) - 80;
     SFX.loose();
-    await tween(430, k => {
+    await tween(ms, k => {
       const x = (1 - k) ** 2 * x0 + 2 * (1 - k) * k * cx + k * k * x1, y = (1 - k) ** 2 * y0 + 2 * (1 - k) * k * cy + k * k * y1;
       T(fly, {x, y, s: 1.2 - .65 * k, r: k * 320});
     }, E.io);
@@ -383,7 +447,7 @@ class Rig {
     this.bowlTxt.textContent = this.bowl.length;
     SFX.drop(); hap("medium");
   }
-  async fromBowl(b, from) {
+  async fromBowl(b, from, ms = 330) {
     let x0, y0;
     if (from) [x0, y0] = from;
     else {
@@ -393,7 +457,7 @@ class Rig {
     }
     const x1 = b.x, y1 = b.y + this.dy;
     const fly = this.mini(this.ovFx, x0, y0, .55), cx = (x0 + x1) / 2, cy = Math.min(y0, y1) - 60;
-    await tween(330, k => {
+    await tween(ms, k => {
       const x = (1 - k) ** 2 * x0 + 2 * (1 - k) * k * cx + k * k * x1, y = (1 - k) ** 2 * y0 + 2 * (1 - k) * k * cy + k * k * y1;
       T(fly, {x, y, s: .55 + .67 * k, r: 320 * (1 - k)});
     }, E.io);
@@ -426,6 +490,11 @@ class Rig {
     this.order = [];
     return new Promise(res => {
       let left = list.length;
+      // с гайковёртом палец можно не отрывать: веди по болтам, крутит каждый
+      this.next = (x, y) => {
+        const g = document.elementFromPoint(x, y)?.closest?.(".bolt.todo"), b = g && list.find(q => q.el === g);
+        if (b && !b.busy && this.sel === b.size) b.start();
+      };
       list.forEach((b, i) => {
         b.p = 0; b.busy = false;
         if (mode === "in" && from) { b.seated = false; b.el.classList.add("empty"); }
@@ -434,15 +503,13 @@ class Rig {
         b.prog.style.strokeDashoffset = b.C;
         if (b.ang == null) b.ang = center ? Math.atan2(b.y - center[1], b.x - center[0]) * 180 / Math.PI : 180;
         const hit = b.el.querySelector(".b-hit");
-        const fn = e => {
-          e.preventDefault(); e.stopPropagation(); SFX.unlock();
-          this.hold(b, mode, from, () => {
-            b.el.classList.remove("todo", "want");
-            hit.removeEventListener("pointerdown", fn);
-            this.order.push(i);
-            if (--left === 0) res();
-          });
-        };
+        b.start = () => this.hold(b, mode, from, () => {
+          b.el.classList.remove("todo", "want");
+          hit.removeEventListener("pointerdown", fn);
+          this.order.push(i);
+          if (--left === 0) { this.next = null; res(); }
+        });
+        const fn = e => { e.preventDefault(); e.stopPropagation(); SFX.unlock(); this.touch(e); b.start(); };
         hit.addEventListener("pointerdown", fn);
       });
     });
@@ -454,11 +521,60 @@ class Rig {
     this.rat.setAttribute("opacity", 1); this.rbadge.setAttribute("opacity", 1);
   }
   hideRat() { this.rat.setAttribute("opacity", 0); this.rbadge.setAttribute("opacity", 0); }
+  // Где сейчас палец: пока он на экране, гайковёрт идёт за ним от болта к болту
+  touch(e) {
+    this.finger = {x: e.clientX, y: e.clientY, id: e.pointerId};
+    if (this._touch) return;
+    this._touch = true;
+    const move = v => { if (this.finger && v.pointerId === this.finger.id) { this.finger.x = v.clientX; this.finger.y = v.clientY; if (this.useGun && !this.holding && this.next) this.next(v.clientX, v.clientY); } };
+    const up = v => { if (this.finger && v.pointerId !== this.finger.id) return; this.finger = null; this._touch = false; window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
+  }
+  async holdGun(b, mode, from, done, g) {
+    const out = mode === "out", DUR = out ? 430 : 400;
+    let off = null, now = "";
+    const sound = k => { if (k === now) return; now = k; off && off(); off = k === "hit" ? SFX.gunHit() : k === "run" ? SFX.gunRun() : null; };
+    if (!out && !b.seated) {
+      await this.fromBowl(b, from, 190);
+      b.seated = true; b.el.classList.remove("empty", "want");
+      T(b.head, {s: 1.22, r: 0});
+    }
+    g.size(b.size);
+    await g.to(b.x, b.y + this.dy);
+    let last = performance.now(), buzz = 0;
+    while (this.finger && b.p < 1 && !this.dead) {
+      // сначала срывает ударами, потом выкручивает; обратно — наживил и затянул ударами
+      const hit = out ? b.p < .45 : b.p > .5;
+      g.work(hit ? "hit" : "run", out ? -1 : 1); sound(hit ? "hit" : "run");
+      const t = await raf(), dt = Math.min(48, t - last); last = t;
+      b.p = Math.min(1, b.p + dt / DUR);
+      if ((buzz -= dt) < 0) { buzz = 70; hap(hit ? "medium" : "light"); }
+      const jerk = Math.floor(b.p * DUR / 46) * 9, spin = out ? (b.p < .45 ? jerk : jerk + (b.p - .45) * 1500) : (b.p < .5 ? b.p * 1500 : 750 + Math.floor((b.p - .5) * DUR / 46) * 9);
+      T(b.head, {r: out ? -spin : spin, s: out ? 1 + .22 * clamp((b.p - .45) / .55, 0, 1) : 1.22 - .22 * clamp(b.p / .5, 0, 1)});
+      b.prog.style.strokeDashoffset = b.C * (1 - b.p);
+    }
+    sound(""); g.work("idle"); g.off(); this.holding = false;
+    if (this.dead) return;
+    if (b.p < 1) { b.busy = false; if (b.p > 0) SFX.gunEnd(); this.say(out ? "Держи, пока болт не выкрутится" : "Держи, пока болт не затянется", "err"); return; }
+    this.boltsN++;
+    if (this.finger && this.next) setTimeout(() => this.finger && !this.holding && this.next && this.next(this.finger.x, this.finger.y), 0);
+    if (out) { SFX.gunEnd(); await this.toBowl(b, 300); b.el.classList.add("empty"); b.seated = false; }
+    else { SFX.torque(); hap("rigid"); this.pulse(b.x, b.y + this.dy); }
+    b.busy = false;
+    done();
+  }
   async hold(b, mode, from, done) {
-    if (b.busy || this.dead) return;
+    if (b.busy || this.dead || this.holding) return;
     if (this.sel == null) { this.say("Сначала выбери головку в лотке внизу", "err"); this.shakeTray(); hap("error"); return; }
     if (this.sel !== b.size) return this.wrongSocket(b);
     b.busy = true;
+    if (this.useGun) {
+      this.holding = true;
+      const g = await this.readyGun();
+      if (g) return this.holdGun(b, mode, from, done, g).catch(e => { console.error(e); this.holding = false; b.busy = false; });
+      this.holding = false;
+      if (!this.finger) { b.busy = false; return; }
+    }
     let pressed = true;
     const up = () => { pressed = false; };
     window.addEventListener("pointerup", up, {once: true});
@@ -497,7 +613,10 @@ class Rig {
   async wrongSocket(b) {
     if (b.busy) return;
     b.busy = true; this.wrong++;
-    this.showRat(b); SFX.slip(); hap("error");
+    const g = this.useGun ? await this.readyGun() : null;
+    if (g) { g.size(this.sel); await g.to(b.x, b.y + this.dy); g.work("run", -1); setTimeout(() => { if (!this.holding) { g.work("idle"); g.off(); } }, 260); }
+    else this.showRat(b);
+    SFX.slip(); hap("error");
     await tween(420, (k, raw) => {
       T(this.rat, {r: b.ang + Math.sin(raw * Math.PI * 6) * 10 * (1 - raw)});
       T(b.el, {x: b.x + Math.sin(raw * Math.PI * 8) * 2.5 * (1 - raw)});
