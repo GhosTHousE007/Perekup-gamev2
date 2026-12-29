@@ -59,13 +59,13 @@ def digest(path):
 def dynamic():
     """Что игра подгружает сама по ходу дела: эти отпечатки вшиваются в страницу списком."""
     out = []
-    for folder in ("models", "vendor", "sfx", "cars"):
+    for folder in ("models", "vendor", "sfx", "cars", "menu"):
         for root, _dirs, files in os.walk(os.path.join(ROOT, folder)):
             for name in files:
                 rel = os.path.relpath(os.path.join(root, name), ROOT).replace(os.sep, "/")
                 if rel.endswith(".pk.gz"):
                     out.append(rel[:-3])
-                elif rel.endswith((".js", ".mp3", ".jpg", ".json")):
+                elif rel.endswith((".js", ".mp3", ".jpg", ".json")) or folder == "menu":
                     out.append(rel)
     return sorted(out) + [f for f in ("blat3d.js", "electric3d.js", "geo_ru.js", "i18n_en.js", "museum3d.js", "platespots.js", "press3d.js") if os.path.exists(os.path.join(ROOT, f))]
 

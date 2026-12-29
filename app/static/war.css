@@ -117,7 +117,7 @@
 .wr-hour b { display: block; font-size: 14.5px; font-weight: 900; } .wr-hour small { color: var(--muted); font-size: 12px; line-height: 1.3; }
 .wr-hour em { flex: none; font-style: normal; font-size: 18px; font-weight: 900; font-variant-numeric: tabular-nums; }
 .wr-hour.wr-soon { border-color: color-mix(in srgb, var(--c) 55%, transparent); background: linear-gradient(110deg, color-mix(in srgb, var(--c) 22%, #1b1e26), #1b1e26 70%); }
-.wr-duo-i.live, .menu-war.live { border-color: rgba(255, 90, 103, .7); background: linear-gradient(100deg, #5b1524, #8c1d33 35%, #b3263f 50%, #8c1d33 65%, #5b1524); background-size: 260% 100%; animation: wr-fire 3s linear infinite; }
+.wr-duo-i.live { border-color: rgba(255, 90, 103, .7); background: linear-gradient(100deg, #5b1524, #8c1d33 35%, #b3263f 50%, #8c1d33 65%, #5b1524); background-size: 260% 100%; animation: wr-fire 3s linear infinite; }
 @keyframes wr-fire { from { background-position: 130% 0; } to { background-position: -130% 0; } }
 
 .wr-cities { margin-bottom: 0; }
@@ -153,22 +153,13 @@
 .wr-sw.on i { background: var(--green); } .wr-sw.on i::after { transform: translateX(18px); }
 
 /* ---------- полоска в главном меню ---------- */
-.menu-war { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; padding: 6px 12px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--c) 50%, transparent); background: linear-gradient(100deg, color-mix(in srgb, var(--c) 30%, #171a22), #171a22 72%); color: #fff; font: inherit; text-align: left; }
-.menu-war i { font-style: normal; font-size: 16px; line-height: 1; } .menu-war span { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 800; line-height: 1.2; }
-.menu-war em { flex: none; font-style: normal; font-size: 13px; font-weight: 900; font-variant-numeric: tabular-nums; }
-.menu-war.bad { border-color: rgba(255, 90, 103, .6); background: linear-gradient(100deg, rgba(217, 47, 69, .42), #171a22 75%); }
-.menu-war.cash { border-color: rgba(57, 201, 138, .55); background: linear-gradient(100deg, rgba(57, 201, 138, .32), #171a22 75%); }
-.menu-war.live { opacity: 1; transform: none; }
-.menu-war:active { transform: scale(.985); }
 
 .em-card-sec .wr-tm { background: color-mix(in srgb, var(--c) 28%, #242832); }
 
 @media (prefers-reduced-motion: reduce) {
-    .wr-map *, .wr.in > *, .wr-opt, .wr-rays, .wr-card .wr-sh, .wr-card-in, .wr-duo-i.live, .menu-war.live { animation: none !important; }
+    .wr-map *, .wr.in > *, .wr-opt, .wr-rays, .wr-card .wr-sh, .wr-card-in, .wr-duo-i.live { animation: none !important; }
 }
 /* низкий экран: спокойная полоска не нужна (есть значок на «Районах»), а плашки не наезжают на «Телефон» */
-@media (max-height: 760px) { #screen-menu .menu-car { min-height: 46px; } }
-@media (max-height: 700px) { .menu-war:not(.live):not(.cash):not(.bad) { display: none; } }
-@media (max-height: 680px) { #screen-menu .menu-row3 .menu-tile small { display: none; } }
+
 .wr-tabs { margin-bottom: 14px; }
 .wr-pre .wr-hero-h { margin-bottom: 11px; }

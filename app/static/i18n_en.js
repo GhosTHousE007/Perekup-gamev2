@@ -1247,3 +1247,35 @@ window.I18N_EN_P = Object.assign(window.I18N_EN_P || {}, {
 "В цифрах есть «{#}»": "The digits include “{1}”",
 });
 /*PLATES-END*/
+/*MENU-START*/
+Object.assign(window.I18N_EN, {
+"Глава пройдена, забери награду": "Chapter complete, claim your reward",
+"Забери выручку своего бизнеса": "Collect your business earnings",
+"Верни долг Ашоту": "Pay Ashot back",
+"Выбери личную тачку": "Pick a personal car",
+"В пути": "On the way",
+"баланс": "balance",
+"Война районов": "District war",
+"Начнётся через": "Starts in",
+"Война районов идёт": "The district war is on",
+"Сила твоих продаж ×2": "Your sales count double",
+"Доход района": "District income",
+"Деньги ждут тебя": "Your money is waiting",
+"Продавай там и отбей его": "Sell there to win it back",
+"Займи его первым": "Be the first to claim it",
+"Час, когда сила продаж ×2": "The hour when sales count double",
+"Продай сегодня машину": "Sell a car today",
+"Ночью придёт доход района": "The district pays out at midnight",
+"Сюжет пройден": "Story complete"
+});
+Object.assign(window.I18N_EN_P, {
+"Район «{}» захвачен": "District «{1}» was captured",
+"Район «{}» пока ничей": "District «{1}» is still free",
+"Район «{}» под ударом": "District «{1}» is under attack",
+"Наступает «{}»": "«{1}» is attacking",
+"Война районов в {t}": "District war at {1}",
+"Твой район «{}»": "Your district «{1}»",
+"Районов в руках {#} из {#}": "Holding {1} of {2} districts",
+"Глава {#} из {#} · {}": "Chapter {1} of {2} · {3}"
+});
+/*MENU-END*/

@@ -810,7 +810,7 @@ function activateScreen(name) {
     const oldEl = document.getElementById(`screen-${from}`);
     const newEl = document.getElementById(`screen-${name}`);
     const type = gameUnlocked && !reduceMotion && oldEl && newEl ? transitionType(from, name) : null;
-    const scrollY = window.scrollY;
+    const wasTop = oldEl ? oldEl.getBoundingClientRect().top : 0;
 
     document.querySelectorAll(".screen").forEach(screen => {
         screen.classList.toggle("active", screen === newEl);
@@ -824,13 +824,13 @@ function activateScreen(name) {
         return;
     }
 
-    // Старый экран остаётся на месте поверх, пока идёт анимация.
+    // Старый экран остаётся поверх ровно там, где был, пока идёт анимация. Меряем по месту: у меню нет строки с часами,
+    // и без этого уходящий экран подпрыгивал на её высоту.
     const main = document.querySelector("main");
-    const pad = parseFloat(getComputedStyle(main).paddingTop) || 0;
 
     oldEl.classList.add("screen-ghost");
-    oldEl.style.top = `${pad - scrollY}px`;
     window.scrollTo(0, 0);
+    oldEl.style.top = `${wasTop - main.getBoundingClientRect().top - (parseFloat(getComputedStyle(oldEl).marginTop) || 0)}px`;
 
     const animations = [];
     const run = (element, frames, options) => {
@@ -1085,6 +1085,7 @@ async function loadBank() {
         const data = await api("/api/bank");
 
         document.getElementById("balance").textContent = money(data.balance);
+        Menu.balance(data.balance);
         document.getElementById("bank-income").textContent = data.income ? `+${money(data.income)}` : money(0);
         document.getElementById("bank-expenses").textContent = data.expenses ? `−${money(data.expenses)}` : money(0);
 
@@ -1181,19 +1182,8 @@ async function loadState() {
         stateRev = gameState.rev ?? null;
         syncClock(gameState);
 
-        const xp = Number(gameState.xp || 0);
-        const next = Number(gameState.next_level_xp || 500);
-        const percent = Math.min(100, next ? xp / next * 100 : 0);
-
         document.getElementById("balance").textContent = money(gameState.balance);
-        document.getElementById("level").textContent = gameState.level;
-        document.getElementById("xp-text").textContent = `${xp} / ${next} XP`;
-        document.getElementById("xp-bar").style.width = `${percent}%`;
-
-        const profit = Number(gameState.total_profit || 0);
-        const profitEl = document.getElementById("menu-profit");
-        profitEl.textContent = profit ? `${profit > 0 ? "+" : "−"}${money(Math.abs(profit))}` : money(0);
-        profitEl.className = profit > 0 ? "plus" : profit < 0 ? "minus" : "";
+        Menu.player(gameState);
 
         const nick = gameState.nickname || telegramNick() || "Игрок";
         document.getElementById("menu-nick").textContent = nick;
@@ -4800,12 +4790,7 @@ function featureLevel() {
 function applyProgressState(state) {
     const ready = Number(state.tasks_ready || 0);
     updateBadge("badge-tasks", ready);
-    const sub = document.getElementById("menu-tasks-sub");
-    if (sub) sub.textContent = ready ? "Награды ждут!" : "Опыт и награды";
-    const achReady = Number(state.ach_ready || 0);
-    updateBadge("badge-ach", achReady);
-    const achSub = document.getElementById("menu-ach-sub");
-    if (achSub) achSub.textContent = achReady ? "Награды ждут!" : "Большие цели";
+    updateBadge("badge-ach", Number(state.ach_ready || 0));
 
     const need = Number(state.limits?.workshop || 2);
     const lock = document.getElementById("lock-workshop");
@@ -4823,8 +4808,13 @@ function applyProgressState(state) {
 function applyWorldState(state) {
     const w = state?.world;
     if (!w) return;
-    const sub = document.getElementById("menu-city");
-    if (sub) sub.textContent = w.travel?.kind === "city" && w.travel.status === "road" ? `В пути → ${w.travel.to}` : (w.city || "Выбери город");
+    // метка на «Карте»: ты в дороге или в чужом городе. Дома она не нужна
+    const where = document.getElementById("menu-city");
+    if (where) {
+        const text = w.travel?.kind === "city" && w.travel.status === "road" ? "В пути" : w.city && w.city !== w.home_city ? w.city : "";
+        where.textContent = text;
+        where.classList.toggle("hidden", !text);
+    }
     if (window.World) {
         if (w.need_city) World.needCity(state);
         else if (!World.data() || JSON.stringify(World.data().travel || null) !== JSON.stringify(w.travel || null)) World.load().catch(() => {});

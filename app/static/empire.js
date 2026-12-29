@@ -101,27 +101,25 @@ window.Empire = (() => {
         S = e;
         const chip = $("menu-story");
         if (chip) {
-            $("ms-ic").textContent = e.chapter_icon;
-            $("ms-ch").textContent = e.chapter <= 5 ? `Глава ${e.chapter} из 5` : "Сюжет пройден";
-            $("ms-title").textContent = e.chapter_title;
-            $("ms-bar").style.width = `${e.pct}%`;
-            $("ms-goal").innerHTML = e.ready ? `<b class="hot">🎁 Награда</b>`
-                : e.debt > 0 ? `<small>долг</small><b>${short(e.debt)} ₽</b>` : `<small>глава</small><b>${e.pct}%</b>`;
-            chip.classList.toggle("ready", !!e.ready);
+            const biz = !e.ready && e.biz_ready >= 1000;             // СТО и автосалон накопили выручку — её забирают в «Сюжете»
+            $("ms-title").textContent = e.chapter <= 5 ? `Глава ${e.chapter} из 5 · ${e.chapter_title}` : e.chapter_title;
+            $("ms-ch").textContent = e.ready ? "Глава пройдена, забери награду" : biz ? "Забери выручку своего бизнеса" : e.debt > 0 ? "Верни долг Ашоту" : e.goal || "Сюжет пройден";
+            $("ms-goal").textContent = e.ready ? "Награда" : biz ? `+${short(e.biz_ready)} ₽` : e.debt > 0 ? `${short(e.debt)} ₽` : e.chapter <= 5 ? `${e.pct}%` : "";
+            chip.classList.toggle("ready", !!e.ready || biz);
         }
-        const life = $("menu-life");
-        if (life) {
+        const life = $("menu-life"), key = `${e.house_title}|${e.car ? e.car.name : ""}`;
+        if (life && life.dataset.k !== key) {
+            life.dataset.k = key;
             life.innerHTML = `
-                <button class="ml-house" onclick="showScreen('life')"><i>${e.house_icon}</i><span><small>живу</small>${esc(e.house_title)}</span></button>
-                <button class="ml-car" onclick="showScreen('life')">${plateHTML(e.plate, "sm")}<small>${e.car ? esc(e.car.name) : "выбери личную тачку"}</small></button>`;
+                <button class="ml-house" onclick="showScreen('life')">${Menu.mi("home")}<span>${esc(e.house_title)}</span></button>
+                <button class="ml-car" onclick="showScreen('life')"><span>${e.car ? esc(e.car.name) : "Выбери личную тачку"}</span>${Menu.mi("chev")}</button>`;
         }
+        if (window.MenuScene) MenuScene.setHome(e.house);                        // двор за машиной — где живёшь
         if (window.MenuCar && MenuCar.setColor) MenuCar.setColor(e.car ? e.car.color_hex : null);
         if (window.MenuCar && MenuCar.setCar) MenuCar.setCar(e.car || null);     // своя 3D-модель, если она есть
         // у легенды — её номер, у остальных — личный, а пока его нет — тот, что стоит на машине
         const own = e.car && (st.garage || []).find(c => c.id === e.car.id);
         if (window.MenuCar && MenuCar.setPlate) MenuCar.setPlate(e.car ? e.car.plate || e.plate || (own && own.plate && own.plate.num) : null);
-        const badge = $("badge-story");
-        if (badge) badge.classList.toggle("hidden", !(e.ready || e.biz_ready >= 1000));
         const sd = $("mo-season");
         if (sd && !(e.war && e.war.on)) { sd.textContent = e.districts ? `🏳️${e.districts}` : `${e.season_days} дн.`; sd.classList.remove("hidden"); }
         renderOnline();

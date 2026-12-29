@@ -1136,8 +1136,6 @@ input:disabled {
 
 /* ЭКРАН ПОДПИСКИ */
 
-
-
 .subscription-card {
     width: 100%;
     max-width: 420px;
@@ -2621,7 +2619,6 @@ body.entering .app-icon:nth-child(8) { animation-delay: 0.85s; }
     to { opacity: 1; transform: translateY(0); }
 }
 
-
 /* ---------- 3D-осмотр толщиномером ---------- */
 .p3{position:fixed;inset:0;z-index:1200;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:radial-gradient(ellipse at 50% 38%,#1652bd 0%,#0b3b8f 46%,#082a69 100%);color:#f4f7ff;animation:fade-in .25s ease}
 .p3.hidden{display:none}
@@ -2663,7 +2660,6 @@ body.entering .app-icon:nth-child(8) { animation-delay: 0.85s; }
 .paint-measured span{padding:4px 8px;border-radius:8px;font-size:12px;font-weight:700;background:rgba(56,211,154,.14);color:#38d39a}
 .paint-measured span.warn{background:rgba(255,192,77,.14);color:#ffc04d}
 .paint-measured span.bad{background:rgba(255,100,112,.14);color:#ff6470}
-
 
 /* ---------- Диагностический сканер ---------- */
 :root{--sc-scr:#0b1418;--sc-scr2:#10202a;--sc-teal:#3ce0c0;--sc-ok:#38d39a;--sc-warn:#ffc04d;--sc-bad:#ff5a67;--sc-acc:#ff8a1f}
@@ -2775,73 +2771,13 @@ body.entering .app-icon:nth-child(8) { animation-delay: 0.85s; }
 .sc-scene{display:none}.sc-scene.ready{display:block}
 .scan-chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}.scan-chips span{padding:4px 8px;border-radius:8px;background:rgba(255,90,103,.14);color:#ff6470;font:700 12px ui-monospace,Menlo,monospace}.scan-chips span.okc{background:rgba(56,211,154,.14);color:#38d39a}
 
-
 /* ---------- Главное меню ---------- */
 body.on-menu #status-bar { display: none; }
 body.on-home #sb-time { visibility: hidden; }
-#screen-menu {
-    display: none;
-    flex-direction: column;
-    min-height: calc(100vh - 20px);
-    min-height: calc(100dvh - 20px);
-    padding: var(--top-safe) 0 calc(8px + var(--bottom-safe));
-}
-#screen-menu.active, #screen-menu.screen-ghost { display: flex; }
-.menu-title { text-align: center; margin-top: 18px; }
-.menu-title h1 {
-    margin: 0;
-    font-size: 44px;
-    font-weight: 900;
-    line-height: 1;
-    letter-spacing: 1px;
-    background: linear-gradient(180deg, #fff, #ffd3a3 60%, #ff8a1f);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-}
-.menu-title p { margin: 8px 0 0; color: #c2b4a4; font-size: 13px; font-weight: 700; letter-spacing: 2px; }
-.menu-car { position: relative; flex: 1; min-height: 220px; margin: 0 calc(-1 * var(--main-pad, 18px)); }
-.menu-car canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.menu-car-glow {
-    position: absolute; left: 50%; top: -40px; width: 460px; height: 420px; transform: translateX(-50%);
-    background: radial-gradient(circle, rgba(var(--glow-rgb), .26), transparent 62%);
-    animation: menu-flicker 6s infinite;
-}
+
 @keyframes menu-flicker { 0%, 47%, 49%, 100% { opacity: 1 } 48% { opacity: .6 } 72% { opacity: .85 } }
-.menu-car-floor {
-    position: absolute; left: 8%; right: 8%; bottom: 14%; height: 34%;
-    background: radial-gradient(ellipse at 50% 50%, rgba(var(--glow-rgb), .2), transparent 65%);
-}
-.menu-items { display: grid; gap: 10px; }
-.menu-items > * { opacity: 0; transform: translateY(16px); animation: menu-up .5s cubic-bezier(.2, .9, .3, 1) forwards; }
-.menu-items > *:nth-child(2) { animation-delay: .08s; }
-.menu-items > *:nth-child(3) { animation-delay: .16s; }
+
 @keyframes menu-up { to { opacity: 1; transform: none; } }
-.menu-phone {
-    display: flex; align-items: center; gap: 14px; width: 100%; padding: 16px; border: 0; border-radius: 22px;
-    text-align: left; color: #1d0f03; cursor: pointer;
-    background: linear-gradient(135deg, #ff9b34, #e8690c);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 10px 22px -14px rgba(240, 110, 20, .9);   /* мягкая тень только под кнопкой, без полосы за плитками */
-}
-.menu-phone:active, .menu-tile:active { transform: scale(.97); }
-.menu-phone-icon { flex: none; display: grid; place-items: center; width: 54px; height: 54px; border-radius: 16px; background: rgba(0, 0, 0, .16); font-size: 28px; }
-.menu-phone b { display: block; font-size: 20px; font-weight: 800; }
-.menu-phone span span { font-size: 13px; font-weight: 700; opacity: .75; }
-.menu-badge { margin-left: auto; align-self: flex-start; padding: 3px 8px; border-radius: 10px; background: #1d0f03; color: #ffb04a; font-size: 12px; font-weight: 800; }
-.menu-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.menu-row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.menu-tile {
-    position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 14px;
-    border-radius: 20px; background: #171a22; border: 1px solid #262b36; color: inherit; text-align: left; cursor: pointer;
-}
-.menu-tile i { font-style: normal; font-size: 26px; line-height: 1; }
-.menu-tile b { font-size: 15px; }
-.menu-tile small { color: #8d97a8; font-size: 12px; font-weight: 700; }
-.menu-row3 .menu-tile { align-items: center; text-align: center; padding: 14px 6px; }
-.menu-tile.soon { opacity: .75; }
-.menu-tag { position: absolute; right: 10px; top: 10px; padding: 2px 7px; border-radius: 8px; background: #2a2f3b; color: #aab2c3; font-size: 10px; font-weight: 800; }
-.menu-tag.hot { background: rgba(255, 138, 31, .16); color: #ffb04a; }
-.menu-tag.hidden, .menu-badge.hidden { display: none; }
 
 /* рабочий стол телефона */
 .home-to-menu {
@@ -2892,24 +2828,7 @@ body.on-home #sb-time { visibility: hidden; }
 @keyframes wip-move { to { background-position: 22px 0; } }
 
 /* профиль в главном меню */
-.menu-profile {
-    display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 8px; padding: 10px 12px;
-    border: 1px solid #262b36; border-radius: 18px; background: rgba(23, 26, 34, .75); color: inherit; text-align: left; cursor: pointer;
-}
-.menu-profile:active { transform: scale(.98); }
-.menu-avatar {
-    flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
-    background: linear-gradient(135deg, #ffb04a, #f07a12); color: #1d0f03; font-weight: 900; font-size: 17px;
-}
-.menu-profile-info { flex: 1; min-width: 0; }
-.menu-profile-info b { display: block; font-size: 14px; }
-.menu-xp { display: block; height: 5px; margin: 4px 0 3px; border-radius: 3px; background: #2a2f3b; overflow: hidden; }
-.menu-xp i { display: block; height: 100%; width: 0; border-radius: 3px; background: linear-gradient(90deg, #ffb04a, #f07a12); transition: width .4s; }
-.menu-profile-info small { color: #8d97a8; font-size: 11px; font-weight: 700; }
-.menu-profit { flex: none; text-align: right; }
-.menu-profit small { display: block; color: #8d97a8; font-size: 11px; font-weight: 700; }
-.menu-profit b { font-size: 15px; }
-.menu-title { margin-top: 14px; }
+
 .bank-sub { color: rgba(255, 255, 255, .75); font-size: 13px; font-weight: 700; }
 
 /* ---------- ник и профиль ---------- */
@@ -3395,11 +3314,7 @@ body.rp-open{overflow:hidden}
 .chat-appointment .appt-btns button { flex: 1; height: 40px; }
 
 /* ================= УРОВНИ И ЗАДАНИЯ ================= */
-.menu-row3 { grid-template-columns: repeat(4, 1fr); }
-.menu-row3 .menu-tile b { font-size: 12.5px; }
-.menu-tile.menu-tasks { border-color: #79552f; background: linear-gradient(160deg, #3a2612, var(--panel) 70%); }
-.menu-tile.locked { opacity: .6; }
-.menu-tag.lock { background: #111; color: #ffb454; border: 1px solid #79552f; }
+
 .tk-level { display: flex; align-items: center; gap: 12px; background: linear-gradient(150deg, #3a2612, #1b1e26 70%); border: 1px solid #79552f; border-radius: 20px; padding: 14px; margin-bottom: 10px; cursor: pointer; }
 .tk-level.static { cursor: default; }
 .tk-num { width: 56px; height: 56px; border-radius: 18px; background: var(--accent); color: #2a1700; display: grid; place-items: center; font-weight: 900; font-size: 24px; flex: none; line-height: 1; box-shadow: 0 6px 18px rgba(var(--glow-rgb),.3); }
@@ -3481,9 +3396,6 @@ body.rp-open{overflow:hidden}
 .tl-buy.locked { background: #242832; color: #ffb454; }
 .ws-part.locked { opacity: .7; }
 
-.menu-row2 { grid-template-columns: repeat(3, 1fr); }
-.menu-row2 .menu-tile small { font-size: 11px; }
-.menu-tile.menu-ach { border-color: #5b4a1e; background: linear-gradient(160deg, #2e2812, var(--panel) 70%); }
 .tk-note { color: var(--muted); font-size: 12.5px; text-align: center; margin: 14px 8px 110px; line-height: 1.4; }
 .ach-head { background: linear-gradient(150deg, #2e2812, #1b1e26 70%); border: 1px solid #5b4a1e; border-radius: 18px; padding: 14px 16px; margin-bottom: 12px; }
 .ach-head b { font-size: 24px; color: #ffd36a; }
@@ -3672,13 +3584,7 @@ body.tg-fullscreen #status-bar .sb-date { font-size: 12px; }
 /* Главное меню: на весь экран, без прокрутки и без часов */
 body.on-menu #status-bar, body.tg-fullscreen.on-menu #status-bar { display: none; }
 html:has(body.on-menu), body.on-menu { overflow: hidden; overscroll-behavior: none; }
-body.on-menu #screen-menu {
-    height: 100vh;
-    height: var(--app-height, 100dvh);
-    min-height: 0;
-    overflow: hidden;
-}
-body.on-menu .menu-car { min-height: 0; flex: 1 1 0; }
+
 body.on-menu .app { padding-bottom: 0; }
 body.on-menu main { padding-top: 0; padding-bottom: 0; }
 
@@ -3896,7 +3802,6 @@ body.on-home #status-bar { background: transparent; backdrop-filter: none; -webk
 .wm-list{display:flex;flex-direction:column;gap:8px}
 .wm-row{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:14px;border:1px solid var(--border);background:var(--panel);color:var(--text);font:inherit;text-align:left}
 .wm-row b{font-size:15px}.wm-row span{flex:1;color:var(--muted);font-size:13px}.wm-row em{font-style:normal;color:var(--muted)}
-
 
 .pin-home i{background:#ff9f32}.pin-garage i{background:#3b82f6}.pin-workshop i{background:#a855f7}.pin-center i{background:#22c55e}.pin-station i{background:#ef4444}
 .wm-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -4722,33 +4627,8 @@ em.ok { font-style: normal; color: var(--green); font-weight: 900; font-size: 13
 @keyframes em-glow { 50% { box-shadow: 0 0 0 7px rgba(var(--glow-rgb), .08); } }
 
 /* главное меню: сюжет и статус */
-.menu-story { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 12px; padding: 9px 12px; border: 1px solid var(--accent-border); border-radius: 16px; background: linear-gradient(110deg, rgba(var(--glow-rgb), .16), rgba(23, 26, 34, .85) 62%); color: inherit; text-align: left; cursor: pointer; }
-.menu-story:active { transform: scale(.98); }
-.menu-story.ready { border-color: var(--green); animation: ms-pulse 1.6s infinite; }
+
 @keyframes ms-pulse { 50% { box-shadow: 0 0 0 4px rgba(57, 201, 138, .18); } }
-.ms-ic { flex: none; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; background: rgba(0, 0, 0, .25); font-size: 20px; }
-.ms-b { flex: 1; min-width: 0; }
-.ms-b small { display: block; color: #c2b4a4; font-size: 10.5px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; }
-.ms-b b { display: block; font-size: 14.5px; margin-top: 1px; }
-.ms-bar { display: block; height: 4px; margin-top: 5px; border-radius: 2px; background: rgba(0, 0, 0, .35); overflow: hidden; }
-.ms-bar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 2px; transition: width .5s; }
-.ms-goal { flex: none; text-align: right; }
-.ms-goal small { display: block; color: #8d97a8; font-size: 10.5px; font-weight: 700; }
-.ms-goal b { font-size: 14px; }
-.ms-goal b.hot { color: var(--green); }
-.menu-story .menu-tag { top: -7px; right: -4px; }
-.menu-life { position: absolute; left: var(--main-pad, 18px); right: var(--main-pad, 18px); bottom: 4px; display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; pointer-events: none; }
-.menu-life button { pointer-events: auto; border: 1px solid rgba(255, 255, 255, .06); background: rgba(17, 19, 24, .72); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); color: inherit; border-radius: 12px; padding: 6px 10px; cursor: pointer; }
-.ml-house { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 800; text-align: left; }
-.ml-house i { font-style: normal; font-size: 19px; }
-.ml-house small { display: block; color: #8d97a8; font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; }
-.ml-car { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
-.ml-car small { color: #8d97a8; font-size: 10.5px; font-weight: 700; max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.menu-row4 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.menu-row4 .menu-tile { flex-direction: row; align-items: center; justify-content: center; gap: 8px; padding: 11px 6px; }
-.menu-row4 .menu-tile i { font-size: 20px; }
-.menu-row4 .menu-tile b { font-size: 13.5px; }
-.menu-items > *:nth-child(4) { animation-delay: .24s; }
 
 /* автомобильный номер */
 .em-plate { display: inline-flex; align-items: stretch; flex: none; height: 30px; border: 2px solid #111; border-radius: 6px; background: #f4f4f0; color: #111; font-family: "Arial Narrow", "Roboto Condensed", Arial, sans-serif; font-weight: 700; box-shadow: 0 2px 6px rgba(0, 0, 0, .35); overflow: hidden; line-height: 1; }
@@ -5084,20 +4964,11 @@ em.ok { font-style: normal; color: var(--green); font-weight: 900; font-size: 13
    «Онлайн» в меню и анимации «империи»
    ========================================================= */
 .em-beta.on { background: rgba(57, 201, 138, .16); color: var(--green); }
-.menu-online { display: flex; align-items: stretch; gap: 4px; padding: 5px; border-radius: 18px; background: #171a22; border: 1px solid #262b36; }
-.mo-live { flex: none; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 0 8px 0 7px; border-right: 1px solid #262b36; }
-.mo-live span { display: flex; align-items: center; gap: 6px; color: var(--green); font-size: 11px; font-weight: 900; letter-spacing: .8px; }
-.mo-live span i, .em-dot, .em-live i { position: relative; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
-.mo-live span i::after, .em-dot::after, .em-live i::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--green); opacity: 0; animation: em-ping 1.6s ease-out infinite; animation-delay: inherit; }
+
+.em-dot, .em-live i { position: relative; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+.em-dot::after, .em-live i::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--green); opacity: 0; animation: em-ping 1.6s ease-out infinite; animation-delay: inherit; }
 @keyframes em-ping { 0% { transform: scale(.4); opacity: .8; } 100% { transform: scale(1.4); opacity: 0; } }
-.mo-live small { color: #8d97a8; font-size: 10.5px; font-weight: 800; white-space: nowrap; }
-.menu-online button { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 7px 2px; border: 0; border-radius: 13px; background: none; color: inherit; cursor: pointer; }
-.menu-online button:active { background: #232733; transform: scale(.95); }
-.menu-online button i { font-style: normal; font-size: 20px; line-height: 1; }
-.menu-online button b { font-size: 11.5px; }
-.menu-online button em { position: absolute; top: 2px; right: 4px; padding: 1px 4px; border-radius: 6px; background: rgba(var(--glow-rgb), .18); color: var(--accent); font-size: 8.5px; font-style: normal; font-weight: 900; }
-.menu-online button em.hidden { display: none; }
-.menu-online button em.mo-hot { background: rgba(239, 98, 98, .2); color: #ff8d8d; letter-spacing: .5px; }
+
 .em-dot { display: inline-block; margin-right: 6px; vertical-align: 1px; }
 .auc-tabs .em-dot { width: 6px; height: 6px; }
 .em-live { display: inline-flex; align-items: center; gap: 7px; margin-right: 8px; padding: 2px 8px 2px 7px; border-radius: 8px; background: rgba(57, 201, 138, .1); color: var(--green); font-size: 11px; font-weight: 800; white-space: nowrap; }
@@ -5111,12 +4982,8 @@ em.ok { font-style: normal; color: var(--green); font-weight: 900; font-size: 13
 .em-row > em > span.em-sub { display: block; }
 
 /* сюжетная плашка в меню: блик */
-.menu-story::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, .09) 50%, transparent 62%); background-size: 300% 100%; animation: em-shine 6.5s 1.2s ease-in-out infinite; }
+
 @keyframes em-shine { 0% { background-position: 120% 0; } 28%, 100% { background-position: -30% 0; } }
-.menu-items > .menu-online { animation-delay: .24s; }
-#screen-menu.active .menu-story { animation: menu-up .5s cubic-bezier(.2, .9, .3, 1) both; }
-#screen-menu.active .menu-life > * { animation: em-in .55s .25s cubic-bezier(.2, .9, .3, 1) both; }
-#screen-menu.active .menu-life > *:nth-child(2) { animation-delay: .35s; }
 
 /* появление экранов */
 @keyframes em-in { from { opacity: 0; transform: translateY(16px) scale(.985); } to { opacity: 1; transform: none; } }
@@ -5222,9 +5089,8 @@ em.ok { font-style: normal; color: var(--green); font-weight: 900; font-size: 13
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .em-anim *, .em-anim > *, .menu-story::after, .em-spot, .em-ped-car span, .em-d.mine, .em-river2,
-    .em-selo, .em-dl text.em-pin, .mp-lot.lead, .mp-time.hot b, .em-crown, .em-pod.p1 .em-ava, .primary-button.em-claim, .primary-button.em-claim::after,
-    .mo-live span i::after, .em-dot::after, .em-live i::after { animation: none !important; }
+    .em-anim *, .em-anim > *, .em-spot, .em-ped-car span, .em-d.mine, .em-river2,
+    .em-selo, .em-dl text.em-pin, .mp-lot.lead, .mp-time.hot b, .em-crown, .em-pod.p1 .em-ava, .primary-button.em-claim, .primary-button.em-claim::after, .em-dot::after, .em-live i::after { animation: none !important; }
 }
 
 /* онлайн-торги в зале аукциона: «тёмная лошадка» под покрывалом */
@@ -5261,7 +5127,7 @@ em.ok { font-style: normal; color: var(--green); font-weight: 900; font-size: 13
 .ap-ticket.mp-ticket .ap-tk-l i { font-style: normal; font-weight: 900; }
 .ap-reg.ok { background: linear-gradient(135deg, #8ff0c0, #39c98a 55%, #23955f); color: #04170d; box-shadow: 0 12px 28px rgba(57, 201, 138, .35); }
 .ap-reg.ok i { font-style: normal; }
-.menu-online button em.mo-hot.off { background: rgba(255, 255, 255, .08); color: #aab2c3; letter-spacing: 0; }
+
 .ap-lot-ph .mp-myst small { display: none; }
 .mp-cta { position: relative; margin-top: 14px; }
 .mp-cta .ap-reg { height: 52px; font-size: 15px; }
@@ -5310,14 +5176,12 @@ em.ok { font-style: normal; color: var(--green); font-weight: 900; font-size: 13
 
 /* ---- постепенное открытие разделов ---- */
 .ul-hide { display: none !important; }
-#screen-menu .menu-row2.ul-fit { grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); }
-#screen-menu .menu-row3.ul-fit { grid-template-columns: repeat(auto-fit, minmax(66px, 1fr)); }
+
 .ul-new { position: absolute; top: 6px; right: 6px; z-index: 2; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 900; letter-spacing: .6px; font-style: normal;
     color: #1d1003; background: linear-gradient(135deg, #ffd36b, #ff8a1f); box-shadow: 0 0 0 0 rgba(255, 170, 60, .7); animation: ulPulse 1.8s ease-out infinite; pointer-events: none; }
 .app-icon { position: relative; }
 .app-icon > .ul-new { top: -4px; right: 2px; }
-#menu-online button > .ul-new { top: 0; right: 2px; font-size: 8.5px; padding: 1px 5px; }
-#menu-online > .ul-new { top: -8px; right: 10px; }
+
 @keyframes ulPulse { 0% { box-shadow: 0 0 0 0 rgba(255, 170, 60, .7); } 70% { box-shadow: 0 0 0 9px rgba(255, 170, 60, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 170, 60, 0); } }
 .ul-pop { position: fixed; inset: 0; z-index: 9500; display: flex; align-items: center; justify-content: center; padding: 22px;
     background: rgba(5, 6, 10, .7); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); opacity: 0; transition: opacity .25s; }
@@ -5692,49 +5556,10 @@ em.ok { font-style: normal; color: var(--green); font-weight: 900; font-size: 13
 .volt-row.bad b{color:var(--red)}
 
 /* ---------- Главное меню: компактнее, чтобы машину было видно целиком ---------- */
-#screen-menu .menu-profile { margin-top: 6px; padding: 8px 12px; border-radius: 16px; }
-#screen-menu .menu-avatar { width: 36px; height: 36px; font-size: 16px; }
-#screen-menu .menu-title { margin-top: 10px; }
-#screen-menu .menu-title h1 { font-size: 32px; letter-spacing: .5px; }
-#screen-menu .menu-title p { margin-top: 4px; font-size: 10.5px; letter-spacing: 2.5px; }
-#screen-menu .menu-story { margin-top: 10px; padding: 7px 10px; border-radius: 14px; }
-#screen-menu .ms-ic { width: 32px; height: 32px; border-radius: 10px; font-size: 17px; }
-#screen-menu .ms-b b { font-size: 14px; }
-#screen-menu .ms-bar { margin-top: 4px; }
+
 /* машина: сцена отдельно, плашки «живу» и номер — строкой под ней, а не поверх */
-#screen-menu .menu-car { display: flex; flex-direction: column; min-height: 0; }
-.menu-car-stage { position: relative; flex: 1 1 0; min-height: 0; }
-#screen-menu .menu-life { position: static; flex: none; align-items: center; padding: 0 var(--main-pad, 18px); margin: 0 0 8px; }
-#screen-menu .menu-life button { padding: 5px 9px; border-radius: 11px; }
-#screen-menu .ml-house i { font-size: 17px; }
-#screen-menu .ml-car { flex-direction: row; align-items: center; gap: 7px; min-width: 0; }
-#screen-menu .ml-car small { max-width: 118px; }
-#screen-menu .menu-items { gap: 8px; }
-#screen-menu .menu-phone { gap: 12px; padding: 10px 12px; border-radius: 18px; }
-#screen-menu .menu-phone-icon { width: 42px; height: 42px; border-radius: 13px; font-size: 22px; }
-#screen-menu .menu-phone b { font-size: 18px; }
-#screen-menu .menu-phone span span { font-size: 12px; }
-#screen-menu .menu-row2, #screen-menu .menu-row3 { gap: 8px; }
-#screen-menu .menu-row2 .menu-tile { gap: 4px; padding: 10px 11px; border-radius: 17px; }
-#screen-menu .menu-row2 .menu-tile i { font-size: 21px; }
-#screen-menu .menu-row2 .menu-tile b { font-size: 14px; }
-#screen-menu .menu-row3 .menu-tile { gap: 4px; padding: 9px 4px; border-radius: 17px; }
-#screen-menu .menu-row3 .menu-tile i { font-size: 21px; }
-#screen-menu .menu-tile small { font-size: 11px; }
-#screen-menu .menu-tag { top: 7px; right: 7px; }
-#screen-menu .menu-online { padding: 4px; border-radius: 16px; }
-#screen-menu .menu-online button { padding: 5px 2px; }
-#screen-menu .menu-online button i { font-size: 18px; }
-#screen-menu .menu-online button b { font-size: 11px; }
+
 /* низкий экран: убираем девиз и подписи плиток */
-@media (max-height: 760px) {
-    #screen-menu .menu-title h1 { font-size: 26px; }
-    #screen-menu .menu-title p { display: none; }
-    #screen-menu .menu-row2 .menu-tile small { display: none; }
-    #screen-menu .menu-story { margin-top: 8px; }
-}
-#screen-menu .menu-row2 .menu-tile small { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#screen-menu .menu-row2 .menu-tile { min-width: 0; }
 
 /* ================= МУЗЕЙ ЛЕГЕНД В 3D (museum3d.js) ================= */
 /* Зал на весь экран, страница не листается; подсказки и музеи игроков — в выезжающих панелях */

@@ -181,20 +181,6 @@ window.NewYear = (() => {
     }
 
     // ---------- лес за машиной в главном меню ----------
-    function menuBack() {
-        const R = rng(31); let a = "", b = "", st = "";
-        for (let i = 0; i < 26; i++) st += `<circle cx="${n1(R() * 400)}" cy="${n1(R() * 120)}" r="${n1(.5 + R() * .8)}" fill="#fff" opacity="${n1(.25 + R() * .55)}"/>`;
-        for (let i = 0; i < 22; i++) a += fir(i * 19 + R() * 8, 138 + R() * 6, 38 + R() * 30, "#1b2850", "#152043", "#5c74b4");
-        for (let i = 0; i < 13; i++) { const x = i * 33 + R() * 14, side = Math.abs(x - 200) / 200; if (side < .34) continue; b += fir(x, 156 + R() * 8, 58 + side * 46 + R() * 12, "#1d4f4a", "#143b39", "#c9d9fb"); }
-        const img = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260" width="800" height="520"><defs>
-            <linearGradient id="nyM1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a2450" stop-opacity="0"/><stop offset=".55" stop-color="#26356e" stop-opacity=".85"/><stop offset="1" stop-color="#3d4f96" stop-opacity=".9"/></linearGradient>
-            <linearGradient id="nyM2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e6eeff"/><stop offset=".5" stop-color="#9fb3e6"/><stop offset="1" stop-color="#5a6eb4" stop-opacity="0"/></linearGradient>
-            <radialGradient id="nyM3"><stop offset="0" stop-color="#ffd9a0" stop-opacity=".55"/><stop offset="1" stop-color="#ffd9a0" stop-opacity="0"/></radialGradient></defs>
-            <rect width="400" height="190" fill="url(#nyM1)"/>${st}<g transform="translate(338 42)"><circle r="40" fill="#cfdcff" opacity=".10"/><circle r="26" fill="#cfdcff" opacity=".14"/><circle r="13" fill="#eef3ff"/><circle cx="-4" cy="-3" r="2.6" fill="#cdd9fb"/><circle cx="4" cy="4" r="1.9" fill="#cdd9fb"/></g>
-            ${a}<path d="M0 143 C70 131 140 141 200 137 C270 131 340 143 400 133 V260 H0Z" fill="url(#nyM2)"/>${b}
-            <ellipse cx="200" cy="184" rx="180" ry="34" fill="url(#nyM3)"/></svg>`;
-        return `<div class="ny-mback" style='background-image:${uri(img)}'></div>`;
-    }
 
     // ---------- еловая ветка в углу обычных экранов ----------
     function branch() {
@@ -309,57 +295,6 @@ window.NewYear = (() => {
         })(t0);
     }
 
-    // ---------- 3D: ёлка на крыше машины в главном меню ----------
-    // o = {T, car, shared, data} — вызывает menucar.js; дерево рисуется тем же «чертёжным» стилем с контурами
-    function dressCar(o) {
-        const { T, car, shared } = o; shared.uSnow.value = 1;
-        const U = { uMode: shared.uMode, uLight: shared.uLight, uCam: shared.uCam, uTime: { value: 0 } };
-        const mat = new T.ShaderMaterial({ uniforms: U, side: T.DoubleSide,
-            vertexShader: `attribute vec3 aCol; attribute float aId, aBl; varying vec3 vN, vC, vP; varying float vI, vB;
-                void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vN = normalize(mat3(modelMatrix) * normal); vC = aCol; vI = aId; vB = aBl; gl_Position = projectionMatrix * viewMatrix * w; }`,
-            fragmentShader: `uniform float uMode, uTime; uniform vec3 uLight, uCam; varying vec3 vN, vC, vP; varying float vI, vB;
-                void main(){ vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
-                  if (uMode > .5) { gl_FragColor = vec4(n * .5 + .5, floor(vI + .5) / 255.0); return; }
-                  if (vB > .5) { float k = .45 + .55 * step(.0, sin(uTime * 2.6 + floor(vB + .5) * 1.57)); gl_FragColor = vec4(vC * (.55 + .75 * k) + .28 * k, 1.0); return; }
-                  float d = .34 + .78 * max(dot(n, uLight), 0.0); vec3 c = vC * d; float sn = smoothstep(.55, .85, n.y) * step(vC.r, .5); c = mix(c, vec3(.80, .88, 1.0) * (.55 + .5 * d), sn * .85); gl_FragColor = vec4(c, 1.0); }` });
-        let mesh = null;
-        function fit(D) {
-            if (mesh) { car.remove(mesh); mesh.geometry.dispose(); mesh = null; }
-            const p = D.pos, lo = D.head.lo, hi = D.head.hi, cxm = (lo[0] + hi[0]) / 2, czm = (lo[2] + hi[2]) / 2;
-            // крыша: самая высокая полоса по центру кузова
-            let top = 0; const NB = 40, hs = new Float32Array(NB), Lx = hi[0] - lo[0];
-            for (let i = 0; i < p.length; i += 3) if (Math.abs(p[i + 2] - czm) < .34) { const b = Math.min(NB - 1, Math.max(0, (p[i] - lo[0]) / Lx * NB | 0)); hs[b] = Math.max(hs[b], p[i + 1]); }
-            const sorted = Array.from(hs).sort((a, b) => b - a); top = sorted[3];
-            let a = NB, b = 0; hs.forEach((h, i) => { if (h > top - .07) { a = Math.min(a, i); b = Math.max(b, i); } });
-            const rx = lo[0] + (a + b + 1) / 2 / NB * Lx, len = Math.max(1.75, Math.min(2.7, (b - a + 1) / NB * Lx * 1.5));
-            const pos = [], nor = [], col = [], ids = [], bl = [];
-            const tri = (A, B, C, c, id, k = 0) => {
-                const u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], v = [C[0] - A[0], C[1] - A[1], C[2] - A[2]], n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(...n) || 1;
-                [A, B, C].forEach(q => { pos.push(...q); nor.push(n[0] / l, n[1] / l, n[2] / l); col.push(...c); ids.push(id); bl.push(k); });
-            };
-            const R = rng(5), y0 = top + .235, S = 14, rad = .37;
-            const ring = (x, r, jag, ph) => Array.from({ length: S }, (_, i) => { const an = i / S * 6.28318 + ph, q = r * (i % 2 ? jag : 1); return [x, y0 + Math.max(-.225, Math.sin(an) * q * .86), czm + Math.cos(an) * q]; });
-            const tiers = 5, x0 = rx + len / 2, seg = len / (tiers + .9);
-            for (let t = 0; t < tiers; t++) {
-                const r = rad * (1 - t / (tiers + .7)), xa = x0 - t * seg, A = ring(xa, r, .78, t * .37), B = ring(xa - seg * 1.85, r * .1, 1, t * .37), c = t % 2 ? [.17, .60, .37] : [.12, .48, .30], M = [xa - seg * .25, y0, czm];
-                for (let i = 0; i < S; i++) { const j = (i + 1) % S; tri(A[i], A[j], B[j], c, 108 + t); tri(A[i], B[j], B[i], c, 108 + t); tri(A[j], A[i], M, [.05, .2, .13], 108 + t); }
-                for (let i = 0; i < 6; i++) {               // лампочки
-                    const an = .1 + i / 5 * 2.95 + t * .2, q = r * .8, X = xa - seg * .34, C = [X, y0 + Math.sin(an) * q * .86, czm + Math.cos(an) * q], s = .034, cc = [[1, .3, .32], [1, .78, .2], [.3, .9, .55], [.35, .72, 1]][(i + t) % 4];
-                    const O = [[s, 0, 0], [-s, 0, 0], [0, s, 0], [0, -s, 0], [0, 0, s], [0, 0, -s]].map(w => [C[0] + w[0], C[1] + w[1], C[2] + w[2]]);
-                    [[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]].forEach(f => tri(O[f[0]], O[f[1]], O[f[2]], cc, 118, 1 + (i + t) % 4));
-                }
-            }
-            const cylx = (xa, xb, r, c, id) => { const A = ring(xa, r, 1, 0), B = ring(xb, r, 1, 0); for (let i = 0; i < S; i++) { const j = (i + 1) % S; tri(A[i], A[j], B[j], c, id); tri(A[i], B[j], B[i], c, id); tri(A[j], A[i], [xa, y0, czm], c, id); } };
-            cylx(x0 + .2, x0 - .1, .055, [.42, .27, .17], 115);
-            // красные стропы, которыми ёлка притянута к крыше
-            [[.24, .335], [.6, .215]].forEach(([k, r]) => { const X = x0 - len * k, w = .035, A = [], B = []; for (let i = 0; i <= 14; i++) { const an = i / 14 * Math.PI, z = Math.cos(an) * (r + .06 + (i < 1 || i > 13 ? .12 : 0)), y = i < 1 || i > 13 ? top + .0 : y0 + Math.sin(an) * (r * .86 + .03); A.push([X - w, y, czm + z]); B.push([X + w, y, czm + z]); } for (let i = 0; i < 14; i++) { tri(A[i], B[i], B[i + 1], [.86, .14, .2], 116); tri(A[i], B[i + 1], A[i + 1], [.86, .14, .2], 116); } });
-            const g = new T.BufferGeometry(); g.setAttribute("position", new T.Float32BufferAttribute(pos, 3)); g.setAttribute("normal", new T.Float32BufferAttribute(nor, 3)); g.setAttribute("aCol", new T.Float32BufferAttribute(col, 3)); g.setAttribute("aId", new T.Float32BufferAttribute(ids, 1)); g.setAttribute("aBl", new T.Float32BufferAttribute(bl, 1));
-            mesh = new T.Mesh(g, mat); mesh.frustumCulled = false; car.add(mesh);
-        }
-        fit(o.data);
-        return { fit, tick: now => { U.uTime.value = now / 1000; } };
-    }
-
     // ---------- расставляем всё по экранам ----------
     const put1 = (sel, html, where = "afterbegin") => { const e = document.querySelector(sel); if (e) e.insertAdjacentHTML(where, html); };
     function decorate() {
@@ -369,8 +304,6 @@ window.NewYear = (() => {
             put1("#screen-home .home-clock-widget", `<div id="ny-count" class="ny-count"></div>`, "afterend");
         }
         fitStage(); addEventListener("resize", fitStage);
-        put1("#menu-car", menuBack());
-        put1("#screen-menu .menu-title", `<div class="ny-gar ny-gar-menu">${garland(4, 12, 16)}</div>`, "beforebegin");
         put1("#screen-menu .menu-profile", HAT, "beforeend");
         splash(document.getElementById("subscription-gate"));
         document.body.insertAdjacentHTML("beforeend", `<div class="ny-corner">${branch()}</div>`);
@@ -418,5 +351,5 @@ window.NewYear = (() => {
         return `<defs>${cityDefs}</defs><g class="ny-map">${fir(13, 46, 30, ...c)}${fir(31, 30, 21, ...c)}${fir(287, 48, 30, ...c)}${fir(269, 31, 21, ...c)}${fir(8, 268, 27, ...c)}${fir(293, 268, 26, ...c)}${man}${cityTree(270, 297, .25)}</g>`.replace(/nyc(Tree|Glow)/g, `nyc$1m${id}`);
     }
     const gar = (swags, drop, step, cls = "") => `<div class="ny-gar ${cls}">${garland(swags, drop, step)}</div>`;
-    return { on, year: YEAR, cityTree, cityDefs, fireworks, toggle, toggleSnow, splash, dressCar, mapDecor, gar, hat: () => HAT.replace(/nyHat/g, "nyHat" + (++gid)) };
+    return { on, year: YEAR, cityTree, cityDefs, fireworks, toggle, toggleSnow, splash, mapDecor, gar, hat: () => HAT.replace(/nyHat/g, "nyHat" + (++gid)) };
 })();

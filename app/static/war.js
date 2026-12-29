@@ -496,20 +496,20 @@ window.War = (() => {
         const el = $("menu-war");
         if (!el || !B) return;
         const box = $("menu-online");
-        let ic = "", text = "", right = "", cls = "";
+        let ic = "", text = "", sub = "", right = "", cls = "";
         const d = B.district ? `«${esc(B.district)}»` : "";
         if (!B.district) { el.classList.add("hidden"); return; }
-        if (!B.on) { ic = "⚔️"; text = "Война районов начнётся через"; right = `<em data-wr-until="${B.starts_at}">${clock(new Date(B.starts_at) - now())}</em>`; }
-        else if (isLive(B.hour)) { ic = "🔥"; cls = "live"; text = "Война идёт — сила ×2"; right = `<em data-wr-until="${B.hour.ends_at}">${clock(new Date(B.hour.ends_at) - now())}</em>`; }
-        else if (B.ready) { ic = "💰"; cls = "cash"; text = "Доход района ждёт тебя"; right = `<em>${rub(B.ready)}</em>`; }
-        else if (B.lost) { ic = "🚨"; cls = "bad"; text = B.holder ? `${d} захвачен — отбей район` : `${d} пока ничей — займи`; right = "<em>›</em>"; }
-        else if (B.threat) { ic = "⚠️"; cls = "bad"; text = `${d} под ударом: идёт «${esc(B.threat)}»`; right = "<em>›</em>"; }
-        else if (goal(B.hour) - now() < 3 * 3600e3) { ic = "⚔️"; text = `Война районов в ${B.hour.label}`; right = `<em data-wr-until="${B.hour.starts_at}">${clock(new Date(B.hour.starts_at) - now())}</em>`; }
-        else { ic = "🏳️"; text = B.sold_today ? `${d}: районов в руках ${B.held} из ${B.total}` : "Продай сегодня машину"; right = B.sold_today ? "<em>›</em>" : `<em>+${rub(B.tonight)}</em>`; }
-        el.className = `menu-war ${cls}${box && box.classList.contains("ul-hide") ? " hidden" : ""}`;
+        if (!B.on) { ic = "swords"; text = "Война районов"; sub = "Начнётся через"; right = `<em data-wr-until="${B.starts_at}">${clock(new Date(B.starts_at) - now())}</em>`; }
+        else if (isLive(B.hour)) { ic = "flame"; cls = "live"; text = "Война районов идёт"; sub = "Сила твоих продаж ×2"; right = `<em data-wr-until="${B.hour.ends_at}">${clock(new Date(B.hour.ends_at) - now())}</em>`; }
+        else if (B.ready) { ic = "coin"; cls = "cash"; text = "Доход района"; sub = "Деньги ждут тебя"; right = `<em>${rub(B.ready)}</em>`; }
+        else if (B.lost) { ic = "alert"; cls = "bad"; text = B.holder ? `Район ${d} захвачен` : `Район ${d} пока ничей`; sub = B.holder ? "Продавай там и отбей его" : "Займи его первым"; right = "<em>›</em>"; }
+        else if (B.threat) { ic = "alert"; cls = "bad"; text = `Район ${d} под ударом`; sub = `Наступает «${esc(B.threat)}»`; right = "<em>›</em>"; }
+        else if (goal(B.hour) - now() < 3 * 3600e3) { ic = "swords"; text = `Война районов в ${B.hour.label}`; sub = "Час, когда сила продаж ×2"; right = `<em data-wr-until="${B.hour.starts_at}">${clock(new Date(B.hour.starts_at) - now())}</em>`; }
+        else { ic = "flag"; text = B.sold_today ? `Твой район ${d}` : "Продай сегодня машину"; sub = B.sold_today ? `Районов в руках ${B.held} из ${B.total}` : "Ночью придёт доход района"; right = B.sold_today ? "<em>›</em>" : `<em>+${rub(B.tonight)}</em>`; }
+        el.className = `mm-card menu-war ${cls}${box && box.classList.contains("ul-hide") ? " hidden" : ""}`;
         el.style.setProperty("--c", B.color || "#8a96a8");
-        const html = `<i>${ic}</i><span>${text}</span>${right}`;
-        const key = ic + text + right.replace(/>[\d:]+</, "><");
+        const html = Menu.card(ic, text, sub, right);
+        const key = ic + text + sub + right.replace(/>[\d:]+</, "><");
         if (el.dataset.k !== key) { el.dataset.k = key; el.innerHTML = html; }
     }
     function badge() {

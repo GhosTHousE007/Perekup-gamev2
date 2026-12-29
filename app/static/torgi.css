@@ -1,20 +1,8 @@
 /* Онлайн-торги (torgi.js): карточка в меню, плашка «торги начинаются», приложение. Пути к легендам (paths.js). */
 
 /* ---------- главное меню ---------- */
-.menu-mp { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 6px 12px; border-radius: 16px; border: 1px solid #3b3350; background: linear-gradient(100deg, rgba(166, 108, 240, .26), #171a22 70%); color: #fff; font: inherit; text-align: left; }
-.menu-mp.hidden { display: none; }
-.menu-mp i { flex: none; font-style: normal; font-size: 22px; line-height: 1; }
-.menu-mp span { flex: 1; min-width: 0; }
-.menu-mp b { display: block; font-size: 14px; font-weight: 900; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.menu-mp small { display: block; margin-top: 1px; color: #b9b3c9; font-size: 11.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.menu-mp em { flex: none; font-style: normal; font-size: 14px; font-weight: 900; font-variant-numeric: tabular-nums; }
-.menu-mp.prime { border-color: rgba(212, 167, 44, .55); background: linear-gradient(100deg, rgba(212, 167, 44, .3), #171a22 70%); }
-.menu-mp.st-soon { border-color: var(--accent); } .menu-mp.st-soon em { color: var(--accent); }
-.menu-mp.st-live { border-color: rgba(255, 90, 103, .7); background: linear-gradient(100deg, #5b1524, #8c1d33 35%, #b3263f 50%, #8c1d33 65%, #5b1524); background-size: 260% 100%; animation: tg-fire 3s linear infinite; opacity: 1; transform: none; }
-.menu-mp.st-live small { color: #ffd9de; }
-.menu-mp:active { transform: scale(.985); }
+
 @keyframes tg-fire { from { background-position: 130% 0; } to { background-position: -130% 0; } }
-.menu-online button em.mo-hot.off { background: rgba(var(--glow-rgb), .14); color: #c9ccd3; }
 
 /* ---------- плашка поверх экрана ---------- */
 .mp-bar { position: fixed; z-index: 1250; left: 10px; right: 10px; top: calc(var(--top-safe, 0px) + 8px); display: flex; align-items: center; max-width: 520px; margin: 0 auto; border-radius: 18px; border: 1px solid rgba(166, 108, 240, .6); background: linear-gradient(100deg, #33254a, #1b1e26 75%); box-shadow: 0 12px 34px rgba(0, 0, 0, .5); color: #fff; opacity: 0; transform: translateY(-120%); transition: transform .35s cubic-bezier(.2, .9, .3, 1), opacity .25s; }
@@ -132,20 +120,8 @@
 .way-else p { display: flex; gap: 10px; margin: 8px 0 0; color: #c9ccd3; font-size: 13px; line-height: 1.4; } .way-else i { flex: none; width: 22px; font-style: normal; font-size: 17px; line-height: 1.2; text-align: center; }
 
 /* низкий экран: пока до торгов далеко, хватает времени на кнопке «Торги» */
-@media (max-height: 700px) { .menu-mp.st-calm { display: none; } }
-@media (max-height: 620px) { .menu-mp { min-height: 34px; padding: 3px 12px; } .menu-mp b { display: none; } .menu-mp small { margin: 0; color: #fff; font-size: 12.5px; } .menu-mp i { font-size: 18px; } }
-@media (prefers-reduced-motion: reduce) { .menu-mp.st-live { animation: none; } .mp-bar { transition: opacity .2s; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {  .mp-bar { transition: opacity .2s; transform: none; } }
 
 /* «Включи уведомления»: на месте спокойной карточки торгов, чтобы меню не выросло */
-.menu-bell { display: flex; align-items: stretch; width: 100%; min-width: 0; min-height: 46px; border-radius: 16px; border: 1px solid rgba(57, 201, 138, .55); background: linear-gradient(100deg, rgba(57, 201, 138, .3), #171a22 72%); color: #fff; }
-.menu-bell.hidden { display: none; } .menu-bell.busy { filter: saturate(.4) brightness(.8); }
-.menu-bell:not(.hidden) + .menu-mp.st-calm { display: none; }
-.menu-bell button { border: 0; background: none; color: inherit; font: inherit; }
-.mbl-go { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 6px 0 6px 12px; text-align: left; }
-.mbl-go i { flex: none; font-style: normal; font-size: 21px; line-height: 1; }
-.mbl-go span { flex: 1; min-width: 0; }
-.mbl-go b { display: block; font-size: 14px; font-weight: 900; line-height: 1.2; }
-.mbl-go small { display: block; margin-top: 1px; color: #a9c9ba; font-size: 11.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mbl-go em { flex: none; font-style: normal; font-size: 13.5px; font-weight: 900; color: #5fe0ab; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.mbl-x { flex: none; width: 40px; color: #8d94a3; font-size: 14px; }
-@media (max-height: 700px) { .menu-bell { min-height: 36px; } .mbl-go { padding-top: 3px; padding-bottom: 3px; } .mbl-go small { display: none; } .mbl-go i { font-size: 18px; } }
+

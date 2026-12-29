@@ -1,6 +1,6 @@
-// Главное меню: медленно вращающаяся 3D-модель BMW M5 E34 (ночная тема).
+// Вращающаяся 3D-машина на подиуме: аукцион, праздник легенды, пролог.
 window.MenuCar = (() => {
-let car = null, loading = null, wanted = false;
+let loading = null;
 
 function loadThree() {
   if (window.THREE) return Promise.resolve();
@@ -114,7 +114,7 @@ function buildCar(T, stage, cv, opts = {}) {
     uniform float uMode, uFlashId, uFlashT;
     uniform vec3 uLight, uCam;
     uniform vec4 uTint[14];
-    uniform vec3 uBody; uniform float uBodyOn, uSnow;
+    uniform vec3 uBody; uniform float uBodyOn;
     varying vec3 vPos; varying vec3 vNrm; varying vec3 vCol; varying float vId;
     void main() {
       vec3 n = normalize(vNrm);
@@ -146,18 +146,13 @@ function buildCar(T, stage, cv, opts = {}) {
       for (int i = 1; i < 14; i++) { if (abs(float(i) - b) < 0.5) t = uTint[i]; }
       col = mix(col, t.rgb * (0.62 + 0.45 * sh), t.a);
       if (abs(b - uFlashId) < 0.5) col = mix(col, vec3(1.0), 0.5 * uFlashT);
-      if (uSnow > 0.0 && !inside && b != 21.0 && b != 22.0) {   // снег на крыше, капоте и багажнике
-        float ns = sin(vPos.x * 5.1 + 1.3) * sin(vPos.z * 6.3 + vPos.x * 2.1) + .55 * sin(vPos.x * 13.7 + vPos.z * 9.1) * sin(vPos.z * 15.3 - vPos.x * 4.7);
-        float sn = uSnow * smoothstep(.80, .93, n.y + ns * .035) * smoothstep(.55, .72, vPos.y + ns * .05) * (b == 20.0 ? 0.0 : 1.0);
-        col = mix(col, vec3(.80, .87, 1.0) * (.42 + .68 * sh), sn * .93);
-      }
       gl_FragColor = vec4(col, 1.0);
     }`;
 
   const shared = {
     uMode: {value: 0}, uLight: {value: new T.Vector3()}, uCam: {value: new T.Vector3()},
     uTint: {value: Array.from({length: 14}, () => new T.Vector4(0, 0, 0, 0))}, uFlashId: {value: -1}, uFlashT: {value: 0}, uPx: {value: 1},
-    uBody: {value: new T.Vector3(.7, .7, .72)}, uBodyOn: {value: 0}, uSnow: {value: 0}
+    uBody: {value: new T.Vector3(.7, .7, .72)}, uBodyOn: {value: 0}
   };
   const setColor = hex => {
     const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
@@ -201,9 +196,6 @@ function buildCar(T, stage, cv, opts = {}) {
     });
   }
   setPlate(plateTxt);
-
-  // Новый год: ёлка на крыше и снег на кузове — только в главном меню
-  const ny = opts.menu && window.NewYear && NewYear.on ? NewYear.dressCar({T, car, shared, data: D}) : null;
 
   // мягкая тень на полу (только в цветном проходе)
   {
@@ -274,7 +266,7 @@ function buildCar(T, stage, cv, opts = {}) {
   const edgeScene = new T.Scene(), orthoCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   { const q = new T.Mesh(new T.PlaneGeometry(2, 2), edgeMat); q.frustumCulled = false; edgeScene.add(q); }
 
-  const camera = new T.PerspectiveCamera(24, 1, 2.5, 30), target = new T.Vector3(0, ny ? .92 : .64, 0), R = 12;
+  const camera = new T.PerspectiveCamera(24, 1, 2.5, 30), target = new T.Vector3(0, .64, 0), R = 12;
   let W = 0, H = 0, pr = 1;
   let yaw = 0.85, pitch = 0.22, vYaw = 0, auto = true, zoom = 1, fitZ = 0, targetYaw = null, targetPitch = null;
   function resize() {
@@ -295,11 +287,10 @@ function buildCar(T, stage, cv, opts = {}) {
   const setCorners = () => {
     corners.length = 0;
     const z = size();
-    target.y = .447 * z.h + (ny ? .28 : 0);
+    target.y = .447 * z.h;
     if (shadowMesh) shadowMesh.scale.set(z.len / 4.72, Math.max(1, z.wid / 1.9), 1);
     if (podium) podium.scale.set(z.pod, 1, z.pod);
     ((D.meta && D.meta.pts) || []).forEach(p => corners.push(new T.Vector3(p[0], p[1], p[2])));
-    if (ny) [-1, 1].forEach(s => corners.push(new T.Vector3(s * .9, z.h + .69, 0)));      // чтобы ёлка на крыше помещалась в кадр
     if (opts.podium) for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; corners.push(new T.Vector3(Math.cos(a) * 3.0 * z.pod, -.2, Math.sin(a) * 3.0 * z.pod)); }
   };
   setCorners();
@@ -350,7 +341,6 @@ function buildCar(T, stage, cv, opts = {}) {
     if (podium && podium.userData.led) podium.userData.led.material.color.setHSL(.08, 1, .5 + .12 * Math.sin(now / 260));
     zoom = ctl.zoom;
     stepCloth(now);
-    if (ny) ny.tick(now);
     if (!W) resize();
     if (W && !fixedZ) fixedZ = baseZoom();
     fitZ = fixedZ; render(); requestAnimationFrame(loop);
@@ -361,7 +351,6 @@ function buildCar(T, stage, cv, opts = {}) {
     D = d;
     const old = carMesh.geometry; carMesh.geometry = CarModel.geometryOf(T, d); old.dispose();
     setCorners(); fixedZ = 0; fitZ = 0;
-    if (ny) ny.fit(d);
     setPlate(plateTxt);                                  // у каждой модели номера на своих местах
     if (cloth && !clothAnim) cover(true, clothStyle);   // покрывало ложится по новой машине
   }
@@ -407,24 +396,12 @@ function buildCar(T, stage, cv, opts = {}) {
 }
 
 
-let wantColor = null, wantCar = null, wantPlate = null;   // цвет, модель и номер личной тачки игрока
-function setColor(hex) { wantColor = hex || null; if (car) car.setColor(wantColor); }
-function setCar(c) { wantCar = c || null; if (car) car.setModelFor(wantCar); }
-function setPlate(t) { wantPlate = t || null; if (car) car.setPlate(wantPlate); }
-async function start() {
-  wanted = true;
-  try {
-    await Promise.all([loadThree(), CarModel.load()]);
-    // сцена — только область над плашками «живу» и номером: машину ничего не закрывает
-    if (!car) { car = buildCar(window.THREE, document.getElementById("menu-car-stage") || document.getElementById("menu-car"), document.getElementById("menu-car-cv"), {color: wantColor, plate: wantPlate, menu: true}); car.setModelFor(wantCar); }
-    if (wanted) car.start();
-  } catch (e) { console.error(e); }
-}
-function stop() { wanted = false; car && car.stop(); }
+// Машина в самом меню — в menuscene.js: там она стоит во дворе дома игрока.
+const menu = f => (...a) => window.MenuScene && MenuScene[f](...a);
 // отдельная сцена (аукцион): свой холст, цвет кузова, подиум
 async function create(stage, cv, opts) {
   await Promise.all([loadThree(), CarModel.load()]);
   return buildCar(window.THREE, stage, cv, opts);
 }
-return {start, stop, create, setColor, setCar, setPlate};
+return {start: menu("start"), stop: menu("stop"), create, setColor: menu("setColor"), setCar: menu("setCar"), setPlate: menu("setPlate")};
 })();

@@ -61,44 +61,20 @@ body.locked .ny-snow { z-index: 1000000; }
 .ny-happy { display: block; padding: 6px 8px 3px; color: #ffe2a0; font-size: 17px; }
 
 /* ---------- снежные шапки ---------- */
-.ny-on .app-icon-tile::after, .ny-on .menu-phone::before, .ny-on .menu-nmr::before, .ny-on .menu-tile::before, .ny-on .menu-story::before, .ny-on .menu-online::before,
+.ny-on .app-icon-tile::after,
 .ny-on .bank-card::before, .ny-on #ny-set::before { content: ""; position: absolute; left: 3px; right: 3px; top: -6px; height: 14px; background: var(--ny-cap-m) 0 0 / 100% 100% no-repeat; pointer-events: none; filter: drop-shadow(0 1.5px 1px rgba(20, 35, 90, .28)); }
 .ny-on .app-icon-tile::after { left: 0; right: 0; top: -5px; height: 17px; background-image: var(--ny-cap-i); }
 .ny-on .app-icon:nth-child(even) .app-icon-tile::after { background-image: var(--ny-cap-i2); }
 .ny-on .app-icon-tile .badge { z-index: 2; }
-.ny-on .menu-phone { position: relative; }
-.ny-on .menu-nmr::before { top: -6px; height: 15px; background-image: var(--ny-cap-m2); }
-.ny-on .menu-phone::before { top: -7px; height: 17px; background-image: var(--ny-cap-xl); }
-.ny-on .menu-story::before { top: -6px; height: 13px; background-image: var(--ny-cap-xl); }
-.ny-on .menu-online { position: relative; }
-.ny-on .menu-online::before { top: -5px; height: 12px; background-image: var(--ny-cap-xl); }
-.ny-on .menu-row2 .menu-tile:nth-child(2)::before { background-image: var(--ny-cap-m2); }
-.ny-on .menu-row3 .menu-tile::before { background-image: var(--ny-cap-s); height: 12px; top: -5px; }
-.ny-on .menu-row3 .menu-tile:nth-child(even)::before { background-image: var(--ny-cap-m2); }
+
 .ny-on #ny-set, .ny-on .bank-card { position: relative; }
 .ny-on #ny-set::before, .ny-on .bank-card::before { background-image: var(--ny-cap-xl); height: 15px; }
-.ny-on .menu-tag, .ny-on .menu-badge, .ny-on .ul-new { z-index: 2; }
+.ny-on .ul-new { z-index: 2; }
 
 /* ---------- главное меню ---------- */
 .ny-on body.on-menu { background: radial-gradient(ellipse at 50% 34%, rgba(86, 112, 220, .34), transparent 62%), linear-gradient(180deg, #0a0f26, #131a3c 46%, #0e1224 78%, #0b0e1b) fixed; }
-.ny-on #screen-menu.app-card { background: linear-gradient(180deg, #0a0f26, #131a3c 46%, #0e1224 78%, #0b0e1b); }
-.ny-on .menu-title { position: relative; margin-top: 0; }
-.ny-on .menu-title h1 {
-    background: var(--ny-letters) 0 0 / 96px 62% repeat-x, linear-gradient(180deg, #ffe3bd 20%, #ffb04a 60%, #f07a12);
-    -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 3px 9px rgba(255, 150, 50, .28));
-}
-.ny-on .ny-gar-menu { position: relative; z-index: 1; margin: -4px calc(-1 * var(--main-pad, 18px)) -54px; }
-.ny-on .ny-gar-menu + .menu-title { padding-top: 28px; }
-.ny-on .menu-title p { margin-top: 4px; color: #c9d6ff; }
-.ny-on .menu-profile { position: relative; z-index: 2; }
-.ny-on .menu-avatar { position: relative; overflow: visible; }
+
 .ny-hat { position: absolute; pointer-events: none; }
-.menu-profile .ny-hat { width: 34px; left: 20px; top: -7px; transform: rotate(12deg); z-index: 2; }
-.ny-on #screen-menu { margin-left: calc(-1 * var(--main-pad, 18px)); margin-right: calc(-1 * var(--main-pad, 18px)); padding-left: var(--main-pad, 18px); padding-right: var(--main-pad, 18px); }
-.ny-mback { position: absolute; inset: -14px 0 auto; width: 100%; height: calc(100% + 26px); background: 50% 50% / cover no-repeat; -webkit-mask-image: linear-gradient(180deg, transparent, #000 22%, #000 80%, transparent); mask-image: linear-gradient(180deg, transparent, #000 22%, #000 80%, transparent); }
-.ny-on .menu-car-stage { z-index: 1; }
-.ny-on .menu-life { z-index: 2; }
-.ny-on .menu-tile { background: linear-gradient(180deg, #1d2440, #171b2c); border-color: #313b62; }
 
 /* ---------- заставка ---------- */
 .ny-on .splash { background: linear-gradient(180deg, #060a1c 0%, #101a47 48%, #2c3a80 78%, #4a5aa0 100%); }
@@ -132,13 +108,13 @@ body.on-home .ny-corner, body.on-menu .ny-corner, body.locked .ny-corner, body.w
 .ny-on .wr-pick .wr-board { padding-top: 10px; }
 .wr-gar { position: absolute; z-index: 1; left: 0; right: 0; top: 4px; }
 /* снежные шапки: на карточках, карте, вариантах района и полоске в меню */
-.ny-on .wr-hero, .ny-on .wr-pan, .ny-on .wr-duo-i, .ny-on .wr-hour, .ny-on .menu-war, .ny-on .menu-mp, .ny-on .tg-hero { position: relative; }
-.ny-on .wr-board::before, .ny-on .wr-hero::before, .ny-on .wr-pan::before, .ny-on .wr-duo-i::before, .ny-on .wr-hour::before, .ny-on .wr-opt::before, .ny-on .menu-war::before, .ny-on .menu-mp::before, .ny-on .tg-hero::before {
+.ny-on .wr-hero, .ny-on .wr-pan, .ny-on .wr-duo-i, .ny-on .wr-hour, .ny-on .tg-hero { position: relative; }
+.ny-on .wr-board::before, .ny-on .wr-hero::before, .ny-on .wr-pan::before, .ny-on .wr-duo-i::before, .ny-on .wr-hour::before, .ny-on .wr-opt::before, .ny-on .tg-hero::before {
     content: ""; position: absolute; z-index: 2; left: 5px; right: 5px; top: -6px; height: 14px; background: var(--ny-cap-xl) 0 0 / 100% 100% no-repeat; pointer-events: none; filter: drop-shadow(0 1.5px 1px rgba(20, 35, 90, .28)); }
 .ny-on .wr-duo-i::before { background-image: var(--ny-cap-m); } .ny-on .wr-duo-i:nth-child(2)::before { background-image: var(--ny-cap-m2); }
 .ny-on .wr-duo-i { padding-top: 13px; }
 .ny-on .wr-opt::before { height: 11px; top: -5px; } .ny-on .wr-opts { gap: 11px; }
-.ny-on .menu-war::before, .ny-on .menu-mp::before { height: 11px; top: -5px; }
+
 /* зимняя карта: снег по краям, белые границы и замёрзшая река */
 .ny-on .wr-slab { fill: #7189cb; } .ny-on .wr-slab.b { fill: #dfe9ff; } .ny-on .wr-base { fill: #222d51; }
 .ny-on .wr-d.shut { fill: #2c385f !important; }

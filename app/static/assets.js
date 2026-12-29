@@ -47,8 +47,11 @@ window.Assets = (() => {
   const now = {};                         // адрес → что уже качается: две сцены не тянут одно и то же дважды
   function bin(path) {
     const m = String(path).match(/^\/static\/(.+)\.bin(?:\?.*)?$/);
-    if (!m) return get(path);             // не наш файл: например, модель под покрывалом на торгах
-    const p = m[1] + ".pk", h = MAP[p];
+    return m ? keep(m[1] + ".pk") : get(path);             // не наш файл: например, модель под покрывалом на торгах
+  }
+  // Любой файл игры, который жалко качать каждый раз: 3D-модели, фон меню
+  function keep(p) {
+    const h = MAP[p];
     if (now[p]) return now[p].then(b => b.slice(0));
     const job = (async () => {
       if (!h) return get(url(p));
@@ -91,5 +94,5 @@ window.Assets = (() => {
       },
     };
   }
-  return {url, bin, reader};
+  return {url, bin, keep, reader};
 })();

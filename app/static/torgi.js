@@ -77,13 +77,13 @@ window.Torgi = (() => {
         if (!el) return;
         if (!n || locked()) { el.classList.add("hidden"); return; }
         const { h } = n, soon = !n.live && n.left <= SOON, mine = B.ticket === h.label;
-        el.className = `menu-mp ${n.live ? "st-live" : soon ? "st-soon" : "st-calm"} ${h.prime ? "prime" : ""}`;
+        el.className = `mm-card menu-mp ${n.live ? "st-live" : soon ? "st-soon" : "st-calm"} ${h.prime ? "prime" : ""}`;
         const sub = n.live ? `Онлайн-торги · лот ${n.lot} из 5` : `${mine ? "🎟️ билет есть, " : h.prime ? "Торги " : "Онлайн-торги "}в ${h.label} МСК${h.prime ? " · точно легенда" : ""}`;
         const right = n.live ? "Войти ›" : n.left > 3600e3 ? clock(n.left) : mmss(n.left);
         const key = [h.hour, sub, n.live].join();
         if (el.dataset.k !== key) {
             el.dataset.k = key;
-            el.innerHTML = `<i>${h.icon}</i><span><b>${esc(h.title)}</b><small>${sub}</small></span><em></em>`;
+            el.innerHTML = Menu.card("gavel", esc(h.title), sub, "<em></em>");
         }
         el.lastElementChild.textContent = right;
     }
@@ -100,7 +100,7 @@ window.Torgi = (() => {
         const key = [b.on, b.gift, bellStart].join();
         if (el.dataset.k === key) return;
         el.dataset.k = key;
-        el.innerHTML = `<button class="mbl-go" onclick="Torgi.bellOn()"><i>🔔</i><span><b>${b.on ? "Подарок за уведомления" : bellStart ? "Нажми «Старт» в боте" : "Включи уведомления"}</b>
+        el.innerHTML = `<button class="mbl-go" onclick="Torgi.bellOn()"><i class="mm-ic">${Menu.mi("bell")}</i><span><b>${b.on ? "Подарок за уведомления" : bellStart ? "Нажми «Старт» в боте" : "Включи уведомления"}</b>
             <small>${b.on ? "Они у тебя включены, забирай" : bellStart ? "И вернись сюда за подарком" : "Торги и война районов"}</small></span><em>+${num(b.gift)} ₽</em></button>
             <button class="mbl-x" aria-label="Закрыть" onclick="Torgi.bellOff()">✕</button>`;
     }

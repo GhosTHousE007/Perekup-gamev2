@@ -66,7 +66,7 @@ window.Unlock = (() => {
                 } else if (tag) tag.remove();
             });
         }
-        document.querySelectorAll("#screen-menu .menu-row2, #screen-menu .menu-row3").forEach(r => r.classList.add("ul-fit"));
+        if (window.MenuScene) MenuScene.relayout();       // кнопок по бокам стало больше — машине другое место
     }
 
     function seen(id) {
