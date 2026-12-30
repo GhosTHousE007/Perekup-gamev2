@@ -93,3 +93,15 @@ def test_season_changes_by_itself():
     """Новый год, зима и тёплый сезон идут по календарю телефона: границы зимы — 15 ноября и 15 марта."""
     js = read("menuscene.js")
     assert "NewYear.on" in js and "day > 14" in js and "day < 16" in js
+
+
+def test_nomera_ne_veshaut_slabyj_telefon():
+    """Вход в «Номера» держит одну 3D-сцену, ничего лишнего не собирает и помнит вылет."""
+    from pathlib import Path
+    st = Path(__file__).resolve().parent.parent / "app" / "static"
+    plates, press, menu = ((st / f).read_text(encoding="utf-8") for f in ("plates.js", "press3d.js", "menuscene.js"))
+    assert plates.index("MenuScene.park()") < plates.index("await Press3D.create(")
+    assert "park" in menu.split("return {start, stop,")[1][:20]
+    assert "loseContext" in press.split("const supported")[1][:400]
+    assert "for (const t of [4, 5, 6])" not in plates
+    assert plates.index('if (store("boot") === "1")') < plates.index("async function makeStage")      # до любого открытия экрана: меню метку стирает

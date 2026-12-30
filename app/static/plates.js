@@ -108,7 +108,7 @@ window.Nomera = (() => {
     }
     function leave() {
         clearInterval(timer); timer = null;
-        S.ticks(false); rolling(false); closeSheet(); if (curtain) curtain.close(true);
+        armed(false); S.ticks(false); rolling(false); closeSheet(); if (curtain) curtain.close(true);
         if (stage.ctl) { const c = stage.ctl; stage.ctl = null; stage.el = null; run.id++; run.on = false; setTimeout(() => c.dispose(), 450); }
     }
     async function load() {
@@ -200,14 +200,26 @@ window.Nomera = (() => {
     function sync() {
         if (run.item) { stage.ctl.present(run.item.num, run.item.tier); showResult(run.item); shelf(true); } else ready();
     }
+    // Телефон, который не тянет: игра закрылась прямо на этом экране — в следующий раз пресс проще, закрылась ещё раз — обычная картинка. Через неделю пробуем снова
+    const fall = () => { const [n, at] = (store("fall") || "").split("|").map(Number); return n && Date.now() - at < 7 * 864e5 ? n : 0; };
+    const setFall = n => store("fall", `${n}|${Date.now()}`);
+    if (store("boot") === "1") { setFall(Math.min(2, fall() + 1)); store("boot", ""); }          // метка пережила запуск игры — значит, в прошлый раз она закрылась на прессе
+    let calmAt = 0;
+    const armed = on => { clearTimeout(calmAt); store("boot", on ? "1" : ""); if (on) calmAt = setTimeout(() => store("boot", ""), 20000); };
+    addEventListener("pagehide", () => armed(false));
+    document.addEventListener("visibilitychange", () => { if (document.hidden) armed(false); });
     async function makeStage() {
         const my = ++run.id;
         stage.making = true; board("ВКЛЮЧАЕМ ПРЕСС", "", -1); $("nmr-board").classList.add("run");
         let ctl = null;
+        const weak = fall();
         try {
+            if (window.MenuScene && MenuScene.park) MenuScene.park();
             await script("press3d.js", () => window.Press3D);
-            if (!Press3D.supported() || store("flat") === "1") throw new Error("без 3D");
-            ctl = await Press3D.create($("nmr-cv"), { reg, low: store("low") === "1", onLost: flatten });
+            if (!Press3D.supported() || store("flat") === "1" || weak > 1) throw new Error("без 3D");
+            armed(true); const t0 = performance.now();
+            ctl = await Press3D.create($("nmr-cv"), { reg, low: weak > 0 || store("low") === "1", onLost: flatten });
+            if (!weak && performance.now() - t0 > 2500) setFall(1);                                // собирался слишком долго — дальше проще
             stage.el && stage.el.classList.remove("flat");
         } catch (e) {
             console.warn("Press3D:", e.message);
@@ -340,7 +352,7 @@ window.Nomera = (() => {
         balance(r.balance, r.sold - r.cost); H.free = r.free; H.pressed += n; H.case = r.case; badges();
         run.item = null; run.list = []; seat();
         if (n === 1) {
-            const it = r.tray[0], big = it.tier >= BLAT && await staged(ctl);
+            const it = r.tray[0], big = it.tier >= BLAT && await staged(ctl, it.tier);
             await ctl.run(it.num, { ...hooks(it, my), grand: big });
             if (my !== run.id) return;
             if (big) { await grand(it, ctl, r.serial, r.blat_all); if (my !== run.id) return; }
@@ -351,7 +363,7 @@ window.Nomera = (() => {
             shelf(); let no = (r.serial || 0) - r.tray.filter(x => x.tier >= BLAT).length;
             for (const it of r.tray) {
                 board(`${run.list.length + 1} ИЗ 5`, "", -1);
-                const big = it.tier >= BLAT && await staged(ctl); if (it.tier >= BLAT) no++;
+                const big = it.tier >= BLAT && await staged(ctl, it.tier); if (it.tier >= BLAT) no++;
                 const p = ctl.run(it.num, { ...hooks(it, my), quick: true, grand: big }); if (run.fast) ctl.skip();
                 await p;
                 if (my !== run.id) return;
@@ -443,19 +455,21 @@ window.Nomera = (() => {
     // =================================================================
     // БЛАТНОЙ И ВЫШЕ: сцена на весь экран (blat3d.js). Нет её — остаётся обычный показ
     // =================================================================
-    // Заранее, пока игрок смотрит на пресс: скачать сцену и собрать её программы по одной, чтобы потом ничего не запнулось
+    // Заранее только скачиваем сцену. Собираем её, когда блатной уже выпал и барабаны крутятся: сборка всех трёх сразу при входе вешала слабые телефоны
     async function rehearse() {
         const ctl = stage.ctl; if (!ctl || !ctl.lend) return;
         await pause(1200);
         try { await script("blat3d.js", () => window.BlatShow); } catch (e) { return; }
-        if (ctl !== stage.ctl || ctl.show) return;
-        ctl.show = BlatShow.create({ T: ctl.T, R: ctl.R, low: ctl.low });
-        for (const t of [4, 5, 6]) for (const _ of ctl.show.warm(t)) { do await pause(run.on ? 400 : 90); while (run.on && ctl === stage.ctl); if (ctl !== stage.ctl) return; }
     }
-    async function staged(ctl) {
+    async function warmUp(ctl, tier) {
+        const w = ctl.warmed || (ctl.warmed = new Set()); if (w.has(tier)) return; w.add(tier);
+        try { for (const _ of ctl.show.warm(tier)) { await pause(70); if (ctl !== stage.ctl || curtain) return; } } catch (e) { console.warn("BlatShow:", e.message); }
+    }
+    async function staged(ctl, tier) {
         if (!ctl.lend) return false;
         if (!ctl.show) { try { await Promise.race([script("blat3d.js", () => window.BlatShow), pause(1500)]); if (window.BlatShow && ctl === stage.ctl) ctl.show = ctl.show || BlatShow.create({ T: ctl.T, R: ctl.R, low: ctl.low }); } catch (e) {} }
-        return !!ctl.show && ctl === stage.ctl;
+        const ok = !!ctl.show && ctl === stage.ctl; if (ok) warmUp(ctl, tier);
+        return ok;
     }
     let curtain = null;                                                    // открытая сцена: { close(), finish() }
     async function grand(it, ctl, serial, all) {
@@ -621,7 +635,7 @@ window.Nomera = (() => {
         if (at < 0) run.list = [];
         clearResult(); run.item = null; run.note = ""; board("ПЕРЕБИВАЕМ", "", -1); if (at >= 0) shelf(true); button(); actions();
         S.unlock(); S.ticks(true);
-        const ctl = stage.ctl, big = r.item.tier >= BLAT && r.up && !!ctl && await staged(ctl);
+        const ctl = stage.ctl, big = r.item.tier >= BLAT && r.up && !!ctl && await staged(ctl, r.item.tier);
         if (ctl) await ctl.rehit(r.item.num, c.i, { grand: big, onFeed: () => S.feed(), onLock: i => { S.ticks(false); S.lock(i); hapt("medium"); }, onHit: () => { S.slam(); hapt("heavy"); }, onShow: () => S.show() });
         if (my !== run.id) return;
         const item = { ...r.item, ref: back || String(r.item.id), kept: r.item.kept || (back ? null : r.item.id) };

@@ -489,6 +489,12 @@ window.Press3D = (() => {
         idle(); size(); if (opts.reg) region(opts.reg);
         return { T, R, low, lend, grab, run, rehit, present, showAt, idle, region, away, setTier, calm, win, skip, dispose, wake, resize: () => { W = 0; size(); }, get busy() { return tw.size > 0; }, _cam: cam, _scene: scene };
     }
-    const supported = () => { try { const c = document.createElement("canvas"); return !!(window.WebGLRenderingContext && (c.getContext("webgl") || c.getContext("experimental-webgl"))); } catch (e) { return false; } };
+    // Проверочную сцену сразу закрываем: иначе она держит видеопамять, пока игру не закроют
+    let can = null;
+    const supported = () => {
+        if (can !== null) return can;
+        try { const g = window.WebGLRenderingContext && document.createElement("canvas").getContext("webgl"); can = !!g; const x = g && g.getExtension("WEBGL_lose_context"); if (x) x.loseContext(); } catch (e) { can = false; }
+        return can;
+    };
     return { create, supported, TIER };
 })();

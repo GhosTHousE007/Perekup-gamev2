@@ -295,7 +295,15 @@ window.MenuScene = (() => {
     shown = true; $("menu-car-cv").classList.add("on"); if (!calm()) arrive();
   }
   let soon = 0;
-  const later = () => { clearTimeout(soon); soon = setTimeout(refresh, 0); };
+  const later = () => { clearTimeout(soon); if (!parked) soon = setTimeout(refresh, 0); };
+  // Открывается другая большая 3D-сцена: отдаём видеопамять. Слабый телефон две сцены сразу не держит и закрывает игру. Вернёмся в меню — соберём заново
+  let parked = false;
+  function park() {
+    if (on) return;
+    parked = true; clearTimeout(soon); job++; if (!R3) return;
+    const cv = $("menu-car-cv"), gl = cv.getContext("webgl2") || cv.getContext("webgl"), x = gl && gl.getExtension("WEBGL_lose_context");
+    newCanvas(); cv.dataset.old = 1; if (x) x.loseContext();
+  }
 
   // ================= движение: появление, палец, фары =================
   let raf = 0, act = null, vel = 0, drag = null, idle = 0, slow = 0;
@@ -348,14 +356,14 @@ window.MenuScene = (() => {
     cv.classList.remove("on"); old.replaceWith(cv); guard();
     R3 = null; envName = null; shown = false; if (raf) cancelAnimationFrame(raf); raf = 0; act = null; drag = null;
   }
-  function guard() { $("menu-car-cv").addEventListener("webglcontextlost", () => { newCanvas(); if (on && !document.hidden) later(); }, {once: true}); }
+  function guard() { const cv = $("menu-car-cv"); cv.addEventListener("webglcontextlost", () => { if (cv.dataset.old) return; newCanvas(); if (on && !document.hidden) later(); }, {once: true}); }
   function relayout() {
     if (!on) return;
     const was = JSON.stringify(L); layout(); place();
     if (JSON.stringify(L) !== was && R3 && R3.model && !act) R3.render();
   }
   function start() {
-    on = true; watch(); layout(); place(); showYard();
+    on = true; parked = false; watch(); layout(); place(); showYard();
     if (ready()) { R3.yaw = YAW; R3.lights = 1; draw(); } else refresh();
   }
   function stop() { on = false; clearTimeout(idle); if (raf) cancelAnimationFrame(raf); raf = 0; act = null; drag = null; }
@@ -366,5 +374,5 @@ window.MenuScene = (() => {
   function setPlate(t) { if (want.plate === (t || null)) return; want.plate = t || null; if (R3 && R3.model && on) { R3.setPlate(want.plate); if (!act) R3.render(); } }
   // пока идёт заставка — заранее берём картинку двора: меню откроется сразу с ней
   showYard();
-  return {start, stop, setHome, setCar, setColor, setPlate, relayout, season, HOMES, get debug() { return {L, home, R3, frameBox, want}; }};
+  return {start, stop, park, setHome, setCar, setColor, setPlate, relayout, season, HOMES, get debug() { return {L, home, R3, frameBox, want}; }};
 })();
