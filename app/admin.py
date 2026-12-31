@@ -267,8 +267,8 @@ def _promo(fn, *a):
         return None, str(error)
 
 
-def promo_create(code, amount, max_uses, days=None):
-    return _promo("create", code, amount, max_uses, days)
+def promo_create(code, amount, max_uses, days=None, legend=False):
+    return _promo("create", code, amount, max_uses, days, legend)
 
 
 def boost_code(pid):

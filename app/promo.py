@@ -1,4 +1,4 @@
-"""Промокоды: владелец создаёт их в боте (/promo), игроки вводят в игре и получают деньги."""
+"""Промокоды: владелец создаёт их в боте (/promo), игроки вводят в игре и получают деньги или случайную легенду."""
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -53,6 +53,9 @@ def ensure_tables(conn):
     """)
     # Личный код: ввести может только этот игрок, в общий список /promo не попадает
     conn.execute("ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS owner_id BIGINT")
+    # Код на легенду: вместо денег — случайная машина для музея (amount у него ни на что не влияет)
+    conn.execute("ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS legend BOOLEAN NOT NULL DEFAULT FALSE")
+    conn.execute("ALTER TABLE promo_uses ADD COLUMN IF NOT EXISTS legend TEXT")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS boost_rewards (
             player_id BIGINT PRIMARY KEY,
@@ -63,7 +66,9 @@ def ensure_tables(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS promo_uses_player ON promo_uses (player_id, used_at DESC)")
 
 
-def create(conn, code, amount, max_uses, days=None):
+def create(conn, code, amount, max_uses, days=None, legend=False):
+    if legend:
+        amount = 1                             # в таблице сумма обязана быть больше нуля
     c = clean(code)
     if not c:
         raise PromoError("Код — от 3 до 24 знаков: буквы, цифры, «-» и «_»")
@@ -74,9 +79,9 @@ def create(conn, code, amount, max_uses, days=None):
     if days is not None and not 1 <= days <= MAX_DAYS:
         raise PromoError("Срок — от 1 до 3650 дней")
     expires = datetime.now(timezone.utc) + timedelta(days=days) if days else None
-    row = conn.execute("""INSERT INTO promo_codes (code_key, code, amount, max_uses, expires_at) VALUES (%s,%s,%s,%s,%s)
+    row = conn.execute("""INSERT INTO promo_codes (code_key, code, amount, max_uses, expires_at, legend) VALUES (%s,%s,%s,%s,%s,%s)
                           ON CONFLICT (code_key) DO NOTHING RETURNING *""",
-                       (key_of(c), c, amount, max_uses, expires)).fetchone()
+                       (key_of(c), c, amount, max_uses, expires, legend)).fetchone()
     if not row:
         raise PromoError(f"Промокод {c} уже был. Придумай другой код")
     return row
@@ -115,7 +120,7 @@ def listing(conn, limit=30):
 
 
 def redeem(conn, pid, code):
-    """Засчитать активацию (деньги начисляет вызывающий в той же транзакции). Строка кода блокируется:
+    """Засчитать активацию (деньги или легенду выдаёт вызывающий в той же транзакции). Строка кода блокируется:
     последнюю активацию не заберут двое."""
     c = clean(code)
     row = c and conn.execute("SELECT * FROM promo_codes WHERE code_key=%s FOR UPDATE", (key_of(c),)).fetchone()
@@ -129,11 +134,15 @@ def redeem(conn, pid, code):
         raise PromoError("Этот промокод больше не действует")
     if row["used"] >= row["max_uses"]:
         raise PromoError("Активации закончились — кто-то успел раньше")
-    conn.execute("INSERT INTO promo_uses (promo_id, player_id, amount) VALUES (%s,%s,%s)", (row["id"], pid, row["amount"]))
+    conn.execute("INSERT INTO promo_uses (promo_id, player_id, amount) VALUES (%s,%s,%s)", (row["id"], pid, 0 if row["legend"] else row["amount"]))
     return conn.execute("UPDATE promo_codes SET used=used+1 WHERE id=%s RETURNING *", (row["id"],)).fetchone()
 
 
+def note_legend(conn, promo_id, pid, name):
+    conn.execute("UPDATE promo_uses SET legend=%s WHERE promo_id=%s AND player_id=%s", (name, promo_id, pid))
+
+
 def history(conn, pid):
-    return [{"code": r["code"], "amount": int(r["amount"])} for r in conn.execute(
-        """SELECT c.code, u.amount FROM promo_uses u JOIN promo_codes c ON c.id=u.promo_id
+    return [{"code": r["code"], "amount": int(r["amount"]), "legend": r["legend"]} for r in conn.execute(
+        """SELECT c.code, u.amount, u.legend FROM promo_uses u JOIN promo_codes c ON c.id=u.promo_id
            WHERE u.player_id=%s ORDER BY u.used_at DESC LIMIT 30""", (pid,)).fetchall()]

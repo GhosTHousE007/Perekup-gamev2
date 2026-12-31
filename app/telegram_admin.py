@@ -346,7 +346,7 @@ def build_dispatcher(bot):
             "/refs <code>[с даты 24.12]</code> — топ пригласивших друзей\n"
             "/war — война районов: кто что выбрал и держит\n"
             "/torgi — онлайн-торги: сколько пришло, напоминания и итог дня в канал\n"
-            "/promo <code>[код сумма активации]</code> — промокоды на деньги\n"
+            "/promo <code>[код сумма активации]</code> — промокоды на деньги или легенду\n"
             "/del <code>номер или ссылка</code> — удалить служебную надпись из канала\n"
             "/team <code>[ID]</code> — кому ещё приходят уведомления о рефералах и подписках\n"
             "/post — пост в канал · /tex — техработы",
@@ -610,7 +610,9 @@ def build_dispatcher(bot):
         how = ("Создать: /promo <code>КОД СУММА АКТИВАЦИИ [ДНЕЙ]</code>\n"
                "Например: /promo <code>НОВЫЙГОД 500к 100</code> — 500 000 ₽ первым ста игрокам\n"
                "Со сроком: /promo <code>НОВЫЙГОД 500к 100 7</code> — ещё и только 7 дней\n"
+               "На случайную легенду: /promo <code>НОВЫЙГОД легенда 20</code>\n"
                "Выключить: /promo del <code>КОД</code>")
+        prize = lambda r: "случайная легенда" if r["legend"] else rub(r["amount"])
         if not a:
             rows, err = await run(admin.promo_list)
             if err:
@@ -621,7 +623,7 @@ def build_dispatcher(bot):
                 off = ("выключен" if not r["active"] else "закончился" if r["used"] >= r["max_uses"]
                        else "срок вышел" if r["expired"] else "")
                 till = f" · до {(r['expires_at'] + MSK):%d.%m %H:%M} МСК" if r["expires_at"] and not off else ""
-                lines.append(f"{'⚪️' if off else '🟢'} <code>{html.escape(r['code'])}</code> — {rub(r['amount'])} · "
+                lines.append(f"{'⚪️' if off else '🟢'} <code>{html.escape(r['code'])}</code> — {prize(r)} · "
                              f"{r['used']} из {r['max_uses']}{till}{f' · {off}' if off else ''}")
             if not rows:
                 lines.append("Пока ни одного.")
@@ -633,19 +635,20 @@ def build_dispatcher(bot):
                                  f"🗑 Промокод <code>{html.escape(r['code'])}</code> выключен. "
                                  f"Успели активировать: {r['used']} из {r['max_uses']}.", parse_mode="HTML")
             return
-        amount = admin.parse_amount(a[1]) if len(a) > 1 else None
+        legend = len(a) > 1 and a[1].lower() in ("легенда", "легенды", "легенду", "legend")
+        amount = 1 if legend else admin.parse_amount(a[1]) if len(a) > 1 else None
         nums = a[2:]
         if amount is None or not 1 <= len(nums) <= 2 or not all(x.isascii() and x.isdigit() for x in nums):
             await message.answer(how + "\n\nСумму пиши без пробелов: 500к, 2.5м, 1000000", parse_mode="HTML")
             return
-        r, err = await run(admin.promo_create, a[0], amount, *map(int, nums))
+        r, err = await run(admin.promo_create, a[0], amount, int(nums[0]), int(nums[1]) if len(nums) > 1 else None, legend)
         if err:
             await message.answer(f"⚠️ {html.escape(err)}")
             return
         till = f"\nДействует до {(r['expires_at'] + MSK):%d.%m %H:%M} МСК" if r["expires_at"] else "\nБез срока"
         await message.answer(f"✅ Промокод создан: <code>{html.escape(r['code'])}</code>\n\n"
-                             f"Награда: <b>{rub(r['amount'])}</b>\nАктиваций: <b>{r['max_uses']}</b>, по одной на игрока{till}\n"
-                             f"Всего раздаст: {rub(int(r['amount']) * r['max_uses'])}\n\n"
+                             f"Награда: <b>{prize(r)}</b>\nАктиваций: <b>{r['max_uses']}</b>, по одной на игрока{till}\n"
+                             + ("" if legend else f"Всего раздаст: {rub(int(r['amount']) * r['max_uses'])}\n") + "\n"
                              "Вводить в игре: телефон → «Промокод».", parse_mode="HTML")
 
     @dp.message(Command("del"))

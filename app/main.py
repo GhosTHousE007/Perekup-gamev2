@@ -4258,12 +4258,19 @@ def api_promo_redeem(data: PromoIn, x_telegram_init_data: str | None = Header(de
             row = promo.redeem(conn, pid, data.code)
         except promo.PromoError as error:
             raise HTTPException(400, str(error))
-        amount = int(row["amount"])
-        bal = conn.execute("UPDATE players SET balance = balance + %s WHERE id=%s RETURNING balance", (amount, pid)).fetchone()
         title = f"Промокод {row['code']}"
-        log_transaction(conn, pid, "bonus", title, amount)
-        add_notification(conn, pid, f"🎟️ {title}: +{money_text(amount)} ₽")
-        out = {"ok": True, "amount": amount, "balance": int(bal["balance"]), "items": promo.history(conn, pid)}
+        if row["legend"]:
+            bal = conn.execute("SELECT balance FROM players WHERE id=%s FOR UPDATE", (pid,)).fetchone()
+            amount, lg = 0, empire_routes.grant_legend(conn, pid, source=title)
+            if not lg:                        # выдать нечего — всё откатывается, активация остаётся другим
+                raise HTTPException(400, "У тебя уже есть все легенды — код остался другим игрокам")
+            promo.note_legend(conn, row["id"], pid, lg["name"])
+        else:
+            amount, lg = int(row["amount"]), None
+            bal = conn.execute("UPDATE players SET balance = balance + %s WHERE id=%s RETURNING balance", (amount, pid)).fetchone()
+            log_transaction(conn, pid, "bonus", title, amount)
+            add_notification(conn, pid, f"🎟️ {title}: +{money_text(amount)} ₽")
+        out = {"ok": True, "amount": amount, "legend": lg and lg["key"], "balance": int(bal["balance"]), "items": promo.history(conn, pid)}
     if row["used"] >= row["max_uses"] and not row["owner_id"]:
         _notify_admin(f"🎟️ <b>Промокод {html.escape(row['code'])} закончился</b>\n\n"
                       f"Все активации использованы: {row['used']} из {row['max_uses']}")

@@ -5106,7 +5106,7 @@ function shareInvite() {
 // ---------- Промокоды ----------
 function renderPromo(items) {
     document.getElementById("promo-list").innerHTML = items.map(p =>
-        `<div class="inv-row"><span>🏷️ ${safe(p.code)}</span><em class="ok">+${money(p.amount)}</em></div>`).join("");
+        `<div class="inv-row"><span>🏷️ ${safe(p.code)}</span><em class="ok">${p.legend ? `🏛️ ${safe(p.legend)}` : `+${money(p.amount)}`}</em></div>`).join("");
 }
 function promoMsg(text, kind = "") {
     const el = document.getElementById("promo-msg");
@@ -5127,8 +5127,9 @@ async function redeemPromo(event) {
     try {
         const d = await api("/api/promo", {method: "POST", body: JSON.stringify({code})});
         input.value = ""; input.blur();
-        renderPromo(d.items);
-        promoMsg(`+${money(d.amount)} на счёт!`, "ok");
+        // легенду не называем: её покажет праздник «Новая легенда!», он запускается из loadState
+        if (!d.legend) renderPromo(d.items);
+        promoMsg(d.legend ? "🏛️ Тебе досталась легенда! Сейчас снимем покрывало…" : `+${money(d.amount)} на счёт!`, "ok");
         tg?.HapticFeedback?.notificationOccurred?.("success");
         loadState().catch(() => {});
     } catch (e) {
