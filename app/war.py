@@ -811,8 +811,9 @@ def _bonus_districts(st):
 
 
 def _move_left(me, st, district=None):
-    """Сколько секунд ждать до смены района. В пустой район можно сразу."""
-    if district and not st["members"].get(district, {}).get("n"):
+    """Сколько секунд ждать до смены района. В пустой район можно сразу, после переезда в другой город — тоже:
+    сам переезд и так не чаще раза в неделю."""
+    if me["city"] != st["city"] or (district and not st["members"].get(district, {}).get("n")):
         return 0
     return max(0, int((me["joined_at"] + timedelta(days=MOVE_DAYS) - datetime.now(timezone.utc)).total_seconds()))
 

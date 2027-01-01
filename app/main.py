@@ -1871,6 +1871,7 @@ MARKET_STEPS = (
     ("legends", ensure_market_legends, 900),                                    # «Копейка за миллиард» всегда ждёт на рынке
     ("retire_legends", lambda conn: empire_routes.retire_legends(conn), 3600),  # убранные из музея легенды → замена
     ("heal_legends", heal_legends, 1800),                                       # купленная легенда всегда на постаменте и в гараже
+    ("hands", lambda conn: hands.cleanup(conn), 3600),                          # рынок легенд: объявления без легенды
     ("cleanup", daily_cleanup, 0),                                              # раз в сутки — чистка старого
     ("money_watch", guard.money_watch, 0),                                      # подозрительный рост денег → сообщение владельцу
 )
@@ -2271,6 +2272,8 @@ def init_db():
         add_column(conn, "players", "city", "TEXT")
         add_column(conn, "players", "place", "TEXT")
         add_column(conn, "players", "travel", "TEXT")
+        add_column(conn, "players", "home_moves", "INTEGER NOT NULL DEFAULT 0")      # сколько раз сменил постоянный город
+        add_column(conn, "players", "home_moved_at", "TIMESTAMPTZ")
         add_column(conn, "cars", "price_city", "TEXT")
         add_column(conn, "cars", "arrive_at", "TIMESTAMPTZ")
         add_column(conn, "cars", "tow_from", "TEXT")            # эвакуатор: откуда везут
@@ -2471,6 +2474,7 @@ def init_db():
         torgi.init_tables(conn)
         quests.init_tables(conn)
         plates_routes.init_tables(conn)
+        hands.init_tables(conn)
         ensure_indexes(conn)
 
 
@@ -4428,9 +4432,10 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
                    c.brand, c.model, c.body, c.color, c.color_hex, c.market_price,
                    c.price, c.price_city, c.wreck, c.repairs_done, c.body_work, c.plate, c.plate_add,
                    CASE WHEN sl.id IS NULL THEN 0 ELSE 1 END AS is_listed,
-                   sl.price AS listing_price
+                   sl.price AS listing_price, pa.price AS hands_price
             FROM cars c
             LEFT JOIN sale_listings sl ON sl.car_id=c.id AND sl.active=1
+            LEFT JOIN p2p_ads pa ON pa.car_id=c.id AND pa.seller_id=c.owner_id
             WHERE c.owner_id=%s AND c.status IN ('owned', 'listed', 'parked')
             ORDER BY c.id DESC
         """, (pid,)).fetchall()
@@ -7799,7 +7804,7 @@ def api_exchange_options(car_id: int, x_telegram_init_data: str | None = Header(
             if not car_arrived(row):
                 reason = "Сейчас в пути"
             if row.get("legend"):
-                reason = "🏛️ Музейная легенда — не продаётся"
+                reason = "🏛️ Музейную легенду можно продать только игрокам"
             if row.get("quest"):
                 reason = "🏚️ Готовится в музей — не продаётся"
             item["far"] = row["city"] != car.get("city")
@@ -9135,6 +9140,93 @@ def api_world_home(data: HomeInput, x_telegram_init_data: str | None = Header(de
         return {"ok": True, **world_brief(conn, pid)}
 
 
+# Переезд: постоянный город можно сменить. Первый раз бесплатно, дальше за деньги и не чаще раза в неделю —
+# иначе за лучшим районом войны и дешёвыми гаражами бегали бы каждый день.
+REHOME_PRICE = 500_000
+REHOME_DAYS = 7
+
+
+def rehome_plan(conn, pid, city):
+    """Что будет при переезде: цена, сколько ждать, что и какие машины поедут."""
+    row = player_row(conn, pid)
+    old = row["home_city"]
+    have = {(r["city"], r["kind"]): int(r["slots"]) for r in property_rows(conn, pid)}
+    wait = 0
+    if row["home_moved_at"]:
+        wait = max(0, int((row["home_moved_at"] + timedelta(days=REHOME_DAYS) - datetime.now(timezone.utc)).total_seconds()))
+    go = {k: (old, k) in have and (city, k) not in have for k in ("garage", "workshop")}
+    cars = [c for c in conn.execute("SELECT * FROM cars WHERE owner_id=%s AND status IN ('owned','listed') AND city=%s ORDER BY id DESC", (pid, old)).fetchall()
+            if car_arrived(c)]
+    return {"from": old, "to": city, "price": REHOME_PRICE if row["home_moves"] else 0, "next_price": REHOME_PRICE, "days": REHOME_DAYS, "wait": wait,
+            "garage": have[(old, "garage")] if go["garage"] else 0, "workshop": go["workshop"],
+            "stays": [k for k in ("garage", "workshop") if (old, k) in have and not go[k]],
+            "cars": [c for c in cars if c["status"] == "owned" and not c["legend"]], "legends": [c for c in cars if c["legend"]],
+            "on_sale": [c for c in cars if c["status"] == "listed"]}
+
+
+@app.get("/api/world/rehome")
+def api_rehome_plan(city: str = Query(...), x_telegram_init_data: str | None = Header(default=None)):
+    pid = player_id_from_header(x_telegram_init_data)
+    if not world.is_city(city):
+        raise HTTPException(400, "Такого города нет")
+    with db() as conn:
+        row, tr = resolve_travel(conn, pid)
+        if not row["home_city"] or row["home_city"] == city:
+            raise HTTPException(400, "Это и так твой город")
+        plan = rehome_plan(conn, pid, city)
+        names = lambda k: [c["name"] for c in plan[k]]
+        meets = conn.execute("SELECT COUNT(*) AS n FROM appointments WHERE player_id=%s AND status='scheduled'", (pid,)).fetchone()["n"]
+        return {**plan, "meets": int(meets), "cars": names("cars"), "legends": len(plan["legends"]), "on_sale": names("on_sale"), "busy": bool(tr), "balance": balance_of(conn, pid)}
+
+
+class RehomeInput(BaseModel):
+    city: str
+    price: int
+    cars: bool = True
+
+
+@app.post("/api/world/rehome")
+@retry_deadlock
+def api_rehome(data: RehomeInput, x_telegram_init_data: str | None = Header(default=None)):
+    """Сменить постоянный город: дом, гараж, мастерская с оборудованием и машины едут вместе с игроком."""
+    pid = player_id_from_header(x_telegram_init_data)
+    city = data.city
+    if not world.is_city(city):
+        raise HTTPException(400, "Такого города нет")
+    with db() as conn:
+        conn.execute("SELECT id FROM players WHERE id=%s FOR UPDATE", (pid,))
+        row, tr = resolve_travel(conn, pid)
+        old = row["home_city"]
+        if not old:
+            raise HTTPException(400, "Сначала выбери свой город")
+        if old == city:
+            raise HTTPException(400, "Это и так твой город")
+        if tr:
+            raise HTTPException(400, "Сначала закончи или отмени поездку, потом переезжай")
+        plan = rehome_plan(conn, pid, city)
+        if plan["wait"]:
+            days = -(-plan["wait"] // 86400)
+            raise HTTPException(400, f"Переезжать можно раз в неделю. Осталось дней: {days}")
+        if data.price != plan["price"]:
+            raise HTTPException(409, f"Переезд стоит {money_text(plan['price'])} ₽. Открой окно ещё раз")
+        charge(conn, pid, plan["price"], f"Переезд: {old} → {city}")
+        for kind in ("garage", "workshop"):
+            if plan[kind]:
+                conn.execute("UPDATE player_property SET city=%s WHERE player_id=%s AND city=%s AND kind=%s", (city, pid, old, kind))
+        if "workshop" not in plan["stays"]:            # оборудование стоит в мастерской — едет, только если едет она
+            conn.execute("""INSERT INTO player_equipment (player_id, city, tool) SELECT player_id, %s, tool FROM player_equipment
+                            WHERE player_id=%s AND city=%s ON CONFLICT DO NOTHING""", (city, pid, old))
+            conn.execute("DELETE FROM player_equipment WHERE player_id=%s AND city=%s", (pid, old))
+        conn.execute("""UPDATE players SET home_city=%s, city=%s, place='home', travel=NULL, home_moves=home_moves+1, home_moved_at=now()
+                        WHERE id=%s""", (city, city, pid))
+        if plan["legends"]:                            # экспонаты музея переезжают сразу
+            conn.execute("UPDATE cars SET city=%s, spot=NULL WHERE id = ANY(%s)", (city, [c["id"] for c in plan["legends"]]))
+        towed = dispatch_tow(conn, pid, plan["cars"], old, city, game_now(), "carrier", free=True) if data.cars and plan["cars"] else []
+        add_notification(conn, pid, f"🏠 Переезд: {old} → {city}. Теперь здесь твой дом" + (f", машины в пути: {len(towed)}" if towed else ""))
+        conn.after.append(lambda: empire_routes._people.drop(pid))
+        return {"ok": True, "balance": balance_of(conn, pid), "tow": towed, "message": f"🏠 Теперь твой город — {city}", **world_brief(conn, pid)}
+
+
 @app.get("/api/tickets")
 def api_tickets(to: str = Query(...), x_telegram_init_data: str | None = Header(default=None)):
     pid = player_id_from_header(x_telegram_init_data)
@@ -9195,8 +9287,8 @@ def my_free_car(conn, pid, car_id, city, drive=False):
     return car
 
 
-def dispatch_tow(conn, pid, tcars, frm, to, depart, kind="single"):
-    """Грузим машины на эвакуаторы: отдельные (каждый следующий выезжает позже) или автовоз."""
+def dispatch_tow(conn, pid, tcars, frm, to, depart, kind="single", free=False):
+    """Грузим машины на эвакуаторы: отдельные (каждый следующий выезжает позже) или автовоз. free — переезд: уже оплачено."""
     plan = world.tow_plan(frm, to, len(tcars), kind)
     out, i = [], 0
     for trip in plan:
@@ -9207,7 +9299,8 @@ def dispatch_tow(conn, pid, tcars, frm, to, depart, kind="single"):
         arrive = dep + timedelta(hours=trip["hours"])
         names = ", ".join(c["name"] for c in load)
         what = "Автовоз" if trip["seats"] > 1 else "Эвакуатор"
-        charge(conn, pid, trip["price"], f"{what} {frm} → {to}: {names}")
+        if not free:
+            charge(conn, pid, trip["price"], f"{what} {frm} → {to}: {names}")
         for c in load:
             conn.execute("UPDATE cars SET city=%s, arrive_at=%s, tow_from=%s, tow_depart=%s, tow_group=%s, tow_kind=%s, spot=NULL WHERE id=%s",
                          (to, arrive, frm, dep, group, "carrier" if trip["seats"] > 1 else "single", c["id"]))
@@ -9882,12 +9975,13 @@ def health(deep: bool = False, top: bool = False, x_telegram_init_data: str | No
 # ---------------------------------------------------------
 # «С НУЛЯ ДО ИМПЕРИИ»: сюжет, статус, музей, лидеры, сезон, онлайн-аукцион
 # ---------------------------------------------------------
-from . import empire_routes, war, torgi, quests, plates_routes  # noqa: E402
+from . import empire_routes, war, torgi, quests, plates_routes, hands  # noqa: E402
 
 app.include_router(empire_routes.router)
 app.include_router(war.router)
 app.include_router(torgi.router)
 app.include_router(quests.router)
 app.include_router(plates_routes.router)
+app.include_router(hands.router)
 app.add_middleware(guard.Limits)
 app.add_middleware(assets.Traffic)           # последним — значит, снаружи всех: считает то, что правда уходит

@@ -22,6 +22,11 @@ const STEPS = {
         ["#nmr-reg", "📍 Можно печатать номера своего региона. У каждого свой множитель к цене номера.", "📍 You can press plates of your own region. Each region multiplies the plate's price."],
         [".nmr-tabs", "🅿️ Хороший номер забирай в гараж. Потом его можно поставить на машину, продать на рынке или сделать личным.", "🅿️ Keep a good plate in your garage. Then put it on a car, sell it on the market or make it your own."],
     ],
+    hands: [
+        [".hd-seg", "🏛️ Здесь живые игроки продают друг другу легенды из музея. Торга нет: понравилась — бери сразу.", "🏛️ Real players sell each other museum legends here. Prices are fixed: if you like one, just take it."],
+        [".hd-card", "💰 Цену продавец ставит какую хочет. Ниже видно, во сколько легенду оценивает музей.", "💰 The seller sets any price. Below it you see the museum's own valuation."],
+        [".hd-sell", "🤝 Свою легенду выставляй за любую цену. Её купят, даже когда тебя нет в игре. Рынок берёт 5%.", "🤝 List your legend at any price. It can sell even while you're away. The market takes 5%."],
+    ],
     // для тех, кто видел меню до обновления
     menu2: [
         ["#menu-story", "📖 Новое: сюжет «С нуля до империи» — главы, награды и свой бизнес. Нажми, чтобы открыть.", "📖 New: story «From zero to empire» — chapters, rewards and your own business. Tap to open."],
@@ -180,6 +185,7 @@ function current() {
         if (War.on()) return null;
     }
     if (k === "plates") return document.getElementById("nmr-go") && window.Nomera && Nomera.idle ? k : null;       // пресс собрался и ждёт
+    if (k === "hands") return document.querySelector(".hd-seg") && !document.querySelector("#hd-ad.on") && !isOpen("sheet") ? k : null;     // лента загрузилась, ничего поверх не открыто
     if (k === "auction" && document.getElementById("mp-body") && !document.getElementById("mp-body").classList.contains("hidden")) return "mp2";
     return k;
 }

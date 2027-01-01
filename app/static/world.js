@@ -210,7 +210,9 @@
             const st = placeState(p);
             return `<button class="wm-card ${p.id === pin ? "here" : ""}" style="animation-delay:${0.1 + i * 0.06}s" onclick="World.place('${p.id}')"><i>${p.icon}</i><b>${esc(p.title)}</b><small>${p.id === pin ? "📍 Ты здесь · " : ""}${esc(st.line)}</small></button>`;
         }).join("")}</div>
-        <div class="wm-cityinfo"><b>${esc(c.name)}</b> · 👥 ${popTxt(c.pop)} · машины ${pct(c.k)} · ${c.market} объявл.<br><small>${esc(c.perk)}</small></div>`;
+        <div class="wm-cityinfo"><b>${esc(c.name)}</b> · 👥 ${popTxt(c.pop)} · машины ${pct(c.k)} · ${c.market} объявл.<br><small>${esc(c.perk)}</small></div>
+        ${!W.home_city ? "" : c.name === W.home_city ? `<button class="secondary-button full" onclick="World.rehomePick()">🏠 Переехать в другой город</button>`
+            : `<button class="secondary-button full" onclick="World.rehome('${c.name}')">🏠 Остаться здесь жить</button>`}`;
     }
 
     const towsOnRoad = () => {
@@ -296,7 +298,60 @@
             <button class="primary-button full" onclick="closeSheet(); World.tickets('${name}')">🎟️ Билеты: поезд${c.dist <= 320 ? ", электричка" : ""}${c.dist >= 800 ? ", самолёт" : ""}</button>
             ${cars.map(car => { const t = carTrip(car, c.dist); return `<button class="wm-opt wide" onclick="World.drive('${name}', ${car.id})">
                 <i>🚗</i><b>${esc(car.name)}</b><span>${hrs(t.hours)} · ${car.hp || "?"} л.с.</span><em>бензин ~${rub(t.price)}</em></button>`; }).join("")}
-            <button class="secondary-button full" onclick="closeSheet(); showScreen('market'); setTimeout(() => Market.onlyCity('${name}'), 50)">🚘 Объявления: ${esc(name)}</button>`);
+            <button class="secondary-button full" onclick="closeSheet(); showScreen('market'); setTimeout(() => Market.onlyCity('${name}'), 50)">🚘 Объявления: ${esc(name)}</button>
+            ${W.home_city && name !== W.home_city ? `<button class="secondary-button full" onclick="World.rehome('${name}')">🏠 Переехать сюда жить</button>` : ""}`);
+    }
+
+    // ---------- переезд: сменить родной город ----------
+    let movePlan = null, moveCars = true;
+    const daysTxt = n => `${n} ${n % 10 === 1 && n % 100 !== 11 ? "день" : n % 10 > 1 && n % 10 < 5 && (n % 100 < 11 || n % 100 > 14) ? "дня" : "дней"}`;
+    async function homeRow() {                                    // строка в настройках
+        const box = $("set-home");
+        if (!box) return;
+        if (!W) await load().catch(() => {});
+        box.classList.toggle("hidden", !W?.home_city);
+        box.innerHTML = W?.home_city ? `<h3>Твой город</h3><p class="muted small">Сейчас ты живёшь в г. <b>${esc(W.home_city)}</b>. Здесь твой дом, и сюда приезжают подаренные машины.</p>
+            <button class="secondary-button full" onclick="World.rehomePick()">🏠 Сменить город</button>` : "";
+    }
+    function rehomePick() {
+        sheet("Куда переезжаем?", `<div class="wm-list">${W.cities.filter(c => c.name !== W.home_city).sort((a, b) => b.pop - a.pop).map(c => `<button class="wm-row" onclick="World.rehome('${c.name}')">
+            <b>${esc(c.name)}</b><span>машины ${pct(c.k)}</span><em>${c.auction ? "🔨" : ""}${c.garage ? "🅿️" : ""}${c.workshop ? "🔧" : ""} ›</em></button>`).join("")}</div><p class="wm-note" style="margin-top:10px">🔨 в городе есть аукцион, 🅿️ у тебя там уже есть гараж</p>`);
+    }
+    async function rehome(name) {
+        sheet(`🏠 ${name}`, `<p class="wm-note">Считаем переезд…</p>`);
+        try { movePlan = await api(`/api/world/rehome?city=${encodeURIComponent(name)}`); moveCars = true; rehomeSheet(); }
+        catch (e) { closeSheet(); toast(e.message, "error"); }
+    }
+    function rehomeSheet() {
+        const p = movePlan, li = (i, b, s = "") => `<div class="wm-go"><i>${i}</i><span><b>${b}</b>${s ? `<small>${s}</small>` : ""}</span></div>`;
+        const names = a => a.slice(0, 3).map(esc).join(", ") + (a.length > 3 ? ` и ещё ${a.length - 3}` : "");
+        const days = Math.ceil(p.wait / 86400), poor = p.balance < p.price;
+        const go = [p.garage ? li("🅿️", "Гараж", `Мест: ${p.garage}`) : "", p.workshop ? li("🔧", "Мастерская", "Со всем оборудованием") : "", p.legends ? li("🏛️", "Легенды из музея", "Приедут сразу") : ""].join("");
+        const stay = [p.stays.includes("garage") ? li("🅿️", "Гараж", "В новом городе у тебя уже есть свой") : "", p.stays.includes("workshop") ? li("🔧", "Мастерская", "В новом городе у тебя уже есть своя") : "",
+            p.on_sale.length ? li("📢", "Машины в объявлениях", names(p.on_sale)) : ""].join("");
+        sheet(`🏠 Переезд: ${p.to}`, `<p class="wm-note">${esc(p.from)} → ${esc(p.to)}. Здесь будет твой дом, сюда станут приезжать подаренные машины и легенды.</p>
+            ${go || p.cars.length ? `<div class="wm-sub">Едет с тобой</div>${go}` : ""}
+            ${p.cars.length ? `<button class="wm-go tap ${moveCars ? "on" : ""}" onclick="World._moveCars()"><i>🚚</i><span><b>Машины из гаража: ${p.cars.length}</b><small>${names(p.cars)}. Автовоз бесплатно</small></span><em>${moveCars ? "✓" : ""}</em></button>` : ""}
+            ${stay ? `<div class="wm-sub">Останется на месте</div>${stay}` : ""}
+            ${p.meets ? `<p class="wm-note" style="margin-top:12px">⏰ Назначено встреч: ${p.meets}. Если они в старом городе, на них придётся ехать.</p>` : ""}
+            <p class="wm-note" style="margin-top:12px">⚔️ Район в войне выберешь заново, уже в новом городе.<br>${p.price ? `Переезд стоит ${rub(p.price)}` : "Первый переезд бесплатный, следующий будет стоить " + rub(p.next_price)}. Чаще раза в ${daysTxt(p.days)} переезжать нельзя.</p>
+            <button class="primary-button full" ${p.wait || p.busy || poor ? "disabled" : ""} onclick="World._moveGo(this)">${p.wait ? `Следующий переезд через ${daysTxt(days)}` : p.busy ? "Сначала закончи поездку" : poor ? "Не хватает денег" : p.price ? `Переехать за ${rub(p.price)}` : "Переезжаем"}</button>`);
+    }
+    async function moveGo(btn) {
+        const p = movePlan;
+        btn.disabled = true;
+        try {
+            const r = await api("/api/world/rehome", { method: "POST", body: JSON.stringify({ city: p.to, price: p.price, cars: moveCars }) });
+            haptic("success");
+            await load().catch(() => {});
+            tab = "city"; homeRow();
+            if (currentScreen === "map") render();
+            if (window.loadState) loadState().catch(() => {});
+            sheet(`🏠 ${p.to}`, `<p class="wm-note">Готово, теперь ты живёшь здесь.${r.tow.length ? ` Машины уже в пути, приедут ${esc(r.tow[r.tow.length - 1].arrive_label)}.` : ""}</p>
+                ${window.War ? `<button class="primary-button full" onclick="closeSheet(); War.openPick(true)">⚔️ Выбрать район</button>` : ""}
+                <button class="secondary-button full" onclick="closeSheet(); showScreen('map')">🗺️ Посмотреть город</button>`);
+            $("sheet").classList.add("done");
+        } catch (e) { btn.disabled = false; toast(e.message, "error", 5000); }
     }
 
     // ---------- перегон: добраться до машины и приехать на ней ----------
@@ -646,6 +701,7 @@
 
     window.World = {
         load, open, render, needCity, openPicker, choose, city, place, move, buy, drive, skip, towSkip, fetchCar, _fetchGo: fetchGo, _towKind: setTowKind, cancel, tickets, buyTicket,
+        homeRow, rehomePick, rehome, _moveGo: moveGo, _moveCars: () => { moveCars = !moveCars; rehomeSheet(); },
         towSheet, tow, _askToggle: askToggle, _askGo: askGo, towPick: togglePick, onError, silenced, cityTag, adCity, renderPill,
         pick: name => {
             const first = !pickCity;
