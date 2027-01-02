@@ -9,7 +9,6 @@
     <link rel="stylesheet" href="/static/war.css?v=2">
     <link rel="stylesheet" href="/static/torgi.css?v=2">
     <link rel="stylesheet" href="/static/plates.css?v=1">
-    <link rel="stylesheet" href="/static/hands.css?v=1">
     <link rel="stylesheet" href="/static/menu.css?v=1">
     <link rel="stylesheet" href="/static/newyear.css?v=4">
     <script>window.__ASSETS = {};</script>
@@ -181,11 +180,6 @@
                 <button class="app-icon" data-app="market" onclick="openMarket()">
                     <span class="app-icon-tile" style="background:linear-gradient(135deg,#ffb04a,#f07a12)">🚘<span id="badge-market" class="badge hidden"></span></span>
                     <span class="app-icon-label">Авторынок</span>
-                </button>
-
-                <button class="app-icon" data-app="hands" onclick="showScreen('hands')">
-                    <span class="app-icon-tile app-leg">🏛️</span>
-                    <span class="app-icon-label">Легенды</span>
                 </button>
 
                 <button class="app-icon" data-app="bank" onclick="showScreen('bank')">
@@ -769,10 +763,6 @@
         <section id="screen-plates" class="screen"></section>
 
 
-        <!-- РЫНОК ЛЕГЕНД МЕЖДУ ИГРОКАМИ (hands.js) -->
-        <section id="screen-hands" class="screen"></section>
-
-
         <!-- УВЕДОМЛЕНИЯ -->
         <section id="screen-notifications" class="screen">
             <div class="app-header">
@@ -1058,7 +1048,6 @@
 <script src="/static/empire.js?v=22"></script>
 <script src="/static/war.js?v=2"></script>
 <script src="/static/plates.js?v=1"></script>
-<script src="/static/hands.js?v=1"></script>
 <script src="/static/app.js?v=79"></script>
 <script src="/static/unlock.js?v=6"></script>
 <script src="/static/tips.js?v=7"></script>

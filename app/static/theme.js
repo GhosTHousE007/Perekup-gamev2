@@ -50,7 +50,7 @@ function recolor(value, t) {
         });
 }
 // Музей легенд (.mu-*) — свой «латунный» зал: его подписи остаются золотыми, как и 3D вокруг них.
-const KEEP = /\.mu-|\.ny-|\.nmr-|\.hd-/;       // и новогодние гирлянды, и ступени номеров, и рынок легенд тоже
+const KEEP = /\.mu-|\.ny-|\.nmr-/;              // и новогодние гирлянды, и ступени номеров тоже
 function eachStyle(rules, fn) {
     for (const r of rules) {
         if (r.style && !(r.selectorText && KEEP.test(r.selectorText))) fn(r.style);

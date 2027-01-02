@@ -727,7 +727,7 @@ const SCREEN_APP = {
     garage: "garage", createListing: "garage",
     calendar: "calendar", notifications: "notifications",
     shop: "shop", workshop: "workshop", storage: "workshop", settings: "settings",
-    bank: "bank", map: "map", tasks: "tasks", profile: "profile", achievements: "achievements", hands: "hands"
+    bank: "bank", map: "map", tasks: "tasks", profile: "profile", achievements: "achievements"
 };
 
 // Разделы, которые открываются из главного меню, а не из телефона.
@@ -738,7 +738,7 @@ const MENU_SCREENS = ["calendar", "garage", "createListing", "workshop", "storag
 const SCREEN_DEPTH = {
     menu: -1, home: 0, bank: 1, map: 1,
     market: 1, favorites: 1, myListings: 1, messages: 1, garage: 1, calendar: 1,
-    notifications: 1, shop: 1, workshop: 1, settings: 1, hands: 1, tasks: 1, profile: 1, achievements: 1,
+    notifications: 1, shop: 1, workshop: 1, settings: 1, tasks: 1, profile: 1, achievements: 1,
     chat: 2, buyerChats: 2, createListing: 2, storage: 2,
     buyerChat: 3
 };
@@ -793,7 +793,6 @@ function setChrome(name) {
     document.body.classList.toggle("on-home", name === "home");
     document.body.classList.toggle("on-menu", name === "menu");
     document.body.classList.toggle("on-plates", name === "plates");
-    document.body.classList.toggle("on-hands", name === "hands");
 
     if (name === "menu") window.MenuCar?.start();
     else window.MenuCar?.stop();
@@ -975,7 +974,6 @@ function showScreen(name) {
     if (window.Empire) Empire.onScreen(name);
     if (window.Torgi) Torgi.onScreen(name);
     if (window.Nomera) Nomera.onScreen(name);
-    if (window.Hands) Hands.onScreen(name);
     if (name === "menu") {
         loadAppointments();
         loadStateIfOld().catch(() => {});
@@ -1078,7 +1076,7 @@ async function saveNickname() {
 // БАНК
 // --------------------------------------------------
 
-const BANK_ICON = { buy: "🚗", sell: "💰", shop: "🛒", p2p: "🏛️" };
+const BANK_ICON = { buy: "🚗", sell: "💰", shop: "🛒" };
 
 async function loadBank() {
     const list = document.getElementById("bank-list");
@@ -1405,29 +1403,27 @@ async function loadGarage() {
                         <p>${safe(car.year)} год · ${km(car.mileage)}</p>
                         ${car.city && w.home_city ? `<p class="car-city">${car.on_tow ? `🚛 Едет в ${safe(car.city)} · прибудет ${safe(car.arrive_label)} <button class="tow-skip" onclick="event.stopPropagation(); World.towSkip(${Number(car.id)})">⏩ Пригнать сейчас</button>` : `📍 ${safe(car.city)}${car.city === w.city ? ` · ${({ workshop: "в мастерской", home: "у дома", station: "у вокзала", auction: "на стоянке аукциона" })[car.spot] || "в гараже"}` : " · не в твоём городе"}`}</p>` : ""}
                     </div>
-                    <span class="listing-status ${car.is_listed ? "" : "neutral"} ${car.hands_price ? "hands" : car.legend ? "legend" : ""}">
-                        ${car.hands_price ? "🏛️ На продаже" : car.legend ? "🏛️ Легенда" : car.quest ? "🏚️ Для музея" : car.is_listed ? "На продаже" : "В гараже"}
+                    <span class="listing-status ${car.is_listed ? "" : "neutral"} ${car.legend ? "legend" : ""}">
+                        ${car.legend ? "🏛️ Легенда" : car.quest ? "🏚️ Для музея" : car.is_listed ? "На продаже" : "В гараже"}
                     </span>
                 </div>
 
                 <div class="car-condition">${safe(car.condition || "")}</div>
                 ${car.purchase_price ? `<p class="muted small">Куплено за ${money(car.purchase_price)}</p>` : ""}
                 ${car.legend ? "" : ownAvgHTML(car)}
-                ${car.is_listed || car.hands_price ? `<p class="muted small">Цена в объявлении: ${money(car.hands_price || car.listing_price)}</p>` : ""}
+                ${car.is_listed ? `<p class="muted small">Цена в объявлении: ${money(car.listing_price)}</p>` : ""}
                 ${defectsHTML(car.defects)}
                 ${window.Nomera ? Nomera.carRow(car) : ""}
 
                 <div class="car-card-actions">
                     ${car.legend
-                        ? `<button class="primary-button" onclick="Empire.openMuseum(0)">🏛️ В музей</button>`
+                        ? `<button class="primary-button" onclick="Empire.openMuseum(0)">🏛️ В музее · не продаётся</button>`
                         : car.quest
                         ? `<button class="primary-button" onclick="Paths.open()">🗺️ Почини и выставь в музей</button>`
                         : car.is_listed
                         ? `<button class="secondary-button" onclick="openMyOffers()">Статистика объявления</button>`
                         : `<button class="primary-button" onclick="prepareListing(${Number(car.id)})">Выставить на продажу</button>`
                     }
-                    ${car.legend && window.Hands && featureLevel() >= 5 ? car.hands_price ? `<button class="secondary-button" onclick="Hands.mine()">Моё объявление</button>`
-                        : `<button class="secondary-button" onclick="Hands.sell(${Number(car.id)})">💰 Продать игроку</button>` : ""}
                     ${w.home_city && !car.is_listed && !car.on_tow ? `<button class="secondary-button" onclick="World.load().then(() => World.towSheet(${Number(car.id)}))">🚛 Перегнать</button>` : ""}
                 </div>
             </article>

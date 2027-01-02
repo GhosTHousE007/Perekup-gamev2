@@ -158,7 +158,7 @@ def legend_slot(key):
 
 
 def put_in_museum(conn, pid, legend, car_id):
-    """Легенда на постаменте: машина остаётся в гараже (можно сделать личной), продать её можно только другому игроку (hands.py)."""
+    """Легенда на постаменте: машина остаётся в гараже (можно сделать личной), но продать её нельзя."""
     lg = E.LEGEND_BY_KEY.get(legend)
     new = conn.execute("INSERT INTO museum (player_id, legend, car_id, placed_at, seen) VALUES (%s,%s,%s,%s,FALSE) "
                        "ON CONFLICT DO NOTHING RETURNING legend", (pid, legend, car_id, M.now())).fetchone()

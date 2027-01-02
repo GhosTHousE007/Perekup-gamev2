@@ -1871,7 +1871,6 @@ MARKET_STEPS = (
     ("legends", ensure_market_legends, 900),                                    # «Копейка за миллиард» всегда ждёт на рынке
     ("retire_legends", lambda conn: empire_routes.retire_legends(conn), 3600),  # убранные из музея легенды → замена
     ("heal_legends", heal_legends, 1800),                                       # купленная легенда всегда на постаменте и в гараже
-    ("hands", lambda conn: hands.cleanup(conn), 3600),                          # рынок легенд: объявления без легенды
     ("cleanup", daily_cleanup, 0),                                              # раз в сутки — чистка старого
     ("money_watch", guard.money_watch, 0),                                      # подозрительный рост денег → сообщение владельцу
 )
@@ -2474,7 +2473,6 @@ def init_db():
         torgi.init_tables(conn)
         quests.init_tables(conn)
         plates_routes.init_tables(conn)
-        hands.init_tables(conn)
         ensure_indexes(conn)
 
 
@@ -4432,10 +4430,9 @@ def api_state(x_telegram_init_data: str | None = Header(default=None)):
                    c.brand, c.model, c.body, c.color, c.color_hex, c.market_price,
                    c.price, c.price_city, c.wreck, c.repairs_done, c.body_work, c.plate, c.plate_add,
                    CASE WHEN sl.id IS NULL THEN 0 ELSE 1 END AS is_listed,
-                   sl.price AS listing_price, pa.price AS hands_price
+                   sl.price AS listing_price
             FROM cars c
             LEFT JOIN sale_listings sl ON sl.car_id=c.id AND sl.active=1
-            LEFT JOIN p2p_ads pa ON pa.car_id=c.id AND pa.seller_id=c.owner_id
             WHERE c.owner_id=%s AND c.status IN ('owned', 'listed', 'parked')
             ORDER BY c.id DESC
         """, (pid,)).fetchall()
@@ -7804,7 +7801,7 @@ def api_exchange_options(car_id: int, x_telegram_init_data: str | None = Header(
             if not car_arrived(row):
                 reason = "Сейчас в пути"
             if row.get("legend"):
-                reason = "🏛️ Музейную легенду можно продать только игрокам"
+                reason = "🏛️ Музейная легенда — не продаётся"
             if row.get("quest"):
                 reason = "🏚️ Готовится в музей — не продаётся"
             item["far"] = row["city"] != car.get("city")
@@ -9975,13 +9972,12 @@ def health(deep: bool = False, top: bool = False, x_telegram_init_data: str | No
 # ---------------------------------------------------------
 # «С НУЛЯ ДО ИМПЕРИИ»: сюжет, статус, музей, лидеры, сезон, онлайн-аукцион
 # ---------------------------------------------------------
-from . import empire_routes, war, torgi, quests, plates_routes, hands  # noqa: E402
+from . import empire_routes, war, torgi, quests, plates_routes  # noqa: E402
 
 app.include_router(empire_routes.router)
 app.include_router(war.router)
 app.include_router(torgi.router)
 app.include_router(quests.router)
 app.include_router(plates_routes.router)
-app.include_router(hands.router)
 app.add_middleware(guard.Limits)
 app.add_middleware(assets.Traffic)           # последним — значит, снаружи всех: считает то, что правда уходит
